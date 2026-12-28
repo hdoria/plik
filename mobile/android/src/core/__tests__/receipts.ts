@@ -10,6 +10,8 @@ export class ReceiptServer {
   readonly calls: [string, Record<string, Json>][] = []
   made: string[] = []
   knowsIds = true
+  /** While it is set, an answer waits for it: what was asked is done already. */
+  held: Promise<void> | null = null
   /** What becomes of the next ones, in order: made with the answer lost, or refused with nothing made. */
   next: ('lost' | 'refused' | 'failed' | null)[] = []
   private readonly receipts = new Map<string, { content: string; made: string }>()
@@ -29,6 +31,7 @@ export class ReceiptServer {
       this.receipts.set(String(clientId), { content: said, made })
     } else if (before.content !== said) throw no('another content', 'conflict')
     else if (!this.made.includes(before.made)) throw no('gone', 'not-found')
+    if (this.held !== null) await this.held
     if (fate === 'lost') throw lost()
     if (fate === 'failed') throw no('it broke', 'failed')
     return {}

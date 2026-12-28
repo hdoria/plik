@@ -69,3 +69,11 @@ test('it leaves nothing with who signed out, an answer still on its way included
   await desk.add('Short')
   expect(new Set(server.ids).size).toBe(3)
 })
+
+test.each([null, 'lost'] as const)('it is one request when it is sent twice at the same time, and both hear the answer (%s)', async (fate) => {
+  server.next = [fate]
+  const [first, second] = await Promise.allSettled([desk.add('Short'), desk.add('Short')])
+  expect([server.calls.length, second]).toEqual([1, first])
+  await desk.add('Short')
+  expect(server.made).toEqual(fate === 'lost' ? ['item-1'] : ['item-1', 'item-2'])
+})

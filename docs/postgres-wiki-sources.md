@@ -34,6 +34,8 @@ A inclusão só termina quando há texto para ler. A fonte fica com `status: 'do
 
 A página e os apps repetem o identificador quando a pessoa manda o mesmo conteúdo de novo sem que o anterior tenha sido confirmado. A página o lembra enquanto a wiki está aberta, e o de uma mensagem até ser recarregada ou a pessoa sair da conta. O app o lembra até fechar ou a pessoa sair da conta. Uma mensagem editada entre as duas vezes conta como outro conteúdo: guardar de novo faz outra nota, com o texto que a pessoa vê. Depois de confirmado, guardar o mesmo conteúdo cria outra fonte.
 
+Mandado de novo enquanto o primeiro ainda está a caminho, o mesmo conteúdo não vira outro pedido: os dois recebem a mesma resposta ou a mesma falha. Vale também para um arquivo escolhido nesse meio-tempo cuja resposta chega antes de a página ou o app calcular o resumo dele.
+
 ## Links públicos
 
 A migração `0050_wiki_links.sql` acrescenta o tipo `link` e o campo `url`. Toda a equipe pode ler o endereço e o texto, inclusive quem entrar depois. A wiki guarda os parâmetros da consulta e descarta o fragmento depois de `#`. Use um endereço público, sem códigos de acesso. O site recebe uma requisição do servidor.

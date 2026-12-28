@@ -6,8 +6,8 @@ import { onPostgres } from "./served";
 import { UnconfirmedRequests } from "./unconfirmed-requests";
 
 type Adding = {
-  [M in "wikiAddFile" | "wikiAddLink" | "wikiAddNote"]: [M, Params<M>];
-}["wikiAddFile" | "wikiAddLink" | "wikiAddNote"];
+  [M in "wikiAddLink" | "wikiAddNote"]: [M, Params<M>];
+}["wikiAddLink" | "wikiAddNote"];
 
 // A file has megabytes: only its digest is held.
 const digestOf = async (text: string): Promise<string> => {
@@ -23,16 +23,28 @@ const digestOf = async (text: string): Promise<string> => {
 export class WikiRequests {
   private readonly unconfirmed = new UnconfirmedRequests();
 
-  // Rejects as the call does.
+  // These reject as the call does.
   async add(...[method, params]: Adding): Promise<void> {
     if (!onPostgres()) {
       await call(method, params);
       return;
     }
-    const content = JSON.stringify([method, params]);
     await this.unconfirmed.send(
-      method === "wikiAddFile" ? await digestOf(content) : content,
+      JSON.stringify([method, params]),
       async (clientId) => await call(method, { ...params, clientId })
     );
+  }
+
+  // `reading`: what is in it, in base64, handed over as it is read. The same file may be answered for meanwhile.
+  async addFile(name: string, reading: Promise<string>): Promise<void> {
+    if (!onPostgres()) {
+      await call("wikiAddFile", { data: await reading, name });
+      return;
+    }
+    const digest = async (): Promise<string> =>
+      await digestOf(JSON.stringify([name, await reading]));
+    await this.unconfirmed.send(digest(), async (clientId) => {
+      await call("wikiAddFile", { clientId, data: await reading, name });
+    });
   }
 }

@@ -2013,13 +2013,13 @@ async function addWikiFiles(files: File[], requests: WikiRequests): Promise<stri
       continue
     }
     try {
-      const data = await new Promise<string>((res, rej) => {
+      const reading = new Promise<string>((res, rej) => {
         const r = new FileReader()
         r.onload = () => res(String(r.result).split(',')[1] ?? '')
         r.onerror = () => rej(r.error ?? new Error('read'))
         r.readAsDataURL(f)
       })
-      await requests.add('wikiAddFile', { name: f.name, data })
+      await requests.addFile(f.name, reading)
     } catch (e) {
       errors.push(`${f.name}: ${e instanceof Error ? e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : String(e)}`)
     }

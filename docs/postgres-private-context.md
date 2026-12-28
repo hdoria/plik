@@ -31,7 +31,7 @@ The server serializes changes for each person and sends events only to that pers
 - A request that failed leaves no receipt.
 - Without a `clientId`, each request makes a note. The SQLite core doesn't use the field.
 
-The page and the apps send the same id when the person writes the same words again before the first request was confirmed. The words stay in the field until then. The page forgets the id when it is reloaded, the app when it closes, and both when the person signs out. Once a note was confirmed, writing the same words again makes another.
+The page and the apps send the same id when the person writes the same words again before the first request was confirmed. The words stay in the field until then. The page forgets the id when it is reloaded, the app when it closes, and both when the person signs out. Once a note was confirmed, writing the same words again makes another. The same words sent while the first request is on its way don't go up: both hear its answer.
 
 ## Summaries
 

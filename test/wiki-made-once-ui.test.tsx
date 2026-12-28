@@ -70,6 +70,8 @@ let knowsIds = true;
 let count = 0;
 // What becomes of the next requests, in order: saved with the answer lost, or refused with nothing saved.
 let next: ("lost" | "refused" | undefined)[] = [];
+// While it is set, a file isn't read before it.
+let reading: Promise<unknown> | undefined;
 
 const save = (method: Method, params: Sent = {}): unknown => {
   const { clientId, ...rest } = params;
@@ -165,17 +167,44 @@ const finished = async (total: number): Promise<void> => {
     expect(fileInput().disabled).toBeFalsy();
   });
 };
-const pick = async (
-  total: number,
-  ...files: ReturnType<typeof named>[]
-): Promise<void> => {
+const choose = async (...files: ReturnType<typeof named>[]): Promise<void> => {
   const input = fileInput();
   Object.defineProperty(input, "files", { configurable: true, value: files });
   await act(async () => {
     input.dispatchEvent(new window.Event("change", { bubbles: true }));
     await Promise.resolve();
   });
+};
+const pick = async (
+  total: number,
+  ...files: ReturnType<typeof named>[]
+): Promise<void> => {
+  await choose(...files);
   await finished(total);
+};
+const drop = async (file: ReturnType<typeof named>): Promise<void> => {
+  await act(async () => {
+    host.querySelector(".wk-add")?.dispatchEvent(
+      Object.assign(new window.Event("drop", { bubbles: true }), {
+        dataTransfer: { files: [file], types: ["Files"] },
+      })
+    );
+    await Promise.resolve();
+  });
+};
+const settle = async (): Promise<void> => {
+  await act(async () => {
+    await new Promise((resolve) => {
+      setTimeout(resolve, 20);
+    });
+  });
+};
+const gate = (): { open: () => void; passed: Promise<unknown> } => {
+  const door: { open?: (value?: unknown) => void } = {};
+  const passed = new Promise((resolve) => {
+    door.open = resolve;
+  });
+  return { open: () => door.open?.(), passed };
 };
 
 beforeEach(async () => {
@@ -184,14 +213,23 @@ beforeEach(async () => {
   knowsIds = true;
   count = 0;
   next = [];
+  reading = undefined;
   vi.stubGlobal(
     "FileReader",
     class {
       result = "";
       onload?: () => void;
+      private async after(read: Promise<unknown>): Promise<void> {
+        await read;
+        this.onload?.();
+      }
       readAsDataURL(file: ReturnType<typeof named>): void {
         this.result = `data:text/plain;base64,${btoa(file.text)}`;
-        this.onload?.();
+        if (reading === undefined) {
+          this.onload?.();
+        } else {
+          void this.after(reading);
+        }
       }
     }
   );
@@ -349,14 +387,7 @@ describe("files", () => {
   it("are one when the lost one is dropped on the wiki instead of picked", async () => {
     next = ["lost"];
     await pick(1, hours);
-    await act(async () => {
-      host.querySelector(".wk-add")?.dispatchEvent(
-        Object.assign(new window.Event("drop", { bubbles: true }), {
-          dataTransfer: { files: [hours], types: ["Files"] },
-        })
-      );
-      await Promise.resolve();
-    });
+    await drop(hours);
     await finished(2);
     expect(new Set(ids("wikiAddFile"))).toHaveProperty("size", 1);
     expect(sources).toStrictEqual(["source-1"]);
@@ -372,6 +403,54 @@ describe("files", () => {
     await pick(3, hours);
     expect(sources).toStrictEqual(["source-2"]);
   });
+
+  it.each(
+    (["reading", "digest"] as const).flatMap((slow) => [
+      { fate: undefined, slow },
+      { fate: "lost" as const, slow },
+    ])
+  )(
+    "are one request when dropped again while the first goes up, even with its answer ($fate) coming before the $slow ends",
+    async ({ fate, slow }) => {
+      const answered = gate();
+      const known = gate();
+      next = [fate];
+      rpc.mockImplementationOnce(async (method, params) => {
+        await answered.passed;
+        return save(method, params);
+      });
+      await choose(hours);
+      await vi.waitFor(() => {
+        expect(sent("wikiAddFile")).toHaveLength(1);
+      });
+      if (slow === "reading") {
+        reading = known.passed;
+      } else {
+        const digest = crypto.subtle.digest.bind(crypto.subtle);
+        vi.spyOn(crypto.subtle, "digest").mockImplementationOnce(
+          async (...asked) => {
+            await known.passed;
+            return await digest(...asked);
+          }
+        );
+      }
+      await drop(hours);
+      answered.open();
+      await finished(1);
+      known.open();
+      reading = undefined;
+      await settle();
+      expect(sent("wikiAddFile")).toHaveLength(1);
+      expect(said()).toBe(fate === "lost" ? "hours.txt: No answer." : "");
+      await pick(2, hours);
+      // Lost, it was saved already, and this one finds it. Confirmed, this one is picked on purpose.
+      expect(sources).toHaveLength(fate === "lost" ? 1 : 2);
+      expect(new Set(ids("wikiAddFile"))).toHaveProperty(
+        "size",
+        fate === "lost" ? 1 : 2
+      );
+    }
+  );
 
   it("go without an id to the SQLite core", async () => {
     setServed({});

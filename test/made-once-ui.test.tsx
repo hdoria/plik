@@ -291,6 +291,62 @@ describe.each([MEMORY, MESSAGE])("$method", ({ ask, asks, open, params }) => {
     expect(third).not.toBe(first);
   });
 
+  it.each([undefined, "lost" as const])(
+    "is one request when it is asked again while the first is on its way (%s)",
+    async (fate) => {
+      const line: { answer?: (value?: unknown) => void } = {};
+      const answered = new Promise((resolve) => {
+        line.answer = resolve;
+      });
+      next = [fate];
+      rpc.mockImplementationOnce(async (method, asked) => {
+        await answered;
+        return make(method, asked);
+      });
+      await ask(text);
+      await leave();
+      await open();
+      await ask(text);
+      expect(sent()).toHaveLength(1);
+      line.answer?.();
+      await settle();
+      expect(sent()).toHaveLength(1);
+      // The screen that asked again hears it too.
+      expect(asks(text)).toBe(fate === "lost");
+      await leave();
+      await open();
+      await ask(text);
+      // Lost, it was made already, and this one finds it. Confirmed, this one is asked on purpose.
+      expect(new Set(ids())).toHaveProperty("size", fate === "lost" ? 1 : 2);
+      expect(made).toHaveLength(fate === "lost" ? 1 : 2);
+    }
+  );
+
+  it("isn't kept waiting by another on its way, nor by the one of who signed out", async () => {
+    const line: { answer?: (value?: unknown) => void } = {};
+    const answered = new Promise((resolve) => {
+      line.answer = resolve;
+    });
+    rpc.mockImplementation(async (method, asked) => {
+      await answered;
+      return make(method, asked);
+    });
+    await ask(text);
+    await leave();
+    await open();
+    await ask("Open on Mondays");
+    expect(sent()).toHaveLength(2);
+    closeWithAccess(root);
+    window.dispatchEvent(new window.Event("tucano:signed-out"));
+    await settle();
+    await open();
+    await ask(text);
+    expect(new Set(ids())).toHaveProperty("size", 3);
+    line.answer?.();
+    await settle();
+    expect(made).toHaveLength(3);
+  });
+
   it("goes without an id to the SQLite core", async () => {
     setServed({});
     await ask(text);

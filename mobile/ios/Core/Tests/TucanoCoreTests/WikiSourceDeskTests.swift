@@ -69,11 +69,55 @@ struct WikiSourceDeskTests {
         }
     }
 
-    @Test(arguments: WikiSourcePair.all) func isOneSourceWhenItIsSentTwiceAtTheSameTime(_ pair: WikiSourcePair) async throws {
+    private func ended(_ given: Given) async -> ReceiptServer.Failure? {
+        do { try await give(given) } catch { return error as? ReceiptServer.Failure }
+        return nil
+    }
+
+    @Test(arguments: WikiSourcePair.all) func isOneRequestWhenItIsSentTwiceAtTheSameTime(_ pair: WikiSourcePair) async throws {
         async let first: Void = give(pair.one)
         async let second: Void = give(pair.one)
         _ = try await (first, second)
-        #expect(wiki.made == ["item-1"])
+        #expect(wiki.calls.count == 1 && wiki.made == ["item-1"])
+        // Once more after that, on purpose.
+        try await give(pair.one)
+        #expect(wiki.made == ["item-1", "item-2"])
+    }
+
+    @Test(arguments: WikiSourcePair.all) func bothHearTheAnswerThatWasLostAndTheNextOneHasItsId(_ pair: WikiSourcePair) async throws {
+        for fate in [ReceiptServer.Fate.lost, .refused] {
+            let before = wiki.calls.count
+            wiki.next = [fate]
+            async let first = ended(pair.one)
+            async let second = ended(pair.one)
+            let heard = await (first, second)
+            #expect(heard.0 != nil && heard.0 == heard.1)
+            #expect(wiki.calls.count == before + 1)
+            try await give(pair.one)
+            #expect(wiki.ids[before] == wiki.ids[before + 1])
+        }
+        #expect(wiki.made == ["item-1", "item-2"])
+    }
+
+    @Test(arguments: WikiSourcePair.all) func isNotKeptWaitingByAnotherOnItsWay(_ pair: WikiSourcePair) async throws {
+        async let one: Void = give(pair.one)
+        async let other: Void = give(pair.other)
+        _ = try await (one, other)
+        #expect(wiki.made == ["item-1", "item-2"])
+    }
+
+    @Test(arguments: WikiSourcePair.all) func theOneOfWhoSignedOutStillOnItsWayIsNotTheOneOfWhoCameIn(_ pair: WikiSourcePair) async throws {
+        wiki.holds = true
+        async let old = ended(pair.one)
+        for _ in 0..<1000 where wiki.calls.count < 1 { await Task.yield() }
+        desk.left()
+        async let own = ended(pair.one)
+        for _ in 0..<1000 where wiki.calls.count < 2 { await Task.yield() }
+        wiki.holds = false
+        let heard = await (old, own)
+        #expect(heard.0 == nil && heard.1 == nil)
+        #expect(wiki.made == ["item-1", "item-2"])
+        #expect(Set(wiki.ids).count == 2)
     }
 
     @Test(arguments: WikiSourcePair.all) func isAnotherWithOtherContentAndTheFirstAgainWhenItIsPutBack(_ pair: WikiSourcePair) async throws {

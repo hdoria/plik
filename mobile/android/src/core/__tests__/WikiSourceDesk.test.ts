@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test } from 'vitest'
+import { beforeEach, describe, expect, test, vi } from 'vitest'
 import { WikiSourceDesk } from '../WikiSourceDesk'
 import { ReceiptServer, digest } from './receipts'
 
@@ -43,9 +43,39 @@ describe.each<[string, () => Promise<void>, () => Promise<void>]>([
     expect(wiki.made).toEqual(['item-1'])
   })
 
-  test('is one source when it is sent twice at the same time', async () => {
+  test('is one request when it is sent twice at the same time, and another source once more after that', async () => {
     await Promise.all([send(), send()])
-    expect(wiki.made).toEqual(['item-1'])
+    expect([wiki.calls.length, wiki.made]).toEqual([1, ['item-1']])
+    await send()
+    expect(wiki.made).toEqual(['item-1', 'item-2'])
+  })
+
+  test.each(['lost', 'refused'] as const)('is one request when it is sent twice at the same time and the answer is %s: both hear it, and the next one has its id', async (fate) => {
+    wiki.next = [fate]
+    const [first, second] = await Promise.allSettled([send(), send()])
+    expect(first.status).toBe('rejected')
+    expect(second).toEqual(first)
+    expect(wiki.calls).toHaveLength(1)
+    await send()
+    expect([new Set(wiki.ids).size, wiki.made]).toEqual([1, ['item-1']])
+  })
+
+  test('is not kept waiting by another on its way', async () => {
+    await Promise.all([send(), other()])
+    expect(wiki.made).toEqual(['item-1', 'item-2'])
+  })
+
+  test('of who signed out, still on its way, is not the one of who came in', async () => {
+    let answer = (): void => {}
+    wiki.held = new Promise((done) => { answer = done })
+    const old = send()
+    await vi.waitFor(() => expect(wiki.calls).toHaveLength(1))
+    desk.left()
+    const own = send()
+    await vi.waitFor(() => expect(wiki.calls).toHaveLength(2))
+    answer()
+    await Promise.all([old, own])
+    expect(wiki.made).toEqual(['item-1', 'item-2'])
   })
 
   test('is another source with other content, and the first again when it is put back', async () => {
@@ -93,4 +123,29 @@ describe.each<[string, () => Promise<void>, () => Promise<void>]>([
     await send()
     expect(new Set(wiki.ids).size).toBe(3)
   })
+})
+
+test.each([null, 'lost'] as const)('a file sent again while the first is on its way is the same one, even when that is answered before its digest is known (%s)', async (fate) => {
+  const waiting: (() => void)[] = []
+  let slow = false
+  desk = new WikiSourceDesk(wiki, async (text) => {
+    if (slow) await new Promise<void>((done) => waiting.push(done))
+    return digest(text)
+  })
+  wiki.next = [fate]
+  let answer = (): void => {}
+  wiki.held = new Promise((done) => { answer = done })
+  const ended = (one: Promise<void>): Promise<string> => one.then(() => 'saved', (e: Error) => e.message)
+  const first = ended(desk.file('a.txt', 'AA'))
+  await vi.waitFor(() => expect(wiki.calls).toHaveLength(1))
+  slow = true
+  const second = ended(desk.file('a.txt', 'AA'))
+  answer()
+  const heard = await first
+  waiting.forEach((go) => go())
+  expect([await second, wiki.calls.length]).toEqual([heard, 1])
+  slow = false
+  await desk.file('a.txt', 'AA')
+  // Lost, it was saved already, and this one finds it. Confirmed, this one is sent on purpose.
+  expect(wiki.made).toEqual(fate === 'lost' ? ['item-1'] : ['item-1', 'item-2'])
 })

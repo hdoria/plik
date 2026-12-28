@@ -70,4 +70,13 @@ struct OwnMemoryDeskTests {
         try await desk.add("Short")
         #expect(Set(server.ids).count == 2)
     }
+
+    @Test func isOneRequestWhenItIsSentTwiceAtTheSameTime() async throws {
+        async let first: Void = desk.add("Short")
+        async let second: Void = desk.add("Short")
+        _ = try await (first, second)
+        #expect(server.calls.count == 1)
+        try await desk.add("Short")
+        #expect(server.made == ["item-1", "item-2"])
+    }
 }

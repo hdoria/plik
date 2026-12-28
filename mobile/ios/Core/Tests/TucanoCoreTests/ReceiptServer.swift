@@ -13,6 +13,8 @@ final class ReceiptServer: WikiServer {
     private(set) var calls: [ServerCall] = []
     var made: [String] = []
     var knowsIds = true
+    /// While it is set, answers wait: what was asked is done already.
+    var holds = false
     /// What becomes of the next ones, in order: made with the answer lost, or refused with nothing made.
     var next: [Fate] = []
     private var receipts: [JSON: (content: ServerCall, made: String)] = [:]
@@ -35,6 +37,7 @@ final class ReceiptServer: WikiServer {
             made.append("item-\(count)")
             receipts[id] = (content, "item-\(count)")
         }
+        while holds { await Task.yield() }
         if fate == .lost { throw Failure(why: "offline") }
         if fate == .failed { throw Failure(why: "it broke", code: "failed") }
         return .object([:])
