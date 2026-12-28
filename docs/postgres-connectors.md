@@ -52,7 +52,7 @@ An agent with access gets three tools, the same for every service and every [AI 
 
 | Tool | What it does |
 | --- | --- |
-| `service_tools` | Lists the service's tools, or finds them by words |
+| `service_tools` | Lists the service's tools, or finds them by name or by words. When nothing matches, it says so and lists them all |
 | `service_read` | Calls a tool that only reads, while the agent answers |
 | `service_propose` | Leaves a request to call a tool that changes something. Nothing runs yet |
 

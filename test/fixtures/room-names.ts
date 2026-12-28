@@ -1,8 +1,10 @@
 // The app itself, from its entry (src/renderer/src/main.tsx), over a core that answers from a list, in a channel with
-// long and short names in it: for a browser to lay out the column of who is there (test/room-names-browser.test.ts).
+// long and short names in it: for a browser to lay out the column of who is there (test/room-names-browser.test.ts), and
+// to say what a screen reader gets of every face (test/avatar-names-browser.test.ts), also in the person's own profile.
 // `?you=` says which person is looking, and `?lang=` in which language. Made-up people and agents.
 import { getState } from "../../src/renderer/src/store";
 import { toAgent } from "../../src/shared/agents";
+import type { PeopleAndRoles } from "../../src/shared/people-view";
 import type { Method, Request, Snapshot } from "../../src/shared/rpc";
 import type { Agent, Message, Person } from "../../src/shared/types";
 
@@ -50,9 +52,16 @@ const said: Message = {
   author: { id: "davi", kind: "person" },
   conversationId: "vendas",
   id: "said",
-  text: "A proposta ficou pronta.",
+  text: "A proposta ficou pronta, @short.",
 };
-const METHODS: Method[] = ["openPair", "setChannelMembers", "snapshot"];
+const METHODS: Method[] = [
+  "openPair",
+  "peopleAndRoles",
+  "setChannelMembers",
+  "setMyPicture",
+  "setMyTheme",
+  "snapshot",
+];
 const snapshot = (): Snapshot => ({
   agents,
   approvals: [],
@@ -96,6 +105,13 @@ const snapshot = (): Snapshot => ({
 });
 const answers: Partial<Record<Method, () => unknown>> = {
   listInvites: () => [],
+  peopleAndRoles: (): PeopleAndRoles => ({
+    access: { id: "bia", permissions: [], role: "owner", roles: [] },
+    members: [],
+    people: people.map((p) => ({ ...p, permissions: [], roles: [] })),
+    roles: [],
+    suspended: [],
+  }),
   snapshot,
 };
 

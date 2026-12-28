@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { askKind, bossOf, entriesOf, entryOf, channelsOf, depthBelow, directReports, headsOf, looseColleaguesOf, loops, orgTree, peersOf, possibleBosses, reachOf, reportsOf, sectorName, sectorOf, type OrgNode } from '../src/shared/org'
+import { askKind, bossOf, entriesOf, entryOf, channelsOf, depthBelow, directReports, headsOf, looseColleaguesOf, loops, orgTree, peersOf, possibleBosses, reachOf, reportsOf, namedAfterHead, sectorName, sectorOf, type OrgNode } from '../src/shared/org'
 
 const a = (id: string, reportsTo?: string, extra: { archived?: boolean; kind?: 'tuca'; entry?: boolean } = {}): { id: string; reportsTo?: string; archived?: boolean; kind?: 'tuca'; entry?: boolean } => ({ id, ...(reportsTo ? { reportsTo } : {}), ...extra })
 const ids = (list: { id: string }[]): string[] => list.map((x) => x.id)
@@ -162,5 +162,7 @@ describe('sectors', () => {
     expect(sectorName({ name: 'Rafa', sectorName: ' Técnico ' })).toBe('Técnico')
     expect(sectorName({ name: 'Teo' })).toBe('Setor de Teo')
     expect(sectorName({ name: 'Teo', sectorName: '  ' }, 'Sector of')).toBe('Sector of Teo')
+    // Whose face needs no name beside it: only the one the sector is named after.
+    expect([{ sectorName: ' Técnico ' }, {}, { sectorName: '  ' }].map(namedAfterHead)).toStrictEqual([false, true, true])
   })
 })

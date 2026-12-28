@@ -899,7 +899,7 @@ function MakeAgent(p: {
         </div>
         <div className={`onb-look ${looks ? 'is-open' : ''}`}>
           <button type="button" className="onb-look__head" aria-expanded={looks} aria-controls={lookId} onClick={() => setLooks(!looks)}>
-            <AgentAvatar agent={{ ...agent, name: agent.name.trim() || '?' }} size={28} still />
+            <AgentAvatar agent={{ ...agent, name: agent.name.trim() || '?' }} size={28} still alone />
             <strong>{L('ui.onboarding.look')}</strong>
             <span className="onb-look__sum">
               · {color.toLocaleLowerCase()} · {face}
@@ -1084,7 +1084,7 @@ function EditableAgentCard({ agent, handle, patch, computer, setComputer, says }
   const first = agent.instructions.trim().split(/(?<=\.)\s/)[0]
   return (
     <div className="onb-card onb-card--edit">
-      <Popover label={<AgentAvatar agent={{ ...agent, name }} size={64} />} title={L('ui.onboarding.look')} className="onb-card__face" panelClass="look-pop onb-card__pop onb-card__pop--look">
+      <Popover label={<AgentAvatar agent={{ ...agent, name }} size={64} alone />} title={L('ui.onboarding.look')} className="onb-card__face" panelClass="look-pop onb-card__pop onb-card__pop--look">
         {() => (
           <>
             <span className="field__label">{L('ui.onboarding.color')}</span>

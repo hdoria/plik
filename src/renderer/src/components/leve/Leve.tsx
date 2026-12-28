@@ -218,12 +218,12 @@ function LeveSidebar(): ReactNode {
       <div className="lv-side__top">
         <WorkspaceMenu
           leve={{
-            face: team && you ? <PersonFace id={you} name={me.name} size={20} /> : <span className="lv-me">{me.initials}</span>,
+            face: team && you ? <PersonFace id={you} name={me.name} size={20} /> : <span className="lv-me" aria-hidden>{me.initials}</span>,
             // Only the name fits on the card; the role goes on the menu's own line.
             who: me.name,
             me: (close) => (
               <button className="menu__item lv-side__mine" role="menuitem" onClick={() => (close(), navigate({ kind: 'settings' }))}>
-                {team && you ? <PersonFace id={you} name={me.name} size={26} /> : <span className="lv-me">{me.initials}</span>}
+                {team && you ? <PersonFace id={you} name={me.name} size={26} /> : <span className="lv-me" aria-hidden>{me.initials}</span>}
                 <span className="grow lv-side__who">
                   {me.name}
                   <small>{team && myself ? personLine(myself) : L('ui.leve.leve.yourNameAndYourSettings')}</small>

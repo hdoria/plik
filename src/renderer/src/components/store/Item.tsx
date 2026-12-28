@@ -52,7 +52,7 @@ export function StoreItemPage({ item }: { item: StoreItem }): ReactNode {
                   return (
                     <div key={i} className="lj-tl__row">
                       {s.when ? <span className={`lj-day lj-t-${item.tint}`}>{s.when()}</span> : <span className={`lj-num lj-t-${item.tint}`}>{i + 1}</span>}
-                      {team && who && <Face agent={who} size={32} still />}
+                      {team && who && <Face agent={who} size={32} still alone />}
                       <div className="lj-tl__text">
                         <b>{s.title()}</b>
                         <p>{s.text()}</p>

@@ -1,5 +1,6 @@
 // The board, over a core that answers from a list, for a browser to press its keys (test/board-keys-browser.test.ts).
-// With `?pg`, the board of an installation whose data is in PostgreSQL. `skin` is the look it wears.
+// With `?pg`, the board of an installation whose data is in PostgreSQL. `skin` is the look it wears. Without `?pg`, two
+// agents are on one of the tasks, and only one is at work (test/avatar-names-browser.test.ts).
 import { createRoot } from "react-dom/client";
 
 import { BoardPage } from "../../src/renderer/src/components/Board";
@@ -42,18 +43,20 @@ document.documentElement.dataset.theme = query.get("theme") ?? "light";
 
 const NOW = Date.now();
 const LATER = NOW + 3_600_000;
-const cedar: Agent = toAgent(
-  {
-    createdAt: 1,
-    handle: "cedar",
-    id: "cedar",
-    instructions: "",
-    name: "Cedar",
-    updatedAt: 1,
-    wiki: "none",
-  },
-  false
-);
+const agentOf = (id: string, name: string): Agent =>
+  toAgent(
+    {
+      createdAt: 1,
+      handle: id,
+      id,
+      instructions: "",
+      name,
+      updatedAt: 1,
+      wiki: "none",
+    },
+    false
+  );
+const cedar = agentOf("cedar", "Cedar");
 const dm: Conversation = {
   id: "dm",
   kind: "dm",
@@ -151,7 +154,7 @@ const handed: Delegation = {
   rootId: "q-dug",
   state: "open",
   text: "Dig the other half",
-  to: "cedar",
+  to: "rowan",
 };
 const boardReplies: BoardReplyProgress[] = [
   {
@@ -183,7 +186,7 @@ const METHODS: Method[] = [
 ];
 
 const snapshot = (): Snapshot => ({
-  agents: [cedar],
+  agents: pg ? [cedar] : [cedar, agentOf("rowan", "Rowan")],
   approvals,
   artifacts: [],
   browsers: [],

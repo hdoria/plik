@@ -81,6 +81,13 @@ const openByKey = (e: KeyboardEvent, dialog: Dialog | null): void => {
   }
 }
 
+// The slash of ⌘/ (Ctrl+/ off a Mac), by what the key writes: its place on an American keyboard is another sign's on many
+// others, such as the `;` of a Brazilian one. That place still counts where it writes a letter that ASCII doesn't have,
+// which is no other shortcut: a Hindi keyboard has no slash. Some write it with Shift (a German one, over the 7), and it
+// counts, but not on a Mac: with ⌘ down, many keyboards there name the key as if Shift weren't, and ⌘? would come as ⌘/.
+const writesSlash = (e: KeyboardEvent, mac: boolean): boolean =>
+  e.key === '/' ? !(mac && e.shiftKey) : e.code === 'Slash' && !e.shiftKey && e.key > '~'
+
 export function App(): ReactNode {
   const view = useStore((s) => s.view)
   const home = useStore((s) => completoStart(s))
@@ -163,7 +170,7 @@ export function App(): ReactNode {
       if (!mod || e.altKey || intro) return
       const s = getState()
       const channel = /^[1-9]$/.test(e.key) && document.querySelectorAll<HTMLButtonElement>('.channel-row .nav-item')[Number(e.key) - 1]
-      if (e.code === 'Slash' && !e.shiftKey && !isLeve(s)) openByKey(e, s.dialog?.kind === 'shortcuts' ? null : { kind: 'shortcuts' })
+      if (writesSlash(e, mac) && !isLeve(s)) openByKey(e, s.dialog?.kind === 'shortcuts' ? null : { kind: 'shortcuts' })
       else if (e.key.toLowerCase() === 'f' && !e.shiftKey && s.view?.kind === 'conversation' && (!s.dialog || s.dialog.kind === 'search') && !document.querySelector('[aria-modal="true"]')) {
         // Over the search too, whose list offers it, and over no other window. Held down, it would start over again and
         // again, without what was typed.

@@ -136,6 +136,8 @@ const together =
     const said = await Promise.all(steps.map(async (step) => await step(sent)));
     return { calls: said.flatMap((each) => each.calls ?? []) };
   };
+// What the last lookup said: each round carries the ones before it.
+const last = (sent: string): string => sent.slice(sent.lastIndexOf('"output"'));
 const list = (query = "", service = "Tracker"): Step =>
   calling("service_tools", { query, service });
 const read = (
@@ -1601,6 +1603,46 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(p.tool === "service_propose" ? p.arguments : "").toContain(big);
       await expect(d.approve(p.id)).resolves.toBe("done");
       expect(fake.calls[0]?.args).toStrictEqual({ id: big, title: "Pear" });
+    }, 60_000);
+
+    it("shows the tools it has when a search for them finds none, and the ones named together", async () => {
+      const other = {
+        ...READ,
+        description: "Finds people",
+        name: "find_people",
+      };
+      const near = { ...other, name: "find_people_near" };
+      const fake = await service({ tools: [READ, other, near, WRITE] });
+      const s = await server();
+      const d = await desk(s, { fake });
+      const listed = (sent = "") =>
+        [READ, other, near, WRITE]
+          .map((t) => t.name)
+          .filter((name) => sent.includes(`\\"name\\":\\"${name}\\"`));
+      await d.ask([
+        list("find issues"),
+        list("find_people, find_issues"),
+        list("find_people pendências"),
+        list("find_people find_people_near"),
+        list("pendências por cliente"),
+        read(),
+        say("Two are open"),
+      ]);
+      const [, one = "", two = "", mixed = "", within = "", none = ""] = s.sent;
+      expect(listed(last(one))).toStrictEqual([READ.name]);
+      expect(listed(last(two))).toStrictEqual([READ.name, other.name]);
+      expect(last(two)).not.toContain("noMatch");
+      expect(listed(last(mixed))).toStrictEqual([other.name]);
+      // One's name is within the other's.
+      expect(listed(last(within))).toStrictEqual([other.name, near.name]);
+      expect(listed(last(none))).toStrictEqual([
+        READ.name,
+        other.name,
+        near.name,
+        WRITE.name,
+      ]);
+      expect(last(none)).toContain("noMatch");
+      expect(fake.calls).toStrictEqual([{ args: PEAR, name: READ.name }]);
     }, 60_000);
 
     it("says a tool's arguments are left out when they are too long", async () => {

@@ -1432,7 +1432,7 @@ function Born(p: { agent: Agent; goal: Goal; patch: (a: Partial<Agent>) => void;
     <div className={`intro__split intro-tint c-${agent.color}`} style={ownColor(agent)}>
       <div className="intro-art intro-art--lilac">
         <div className="intro-art__say">
-          <TucaMark size={44} />
+          <TucaMark size={44} alone />
           <Bubble>{L('ui.intro.doneThisIsYourAgentNameWant', { name })}</Bubble>
         </div>
         <span className="intro-blob intro-blob--lilac" aria-hidden style={{ left: 140, top: 190, width: 280, height: 280 }} />

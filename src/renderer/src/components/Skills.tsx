@@ -16,6 +16,7 @@ import {
   type SkillReport,
   reportAdmin
 } from '../store'
+import { ownClick } from '../repeat-click'
 import { onPostgres, serves } from '../served'
 import { message } from './Invite'
 import { Sheet } from './Pages'
@@ -205,7 +206,7 @@ function Skills({ admin, at }: { admin: boolean; at: string | undefined }): Reac
                   <span className="skill-line__desc">{k.description}</span>
                 </span>
                 {serves('archiveSkill') && (
-                  <button className="text-btn" onClick={() => archiveSkill(k.id, false, pg ? k.updatedAt : undefined)}>
+                  <button className="text-btn" onClick={ownClick(() => archiveSkill(k.id, false, pg ? k.updatedAt : undefined))}>
                     {L('ui.skills.reactivate')}
                   </button>
                 )}

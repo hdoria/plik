@@ -226,9 +226,11 @@ $('restart').onkeydown = (e) => {
   e.preventDefault()
   if (!e.repeat) pressed = true
 }
+// Only its own: whoever types fast may let Tab go with Enter already down.
 $('restart').onkeyup = (e) => {
-  if (e.key === 'Enter' && pressed) api.installUpdate()
+  if (e.key !== 'Enter' || !pressed) return
   pressed = false
+  api.installUpdate()
 }
 $('restart').onblur = () => {
   pressed = false

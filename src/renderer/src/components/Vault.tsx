@@ -187,7 +187,7 @@ function LoginRow({ l, canChange, onEdit, onRemove }: { l: VaultLogin; canChange
         {l.note && <span className="muted small vault-key__note">{l.note}</span>}
       </span>
       <span className="vault-key__agents" title={agents.map((a) => a.name).join(', ')}>
-        {agents.length ? agents.slice(0, 5).map((a) => <AgentAvatar key={a.id} agent={a} size={20} />) : <span className="muted small">{L('ui.vault.noAgent')}</span>}
+        {agents.length ? agents.slice(0, 5).map((a) => <AgentAvatar key={a.id} agent={a} size={20} alone />) : <span className="muted small">{L('ui.vault.noAgent')}</span>}
         {agents.length > 5 && <span className="muted small">+{agents.length - 5}</span>}
       </span>
       <span className="muted small vault-key__used">{l.usedAt ? L('ui.vault.usedWhen', { when: when(l.usedAt) }) : L('ui.vault.neverUsed')}</span>
@@ -295,7 +295,7 @@ function KeyRow({ k, canChange, onEdit, onRemove }: { k: VaultKey; canChange: bo
         {k.note && <span className="muted small vault-key__note">{k.note}</span>}
       </span>
       <span className="vault-key__agents" title={agents.map((a) => a.name).join(', ')}>
-        {agents.length ? agents.slice(0, 5).map((a) => <AgentAvatar key={a.id} agent={a} size={20} />) : <span className="muted small">{L('ui.vault.noAgent')}</span>}
+        {agents.length ? agents.slice(0, 5).map((a) => <AgentAvatar key={a.id} agent={a} size={20} alone />) : <span className="muted small">{L('ui.vault.noAgent')}</span>}
         {agents.length > 5 && <span className="muted small">+{agents.length - 5}</span>}
       </span>
       <span className="muted small vault-key__used">{k.usedAt ? L('ui.vault.usedWhen2', { when: when(k.usedAt) }) : L('ui.vault.neverUsed2')}</span>
@@ -591,10 +591,7 @@ function SessionRow({ session, since, busy, onSignOut }: { session: BrowserSessi
       <span className="vault-sessions__site">{session.site}</span>
       <span className="vault-sessions__agent">
         {agent && <AgentAvatar agent={agent} size={18} />}
-        {/* The avatar already says the name to a screen reader. */}
-        <span className="truncate" aria-hidden={agent ? true : undefined}>
-          {name}
-        </span>
+        <span className="truncate">{name}</span>
       </span>
       {/* The column's name comes with the value where the header is hidden (a narrow page). */}
       <span className="vault-sessions__when small" title={when(session.since)}>

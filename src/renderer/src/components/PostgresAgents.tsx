@@ -12,6 +12,7 @@ import { L } from '../../../shared/lang'
 import type { Agent } from '../../../shared/types'
 import { SEARCH_SERVICE } from '../../../shared/web-search'
 import { loadAgentReplies, useAgentAccess, useAgentReplies } from '../postgres-agents'
+import { ownClick } from '../repeat-click'
 import { call } from '../rpc'
 import { serves } from '../served'
 import { openDm, toast, useStore } from '../store'
@@ -185,7 +186,7 @@ function ReplyAttempt({ reply, name, onClose }: { reply: AgentReplyView; name: s
         <button className="btn btn--sm" aria-describedby={description} aria-haspopup="dialog" disabled={state === 'sending'} onClick={() => setState('editing')}>
           {label}
         </button>
-        <button className="icon-btn icon-btn--sm" aria-label={L('ui.postgresAgents.dismiss')} title={L('ui.postgresAgents.dismiss')} onClick={onClose}>
+        <button className="icon-btn icon-btn--sm" aria-label={L('ui.postgresAgents.dismiss')} title={L('ui.postgresAgents.dismiss')} onClick={ownClick(onClose)}>
           <Icon name="x" size={12} />
         </button>
       </div>
@@ -242,7 +243,7 @@ function ReplyLines({ replies, offline, paused, dmAgent }: { replies: AgentReply
       <div className="agent-status__line is-fail">
         <Icon name="stop" size={13} />
         <span className="grow">{text}</span>
-        <button className="icon-btn icon-btn--sm" aria-label={L('ui.postgresAgents.dismiss')} title={L('ui.postgresAgents.dismiss')} onClick={() => close(ended.id)}>
+        <button className="icon-btn icon-btn--sm" aria-label={L('ui.postgresAgents.dismiss')} title={L('ui.postgresAgents.dismiss')} onClick={ownClick(() => close(ended.id))}>
           <Icon name="x" size={12} />
         </button>
       </div>

@@ -151,7 +151,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await waitFor("the phone opens", () => store.phase === "live");
       const form = new app.RoutineForm(
         null,
-        -new Date().getTimezoneOffset() - 180
+        -new Date().getTimezoneOffset() - 180,
+        null
       );
       const fields = {
         ...form.opened("scribe", () => false, []),

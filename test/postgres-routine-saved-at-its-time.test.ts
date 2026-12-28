@@ -25,6 +25,8 @@ import type {
   RoutineInput,
   Schedule,
 } from "../src/shared/types";
+import { phoneApp } from "./helpers/phone-app";
+import type { PhoneApp, PhoneRoutineFields } from "./helpers/phone-app";
 import {
   cleanProof,
   defaultRevocations,
@@ -61,6 +63,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     let holder: PoolClient;
     let site: ReturnType<typeof agentChat>;
     let store: PostgresRoutines;
+    let app: PhoneApp;
     let made = 0;
 
     beforeAll(async () => {
@@ -83,6 +86,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
       // A run stays waiting where the clock left it.
       await site.replies.stop();
+      app = await phoneApp();
     }, 300_000);
 
     beforeEach(async () => {
@@ -556,5 +560,187 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
       await expect(d.reply(run)).resolves.toBe("pending");
     }, 60_000);
+
+    describe("from the phone's form, three hours behind the server", () => {
+      const HOUR = 60;
+      const offset = -new Date(TIME).getTimezoneOffset() - 3 * HOUR;
+
+      // The form of `existing`, or of a new one, as it opens on that person's phone.
+      const onPhone = (
+        { opened, person }: { opened: Routine; person: string },
+        existing: Routine | null
+      ) => {
+        const shown =
+          existing === null
+            ? null
+            : app.Routine.decode(structuredClone(existing));
+        const start = new app.RoutineForm(shown, offset, null).opened(
+          opened.agentId,
+          () => false,
+          []
+        );
+        const form = new app.RoutineForm(shown, offset, start);
+        const clock = { now: at(7, 8) };
+        // The answers that never come: of the save with this number, counted from 1.
+        const lost = new Set<number>();
+        let saves = 0;
+        const desk = new app.RoutineDesk({
+          request: async (_method, params) => {
+            // oxlint-disable-next-line no-unsafe-type-assertion -- what the app sends, which the server checks
+            const { clientId, routine } = structuredClone(params) as {
+              clientId?: string;
+              routine: RoutineInput;
+            };
+            const saved =
+              clientId === undefined
+                ? await store.save(person, routine, clock.now)
+                : await store.make(person, clientId, routine, clock.now);
+            if (lost.has((saves += 1))) {
+              throw Object.assign(new Error("the line fell"), {
+                offline: true,
+              });
+            }
+            return "routine" in saved ? saved.routine : saved;
+          },
+          routinesNow: async () => {
+            const list = await store.list(person);
+            return list.map((routine) => app.Routine.decode(routine));
+          },
+        });
+        const save = async (
+          change: Partial<PhoneRoutineFields>,
+          now: number
+        ): Promise<Routine | undefined> => {
+          clock.now = now;
+          await desk.save(
+            form,
+            { ...start, ...change },
+            opened.conversationId,
+            []
+          );
+          const list = await store.list(person);
+          return list.find(({ id }) =>
+            existing === null ? id !== opened.id : id === existing.id
+          );
+        };
+        return { lost, save, start };
+      };
+
+      it.each([
+        { schedule: ONCE, which: "once" },
+        { schedule: DATE, which: "on a date" },
+      ])(
+        "one that ran $which with the form open stays off when only its name changes",
+        async ({ schedule }) => {
+          const d = await setup(schedule);
+          const phone = onPhone(d, d.opened);
+          await d.clock(JUST_AFTER);
+          await expect(
+            phone.save({ name: RENAMED }, LATER)
+          ).resolves.toMatchObject({
+            enabled: false,
+            name: RENAMED,
+            schedule: d.opened.schedule,
+          });
+          await expect(d.ran()).resolves.toStrictEqual([TIME]);
+        },
+        60_000
+      );
+
+      it("one that someone turned off with the form open stays off when only its name changes", async () => {
+        const d = await setup(WEEKLY);
+        const phone = onPhone(d, d.opened);
+        await d.save({ enabled: false }, at(7, 8));
+        await expect(
+          phone.save({ name: RENAMED }, at(7, 8))
+        ).resolves.toMatchObject({
+          enabled: false,
+          name: RENAMED,
+          schedule: WEEKLY,
+        });
+      }, 60_000);
+
+      it("one that ran its only time runs again when it gets another time", async () => {
+        const d = await setup(ONCE);
+        const phone = onPhone(d, d.opened);
+        expect(phone.start.time).toBe(6 * HOUR);
+        await d.clock(JUST_AFTER);
+        await expect(
+          phone.save({ time: 8 * HOUR }, LATER)
+        ).resolves.toMatchObject({ enabled: true, nextAt: at(7, 11) });
+      }, 60_000);
+
+      it("one that shows off is turned on, at the time it had", async () => {
+        const d = await setup(ONCE);
+        await d.clock(JUST_AFTER);
+        const [off] = await store.list(d.person);
+        expect(off).toMatchObject({ enabled: false });
+        const phone = onPhone(d, off ?? null);
+        await expect(
+          phone.save({ enabled: true }, LATER)
+        ).resolves.toMatchObject({
+          enabled: true,
+          nextAt: at(14, 9),
+          schedule: ONCE,
+        });
+      }, 60_000);
+
+      it("one that shows on is turned off", async () => {
+        const d = await setup(WEEKLY);
+        const phone = onPhone(d, d.opened);
+        await expect(
+          phone.save({ enabled: false }, at(7, 8))
+        ).resolves.toMatchObject({ enabled: false, schedule: WEEKLY });
+      }, 60_000);
+
+      // Nothing on the phone tells the server's clock: it is made at six there, and then put right.
+      const FIRST = {
+        days: new Set([1]),
+        name: "First",
+        once: true,
+        prompt: PROMPT,
+        time: 6 * HOUR,
+      };
+
+      it("a new one is put right on the server's clock", async () => {
+        const phone = onPhone(await setup(WEEKLY), null);
+        await expect(phone.save(FIRST, at(7, 8))).resolves.toMatchObject({
+          enabled: true,
+          nextAt: TIME,
+          schedule: ONCE,
+        });
+      }, 60_000);
+
+      it("a new one whose answer was lost as it was put right keeps what someone changed since", async () => {
+        const d = await setup(WEEKLY);
+        const phone = onPhone(d, null);
+        phone.lost.add(2);
+        await expect(phone.save(FIRST, at(7, 8))).rejects.toThrow(
+          "the line fell"
+        );
+        const list = await store.list(d.person);
+        const first = list.find(({ id }) => id !== d.id);
+        expect(first).toMatchObject({ enabled: true, schedule: ONCE });
+        const { agentId, conversationId, id } = first ?? d.opened;
+        await store.save(
+          d.person,
+          {
+            agentId,
+            conversationId,
+            enabled: false,
+            id,
+            name: "Theirs",
+            prompt: PROMPT,
+            schedule: { ...ONCE, time: "17:00" },
+          },
+          at(7, 8)
+        );
+        await expect(phone.save(FIRST, LATER)).resolves.toMatchObject({
+          enabled: false,
+          name: "Theirs",
+          schedule: { ...ONCE, time: "17:00" },
+        });
+      }, 60_000);
+    });
   }
 );

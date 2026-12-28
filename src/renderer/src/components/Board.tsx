@@ -54,8 +54,8 @@ const Typing = (): ReactNode => <span className="bd-typing" aria-hidden="true"><
 const Send = (): ReactNode => <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V3M3.5 7.5L8 3l4.5 4.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>
 const Search = (): ReactNode => <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" strokeWidth="2" /><path d="M16 16l4 4" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /></svg>
 
-function Face({ agent, size = 22, busy }: { agent: Agent | undefined; size?: number; busy?: boolean }): ReactNode {
-  return agent ? <span className="bd-av"><AgentAvatar agent={agent} size={size} busy={busy} /></span> : <span className={`bd-none ${size > 24 ? 'md' : ''}`} />
+function Face({ agent, size = 22, busy, alone }: { agent: Agent | undefined; size?: number; busy?: boolean; alone?: boolean }): ReactNode {
+  return agent ? <span className="bd-av"><AgentAvatar agent={agent} size={size} busy={busy} alone={alone} /></span> : <span className={`bd-none ${size > 24 ? 'md' : ''}`} />
 }
 
 // "4:07" since `at`, ticking by itself (only this span redraws each second).
@@ -692,7 +692,7 @@ export function BoardPage(): ReactNode {
             <span className="bd-now-faces">
               {[...askingTeam, ...busyTeam].map((a) => (
                 <button key={a.id} data-who={a.id} className={`${only === a.id ? 'on' : ''} ${over === `who:${a.id}` ? 'drop' : ''}`} title={a.name} aria-pressed={only === a.id} onClick={() => setOnly(only === a.id ? null : a.id)}>
-                  <AgentAvatar agent={a} size={24} busy={busyIds.has(a.id)} />
+                  <AgentAvatar agent={a} size={24} busy={busyIds.has(a.id)} alone />
                 </button>
               ))}
             </span>
@@ -928,9 +928,12 @@ function Crew({ c, ctx, live }: { c: BoardTask; ctx: Ctx; live?: boolean }): Rea
   // The ones on it now first; the one who split it shows only when nobody else is on it.
   const shown = c.family.length <= 1 ? [{ agentId: c.agentId, state: 'working' as const }] : c.crew.filter((m) => m.state !== 'done' && !(m.agentId === c.agentId && m.state === 'waiting' && c.crew.length > 1)).slice(0, 3)
   const list = shown.length ? shown : [{ agentId: c.agentId, state: 'done' as const }]
+  // The line beside them (crewLine) names those at work, or else those waited for, or else who split it. Anyone else's face says the name.
+  const first = c.crew.find((m) => m.state === 'working') ?? c.crew.find((m) => m.state === 'waiting' && m.agentId !== c.agentId)
+  const named = (m: Pick<CrewMember, 'agentId' | 'state'>): boolean => c.family.length <= 1 || (first ? m.state === first.state : m.agentId === c.agentId)
   return (
     <span className="bd-crew">
-      {list.map((m) => <span key={m.agentId} className="bd-crew-face"><AgentAvatar agent={ctx.agents.get(m.agentId) ?? { name: '?', color: 'graphite' }} size={18} busy={live && m.state === 'working'} /></span>)}
+      {list.map((m) => <span key={m.agentId} className="bd-crew-face"><AgentAvatar agent={ctx.agents.get(m.agentId) ?? { name: '?', color: 'graphite' }} size={18} busy={live && m.state === 'working'} alone={!named(m)} /></span>)}
     </span>
   )
 }
@@ -964,7 +967,7 @@ function CardView({ c, ctx, focus, fresh, onOpen, onDecide, onCancel }: { c: Boa
     const result = c.delegation?.state === 'cancelled' ? L('ui.conversation.cancelled2') : c.state === 'stopped' ? L('ui.board.stoppedBeforeFinishing') : cancelled ? L('ui.board.questionCancelled2') : firstLine(c.last?.text ?? '') || (c.parts.length ? L('ui.board.teamDelivered') : L('ui.board.done3'))
     body = (
       <>
-        <div className="bd-done-row"><Face agent={a} /><div className="bd-c-title">{c.title}</div><span className="time">{c.endedAt ? new Date(c.endedAt).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' }) : ''}</span></div>
+        <div className="bd-done-row"><Face agent={a} alone /><div className="bd-c-title">{c.title}</div><span className="time">{c.endedAt ? new Date(c.endedAt).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' }) : ''}</span></div>
         <div className={`bd-res ${c.state === 'stopped' || cancelled ? 'stopped' : ''}`}><Check /><span>{result}</span></div>
         <DocBoardLine artifactIds={c.replies.flatMap((r) => r.run?.artifactIds ?? [])} />
       </>
@@ -1230,8 +1233,8 @@ function CardPanel({ c, ctx, onNav, onClose, onAgain }: { c: BoardCard; ctx: Ctx
 
         <div className="bd-sec">{L('ui.board.inTheConversation')}</div>
         <div className="bd-chat">
-          {chat.map((m) => (m.me ? <div key={m.id} className="bd-bub me">{m.text}</div> : <div key={m.id} className="bd-bub it"><Face agent={a} /><span>{m.text}</span></div>))}
-          {working && <div className="bd-bub it"><Face agent={a} busy /><span className="bd-shimmer">{liveStep(c) ?? L('ui.board.thinking2')}…</span></div>}
+          {chat.map((m) => (m.me ? <div key={m.id} className="bd-bub me">{m.text}</div> : <div key={m.id} className="bd-bub it"><Face agent={a} alone /><span>{m.text}</span></div>))}
+          {working && <div className="bd-bub it"><Face agent={a} busy alone /><span className="bd-shimmer">{liveStep(c) ?? L('ui.board.thinking2')}…</span></div>}
         </div>
         {a && c.column !== 'stuck' && (!question || plainQuestion) && (
           <>

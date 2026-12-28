@@ -6,7 +6,7 @@
 // there is to know and change about it; the box at the bottom asks it something without leaving.
 import { L } from '../../../shared/lang'
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
-import { bossOf, channelsOf, depthBelow, directReports, entriesOf, headsOf, orgTree, possibleBosses, reportsOf, sectorName } from '../../../shared/org'
+import { bossOf, channelsOf, depthBelow, directReports, entriesOf, headsOf, namedAfterHead, orgTree, possibleBosses, reportsOf, sectorName } from '../../../shared/org'
 import { above, BOARD, boundsOf, curve, fitView, MAX_K, ME, MIN_K, pathBetween, spotsOf, tidyLayout, toBoard, under, zoomAt, type Point, type Spots, type View } from '../../../shared/org-layout'
 import { amAdmin, isTeam, navigate, openDm, openThread, makeWithTuca, saveAgent, setTab, updateSettings, useStore, workingOn, type Agent, type Conversation, type Delegation, type Message } from '../store'
 import { askWay, SectorPanel, SectorZones, sectorLink } from './OrgSectors'
@@ -384,9 +384,9 @@ export function OrgPage(): ReactNode {
           {open.map((d) => (
             <button key={d.id} className="cal-watch__chip" title={d.text} onClick={() => goThread(d)}>
               <i className={d.asking ? 'is-asking' : ''} />
-              <AgentAvatar agent={byId.get(d.from)!} size={15} />
+              <AgentAvatar agent={byId.get(d.from)!} size={15} alone />
               <Icon name="back" size={11} />
-              <AgentAvatar agent={byId.get(d.to)!} size={15} busy={on.has(d.to)} />
+              <AgentAvatar agent={byId.get(d.to)!} size={15} busy={on.has(d.to)} alone={askWay(agents, d) !== 'sector' || !namedAfterHead(byId.get(d.to) ?? {})} />
               {askWay(agents, d) === 'sector' && <b className="org-now__sector">{sectorName(byId.get(d.to)!, L('ui.orgChart.sectorOf'))}</b>}
               {askWay(agents, d) === 'up' && <span className="org-now__boss">{L('ui.orgChart.head')}</span>}
               {snip(d.text, 48)}

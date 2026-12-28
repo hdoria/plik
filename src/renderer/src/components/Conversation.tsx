@@ -5,7 +5,7 @@ import { captureThoughtLine, restoreThoughtLine, type ThoughtLine } from '../tho
 import { L, lang, locale } from '../../../shared/lang'
 import { noNewsPhrase } from '../../../shared/routine-news'
 import { overMonthlyLimit } from '../../../shared/limits'
-import { sectorName } from '../../../shared/org'
+import { namedAfterHead, sectorName } from '../../../shared/org'
 import { seesChannel } from '../../../shared/access'
 import { actionLabel, innerActions, isRunner } from '../../../shared/composio'
 import { alwaysRules, whatsappAlways } from '../../../shared/always'
@@ -1304,7 +1304,7 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
     return (
       <div className={`lvm ${grouped ? 'lvm--grouped' : ''}`} data-id={message.id}>
         <MessageMenu message={message} alone onEdit={() => setResending(true)} />
-        <span className="lvm__face">{!grouped && (agent ? <AgentAvatar agent={agent} size={among ? 36 : 32} still /> : message.author.kind === 'person' ? <PersonFace id={message.author.id} size={36} /> : <MeAvatar initials={other ? initials(other) : 'A'} size={32} />)}</span>
+        <span className="lvm__face">{!grouped && (agent ? <AgentAvatar agent={agent} size={among ? 36 : 32} still alone={!among} /> : message.author.kind === 'person' ? <PersonFace id={message.author.id} size={36} /> : <MeAvatar initials={other ? initials(other) : 'A'} size={32} alone={other === undefined ? L('ui.conversation.agent') : undefined} />)}</span>
         <div className="lvm__body">
           {other && !grouped && (
             <span className="lvm__who">
@@ -3292,7 +3292,7 @@ function HandedChip({ at, asked, from }: { at: DelegationRef; asked?: boolean; f
             : { tone: 'is-warn', text: L('ui.conversation.didNotFinish') }
   const pill = (
     <div className="memory-chip delegation-chip">
-      {to ? <AgentAvatar agent={to} size={16} still /> : <Icon name="users" size={13} />}
+      {to ? <AgentAvatar agent={to} size={16} still alone={kind === 'sector' && !namedAfterHead(to)} /> : <Icon name="users" size={13} />}
       {label ? (
         <>
           <span className="memory-chip__label">{label}</span>
@@ -3532,7 +3532,7 @@ function Mention({ handle }: { handle: string }): ReactNode {
   if (onPostgres() && !isTeam(agent)) return `@${handle}`
   return (
     <AgentCardButton agentId={agent.id} className={`mention c-${agent.color}`} style={ownColor(agent)} title={agent.role ? `${agent.name} · ${agent.role}` : agent.name}>
-      <AgentAvatar agent={agent} size={16} />
+      <AgentAvatar agent={agent} size={16} alone />
       <span>@{agent.handle}</span>
     </AgentCardButton>
   )

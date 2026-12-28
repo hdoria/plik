@@ -392,7 +392,7 @@ function Week(): ReactNode {
 
 function Owner({ agentId, size }: { agentId: string; size: number }): ReactNode {
   const agent = useStore((s) => s.agents.find((a) => a.id === agentId))
-  return agent ? <AgentAvatar agent={agent} size={size} still /> : null
+  return agent ? <AgentAvatar agent={agent} size={size} still alone /> : null
 }
 
 function Pop({ block, agents, now, close }: { block: Block; agents: Agent[]; now: number; close: () => void }): ReactNode {

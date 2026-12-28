@@ -162,7 +162,7 @@ export function Talks({ saved = false }: { saved?: boolean }): ReactNode {
                           .filter((a) => c.members.includes(a.id) && isTeam(a))
                           .slice(0, 4)
                           .map((a) => (
-                            <AgentAvatar key={a.id} agent={a} size={22} still />
+                            <AgentAvatar key={a.id} agent={a} size={22} still alone />
                           ))}
                       </span>
                       <span className="lvt-talk__count">{groupCount(c)}</span>

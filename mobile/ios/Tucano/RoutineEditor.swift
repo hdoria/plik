@@ -17,7 +17,7 @@ struct RoutineEditor: View {
     @State private var start: RoutineFields? // as it opened, to know what changed
     @State private var sources: SourcesShelf?
 
-    private var form: RoutineForm { RoutineForm(existing) }
+    private var form: RoutineForm { RoutineForm(existing, start: start) }
     private var choice: RoutineChoice? { start == nil ? nil : form.chosen(fields, isChannel: isChannel) }
     /// The name it has now, not the one being typed.
     private var nameNow: String { store.routines.first { $0.id == existing?.id }?.name ?? existing?.name ?? "" }
