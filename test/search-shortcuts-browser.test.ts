@@ -42,10 +42,22 @@ const LIMIT = `${APP} .desk-scope`;
 const WIDE = ".wk-panel.is-wide";
 const WINDOW = '[role="dialog"][aria-modal="true"]';
 const MESSAGE = ".composer textarea";
-const COMPUTERS = [
+// As the browser's own protocol counts them.
+const HELD = { Alt: 1, Control: 2, Meta: 4, Shift: 8 };
+const COMPUTERS: {
+  key: keyof typeof HELD;
+  platform: string;
+  which: string;
+}[] = [
   { key: "Meta", platform: "MacIntel", which: "a Mac" },
   { key: "Control", platform: "Win32", which: "another computer" },
 ];
+// A key by its place (`code`, named after an American keyboard) and by what it writes on the keyboard there is.
+interface Key {
+  code: string;
+  held?: (keyof typeof HELD)[];
+  writes: string;
+}
 
 // What the browser asks for, by its path.
 const files = new Map<string, { body: string; contentType: string }>();
@@ -197,6 +209,26 @@ describe.skipIf(!browser).each(COMPUTERS)("on $which", ({ key, platform }) => {
   };
   const press = async (letter: string): Promise<boolean> => {
     await page.keyboard.press(`${key}+${letter}`);
+    return await took();
+  };
+  // The same with a key of another keyboard: Playwright's own is American.
+  const pressOn = async ({
+    code,
+    held = [],
+    writes,
+  }: Key): Promise<boolean> => {
+    const session = await page.context().newCDPSession(page);
+    const pressed = {
+      code,
+      key: writes,
+      modifiers: HELD[key] + held.reduce((sum, one) => sum + HELD[one], 0),
+    };
+    await session.send("Input.dispatchKeyEvent", {
+      ...pressed,
+      type: "rawKeyDown",
+    });
+    await session.send("Input.dispatchKeyEvent", { ...pressed, type: "keyUp" });
+    await session.detach();
     return await took();
   };
   // Held down a little longer than a press: the browser says it again and again. An even number of times, or a search
@@ -589,6 +621,93 @@ describe.skipIf(!browser).each(COMPUTERS)("on $which", ({ key, platform }) => {
     await expect(windows()).resolves.toStrictEqual([SHORTCUTS]);
     await expect(holdOn("/")).resolves.toBeTruthy();
     await expect.poll(windows).toStrictEqual([]);
+  });
+
+  describe("the one of the keyboard shortcuts, on another keyboard", () => {
+    // With ⌘ down, many keyboards of a Mac name the key as if Shift weren't.
+    const mac = key === "Meta";
+    const asked = mac ? "/" : "?";
+
+    it.each<Key & { what: string }>([
+      { code: "IntlRo", what: "the slash of a Brazilian one", writes: "/" },
+      { code: "NumpadDivide", what: "the slash of the numbers", writes: "/" },
+      {
+        code: "Slash",
+        what: "the letter one has in that place",
+        // An Arabic one, and a Spanish one of a Mac.
+        writes: mac ? "ç" : "ظ",
+      },
+    ])("opens and closes them with $what", async (one) => {
+      await open("c/sales", MESSAGE);
+      await expect(pressOn(one)).resolves.toBeTruthy();
+      await expect(windows()).resolves.toStrictEqual([SHORTCUTS]);
+      await expect(pressOn(one)).resolves.toBeTruthy();
+      await expect.poll(windows).toStrictEqual([]);
+      await askToDelete();
+      await expect(pressOn(one)).resolves.toBeTruthy();
+      await expect(windows()).resolves.toStrictEqual([QUESTION]);
+    });
+
+    it.each<Key & { what: string }>([
+      {
+        code: "Slash",
+        what: "the semicolon a Brazilian one has in that place",
+        writes: ";",
+      },
+      // Ctrl and the hyphen make the page smaller.
+      {
+        code: "Slash",
+        what: "the hyphen a German one has in that place",
+        writes: "-",
+      },
+      {
+        code: "Slash",
+        held: ["Shift"],
+        what: "the question mark of an American one",
+        writes: asked,
+      },
+      {
+        code: "IntlRo",
+        held: ["Shift"],
+        what: "the question mark of a Brazilian one",
+        writes: asked,
+      },
+      {
+        code: "Slash",
+        held: ["Shift"],
+        what: "the question mark an Arabic one has in that place",
+        writes: "؟",
+      },
+      // Ctrl and it copy.
+      {
+        code: "KeyC",
+        what: "a letter a Russian one has in another place",
+        writes: "с",
+      },
+      // On Windows, AltGr comes as Ctrl and Alt.
+      {
+        code: "KeyQ",
+        held: ["Alt"],
+        what: "the slash a Brazilian one writes with AltGr",
+        writes: "/",
+      },
+    ])("leaves $what alone, with them closed or open", async (one) => {
+      await open("c/sales", MESSAGE);
+      await expect(pressOn(one)).resolves.toBeFalsy();
+      await expect(windows()).resolves.toStrictEqual([]);
+      await press("/");
+      await expect.poll(windows).toStrictEqual([SHORTCUTS]);
+      await expect(pressOn(one)).resolves.toBeFalsy();
+      await expect(windows()).resolves.toStrictEqual([SHORTCUTS]);
+    });
+
+    it("opens them with the slash a French one writes with Shift, but not on a Mac, where the question mark can come as one", async () => {
+      await open("c/sales", MESSAGE);
+      await expect(
+        pressOn({ code: "Period", held: ["Shift"], writes: "/" })
+      ).resolves.toBe(!mac);
+      await expect(windows()).resolves.toStrictEqual(mac ? [] : [SHORTCUTS]);
+    });
   });
 
   it("opens a new channel with Caps Lock on, and with Shift is left alone", async () => {
