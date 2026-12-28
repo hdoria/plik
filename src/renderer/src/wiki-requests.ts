@@ -1,12 +1,9 @@
-// What a person gives the wiki from one screen. On PostgreSQL each note, file or
-// link goes with an id of its own, and the same one sent again before it was
-// confirmed goes with the same id: the server saves it once
-// (src/core/postgres/made-once.ts). With other content it is another one, and so
-// is the same content once the first is known to be saved.
+// What a person gives the wiki from one screen: on PostgreSQL, each note, file
+// or link once (unconfirmed-requests.ts).
 import type { Params } from "../../shared/rpc";
 import { call } from "./rpc";
-import { Refused } from "./rpc-errors";
 import { onPostgres } from "./served";
+import { UnconfirmedRequests } from "./unconfirmed-requests";
 
 type Adding = {
   [M in "wikiAddFile" | "wikiAddLink" | "wikiAddNote"]: [M, Params<M>];
@@ -24,7 +21,7 @@ const digestOf = async (text: string): Promise<string> => {
 };
 
 export class WikiRequests {
-  private readonly unconfirmed = new Map<string, string>();
+  private readonly unconfirmed = new UnconfirmedRequests();
 
   // Rejects as the call does.
   async add(...[method, params]: Adding): Promise<void> {
@@ -33,19 +30,9 @@ export class WikiRequests {
       return;
     }
     const content = JSON.stringify([method, params]);
-    const sent = method === "wikiAddFile" ? await digestOf(content) : content;
-    const clientId = this.unconfirmed.get(sent) ?? crypto.randomUUID();
-    this.unconfirmed.set(sent, clientId);
-    try {
-      await call(method, { ...params, clientId });
-    } catch (error) {
-      // Saved then, and removed since: the person reads it now, and the next one they send is another. After any other
-      // no, an earlier try whose answer was lost may still be there.
-      if (error instanceof Refused && error.code === "not-found") {
-        this.unconfirmed.delete(sent);
-      }
-      throw error;
-    }
-    this.unconfirmed.delete(sent);
+    await this.unconfirmed.send(
+      method === "wikiAddFile" ? await digestOf(content) : content,
+      async (clientId) => await call(method, { ...params, clientId })
+    );
   }
 }
