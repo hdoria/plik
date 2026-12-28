@@ -116,7 +116,9 @@ Uma pasta só é oferecida à instalação e ao agente que a gravaram.
 
 **Quando não está anotado onde a pasta mora, o servidor pergunta a todos os executores conectados antes de abrir.** Isso acontece na primeira abertura, depois de restaurar o banco e quando o executor dela foi removido. Se algum tem uma pasta daquele agente, a área pergunta. Uma pasta danificada só dá a escolha de começar vazia. Uma área só abre num executor que pode guardar a pasta.
 
-**O que foi mandado apagar de um executor que saiu do PopOS é apagado em qualquer um onde aparecer.** A mesma máquina pode voltar com outra chave, e o identificador é de uma cópia só. O pedido continua gravado também depois de restaurar o banco. De um agente excluído sai qualquer cópia, mesmo uma que o servidor não conhecia.
+**O que foi mandado apagar de um executor que saiu do PopOS é apagado em qualquer um onde aparecer.** A mesma máquina pode voltar com outra chave, e o identificador é de uma cópia só. O pedido continua gravado também depois de restaurar o banco. De um agente excluído sai qualquer cópia, em qualquer executor, mesmo uma que o servidor não conhecia. Esse pedido fica gravado para sempre, porque uma máquina com outra cópia pode aparecer depois.
+
+**Depois de restaurar o banco, pergunta também a área que nunca tinha sido aberta até o backup.** Ela pode ter sido aberta depois dele, e o servidor não tem como saber.
 
 **Não ter visto a pasta não é o mesmo que ela não existir.** Se nenhum executor conectado a tem e o dela saiu do PopOS, a pergunta diz que a pasta pode estar numa máquina que não está ligada.
 

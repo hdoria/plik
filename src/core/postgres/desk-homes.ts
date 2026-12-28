@@ -134,6 +134,19 @@ export async function eraseDesk(
   }
 }
 
+// In the place of a runner's id, which it never is: whichever runner has them.
+const ANYWHERE = "";
+
+// Every copy of a deleted agent's, on every runner there is or will be. Nobody
+// can say that there is none left, so this one stays.
+export async function eraseForGood(
+  c: PoolClient,
+  agentId: string,
+  at: number
+): Promise<void> {
+  await queue(c, { agentId, askedAt: at, ids: [], runnerId: ANYWHERE });
+}
+
 // isForGood: its agent was deleted, so nobody wants any other copy either.
 export type Order = Erasure & { isForGood: boolean };
 
@@ -195,7 +208,7 @@ export async function erasedOn(
     const left = row.ids.filter((id) => !ids.includes(id));
     const isDone =
       row.runnerId === runnerId || (wasThere && left.length < row.ids.length);
-    if (isDone) {
+    if (isDone && row.runnerId !== ANYWHERE) {
       // oxlint-disable-next-line no-await-in-loop -- few, on one connection
       await (left.length === 0
         ? db.delete(deskErasures).where(isIt)

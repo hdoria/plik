@@ -528,8 +528,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await free(one);
       await vi.waitFor(async () => {
         await expect(kept(one, agentId)).resolves.toBeUndefined();
-        const { rows } = await sql.query("SELECT * FROM desk_erasures");
-        expect(rows).toStrictEqual([]);
+        const { rows } = await sql.query(
+          "SELECT runner_id, ids FROM desk_erasures"
+        );
+        // Whatever turns up later goes too.
+        expect(rows).toStrictEqual([{ ids: [], runner_id: "" }]);
       }, SOON);
     }, 60_000);
 
@@ -827,6 +830,39 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       }, SOON);
       // Nobody asked for this copy to be erased, and it asks.
       await expect(asks(stays)).resolves.toMatchObject({ why: "other" });
+    }, 60_000);
+
+    it("of a deleted agent are erased on every machine, whenever it comes", async () => {
+      const [one, two] = [await machine(), await machine()];
+      const agentId = await agent();
+      await puts(one, agentId, "an older one");
+      const newer = await puts(two, agentId, "a newer one");
+      await asks(agentId);
+      await desks.open(owner, agentId, newer.id);
+      await change(agentId, "close");
+      await free(two);
+      await gone(one);
+      await agents.archive(owner, agentId, true);
+      await agents.delete(owner, agentId);
+      desks.sweep();
+      await vi.waitFor(async () => {
+        await expect(kept(two, agentId)).resolves.toBeUndefined();
+      }, SOON);
+      await expect(kept(one, agentId)).resolves.toBeDefined();
+      await links(one);
+      desks.sweep();
+      await vi.waitFor(async () => {
+        await expect(kept(one, agentId)).resolves.toBeUndefined();
+      }, SOON);
+      // And one that nobody ever saw, after the server started again.
+      await puts(two, agentId, "from another day");
+      await stop();
+      await start();
+      await links(two);
+      desks.sweep();
+      await vi.waitFor(async () => {
+        await expect(kept(two, agentId)).resolves.toBeUndefined();
+      }, SOON);
     }, 60_000);
 
     it("aren't said to be leaving a machine that was removed", async () => {

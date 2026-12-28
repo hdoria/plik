@@ -310,12 +310,13 @@ export class DeskKeeping {
           ERASE_MS
         );
       }
-      // Not being on one runner says nothing of another.
       if (erased === true || isOwn) {
         await transaction(this.pool, async (c) => {
           await erasedOn(c, order, erased === true);
         });
-      } else {
+      }
+      // Not being on one runner says nothing of another.
+      if (!isOwn) {
         const without = this.without.get(line) ?? new Set();
         this.without.set(line, without.add(keyOf(order)));
       }

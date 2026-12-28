@@ -228,6 +228,13 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         {
           agentId,
           askedAt: 7,
+          ids: [],
+          isForGood: true,
+          runnerId: "",
+        },
+        {
+          agentId,
+          askedAt: 7,
           ids: ["copy-1"],
           isForGood: true,
           runnerId: "one",
