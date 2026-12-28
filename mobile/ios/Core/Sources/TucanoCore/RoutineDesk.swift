@@ -45,7 +45,7 @@ public final class RoutineDesk {
             if retimed(sent.routine["schedule"], now["schedule"]) { return }
             found = (sent.routine, now)
         }
-        guard let next = form.moved(answer, by: clock) else { return }
+        guard let next = form.moved(answer, by: clock, f) else { return }
         partial = next
         try await change(form.routine(f, in: conversationId, by: next))
     }

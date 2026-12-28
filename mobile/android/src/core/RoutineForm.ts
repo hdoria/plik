@@ -31,12 +31,14 @@ type IsChannel = (conversationId: string) => boolean
 
 /**
  * The form of a routine, new or `existing`, and all it sends up. The server keeps the days and the time on its own
- * clock and never says which: `phoneOffset` is this phone's, in minutes from UTC. (RoutineForm.swift)
+ * clock and never says which: `phoneOffset` is this phone's, in minutes from UTC. `start`: the fields as it opened (`opened`),
+ * null until it did. (RoutineForm.swift)
  */
 export class RoutineForm {
   constructor(
     readonly existing: Routine | null,
     private readonly phoneOffset: number,
+    private readonly start: RoutineFields | null,
   ) {}
 
   /** As it opens. `routines`: any of them may tell the server's clock. */
@@ -69,6 +71,16 @@ export class RoutineForm {
   get keepsSchedule(): boolean {
     const s = obj(this.existing?.schedule)
     return this.existing?.trigger != null || ['date', 'monthDay', 'times'].some((key) => at(s, key) != null)
+  }
+
+  /**
+   * The routine's own schedule goes back just as it came: the form doesn't change it, or nobody touched it there. Made
+   * again from the fields, it could come out another one, and another time turns on again a routine that ran its only one.
+   */
+  private keeps(f: RoutineFields): boolean {
+    if (this.keepsSchedule) return true
+    const s = this.start
+    return this.existing?.schedule != null && s !== null && f.time === s.time && f.once === s.once && deepEqual(f.days, s.days)
   }
 
   canSave(f: RoutineFields): boolean {
@@ -110,25 +122,28 @@ export class RoutineForm {
     return null
   }
 
-  /** What saveRoutine takes. */
+  /**
+   * What saveRoutine takes. A change also says whether the routine was on, and its times, as the form opened, on the
+   * server's own clock: one that ran its only time since, or that someone turned off, then stays off.
+   */
   params(f: RoutineFields, conversationId: string, clock: ServerClock): { routine: Record<string, JSON> } {
     const r: Record<string, JSON> = {
       name: f.name.trim(), agentId: f.agentId, conversationId, prompt: f.prompt, enabled: f.enabled,
-      schedule: this.schedule(f, clock.offset),
     }
     const id = clock.savedId ?? this.existing?.id
     if (id !== undefined) r.id = id
-    if (this.keepsSchedule) {
-      if (this.existing?.schedule) r.schedule = this.existing.schedule
-      else delete r.schedule
-      if (this.existing?.trigger) r.trigger = this.existing.trigger
-    }
+    const { enabled, schedule, trigger } = this.existing ?? {}
+    if (!this.keeps(f)) r.schedule = this.schedule(f, clock.offset)
+    else if (schedule != null) r.schedule = schedule
+    if (trigger != null) r.trigger = trigger
+    if (enabled !== undefined) r.wasEnabled = enabled
+    if (schedule != null) r.wasSchedule = schedule
     return { routine: r }
   }
 
-  /** The answer of a save tells another clock than the one it went by: it goes once more by this one, for it to run when it was picked here. */
-  moved(answer: JSON | null, clock: ServerClock): ServerClock | null {
-    if (this.keepsSchedule) return null
+  /** The answer of a save tells another clock than the one its time went by: it goes once more by this one, for it to run when it was picked here. */
+  moved(answer: JSON | null, clock: ServerClock, f: RoutineFields): ServerClock | null {
+    if (this.keeps(f)) return null
     const back = obj(answer)
     const [id, time, nextAt] = [plain(at(back, 'id')), plain(at(obj(at(back, 'schedule')), 'time')), num(at(back, 'nextAt'))]
     if (id === undefined || time === undefined || nextAt === undefined) return null

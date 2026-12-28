@@ -636,10 +636,11 @@ export interface PhoneApp {
     list: PhoneDecoder<object[]>;
   };
   RoutineDesk: new (line: Pick<PhoneStore, "request">) => PhoneRoutineDesk;
-  /** `phoneOffset`: the phone's clock, in minutes from UTC. */
+  /** `phoneOffset`: the phone's clock, in minutes from UTC. `start`: the fields as it opened, null until it did. */
   RoutineForm: new (
     existing: object | null,
-    phoneOffset: number
+    phoneOffset: number,
+    start: object | null
   ) => PhoneRoutineForm;
   Snapshot: PhoneDecoder<{
     conversations: { id: string; isChannel: boolean }[];

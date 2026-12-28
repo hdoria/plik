@@ -473,7 +473,7 @@ struct RoutineSourcesChoiceTests {
         static func isChannel(_ id: String) -> Bool { ["garden", "shed"].contains(id) }
     }
     private func opened(_ routine: Routine, _ answer: String = #"{"kinds":["wiki"]}"#) async throws -> Opened {
-        let server = FakeServer(), form = RoutineForm(routine, phoneOffset: 0)
+        let server = FakeServer(), form = RoutineForm(routine, start: nil, phoneOffset: 0)
         server.routines = [routine]
         let shelf = SourcesShelf(server, routine)
         Task { await shelf.load() }

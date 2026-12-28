@@ -43,7 +43,7 @@ export class RoutineDesk {
       if (retimed(sent.routine.schedule, now.schedule)) return
       this.found = { sent: sent.routine, now }
     }
-    const moved = form.moved(answer, clock)
+    const moved = form.moved(answer, clock, f)
     if (moved === null) return
     this.partial = moved
     await this.change(form.params(f, conversationId, moved))

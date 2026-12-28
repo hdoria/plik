@@ -72,7 +72,10 @@ struct RoutineDeskTests {
         return f
     }
     /// The phone is three hours behind UTC, where the server is: 9:00 here is 12:00 there.
-    private func form(_ existing: Routine? = nil) -> RoutineForm { RoutineForm(existing, phoneOffset: -180) }
+    private func form(_ existing: Routine? = nil) -> RoutineForm {
+        let start = existing.map { RoutineForm($0, start: nil, phoneOffset: -180).opened(firstAgent: "a", isChannel: { _ in false }, routines: []) }
+        return RoutineForm(existing, start: start, phoneOffset: -180)
+    }
     private func save(_ f: RoutineFields? = nil, _ existing: Routine? = nil, in place: String = "dm") async throws {
         try await desk.save(form(existing), f ?? fields(), in: place, try server.list)
     }
@@ -263,6 +266,7 @@ struct RoutineDeskTests {
         try await save(f, existing)
         #expect(server.calls.count == 2 && server.ids == [nil, nil])
         #expect(server.routine(0)["id"] == .string("r") && server.routine(0)["name"] == .string("Evening"))
+        #expect(server.routine(0)["wasEnabled"] == .bool(true) && server.routine(0)["wasSchedule"] == .object(there("12:00")))
         #expect(server.calls[1] == server.calls[0])
     }
 }

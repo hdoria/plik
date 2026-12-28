@@ -71,7 +71,9 @@ beforeEach(() => {
   server = new Server()
   desk = new RoutineDesk(server)
 })
-const save = (f = fields(), existing: Routine | null = null): Promise<void> => desk.save(new RoutineForm(existing, PHONE), f, 'dm', server.list)
+/** The form of a routine as it opened, with nothing touched. */
+const opened = (r: Routine): RoutineFields => new RoutineForm(r, PHONE, null).opened('a', () => false, [])
+const save = (f = fields(), existing: Routine | null = null): Promise<void> => desk.save(new RoutineForm(existing, PHONE, existing && opened(existing)), f, 'dm', server.list)
 /** Sent, done there, and its answer lost. */
 const lose = async (why: () => Error = () => new No(true), f = fields()): Promise<void> => {
   server.next.push(() => { throw why() })
@@ -98,7 +100,7 @@ describe('a new routine asked for again', () => {
     await lose(why)
     expect(desk.saved).toBe(false)
     // This very one is in the list, and tells the server's clock.
-    expect(new RoutineForm(null, PHONE).clock(server.list)).toEqual({ offset: 0 })
+    expect(new RoutineForm(null, PHONE, null).clock(server.list)).toEqual({ offset: 0 })
     await save()
     expect(server.calls).toHaveLength(3)
     expect(server.calls[1]).toStrictEqual(server.calls[0])
@@ -170,7 +172,7 @@ describe('a new routine asked for again', () => {
     await lose()
     server.next.push(() => { throw new No(true) }, () => { throw new No(true) })
     await expect(save(fields({ prompt: 'Another' }))).rejects.toThrow('No')
-    await expect(desk.save(new RoutineForm(null, PHONE), fields(), 'c', server.list)).rejects.toThrow('No')
+    await expect(desk.save(new RoutineForm(null, PHONE, null), fields(), 'c', server.list)).rejects.toThrow('No')
     await save()
     const [first, words, place, again] = server.calls
     expect(new Set([first!.clientId, words!.clientId, place!.clientId]).size).toBe(3)
@@ -245,5 +247,5 @@ test('a change to a routine has no id, lost or not', async () => {
   server.next.push(() => { throw new No(true) })
   await expect(save(fields({ name: 'Evening' }), existing)).rejects.toThrow('No')
   await save(fields({ name: 'Evening' }), existing)
-  expect(server.calls).toEqual([1, 2].map(() => ({ routine: { id: 'r', name: 'Evening', agentId: 'a', conversationId: 'dm', prompt: 'Sum up', enabled: true, schedule: there('12:00') } })))
+  expect(server.calls).toEqual([1, 2].map(() => ({ routine: { id: 'r', name: 'Evening', agentId: 'a', conversationId: 'dm', prompt: 'Sum up', enabled: true, schedule: there('12:00'), wasEnabled: true, wasSchedule: there('12:00') } })))
 })

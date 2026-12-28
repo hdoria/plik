@@ -724,6 +724,9 @@ const KEPT: Record<string, [string, RegExp][]> = {
   // How it is saved, and asked for again once an answer is lost, is the Core's (RoutineDeskTests.swift).
   'a routine asked for again after a lost answer goes through the same desk, kept while the form is open': [
     ['RoutineEditor.swift', /@State private var desk: RoutineDesk\?/],
+    // With the fields as they opened, for it to know what was changed: a schedule nobody touched goes as it came.
+    ['RoutineEditor.swift', /private var form: RoutineForm \{ RoutineForm\(existing, start: start\) \}/],
+    ['RoutineEditor.swift', /fields = form\.opened\([^\n]*\n\s+start = fields\n/],
     ['RoutineEditor.swift', /let sending = desk \?\? RoutineDesk\(store\)\n\s+desk = sending\n\s+try await sending\.save\(form, f, in: conversation, store\.routines\)\n/],
     ['RoutineEditor.swift', /^(?:(?!\.saveRoutine\()[\s\S])*$/],
     ['RoutineEditor.swift', /self\.error = desk\?\.saved != true \? error\.localizedDescription : String\(localized: "Rotina salva\. Falta ajustar o horário\./],

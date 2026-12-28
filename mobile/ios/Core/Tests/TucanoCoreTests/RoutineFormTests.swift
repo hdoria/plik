@@ -18,8 +18,25 @@ private func fields(_ change: (inout RoutineFields) -> Void = { _ in }) -> Routi
     return f
 }
 /// The phone is three hours behind UTC.
-private func form(_ existing: Routine? = nil) -> RoutineForm { RoutineForm(existing, phoneOffset: -180) }
+private func form(_ existing: Routine? = nil, start: RoutineFields? = nil) -> RoutineForm { RoutineForm(existing, start: start, phoneOffset: -180) }
 private func isChannel(_ id: String) -> Bool { id == "c" }
+
+/// A routine open in its form, with the phone's list as it was then, and what a save by the list of `now` sends.
+private struct Opening {
+    let was: Routine, form: RoutineForm, start: RoutineFields
+    init(_ was: Routine, _ list: [Routine] = []) {
+        self.was = was
+        start = TucanoCoreTests.form(was).opened(firstAgent: "z", isChannel: isChannel, routines: list)
+        form = TucanoCoreTests.form(was, start: start)
+    }
+    func sent(_ now: [Routine] = [], _ change: (inout RoutineFields) -> Void = { _ in }) -> [String: JSON] {
+        var f = start
+        change(&f)
+        return form.routine(f, in: was.conversationId, by: form.clock(now))
+    }
+}
+/// What the form had as it opened, and what someone's phone knew of the server's clock then and by now.
+struct Untouched: Sendable { let more: String; var then = false; var now = false }
 
 @Suite("What a routine sends up")
 struct RoutineSentTests {
@@ -38,33 +55,70 @@ struct RoutineSentTests {
         #expect(try form().routine(late, in: "c", by: form().clock(onUTC))["schedule"] == json(#"{"days":[0,2],"time":"01:00"}"#))
     }
 
-    @Test func aChangedOneGoesWithItsId() throws {
-        let form = form(try routine())
-        var f = form.opened(firstAgent: "z", isChannel: isChannel, routines: [])
-        f.prompt = "New"
-        #expect(try JSON.object(form.routine(f, in: "c", by: form.clock([])))
-            == json(#"{"id":"r","name":"Morning","agentId":"a","conversationId":"c","prompt":"New","enabled":true,"schedule":{"days":[1,2],"time":"12:00"}}"#))
+    @Test func aChangedOneGoesWithItsIdAndWithWhetherItWasOnAndItsTimesAsItOpenedOnTheServersClock() throws {
+        let open = Opening(try routine()), was = try json(#"{"days":[1,2],"time":"12:00"}"#)
+        #expect(try JSON.object(open.sent { $0.prompt = "New" })
+            == json(#"{"id":"r","name":"Morning","agentId":"a","conversationId":"c","prompt":"New","enabled":true,"schedule":{"days":[1,2],"time":"12:00"},"wasEnabled":true,"wasSchedule":{"days":[1,2],"time":"12:00"}}"#))
+        let off = open.sent { $0.enabled = false }
+        #expect(off["enabled"] == .bool(false) && off["wasEnabled"] == .bool(true) && off["schedule"] == was)
+        let later = open.sent { $0.time = 10 * 60 }
+        #expect(try later["schedule"] == json(#"{"days":[1,2],"time":"13:00"}"#))
+        #expect(later["wasEnabled"] == .bool(true) && later["wasSchedule"] == was)
+        let on = Opening(try routine(#"{"enabled":false,"nextAt":null}"#)).sent { $0.enabled = true }
+        #expect(on["enabled"] == .bool(true) && on["wasEnabled"] == .bool(false) && on["schedule"] == was)
+    }
+
+    @Test func aNewOneSaysNothingOfHowItWas() {
+        let start = form().opened(firstAgent: "a", isChannel: isChannel, routines: [])
+        for by in [form(), form(start: start)] {
+            #expect(by.routine(start, in: "c", by: by.clock([])).keys.sorted() == ["agentId", "conversationId", "enabled", "name", "prompt", "schedule"])
+        }
+    }
+
+    /// A server three hours ahead: made again from the fields, each of these would be another schedule for it.
+    @Test(arguments: [
+        Untouched(more: #"{"enabled":false,"nextAt":null}"#, now: true), // nothing told the clock as it opened, and something does by now
+        Untouched(more: #"{"enabled":false,"nextAt":null}"#, then: true), // the other way round
+        Untouched(more: #"{"enabled":false,"nextAt":null}"#), // nothing tells the clock
+        Untouched(more: #"{"schedule":{"days":[1,2],"time":"12:00","once":false}}"#),
+        Untouched(more: #"{"schedule":{"days":[1,2],"time":"12:00","once":true}}"#),
+        Untouched(more: #"{"schedule":{"days":[2,1],"time":"12:00"}}"#),
+        Untouched(more: #"{"schedule":{"days":[2,1],"time":"01:30"},"nextAt":5400000}"#), // its day is another one here
+    ])
+    func withItsTimesNotTouchedTheyGoAsTheyCame(_ one: Untouched) throws {
+        let was = try routine(one.more), other = try routine(#"{"id":"x"}"#)
+        let open = Opening(was, one.then ? [other] : []), now = one.now ? [other] : []
+        #expect(open.sent(now) { $0.name = "New" }["schedule"] == was.schedule)
+        #expect(open.sent(now) { $0.time += 1 }["schedule"] != was.schedule)
+        #expect(open.sent(now) { $0.days = [5] }["schedule"] != was.schedule)
+        #expect(open.sent(now) { $0.once.toggle() }["schedule"] != was.schedule)
+        // Turned on, its answer tells the clock, and there is nothing to put right.
+        let answer = try json(#"{"id":"r","schedule":{"time":"12:00"},"nextAt":\#(noon)}"#), phones = ServerClock(offset: -180)
+        var touched = open.start
+        touched.time = 5
+        #expect(open.form.moved(answer, by: phones, open.start) == nil)
+        #expect(open.form.moved(answer, by: phones, touched) == ServerClock(offset: 0, savedID: "r"))
     }
 
     @Test func savedOnAClockThatWasNotTheOneTakenForTheServersItGoesOnceMoreUnderTheIdItGot() throws {
         let answer = try json(#"{"id":"new","schedule":{"days":[1],"time":"09:00"},"nextAt":32400000}"#) // the server is on UTC
-        let moved = try #require(form().moved(answer, by: form().clock([])))
+        let moved = try #require(form().moved(answer, by: form().clock([]), fields()))
         #expect(moved == ServerClock(offset: 0, savedID: "new"))
         let again = form().routine(fields(), in: "c", by: moved)
         #expect(again["id"] == .string("new"))
         #expect(try again["schedule"] == json(#"{"days":[1,2,3,4,5],"time":"12:00"}"#))
         // The second time it is where it was picked.
         let settled = try json(#"{"id":"new","schedule":{"time":"12:00"},"nextAt":\#(noon)}"#)
-        #expect(form().moved(settled, by: moved) == nil)
+        #expect(form().moved(settled, by: moved, fields()) == nil)
     }
 
     @Test func itGoesOnceWhenTheClockIsThePhonesOrNothingTellsIt() throws {
         for answer in [#"{"id":"n","schedule":{"time":"09:00"},"nextAt":\#(noon)}"#, #"{"id":"n","schedule":{"time":"09:00"},"nextAt":null}"#, "null"] {
-            #expect(form().moved(try json(answer), by: form().clock([])) == nil)
+            #expect(form().moved(try json(answer), by: form().clock([]), fields()) == nil)
         }
-        #expect(form().moved(nil, by: form().clock([])) == nil)
+        #expect(form().moved(nil, by: form().clock([]), fields()) == nil)
         let other = try json(#"{"id":"n","schedule":{"time":"09:00"},"nextAt":60000}"#)
-        #expect(form().moved(other, by: form().clock([])) != nil)
+        #expect(form().moved(other, by: form().clock([]), fields()) != nil)
     }
 
     @Test(arguments: [
@@ -74,15 +128,16 @@ struct RoutineSentTests {
         #"{"trigger":{"kind":"quiet","minutes":30,"fired":[1]}}"#,
     ])
     func whatAWeeklyTimeCannotSayStaysAsItWas(_ when: String) throws {
-        let was = try routine(when), form = form(was)
-        var f = form.opened(firstAgent: "z", isChannel: isChannel, routines: [])
+        let was = try routine(when), open = Opening(was), form = open.form
+        var f = open.start
         (f.days, f.name) = ([], "Other")
         #expect(form.keepsSchedule)
         #expect(form.canSave(f))
         let r = form.routine(f, in: "c", by: form.clock([]))
         #expect(r["schedule"] == was.schedule)
         #expect(r["trigger"] == was.trigger)
-        #expect(form.moved(try json(#"{"id":"r","schedule":{"time":"08:00"},"nextAt":60000}"#), by: form.clock([])) == nil)
+        #expect(r["wasEnabled"] == .bool(true) && r["wasSchedule"] == was.schedule)
+        #expect(form.moved(try json(#"{"id":"r","schedule":{"time":"08:00"},"nextAt":60000}"#), by: form.clock([]), f) == nil)
     }
 
     @Test func turnedOnOrOffItGoesWholeAndWithoutWhatItLacks() throws {
@@ -92,6 +147,8 @@ struct RoutineSentTests {
         #expect(hook["enabled"] == .bool(true))
         #expect(try hook["trigger"] == json(#"{"kind":"webhook"}"#))
         #expect(!hook.keys.contains("schedule"))
+        // The button does what it says, whatever the routine is by then.
+        #expect(try routine().turned(false).keys.allSatisfy { !$0.hasPrefix("was") } && hook.keys.allSatisfy { !$0.hasPrefix("was") })
     }
 }
 

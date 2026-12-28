@@ -26,13 +26,16 @@ public struct ServerClock: Hashable, Sendable {
 }
 
 /// The form of a routine, new or `existing`, and all it sends up. The server keeps the days and the time on its own
-/// clock and never says which: `phoneOffset` is this phone's, in minutes from UTC. (RoutineForm.ts)
+/// clock and never says which: `phoneOffset` is this phone's, in minutes from UTC. `start`: the fields as it opened
+/// (`opened`), nil until it did. (RoutineForm.ts)
 public struct RoutineForm: Sendable {
     public let existing: Routine?
+    private let start: RoutineFields?
     private let phoneOffset: Int
 
-    public init(_ existing: Routine?, phoneOffset: Int = TimeZone.current.secondsFromGMT() / 60) {
+    public init(_ existing: Routine?, start: RoutineFields?, phoneOffset: Int = TimeZone.current.secondsFromGMT() / 60) {
         self.existing = existing
+        self.start = start
         self.phoneOffset = phoneOffset
     }
 
@@ -58,6 +61,14 @@ public struct RoutineForm: Sendable {
     /// A single weekly time can't stand for a calendar date, a monthly run or several times a day, nor for what isn't a time (a trigger): those stay as they are.
     public var keepsSchedule: Bool {
         existing?.trigger != nil || ["date", "monthDay", "times"].contains { schedule?[$0] != nil }
+    }
+
+    /// The routine's own schedule goes back just as it came: the form doesn't change it, or nobody touched it there. Made
+    /// again from the fields, it could come out another one, and another time turns on again a routine that ran its only one.
+    private func keeps(_ f: RoutineFields) -> Bool {
+        if keepsSchedule { return true }
+        guard existing?.schedule != nil, let start else { return false }
+        return (f.time, f.once, f.days) == (start.time, start.once, start.days)
     }
 
     public func canSave(_ f: RoutineFields) -> Bool {
@@ -90,16 +101,19 @@ public struct RoutineForm: Sendable {
         return nil
     }
 
-    /// The routine that saveRoutine takes.
+    /// The routine that saveRoutine takes. A change also says whether it was on, and its times, as the form opened, on the
+    /// server's own clock: one that ran its only time since, or that someone turned off, then stays off.
     public func routine(_ f: RoutineFields, in conversationId: String, by clock: ServerClock) -> [String: JSON] {
         var r: [String: JSON] = [
             "name": .string(f.name.trimmingCharacters(in: .whitespaces)), "agentId": .string(f.agentId), "conversationId": .string(conversationId),
             "prompt": .string(f.prompt), "enabled": .bool(f.enabled),
         ]
         r["id"] = (clock.savedID ?? existing?.id).map(JSON.string)
-        if keepsSchedule {
+        r["trigger"] = existing?.trigger
+        r["wasEnabled"] = (existing?.enabled).map(JSON.bool)
+        r["wasSchedule"] = existing?.schedule
+        if keeps(f) {
             r["schedule"] = existing?.schedule
-            r["trigger"] = existing?.trigger
         } else {
             // The days and the time as they were picked, on the server's clock.
             let there = RoutineClock.shift(days: f.days, minutes: f.time, by: clock.offset - phoneOffset)
@@ -110,10 +124,10 @@ public struct RoutineForm: Sendable {
         return r
     }
 
-    /// The answer of a save tells another clock than the one it went by: it goes once more by this one, for it to run when
-    /// it was picked here.
-    public func moved(_ answer: JSON?, by clock: ServerClock) -> ServerClock? {
-        guard !keepsSchedule, case .object(let back)? = answer, let id = back["id"]?.plain,
+    /// The answer of a save tells another clock than the one its time went by: it goes once more by this one, for it to run
+    /// when it was picked here.
+    public func moved(_ answer: JSON?, by clock: ServerClock, _ f: RoutineFields) -> ServerClock? {
+        guard !keeps(f), case .object(let back)? = answer, let id = back["id"]?.plain,
               case .object(let s)? = back["schedule"], let time = s["time"]?.plain, case .number(let at)? = back["nextAt"],
               let offset = RoutineClock.serverOffset(time: time, nextAt: at), offset != clock.offset else { return nil }
         return ServerClock(offset: offset, savedID: id)
