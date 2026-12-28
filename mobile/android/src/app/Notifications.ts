@@ -3,6 +3,7 @@ import { useSyncExternalStore } from 'react';
 import { Platform } from 'react-native';
 import { giveNotice } from '../core/Notice';
 import { t } from '../ui/L10n';
+import { brand } from './Brand';
 import type { Server } from './Servers';
 
 /** A tapped notification: the Tucano it came from (its id here) and the conversation. */
@@ -62,7 +63,7 @@ export const Notifications = {
   async testLocal(): Promise<void> {
     await channel();
     await N.scheduleNotificationAsync({
-      content: {title:'Tucano', body:t('Teste local recebido. Este aviso foi criado no aparelho.')},
+      content: {title:brand.name, body:t('Teste local recebido. Este aviso foi criado no aparelho.')},
       trigger: Platform.OS === 'android' ? {channelId:CHANNEL} : null,
     });
   },

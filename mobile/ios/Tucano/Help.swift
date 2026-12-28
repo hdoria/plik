@@ -18,14 +18,14 @@ enum Help {
     }
 
     /// An e-mail to us about a reply or a message: what it said, who said it, where.
-    static func report(_ message: Message, by author: String, server: String) -> URL {
-        mail(subject: String(localized: "Denúncia: uma mensagem no Tucano"), body: String(localized: """
+    @MainActor static func report(_ message: Message, by author: String, server: String) -> URL {
+        mail(subject: String(localized: "Denúncia: uma mensagem em \(BrandNames.shared.name)"), body: String(localized: """
         Conte o que há de errado com esta mensagem (opcional):
 
 
         ---
         De: \(author)
-        Tucano: \(server)
+        Servidor: \(server)
         Mensagem: \(message.id)
 
         \(message.text)
@@ -33,7 +33,7 @@ enum Help {
     }
 
     /// An e-mail to us about anything: abuse, a problem, a question.
-    static var contact: URL { mail(subject: String(localized: "Tucano no iPhone"), body: "") }
+    @MainActor static var contact: URL { mail(subject: String(localized: "\(BrandNames.shared.name) no iPhone"), body: "") }
 
     private static func mail(subject: String, body: String) -> URL {
         var c = URLComponents()

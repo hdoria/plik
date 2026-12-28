@@ -316,7 +316,7 @@ it('on the iPhone, a link the app may not read goes in a field', () => {
   const home = readFileSync(join(mobile, 'ios/Tucano/Home.swift'), 'utf8')
   expect(home).toMatch(/return Pasted\(holds: board\.hasURLs \|\| board\.hasStrings\) \{ board\.hasURLs \? board\.url\?\.absoluteString : board\.string \}\n/)
   expect(home).toMatch(/switch Self\.copied \{[\s\S]*case \.nothing: problem = Problem\([^\n]*Copie o link[^\n]*\n\s+case \.unread:\s+typed = ""\s+typing = true\s+case \.text\(let text\): connect\(text\)/)
-  expect(home).toMatch(/\.alert\("Colar um link", isPresented: \$typing\) \{\s+TextField\("Colar um link", text: \$typed\)\n[^\n]*\n\s+Button\("Conectar"\) \{ connect\(typed\) \}[\s\S]*?message: \{ Text\("O Tucano não pôde ler o que você copiou\. Cole o link neste campo\."\) \}/)
+  expect(home).toMatch(/\.alert\("Colar um link", isPresented: \$typing\) \{\s+TextField\("Colar um link", text: \$typed\)\n[^\n]*\n\s+Button\("Conectar"\) \{ connect\(typed\) \}[\s\S]*?message: \{ Text\("Não consegui ler o que você copiou\. Cole o link neste campo\."\) \}/)
   // A link from outside takes its place.
   expect(home).toMatch(/\n {8}problem = nil\n {8}typing = false\n {8}guard let p = Pairing\.parse\(url\.absoluteString\)/)
 })
@@ -585,6 +585,23 @@ const KEPT: Record<string, [string, RegExp][]> = {
     ['Store.swift', /if phase == \.signedOut \{\s+Offline\.erase\(server\.id\)(?:(?!\n {12}\}\n)[\s\S])*\n {16}preferences\.left\(\)\n/],
     ['Offline.swift', /static func erase\((?:(?!\n {4}\}\n)[\s\S])*\n {8}UserDefaults\.standard\.removeObject\(forKey: Spoken\.key\(id\)\)/],
     ['Offline.swift', /static func erase\((?:(?!\n {4}\}\n)[\s\S])*\n {8}UserDefaults\.standard\.set\(Look\.system\.rawValue, forKey: "appearance"\)/],
+  ],
+  // The Android's is in app/__tests__/Brand.test.ts, and what the name itself does in BrandTests.swift.
+  'the words say the name of the server that is open, and nothing waits for it': [
+    ['Root.swift', /\.onAppear \{\s+Spoken\.shared\.remember\(server\.id\)\s+BrandNames\.shared\.opened\(server\.id\)\s+\}/],
+    ['Root.swift', /\.onChange\(of: store\.phase == \.live, initial: true\) \{ _, live in\s+if live \{ Task \{ await BrandNames\.shared\.renew\(server\) \} \}\s+\}/],
+    ['Root.swift', /\.onDisappear \{\s+Spoken\.shared\.leave\(server\.id\)\s+BrandNames\.shared\.left\(server\.id\)\s+\}/],
+    ['Offline.swift', /static func erase\((?:(?!\n {4}\}\n)[\s\S])*\n {8}BrandNames\.shared\.erase\(id\)\n/],
+    ['Root.swift', /GroupLabel\(text: BrandNames\.shared\.name\)/],
+    ['FirstAgent.swift', /"Oi! \\\(BrandNames\.shared\.name\) está no ar/],
+    ['Invites.swift', /"Entre no nosso time em \\\(BrandNames\.shared\.name\) por este link \(vale por 7 dias\)"/],
+  ],
+  'before a server, the words say the name of the product': [
+    ['Home.swift', /Button\("Ainda não tenho \\\(BrandNames\.shared\.product\)"\)/],
+    ['Home.swift', /"Ainda não tem \\\(BrandNames\.shared\.product\)\?"/],
+    ['Home.swift', /"Instale \\\(BrandNames\.shared\.product\) e abra /],
+    ['Brand.swift', /forResource: "product", withExtension: "json"\)/],
+    ['../project.yml', /- path: \.\.\/\.\.\/config\/product\.json\n\s+buildPhase: resources\n/],
   ],
   'the preferences hear the whole state and each piece of news': [
     ['Store.swift', /link\.call\("snapshot"[^\n]*\n[^\n]*\n\s+preferences\.opened\(snap\.settings\)/],

@@ -22,6 +22,7 @@ vi.mock('react-native', () => ({
 }))
 vi.mock('react-native-qrcode-svg', () => ({ default: 'QRCode' }))
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }))
+vi.mock('../../app/Brand', () => ({ brand: { name: 'Acme Works' } }))
 vi.mock('../../app/Store', () => ({ Refusal, useStore: () => phone.store }))
 vi.mock('../../ui/Design', () => ({ ...named('BigButton', 'Flow', 'GroupLabel', 'Icon', 'Pill', 'QuietButton', 'SoftButton'), card: () => ({}), Icons: {} }))
 vi.mock('../../ui/L10n', () => ({
@@ -297,7 +298,7 @@ describe('a link for several people', () => {
     expect(texts(all)).toEqual(expect.arrayContaining(['Link pronto', WARNING, 'Vale 7 dias, para até 100 pessoas. Copie agora: ele não aparece de novo.', 'Membro · vê só o que você escolheu · Equipes: Vendas']))
     expect([links(all), only(all, 'QRCode').props.value]).toEqual([3, LINK])
     only(all, 'BigButton').props.onClick!()
-    expect(phone.shared).toEqual([`Entre no nosso Tucano por este link (vale por 7 dias)\n${LINK}`])
+    expect(phone.shared).toEqual([`Entre no nosso time em Acme Works por este link (vale por 7 dias)\n${LINK}`])
   })
 
   test('the one there is shows before, and only it is replaced', async () => {

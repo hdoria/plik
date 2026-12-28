@@ -1,6 +1,7 @@
-// Enter on a button that the desktop app answers with a question of its own, outside the page. The question may open with
-// the yes already chosen, and an Enter still down would go on to answer it. So Enter presses the button as it is let go,
-// like Space. The connection page does the same (asLetGo, src/main/connect-page.ts).
+// Enter on a button that the desktop app answers with a question of its own, outside the page. The question opens with one
+// of its buttons already chosen, the yes or the no, and an Enter still down would go on to press it before anyone reads the
+// question. So Enter presses the button as it is let go, like Space. The connection page does the same (asLetGo,
+// src/main/connect-page.ts).
 import { useRef } from "react";
 import type { KeyboardEvent } from "react";
 

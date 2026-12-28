@@ -38,7 +38,7 @@ struct Scanner: View {
                     bar
                     Spacer(minLength: 16)
                     corners(frame)
-                    Text(camera || asking ? String(localized: "Aponte pro QR que o seu Tucano mostra") : denied ? String(localized: "O Tucano não tem acesso à câmera. Libere nos Ajustes do iPhone, ou cole um link.") : String(localized: "Neste aparelho a câmera não está disponível. Use Colar um link."))
+                    Text(camera || asking ? String(localized: "Aponte pro QR de conexão") : denied ? String(localized: "O Tucano não tem acesso à câmera. Libere nos Ajustes do iPhone, ou cole um link.") : String(localized: "Neste aparelho a câmera não está disponível. Use Colar um link."))
                         .textStyle(.body).foregroundStyle(.white.opacity(0.82))
                         .multilineTextAlignment(.center).padding(.horizontal, 40)
                         .padding(.top, 22)
@@ -70,7 +70,7 @@ struct Scanner: View {
         HStack {
             round("xmark", label: String(localized: "Fechar")) { dismiss() }
             Spacer()
-            Text("Ler o QR do Tucano").textStyle(.bar, .bold).foregroundStyle(.white)
+            Text("Ler o QR de conexão").textStyle(.bar, .bold).foregroundStyle(.white)
             Spacer()
             if hasTorch {
                 round(torch ? "flashlight.on.fill" : "flashlight.off.fill", label: String(localized: "Lanterna")) {

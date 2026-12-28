@@ -182,7 +182,9 @@ async function render() {
   $('bar-name').textContent = open ? open.name : ''
   $('servers').replaceChildren(...list.map((s) => {
     const li = document.createElement('li')
-    li.append(make('span', { textContent: s.name }), button(t.open, () => api.open(s.id), 'plain'), button(t.forget, () => api.forget(s.id), 'plain'))
+    const forget = button(t.forget, () => api.forget(s.id), 'plain')
+    asLetGo(forget, forget)
+    li.append(make('span', { textContent: s.name }), button(t.open, () => api.open(s.id), 'plain'), forget)
     return li
   }))
   $('known').hidden = list.length === 0
