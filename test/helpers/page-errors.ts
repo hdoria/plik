@@ -1,4 +1,5 @@
 import type { Page, Request } from "playwright";
+import { expect } from "vitest";
 
 interface Load {
   errors: string[];
@@ -29,12 +30,13 @@ export const onScreenReload = (
   redo.set(page, steps);
 };
 
-// The errors of a page, whenever asked. When the network loses a script or a
-// style, what runs without it fails, and the page loads again: on its own as it
-// opens, or here when it was a screen's. So the errors of a load are left out
-// only when a file of that same load was seen lost and another load took its
-// place, and never for what they say.
-export const pageErrors = (page: Page): (() => string[]) => {
+interface PageWatch {
+  errors: () => string[];
+  // Those so far stop counting. The page is still watched.
+  forget: () => void;
+}
+
+const watchPage = (page: Page): PageWatch => {
   const loads: Load[] = [{ errors: [], lostFile: false }];
   // Going to another #/address says the same as a load, without asking for the
   // page.
@@ -99,8 +101,45 @@ export const pageErrors = (page: Page): (() => string[]) => {
   };
   void handle();
 
-  return () =>
-    loads.flatMap(({ errors, lostFile }, i) =>
-      lostFile && i < loads.length - 1 ? [] : errors
-    );
+  return {
+    errors: () =>
+      loads.flatMap(({ errors, lostFile }, i) =>
+        lostFile && i < loads.length - 1 ? [] : errors
+      ),
+    forget: () => {
+      for (const load of loads) {
+        load.errors.length = 0;
+      }
+    },
+  };
+};
+
+// The errors of a page, whenever asked. When the network loses a script or a
+// style, what runs without it fails, and the page loads again: on its own as it
+// opens, or here when it was a screen's. So the errors of a load are left out
+// only when a file of that same load was seen lost and another load took its
+// place, and never for what they say.
+export const pageErrors = (page: Page): (() => string[]) =>
+  watchPage(page).errors;
+
+// The same for the pages that the cases of a file open, checked after each one
+// (afterEach). An error fails the case it happened in, once: its page may stay
+// open into the next, which answers only for its own.
+export const errorsByCase = (): {
+  check: () => void;
+  watch: (page: Page) => void;
+} => {
+  const pages: PageWatch[] = [];
+  return {
+    check: () => {
+      const found = pages.flatMap(({ errors }) => errors());
+      for (const { forget } of pages) {
+        forget();
+      }
+      expect(found).toStrictEqual([]);
+    },
+    watch: (page) => {
+      pages.push(watchPage(page));
+    },
+  };
 };

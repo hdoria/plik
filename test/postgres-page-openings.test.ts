@@ -19,7 +19,11 @@ import {
 } from "vitest";
 
 import { firstNavigation } from "./helpers/first-navigation";
-import { onScreenReload, pageErrors } from "./helpers/page-errors";
+import {
+  errorsByCase,
+  onScreenReload,
+  pageErrors,
+} from "./helpers/page-errors";
 
 // Chromium's own address for a network that changed: it says the same of it,
 // and goes to the same error page, as when it happens on the way to a server.
@@ -317,6 +321,23 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
       ).rejects.toThrow("Timeout 3000ms exceeded");
       expect(loads).toBe(2);
       expect(errors()).toStrictEqual(["No screen"]);
+    });
+
+    it("gives each error to one case, and goes on with a page that stays open", async () => {
+      bridge = () => "";
+      const errors = errorsByCase();
+      errors.watch(page);
+      await firstNavigation(page, origin);
+      expect(errors.check).toThrow("No bridge");
+      expect(errors.check).not.toThrow();
+      const heard = page.waitForEvent("pageerror");
+      await page.evaluate(() => {
+        setTimeout(() => {
+          throw new Error("Later");
+        }, 0);
+      });
+      await heard;
+      expect(errors.check).toThrow("Later");
     });
   }
 );
