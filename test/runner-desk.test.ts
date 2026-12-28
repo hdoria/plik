@@ -39,6 +39,7 @@ import {
 import { isExpected, isProgram, runs } from "../src/runner/desk/programs.ts";
 import { SPARE_KEYS, SpareKeys } from "../src/runner/desk/spare.ts";
 import { BOX_LIMITS, boxRequest, firstLine } from "../src/runner/protocol.ts";
+import { nextOf } from "../src/runner/wire.ts";
 import { CLOSED, CLOSED_DESK, mount } from "./helpers/fake-box";
 
 const FORCED = PASSING.forceMs / PASSING.lookMs;
@@ -301,6 +302,90 @@ describe("a desktop that passes on", () => {
     await expect(turns.pass(5, true)).resolves.toBeFalsy();
     expect(did()).toStrictEqual([]);
     expect(turns.is(5)).toBeTruthy();
+  });
+});
+
+describe("a desktop whose files are kept", () => {
+  it("waits for the handover before, and makes the next one wait", async () => {
+    const { open, wait } = gate();
+    const at = screen();
+    const order: string[] = [];
+    await at.turns.pass(1, true);
+    const keeping = at.turns.between(async () => {
+      order.push("keeps");
+      await wait;
+      order.push("kept");
+    });
+    const passing = (async () => {
+      await at.turns.pass(2, false);
+      order.push("passed");
+    })();
+    await vi.waitFor(() => {
+      expect(order).toStrictEqual(["keeps"]);
+    });
+    open();
+    await Promise.all([keeping, passing]);
+    expect(order).toStrictEqual(["keeps", "kept", "passed"]);
+    expect(at.turns.is(2)).toBeTruthy();
+  });
+
+  it("is nobody's before they are back", async () => {
+    const { open, wait } = gate();
+    const at = screen();
+    const bringing = at.turns.first(async () => {
+      await wait;
+    });
+    const passing = at.turns.pass(1, true);
+    await Promise.resolve();
+    expect(at.did()).toStrictEqual([]);
+    open();
+    await bringing;
+    await expect(passing).resolves.toBeTruthy();
+    expect(at.did()).toContain("start");
+  });
+
+  it("is nobody's when they couldn't be brought back", async () => {
+    const at = screen();
+    const bringing = at.turns.first(async () => {
+      await Promise.reject(new Error("no room"));
+    });
+    const both = [bringing, at.turns.pass(1, true)];
+    const ended = await Promise.allSettled(both);
+    expect(ended.map(({ status }) => status)).toStrictEqual([
+      "rejected",
+      "rejected",
+    ]);
+    expect(at.did()).toStrictEqual([]);
+    expect(at.turns.is(1)).toBeFalsy();
+  });
+
+  it("still passes on after they couldn't be", async () => {
+    const at = screen();
+    await at.turns.pass(1, true);
+    await expect(
+      at.turns.between(async () => {
+        await Promise.reject(new Error("no room"));
+      })
+    ).rejects.toThrow("no room");
+    expect(at.turns.is(1)).toBeTruthy();
+    await expect(at.turns.pass(2, false)).resolves.toBeTruthy();
+  });
+
+  it("closes the programs at its end, and is nobody's again", async () => {
+    const at = screen();
+    await at.turns.pass(1, true);
+    at.open(1);
+    at.did();
+    await at.turns.end();
+    expect(at.did()).toStrictEqual([
+      "release",
+      "ask",
+      "force",
+      "tidy",
+      "blank",
+    ]);
+    expect(at.turns.is(1)).toBeFalsy();
+    await expect(at.turns.pass(2, true)).resolves.toBeFalsy();
   });
 });
 
@@ -907,6 +992,24 @@ describe("what a desktop is asked", () => {
     ]) {
       expect(boxRequest({ ...pass, ...wrong })).toBeUndefined();
     }
+  });
+
+  it.each([
+    { ends: true, env: "one", most: BOX_LIMITS.kept, op: "keep" },
+    { env: "one", op: "bring", size: BOX_LIMITS.kept },
+  ])("is to $op the files, up to a size", (asked) => {
+    expect(boxRequest(asked)).toStrictEqual(asked);
+    const by = "most" in asked ? "most" : "size";
+    for (const wrong of [0, 1.5, "9", BOX_LIMITS.kept + 1]) {
+      expect(boxRequest({ ...asked, [by]: wrong })).toBeUndefined();
+    }
+    // It is the link's to ask, and never the server's.
+    expect(
+      nextOf({
+        hold: [],
+        jobs: [{ ...asked, id: "a".repeat(32), kind: "desk" }],
+      })?.jobs
+    ).toStrictEqual([]);
   });
 
   it("is to be open for hours, and no longer", () => {

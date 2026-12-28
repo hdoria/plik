@@ -22,6 +22,11 @@ export const BOX_LIMITS = {
   commandBytes: 120_000,
   // Bytes of a file going in or out.
   file: 32 * 1024 * 1024,
+  // Bytes of a desktop's files, as they are kept (desk/package.ts): its whole
+  // folder, and what is said of each thing in it.
+  kept: 544 * 1024 * 1024,
+  // To write them, or to put them back. Its programs stand still meanwhile.
+  keepMs: 60_000,
   // A line of JSON, with the most a command may say in it.
   line: 1_000_000,
   // How long an environment may last, whatever the link does.
@@ -43,8 +48,16 @@ export type BoxRequest =
   // A line to something that goes on in it, such as its screen. Once answered,
   // the connection is that line.
   | { op: "attach"; env: string; to: string }
+  // Of a desktop: the size of what was kept of its files and then its bytes,
+  // to put back before anybody has it.
+  | { op: "bring"; env: string; size: number }
   | { op: "close"; env: string }
   | { op: "get"; env: string; path: string; most: number }
+  // Of a desktop: the person's files, no more than `most` bytes. ends: the
+  // programs are closed first, as when it passes on empty, and nobody has it
+  // again. Otherwise they stand still for as long as it takes. Ask for nothing
+  // else but lines until it is answered.
+  | { op: "keep"; env: string; ends: boolean; most: number }
   // network: what runs in it may be let out, one address at a time (way-out.ts).
   | { op: "open"; env: string; lifeMs: number; network?: true }
   // Answered once the code calls out, and from then on the two are one line.
@@ -152,12 +165,30 @@ function runRequest(
     : undefined;
 }
 
+// What only a desktop is asked.
+function deskRequest(
+  { ends, fresh, most, op, size, turn }: Record<string, unknown>,
+  env: string
+): BoxRequest | undefined {
+  if (op === "pass" && isTurn(turn) && typeof fresh === "boolean") {
+    return { env, fresh, op, turn };
+  }
+  if (op === "bring" && whole(size, 1, BOX_LIMITS.kept)) {
+    return { env, op, size };
+  }
+  return op === "keep" &&
+    typeof ends === "boolean" &&
+    whole(most, 1, BOX_LIMITS.kept)
+    ? { ends, env, most, op }
+    : undefined;
+}
+
 // Undefined: not a request a box takes.
 export function boxRequest(v: unknown): BoxRequest | undefined {
   if (!isRecord(v)) {
     return undefined;
   }
-  const { env, fresh, lifeMs, network, op, to, turn } = v;
+  const { env, lifeMs, network, op, to } = v;
   if (typeof env !== "string" || !ENVIRONMENT.test(env)) {
     return undefined;
   }
@@ -167,13 +198,10 @@ export function boxRequest(v: unknown): BoxRequest | undefined {
   if (op === "attach" && typeof to === "string" && ATTACHED.test(to)) {
     return { env, op, to };
   }
-  if (op === "pass" && isTurn(turn) && typeof fresh === "boolean") {
-    return { env, fresh, op, turn };
-  }
   if (op === "open" && whole(lifeMs, 1, BOX_LIMITS.deskMs)) {
     return { env, lifeMs, op, ...(network === true ? { network } : {}) };
   }
-  return runRequest(v, env) ?? fileRequest(v, env);
+  return deskRequest(v, env) ?? runRequest(v, env) ?? fileRequest(v, env);
 }
 
 // What the line that stands for what was left out may add to an output.
