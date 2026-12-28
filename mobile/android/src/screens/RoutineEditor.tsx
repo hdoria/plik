@@ -3,7 +3,8 @@ import { Modal, Pressable, ScrollView, Text, View, useWindowDimensions, type Nat
 import { Refusal, useStore } from '../app/Store';
 import { deepEqual, type Routine } from '../core/Models';
 import { RoutineClock } from '../core/RoutineClock';
-import { RoutineForm, newRoutine, type RoutineFields, type ServerClock } from '../core/RoutineForm';
+import { RoutineDesk } from '../core/RoutineDesk';
+import { RoutineForm, newRoutine, type RoutineFields } from '../core/RoutineForm';
 import { L10n, t } from '../ui/L10n';
 import { Confirm } from '../ui/Scaffolds';
 import { alpha, body, display, useTheme } from '../ui/Theme';
@@ -36,7 +37,7 @@ export function RoutineEditor({ existing, onDismiss }: { existing: Routine | nul
   const [prompt, setPrompt] = useState(newRoutine.prompt);
   const [enabled, setEnabled] = useState(newRoutine.enabled);
   const [time, setTime] = useState(newRoutine.time);
-  const partial = useRef<ServerClock | null>(null);
+  const desk = useRef<RoutineDesk | null>(null); // what went up from this form
   const saving = useRef(false);
   const [days, setDays] = useState(newRoutine.days);
   const [once, setOnce] = useState(newRoutine.once);
@@ -79,18 +80,14 @@ export function RoutineEditor({ existing, onDismiss }: { existing: Routine | nul
           conversation = a != null ? await store.dm(a) : null;
           if (conversation == null) throw new Refusal(t('Não consegui abrir a conversa com esse agente.'));
         }
-        const clock = partial.current ?? form.clock(store.routines);
-        const moved = form.moved(await store.request('saveRoutine', form.params(f, conversation, clock)), clock);
-        if (moved != null) {
-          partial.current = moved;
-          await store.request('saveRoutine', form.params(f, conversation, moved));
-        }
+        desk.current ??= new RoutineDesk(store);
+        await desk.current.save(form, f, conversation, store.routines);
         haptics.success();
         setBusy(false);
         onDismiss();
       } catch (e) {
         if (!(e instanceof Refusal)) throw e;
-        setError(partial.current ? t('Rotina salva. Falta ajustar o horário. Salve de novo para concluir.') : e.why);
+        setError(desk.current?.saved ? t('Rotina salva. Falta ajustar o horário. Salve de novo para concluir.') : e.why);
       } finally {
         saving.current = false;
         setBusy(false);

@@ -266,6 +266,63 @@ struct RepliesTests {
         #expect(b.going("c", thread: nil).map(\.id) == ["r2"])
     }
 
+    @Test("however much news says they may be others, one read of each conversation is on its way, and one more follows it")
+    func joinedReads() throws {
+        var b = book()
+        let c = b.ask("c")
+        let meanwhile = [b.ask("c"), b.ask("c"), b.ask("c")]
+        #expect(meanwhile == [nil, nil, nil])
+        let d = b.ask("d")
+        let againD = b.landed("d", since: try #require(d))
+        #expect(!againD)
+        let againC = b.landed("c", since: try #require(c))
+        #expect(againC)
+        // The one that follows takes what it reads, and nothing asked for another.
+        let asked = b.ask("c")
+        let next = try #require(asked)
+        let taken = b.read("c", since: next, [try reply("r1", "running")])
+        #expect(taken)
+        let more = b.landed("c", since: next)
+        #expect(!more)
+        let later = b.ask("c")
+        #expect(later != nil)
+    }
+
+    @Test("a read asked for by who acted waits for no other, and stands over the one on its way")
+    func readAfterActing() throws {
+        var b = book()
+        let asked = b.ask("c")
+        let news = try #require(asked)
+        let mine = b.reading()
+        let taken = b.read("c", since: mine, [try reply("r1", "cancelled")])
+        #expect(taken)
+        let undone = b.read("c", since: news, [try reply("r1", "running")])
+        #expect(!undone)
+        let more = b.landed("c", since: news)
+        #expect(!more)
+        #expect(b.going("c", thread: nil).isEmpty)
+    }
+
+    @Test("after a new snapshot, signing out or losing the conversation, a read from before it holds none, and asks for none", arguments: 0..<3)
+    func readsStartOver(_ which: Int) throws {
+        var b = book()
+        let old = b.ask("c")
+        _ = b.ask("c")
+        switch which {
+        case 0: b.open(ReplyAccess(available: true, paused: false))
+        case 1: b.left()
+        default: b.forget("c")
+        }
+        let now = b.ask("c")
+        let since = try #require(now)
+        let late = b.landed("c", since: try #require(old))
+        #expect(!late)
+        let other = b.ask("c")
+        #expect(other == nil)
+        let more = b.landed("c", since: since)
+        #expect(more)
+    }
+
     @Test("who is in a conversation or answers there changed: its replies are read again; only what is unread did: they are not")
     func rereads() throws {
         func chat(members: String = #"["a","b"]"#, answers: String = #""lead""#, lead: String = #""a""#, more: String = #""unread":1"#) throws -> Conversation {

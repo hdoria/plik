@@ -345,7 +345,10 @@ export interface Api {
   // `before`, each routine's last ones come too, however old.
   routineRuns: (p: { from: number; before?: number }) => RoutineRuns
   listSkills(): Skill[]
-  saveRoutine(p: { routine: RoutineInput }): Routine // throws a message for the form
+  // clientId: on PostgreSQL, the page's own id for a new routine, as in sendMessage. Asked again with the same id and the
+  // same routine, it answers with the one the first made, as it is now, and makes nothing (src/core/postgres/made-once.ts).
+  // Deleted since, it is refused with the code 'not-found'. A change to a routine takes none.
+  saveRoutine(p: { routine: RoutineInput; clientId?: string }): Routine // throws a message for the form
   setJevKey(p: { key: string | null }): Promise<void> // checks the key with TypeSafe; throws why it's refused
   probeEndpoint(p: { baseUrl: string; key?: string }): Promise<{ models: string[]; error?: string }> // an OpenAI-format address tried: what it lists, or why not
   setEndpoint(p: { baseUrl: string; models: string[]; key?: string | null }): Promise<void> // saved; key undefined keeps the saved one, null removes it
@@ -357,7 +360,10 @@ export interface Api {
   setClassifierKey(p: { id: string; key: string | null }): Promise<void> // checks the key with that classifier's provider before saving; null removes it
   engineModels(p: { engine: EngineId }): Promise<{ models: string[]; labels?: Record<string, { label: string; hint?: string }>; error?: string }> // a harness's own list (OpenCode, Pi, a gateway)
   testEngine(p: { model: string }): Promise<{ ok: boolean; message: string; seconds?: number }> // one real reply through that model
-  saveSkill(p: { skill: SkillInput; expectedAt?: number }): Skill // throws a message for the form
+  // clientId: on PostgreSQL, the page's own id for a new skill, as in sendMessage. Asked again with the same id and the
+  // same skill, it answers with the one the first made, as it is now, and makes nothing (src/core/postgres/made-once.ts).
+  // Deleted since, it is refused with the code 'not-found'. A change to a skill takes none.
+  saveSkill(p: { skill: SkillInput; expectedAt?: number; clientId?: string }): Skill // throws a message for the form
   localSkills(): LocalSkill[] // the skills of the user's Claude Code, its plugins and Codex
   linkSkill(p: { source: string; agents: string[] }): Skill
   linkSkills(p: { sources: string[]; agents: string[] }): { linked: number; failed: { source: string; error: string }[] } // several at once, for the same agents: what can't come says why

@@ -10,7 +10,7 @@ struct RoutineEditor: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var fields = RoutineFields()
-    @State private var partial: ServerClock? // saved, and still to go once more by the clock that save told
+    @State private var desk: RoutineDesk? // what went up from this form
     @State private var error: String?
     @State private var busy = false
     @State private var deleting = false
@@ -129,14 +129,11 @@ struct RoutineEditor: View {
             var conversation = form.conversation(f, isChannel: isChannel)
             if conversation == nil, let a = store.agent(f.agentId) { conversation = await store.dm(with: a) }
             guard let conversation else { throw Refusal(String(localized: "Não consegui abrir a conversa com esse agente.")) }
-            let clock = partial ?? form.clock(store.routines)
-            let answer = try await store.request(.saveRoutine(form.routine(f, in: conversation, by: clock)))
-            if let moved = form.moved(answer, by: clock) {
-                partial = moved
-                try await store.request(.saveRoutine(form.routine(f, in: conversation, by: moved)))
-            }
+            let sending = desk ?? RoutineDesk(store)
+            desk = sending
+            try await sending.save(form, f, in: conversation, store.routines)
             UINotificationFeedbackGenerator().notificationOccurred(.success)
             dismiss()
-        } catch { self.error = partial == nil ? error.localizedDescription : String(localized: "Rotina salva. Falta ajustar o horário. Salve de novo para concluir.") }
+        } catch { self.error = desk?.saved != true ? error.localizedDescription : String(localized: "Rotina salva. Falta ajustar o horário. Salve de novo para concluir.") }
     }
 }

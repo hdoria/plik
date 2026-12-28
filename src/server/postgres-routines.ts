@@ -41,9 +41,14 @@ export function serveRoutines(pages: Pages & Pick<PostgresChatPages, 'register'>
     return await routineRuns(pool, person.id, { from, ...(typeof before === 'number' ? { before } : {}) })
   })
   pages.register('saveRoutine', async ({ person, params, now }) => {
-    const saved = await store.save(person.id, checked('saveRoutine', params).routine, now)
-    changed(saved.scope === 'channel' ? undefined : person.id)
-    return saved
+    const { clientId, routine } = checked('saveRoutine', params)
+    const saved = clientId === undefined
+      ? { before: false, routine: await store.save(person.id, routine, now) }
+      : await store.make(person.id, clientId, routine, now)
+    if (!saved.before) {
+      changed(saved.routine.scope === 'channel' ? undefined : person.id)
+    }
+    return saved.routine
   })
   pages.register('watchRoutine', async ({ person, params }) => {
     const { id, on } = checked('watchRoutine', params)

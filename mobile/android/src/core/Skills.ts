@@ -1,5 +1,5 @@
-import { refused } from './InviteDesk'
-import { type Agent, type JSON, Skill, SkillVersion } from './Models'
+import { refused, refusedAs } from './InviteDesk'
+import { type Agent, type JSON, randomUUID, Skill, SkillVersion } from './Models'
 import { Reread } from './Reread'
 import type { Event } from './Wire'
 
@@ -279,10 +279,12 @@ export class SkillBook {
   /**
    * Throws what the server refused, for the form. The skill comes back as it was kept, and is here at once:
    * the next change goes over its revision, and no one waits for the list. Null: the answer can't be read.
+   * `clientId`: a new one's own. Asked again with it, the server answers with the skill it made then, as it is now;
+   * one from before that takes the id and doesn't look at it.
    */
-  async save(form: SkillForm): Promise<Skill | null> {
+  async save(form: SkillForm, clientId: string | null = null): Promise<Skill | null> {
     const { view } = this
-    const answer = await this.request('saveSkill', form.params)
+    const answer = await this.request('saveSkill', { ...form.params, ...(clientId !== null && { clientId }) })
     let saved: Skill | null = null
     try {
       saved = Skill.decode(answer)
@@ -366,6 +368,12 @@ const within = (ms: number, read: Promise<boolean>): Promise<boolean> =>
     })
   })
 
+/** A form sent. `clientId`: of a new skill, the same each time the same one is sent. */
+interface SentSkill {
+  readonly form: SkillForm
+  readonly clientId: string | null
+}
+
 /** A skill being written, and its way to the server. The screens draw what it says; `changed` tells them to. (Skills.swift) */
 export class SkillDesk {
   /** How long a form waits to know what the server has, in milliseconds. */
@@ -375,7 +383,7 @@ export class SkillDesk {
   notice: SkillNotice | null = null
   busy = false
   /** What was sent and never answered: it may be there, or still land. */
-  private unanswered: SkillForm[] = []
+  private unanswered: SentSkill[] = []
   /** The skills from before a new one was first sent: none of them is it. */
   private before: ReadonlySet<string> | null = null
 
@@ -428,18 +436,32 @@ export class SkillDesk {
     let again = false
     for (;;) {
       const { form } = this
+      const before = this.sentBefore(form)
+      const clientId = form.opened === null ? (before?.clientId ?? randomUUID()) : null
       try {
-        const saved = await this.book.save(form)
+        const saved = await this.book.save(form, clientId)
         if (this.form.same(form)) return null
         if (saved === null) {
-          this.unanswered.push(form)
+          this.unanswered.push({ clientId, form })
           return { kind: 'unsure' }
         }
         this.unanswered = []
+        if (before !== undefined && !form.isIn(saved)) {
+          // The one made then, which someone else changed since. What is written goes over theirs only if this person
+          // says so: until then it goes over a revision the server no longer has.
+          this.form = this.form.over(saved.copy({ updatedAt: 0 }))
+          return { kind: 'changed', now: saved }
+        }
         this.form = this.form.over(saved)
       } catch (error) {
+        if (clientId !== null && refusedAs(error, 'not-found')) {
+          // Made then, and deleted since: they are told so, and the next save of these words is of another skill. Other
+          // words sent and never answered keep their ids, and none of them takes this one's place now.
+          this.unanswered = this.unanswered.filter((sent) => sent.clientId !== clientId)
+          return { kind: 'refused', error }
+        }
         const no = refused(error)
-        if (!no) this.unanswered.push(form)
+        if (!no) this.unanswered.push({ clientId, form })
         if (!(await this.look())) return no ? { kind: 'refused', error } : { kind: 'unsure' }
         const landed = this.landed()
         if (landed === 'this') return null
@@ -447,6 +469,11 @@ export class SkillDesk {
         again = true
       }
     }
+  }
+
+  /** The same new skill, sent and never answered. With other words it is another one. */
+  private sentBefore(form: SkillForm): SentSkill | undefined {
+    return form.opened === null ? this.unanswered.find((sent) => sent.form.opened === null && sent.form.same(form)) : undefined
   }
 
   private look(): Promise<boolean> {
@@ -458,8 +485,8 @@ export class SkillDesk {
    * the same person, over which what is written since goes.
    */
   private landed(): 'this' | 'earlier' | null {
-    const there = this.book.skills.find((s) => this.unanswered.some((sent) =>
-      (sent.opened === null ? !this.before?.has(s.id) : s.id === sent.opened.id) && sent.isIn(s)))
+    const there = this.book.skills.find((s) => this.unanswered.some(({ form }) =>
+      (form.opened === null ? !this.before?.has(s.id) : s.id === form.opened.id) && form.isIn(s)))
     if (there === undefined) return null
     this.unanswered = []
     this.form = this.form.over(there)

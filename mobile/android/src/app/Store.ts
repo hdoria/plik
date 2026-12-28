@@ -562,7 +562,7 @@ export class Store {
   opened(conversationId: string): void {
     this._onScreen = [...this._onScreen, conversationId]
     this.tellViewing()
-    void this.loadReplies(conversationId)
+    void this.refreshReplies(conversationId)
   }
   closedConversation(conversationId: string): void {
     const i = this._onScreen.lastIndexOf(conversationId)
@@ -785,7 +785,7 @@ export class Store {
         this.take(m)
         if (this.replyBook.answered(m)) {
           this.repliesChanged(m.conversationId)
-          void this.loadReplies(m.conversationId)
+          void this.refreshReplies(m.conversationId)
         }
         break
       }
@@ -827,7 +827,7 @@ export class Store {
           void this.loadOlder(e.conversation.id) // its messages went with it, and only the conversation comes back
         }
         // This comes with every message and every read: only a change in who answers is worth another read.
-        if (before?.answersLike(e.conversation) !== true && this._onScreen.includes(e.conversation.id)) void this.loadReplies(e.conversation.id)
+        if (before?.answersLike(e.conversation) !== true && this._onScreen.includes(e.conversation.id)) void this.refreshReplies(e.conversation.id)
         if (before?.audienceLike(e.conversation) !== true) this.withdrawRoutines((r) => r.conversationId === e.conversation.id)
         break
       }
@@ -1351,12 +1351,15 @@ export class Store {
     else this.problem = this.toldBadly.next(this.problem, words, lost)
   }
 
-  /** With the AI service out too: what waits for this person can still be decided. */
-  private async loadReplies(conversationId: string): Promise<Reading> {
-    if (this.phase !== 'live' || !this.serves('agentReplies') || this.history.gone(conversationId)) return 'failed'
-    const since = this.replyBook.reading()
+  /**
+   * With the AI service out too: what waits for this person can still be decided. It goes out at once, for who acted and
+   * waits to know how that went. When it is only for the list to be right, `refreshReplies` asks for less.
+   */
+  private async loadReplies(conversationId: string, since = this.replyBook.reading()): Promise<Reading> {
+    if (this.closed || this.phase !== 'live' || !this.serves('agentReplies') || this.history.gone(conversationId)) return 'failed'
     try {
       const list = await this.link.call('agentReplies', { conversationId }, AgentReply.list)
+      if (this.closed) return 'failed'
       if (!this.replyBook.read(conversationId, since, list)) return 'overtaken'
       this.repliesChanged(conversationId)
       return 'taken'
@@ -1365,8 +1368,16 @@ export class Store {
     }
   }
 
+  /** News says that these may be others now: one read at a time, and one more for all that comes meanwhile. */
+  private async refreshReplies(conversationId: string): Promise<void> {
+    const since = this.replyBook.ask(conversationId)
+    if (since === null) return
+    await this.loadReplies(conversationId, since)
+    if (this.replyBook.landed(conversationId, since)) void this.refreshReplies(conversationId)
+  }
+
   private loadOpenReplies(others: readonly string[] = []): void {
-    for (const id of new Set([...this._onScreen, ...others, ...this.replyBook.doubtful])) void this.loadReplies(id)
+    for (const id of new Set([...this._onScreen, ...others, ...this.replyBook.doubtful])) void this.refreshReplies(id)
   }
 
   private readonly inboxBook = new InboxBook()
@@ -1485,7 +1496,7 @@ export class Store {
       if (reply.attempt === 'continue') await this.request('continueAgentReply', { id: reply.id })
       else await this.request('retryAgentReply', { id: reply.id, ...(note.length > 0 ? { note } : {}) })
     } finally {
-      void this.loadReplies(reply.conversationId)
+      void this.refreshReplies(reply.conversationId)
     }
   }
 

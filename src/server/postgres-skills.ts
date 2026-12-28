@@ -44,8 +44,8 @@ export function serveSkills(pages: Pick<PostgresChatPages, 'register' | 'tell'>,
     return store.list(person.id)
   })
   pages.register('saveSkill', ({ person, params }) => {
-    const { skill, expectedAt } = checked('saveSkill', params)
-    return store.save(person.id, skill, expectedAt)
+    const { skill, expectedAt, clientId } = checked('saveSkill', params)
+    return store.save(person.id, skill, expectedAt, clientId)
   })
   pages.register('importSkill', ({ person, params }) => store.save(person.id, uploadedSkill(checked('importSkill', params))))
   pages.register('skillVersions', ({ person, params }) => store.versions(person.id, checked('skillVersions', params).skillId))

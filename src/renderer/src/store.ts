@@ -2767,7 +2767,8 @@ export const browserInput = (agentId: string, input: BrowserInput, whose: 'mine'
 export const openExternal = (url: string): void =>
   (window as { __TUCANO_WEB__?: boolean }).__TUCANO_WEB__ ? void window.open(url, '_blank', 'noopener') : void fire(L('ui.store.iCouldntOpenTheLink'), 'openExternal', { url })
 
-export const saveRoutine = (routine: RoutineInput): Promise<Routine> => call('saveRoutine', { routine })
+// `clientId`: a new routine's own id, the same when the form sends it again after a lost answer (Routines.tsx).
+export const saveRoutine = (routine: RoutineInput, clientId?: string): Promise<Routine> => call('saveRoutine', { routine, ...(clientId === undefined ? {} : { clientId }) })
 export const setJevKey = (key: string | null): Promise<void> => call('setJevKey', { key })
 // An address in OpenAI's format the agents run on with no harness: tried (what it lists), then saved.
 export const probeEndpoint = (baseUrl: string, key?: string): Promise<{ models: string[]; error?: string }> => call('probeEndpoint', { baseUrl, ...(key ? { key } : {}) })
@@ -2775,7 +2776,8 @@ export const setEndpoint = (baseUrl: string, models: string[], key?: string | nu
 export const setClassifierKey = (id: string, key: string | null): Promise<void> => call('setClassifierKey', { id, key })
 export const engineModels = (engine: EngineId): Promise<{ models: string[]; labels?: Record<string, { label: string; hint?: string }>; error?: string }> => call('engineModels', { engine })
 export const testEngine = (model: string): Promise<{ ok: boolean; message: string; seconds?: number }> => call('testEngine', { model })
-export const saveSkill = (skill: SkillInput, expectedAt?: number): Promise<Skill> => call('saveSkill', { skill, ...(expectedAt === undefined ? {} : { expectedAt }) })
+// `clientId`: a new skill's own id, the same when the same one is sent again after its answer was lost (SkillForm.tsx).
+export const saveSkill = (skill: SkillInput, expectedAt?: number, clientId?: string): Promise<Skill> => call('saveSkill', { skill, ...(expectedAt === undefined ? {} : { expectedAt }), ...(clientId === undefined ? {} : { clientId }) })
 // What a save answered shows before the list is read again (syncSkills), never over a newer one.
 export const keepSkill = (saved: Skill): void => {
   set((s) => ({ ...s, skills: s.skills.map((k) => (k.id === saved.id && k.updatedAt < saved.updatedAt ? saved : k)) }))

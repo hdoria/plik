@@ -2,7 +2,7 @@
 // Writers then serialize name checks, versions and edits under SKILLS_LOCK.
 // A reply shares the latter lock while checking the recipes it can use.
 import { randomUUID } from 'node:crypto'
-import { and, arrayOverlaps, asc, desc, eq, exists, isNull, ne, or, sql } from 'drizzle-orm'
+import { and, arrayOverlaps, asc, desc, eq, exists, inArray, isNull, ne, or, sql } from 'drizzle-orm'
 import type { Pool, PoolClient } from 'pg'
 import { seesAgent } from '../../shared/access'
 import { L } from '../../shared/lang'
@@ -12,6 +12,7 @@ import { isAdmin } from '../policy-people'
 import { shareAdministration } from './administration'
 import { presentPerson } from './agents'
 import { drizzleOn, type Tx } from './drizzle'
+import { madeBefore, recordMade } from './made-once'
 import { Refusal } from './refusal'
 import { agents } from './schema'
 import { skills, skillVersions } from './skills-schema'
@@ -95,6 +96,17 @@ async function keep(db: Tx, old: Row, by: string, at: number): Promise<void> {
 
 const nextTime = (old: Row) => Math.max(Date.now(), old.updatedAt + 1)
 
+async function edit(db: Tx, actor: string, old: Row, values: ReturnType<typeof skillRecipe>): Promise<Skill> {
+  await checkAssignments(db, values.agents, old)
+  await checkName(db, values.name, old.id)
+  const updatedAt = nextTime(old)
+  if (old.name !== values.name || old.description !== values.description || old.body !== values.body) {
+    await keep(db, old, actor, updatedAt)
+  }
+  const [row] = await db.update(skills).set({ ...values, state: 'active', updatedAt }).where(eq(skills.id, old.id)).returning()
+  return row!
+}
+
 // The caller holds the shared administration and skills locks. Even an
 // all-agent recipe is unavailable to an archived or nonexistent agent, and to
 // one in test, which may have come from a file: it reads only what names it.
@@ -133,24 +145,40 @@ export class PostgresSkills {
     }, READ)
   }
 
-  save(actor: string, input: SkillInput, expectedAt?: number): Promise<Skill> {
-    return this.write(actor, async db => {
+  // A new one with a `clientId`, asked again, answers with the skill the first made, as it is now (made-once.ts), and
+  // tells no one. One deleted since isn't made again. A change has its revision (`expectedAt`), and takes no id.
+  async save(actor: string, input: SkillInput, expectedAt?: number, clientId?: string): Promise<Skill> {
+    const { skill, before } = await this.locked(actor, async (db, c) => {
       const values = skillRecipe(input)
-      const old = input.id === undefined ? undefined : await current(db, input.id, expectedAt)
-      await checkAssignments(db, values.agents, old)
-      await checkName(db, values.name, old?.id)
-      if (!old) {
-        const at = Date.now()
-        const [row] = await db.insert(skills).values({ ...values, id: randomUUID(), state: 'active', createdAt: at, updatedAt: at }).returning()
-        return row!
+      if (input.id !== undefined) {
+        if (clientId !== undefined) {
+          throw new Refusal(L('shared.rpcShapes.invalidRequestField', { field: 'clientId' }))
+        }
+        return { before: false, skill: await edit(db, actor, await current(db, input.id, expectedAt), values) }
       }
-      const updatedAt = nextTime(old)
-      if (old.name !== values.name || old.description !== values.description || old.body !== values.body) {
-        await keep(db, old, actor, updatedAt)
+      const at = Date.now()
+      const request = clientId === undefined ? undefined : { clientId, method: 'saveSkill' as const, personId: actor }
+      const made = request && await madeBefore(c, request, JSON.stringify([values.name, values.description, values.body, values.agents]), at)
+      if (made !== undefined) {
+        const [row] = await db.select().from(skills).where(inArray(skills.id, made))
+        if (row === undefined) {
+          throw new Refusal(L('core.index.thatSkillNoLongerExists'), 'not-found')
+        }
+        return { before: true, skill: row }
       }
-      const [row] = await db.update(skills).set({ ...values, state: 'active', updatedAt }).where(eq(skills.id, old.id)).returning()
-      return row!
+      await checkAssignments(db, values.agents)
+      await checkName(db, values.name)
+      const id = randomUUID()
+      const [row] = await db.insert(skills).values({ ...values, id, state: 'active', createdAt: at, updatedAt: at }).returning()
+      if (request !== undefined) {
+        await recordMade(c, request, [id])
+      }
+      return { before: false, skill: row! }
     })
+    if (!before) {
+      this.changed?.()
+    }
+    return skill
   }
 
   archive(actor: string, id: string, archived: boolean, expectedAt: number): Promise<Skill> {
@@ -187,13 +215,17 @@ export class PostgresSkills {
   }
 
   private async write<T>(actor: string, run: (db: Tx) => Promise<T>): Promise<T> {
-    const out = await transaction(this.pool, async c => {
+    const out = await this.locked(actor, run)
+    this.changed?.()
+    return out
+  }
+
+  private locked<T>(actor: string, run: (db: Tx, c: PoolClient) => Promise<T>): Promise<T> {
+    return transaction(this.pool, async c => {
       await shareAdministration(c)
       await actorIn(c, actor, true)
       await c.query('SELECT pg_advisory_xact_lock($1)', [SKILLS_LOCK])
-      return run(drizzleOn(c))
+      return run(drizzleOn(c), c)
     })
-    this.changed?.()
-    return out
   }
 }

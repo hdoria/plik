@@ -1,4 +1,4 @@
-import { type JSON, type Routine, arr, at, num, obj, plain } from './Models'
+import { type JSON, type Routine, arr, at, deepEqual, num, obj, plain } from './Models'
 import { RoutineClock } from './RoutineClock'
 
 /** What the form of a routine holds, with the days and the time on the phone's clock. */
@@ -153,6 +153,10 @@ export interface ServerClock {
   readonly offset: number
   readonly savedId?: string
 }
+
+/** The schedule that came back isn't the one sent: someone picked another. */
+export const retimed = (sent: JSON | undefined, now: JSON | undefined): boolean =>
+  ['days', 'time', 'once', 'date', 'monthDay', 'times'].some((key) => !deepEqual(at(obj(sent), key) ?? null, at(obj(now), key) ?? null))
 
 /** A routine turned on or off: saveRoutine takes it whole. */
 export function turned(r: Routine, on: boolean): { routine: Record<string, JSON> } {

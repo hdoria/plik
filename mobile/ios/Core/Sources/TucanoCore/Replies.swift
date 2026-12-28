@@ -144,6 +144,8 @@ public struct ReplyBook: Sendable {
     private var watched: Set<String> = [] // the proposals seen waiting, until their end was read
     private var doubts: [String: String] = [:] // the decisions whose end this phone hasn't said: the proposal of each, and its conversation
     private var places: [String: String] = [:] // where each proposal seen here was made
+    // The read of each conversation that news asked for, while it is on its way, by when it went out.
+    private var asked: [String: (since: Int, reads: Reread)] = [:]
     public init() {}
 
     /// A new snapshot: what was here is from before it.
@@ -154,6 +156,7 @@ public struct ReplyBook: Sendable {
         lists = [:]
         told = [:]
         news = [:]
+        asked = [:]
         clock += 1
         opened = clock
     }
@@ -238,6 +241,7 @@ public struct ReplyBook: Sendable {
         lists[conversationId] = nil
         news[conversationId] = nil
         heardWords[conversationId] = nil
+        asked[conversationId] = nil
         atOpening.removeAll { $0.conversationId == conversationId }
         doubts = doubts.filter { $0.value != conversationId }
         return proposals
@@ -256,6 +260,26 @@ public struct ReplyBook: Sendable {
         told[conversationId] = since
         keep(conversationId, list)
         return true
+    }
+
+    /// News says that these may be others now. Nil: a read it asked for is on its way, and another follows it. Else what
+    /// `reading` gives, for `landed` too. Whoever acted on the server and needs to know how that went doesn't ask here:
+    /// the one on its way may be from before it, so theirs goes out at once.
+    public mutating func ask(_ conversationId: String) -> Int? {
+        guard asked[conversationId]?.reads.ask() == nil else { return nil }
+        let since = reading()
+        var reads = Reread()
+        _ = reads.ask()
+        asked[conversationId] = (since, reads)
+        return since
+    }
+
+    /// The read that `ask` let out ended, with an answer or not. True: news asked meanwhile, unless a snapshot, signing
+    /// out or losing the conversation came first.
+    public mutating func landed(_ conversationId: String, since: Int) -> Bool {
+        guard var going = asked[conversationId], going.since == since else { return false }
+        asked[conversationId] = nil
+        return going.reads.ended().again
     }
 
     /// What can be stopped, the latest last. In a thread, only its own.

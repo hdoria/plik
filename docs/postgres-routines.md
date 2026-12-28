@@ -20,6 +20,14 @@ Editing, turning off and deleting always work, including for an agent that alrea
 
 Each check takes a lock on the agent (`requireRoutineRoom` in `src/core/postgres/routines.ts`) that lasts until the transaction ends. Two people saving at once, or one saving while another makes a reminder, cannot both take the last place.
 
+## Saved again after a lost answer
+
+The page and the phone apps give each new routine an id of their own (`clientId`). If the answer is lost and the person saves the same routine again, the server knows the id and makes nothing. It answers with the routine it made the first time, as it is now, and tells no one again. What was changed meanwhile stays. One that was turned off, or that ran its only time, stays off, even if its date has passed. If someone deleted it, or moved it to where this person can't see it, the server says that it no longer exists and doesn't make it again. Only another save, after that answer, makes a new one. With other words, another time or another place, it is a new routine with another id. Closing the form forgets the id.
+
+The server keeps the id for seven days, for that person alone, and first checks that they may still make this routine. A change to a routine that exists has no id. An older server ignores the id.
+
+A phone in another time zone learns the server's clock from the routines it lists. It sends the lost routine again exactly as it was, and only then changes the time, if it has to. That second save changes the time alone. If someone gave the routine another time meanwhile, that time stays. One that is off tells the phone no clock, so its time stays as it was sent.
+
 ## The team's log
 
 `saveRoutine`, `removeRoutine`, `docRemind` and that approval record `routine.created`, `routine.updated` and `routine.removed` in `activity`, in the transaction of the change. A refusal or a rollback records nothing, and a change that cannot be recorded does not happen. Watching a routine, a run and the pause after a failed permission check are not recorded. Archiving or deleting an agent and removing a person have their own entries.
