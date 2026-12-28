@@ -94,6 +94,7 @@ private struct Page: UIViewRepresentable {
         private var hasPage = false
         private var page: ReturningPage
         private var returning: Bool // another was there before, and this one hasn't shown yet
+        private var refused = false // what answered isn't the computer at home
 
         init(_ parent: Page) {
             self.parent = parent
@@ -118,6 +119,7 @@ private struct Page: UIViewRepresentable {
 
         /// One that was there loads again in its place, so the way back through its links stays as it was.
         private func load(_ web: WKWebView) {
+            refused = false
             if hasPage { web.reload() } else { web.load(URLRequest(url: parent.start)) }
         }
 
@@ -147,8 +149,9 @@ private struct Page: UIViewRepresentable {
         /// Back in the app with no connection, or away from the computer at home: WebKit leaves it blank.
         func webView(_ web: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
             let error = error as NSError
-            // Cancelled: another load took its place. 102: it came as a file (WebKit's "interrupted by a policy change").
-            let went = (error.domain == NSURLErrorDomain && error.code == NSURLErrorCancelled) || (error.domain == "WebKitErrorDomain" && error.code == 102)
+            // Cancelled: another load took its place, unless its certificate was refused. 102: it came as a file (WebKit's
+            // "interrupted by a policy change").
+            let went = (error.domain == NSURLErrorDomain && error.code == NSURLErrorCancelled && !refused) || (error.domain == "WebKitErrorDomain" && error.code == 102)
             if returning, !went, let address = page.address { parent.onStopped(address) }
         }
 
@@ -160,7 +163,9 @@ private struct Page: UIViewRepresentable {
 
         // A computer at home: its own certificate, the one whose fingerprint came in the QR code (Pin).
         func webView(_ web: WKWebView, respondTo challenge: URLAuthenticationChallenge) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
-            Pin.answer(challenge, pin: parent.server.pin)
+            let answer = Pin.answer(challenge, pin: parent.server.pin)
+            if answer.0 == .cancelAuthenticationChallenge { refused = true }
+            return answer
         }
 
         // MARK: where it may go

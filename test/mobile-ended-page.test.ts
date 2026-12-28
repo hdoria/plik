@@ -52,6 +52,7 @@ describe("the server's page on the iPhone", () => {
 
   it("loads in its place, and opens where it was going if it never showed", () => {
     expect(body("private func load(_ web: WKWebView)")).toStrictEqual([
+      "refused = false",
       "if hasPage { web.reload() } else { web.load(URLRequest(url: parent.start)) }",
     ]);
   });
@@ -63,10 +64,14 @@ describe("the server's page on the iPhone", () => {
       )
     ).toStrictEqual([
       "let error = error as NSError",
-      'let went = (error.domain == NSURLErrorDomain && error.code == NSURLErrorCancelled) || (error.domain == "WebKitErrorDomain" && error.code == 102)',
+      'let went = (error.domain == NSURLErrorDomain && error.code == NSURLErrorCancelled && !refused) || (error.domain == "WebKitErrorDomain" && error.code == 102)',
       "if returning, !went, let address = page.address { parent.onStopped(address) }",
     ]);
     expect(page).toContain("returning = parent.again\n");
+    // Someone else's computer at the address of the one at home: WebKit says that load was cancelled.
+    expect(page).toContain(
+      "if answer.0 == .cancelAuthenticationChallenge { refused = true }"
+    );
     expect(screen).toContain("again: asked != nil,");
   });
 
