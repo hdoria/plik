@@ -23,8 +23,8 @@ struct AiOptionsTests {
         let entries = try connected().entries(catalog, now: nil)
         #expect(entries[0] == AiEntry(value: nil, name: "Claude Sonnet 5.6"))
         #expect(entries[1] == AiEntry(value: AiChoice(provider: "openai", model: "gpt-6.2-sol", account: "c1"), name: "GPT-6.2 Sol", from: "ChatGPT do time"))
-        // A subscription offers less than the key.
-        #expect(entries.filter { $0.value?.account == "c1" }.count == 3)
+        let subscription = entries.filter { $0.value?.account == "c1" }
+        #expect(subscription.compactMap { $0.value?.model } == ["gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna", "gpt-6.3-astra"])
         #expect(entries.filter { $0.value?.provider == "anthropic" && $0.from == "Anthropic" }.count == 4)
         // A provider this app doesn't know has no models to show.
         #expect(!entries.contains { $0.value?.provider == "um-novo" })
