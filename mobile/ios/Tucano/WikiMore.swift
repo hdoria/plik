@@ -62,7 +62,7 @@ struct WikiSourcesScreen: View {
                 Button { Task { await open(s) } } label: {
                     HStack(spacing: 12) {
                         Image(systemName: ["conversation": "bubble.left.and.bubble.right", "message": "text.bubble", "note": "note.text", "file": "doc", "link": "link"][s.kind ?? ""] ?? "doc")
-                            .foregroundStyle(Theme.accent).frame(width: 28)
+                            .foregroundStyle(Theme.accent).frame(minWidth: 28)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(s.title ?? String(localized: "Fonte")).font(.subheadline.weight(.medium)).foregroundStyle(Theme.text).lines(2)
                             Text(status(s)).font(.caption).foregroundStyle(s.status == "failed" ? Theme.danger : Theme.text3)

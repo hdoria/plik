@@ -227,17 +227,23 @@ struct WikiEditor: View {
     @State private var body_ = ""
     @State private var error: String?
     @State private var busy = false
+    @FocusState private var writing: Bool
 
     var body: some View {
         NavigationStack {
-            TextEditor(text: $body_)
+            TextEditor(text: $body_).focused($writing)
                 .textStyle(.message, design: .monospaced)
                 .scrollContentBackground(.hidden)
                 .padding(.horizontal, 12)
                 .background(Theme.bg)
-                .safeAreaInset(edge: .top) { if let error { Text(error).font(.footnote).foregroundStyle(Theme.danger).padding(8) } }
-                .navigationTitle(page.title)
-                .navigationBarTitleDisplayMode(.inline)
+                .safeAreaInset(edge: .top) {
+                    VStack(spacing: 0) {
+                        // The page scrolls under it, and beside the keyboard there is little room left: not while writing.
+                        if !writing { WholeTitle().padding(.horizontal, 17) }
+                        if let error { Text(error).font(.footnote).foregroundStyle(Theme.danger).padding(8) }
+                    }
+                }
+                .formTitle(page.title)
                 .discardGuard(dirty: body_ != page.body, busy: busy)
                 .toolbar {
                     ToolbarItem(placement: .confirmationAction) {

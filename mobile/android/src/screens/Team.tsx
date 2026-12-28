@@ -145,7 +145,8 @@ function AgentCard({ store, a }: { store: Store; a: Agent }) {
       style={{ alignSelf: 'stretch', minHeight: 196, borderRadius: 28, overflow: 'hidden', backgroundColor: T.agentSoft(a.color, a.customColor), padding: 16, justifyContent: 'space-between' }}
     >
       <View>
-        <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+        {/* Large letters leave no room for the pill beside the face: it goes under it. */}
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 8 }}>
           <AgentFace agent={a} size={64} working={Presence.isWorking(presence)} />
           <TestBadge agent={a} />
         </View>

@@ -51,7 +51,62 @@ struct DiscardGuard: ViewModifier {
     }
 }
 
+/// The title of a form about something with a name. The top shortens it so that both its buttons stay whole, and larger
+/// text leaves it little room: when it is cut there, `WholeTitle` says all of it in the form. With the normal size of
+/// text the top is the system's own, as in any other sheet.
+private struct FormTitle: ViewModifier {
+    let title: String
+    @Environment(\.dynamicTypeSize) private var chosen
+    @State private var cut = false
+
+    func body(content: Content) -> some View {
+        let large = chosen > .large
+        content
+            .environment(\.cutTitle, large && cut ? title : nil)
+            .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                if large {
+                    ToolbarItem(placement: .principal) {
+                        ViewThatFits(in: .horizontal) {
+                            Text(verbatim: title).onAppear { cut = false }
+                            Text(verbatim: title).onAppear { cut = true }
+                        }
+                        .font(.headline).lineLimit(1).accessibilityAddTraits(.isHeader)
+                    }
+                }
+            }
+    }
+}
+
+/// The title of the form it is the first thing in, whole, when the top has no room for it. VoiceOver already says it
+/// whole there, so it doesn't stop here to say it again.
+struct WholeTitle: View {
+    @Environment(\.cutTitle) private var title
+
+    var body: some View {
+        if let title {
+            Text(verbatim: title).font(.headline).foregroundStyle(Theme.text)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .listRowBackground(Color.clear)
+                .accessibilityHidden(true)
+        }
+    }
+}
+
+private struct CutTitleKey: EnvironmentKey { static let defaultValue: String? = nil }
+
+private extension EnvironmentValues {
+    /// The form's title, while the top shows only its start.
+    var cutTitle: String? {
+        get { self[CutTitleKey.self] }
+        set { self[CutTitleKey.self] = newValue }
+    }
+}
+
 extension View {
+    /// The title at the top of a form about something with a name, for `WholeTitle` to say when it is cut.
+    func formTitle(_ title: String) -> some View { modifier(FormTitle(title: title)) }
+
     /// The form's Cancel button and its swipe down, guarded (DiscardGuard).
     func discardGuard(dirty: Bool, busy: Bool = false, discarded: @escaping () -> Void = {}) -> some View { modifier(DiscardGuard(dirty: dirty, busy: busy, discarded: discarded)) }
 }

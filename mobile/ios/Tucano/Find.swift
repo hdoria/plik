@@ -52,7 +52,7 @@ struct FindResults: View {
     private func result(_ name: String, _ detail: String, _ icon: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 12) {
-                Image(systemName: icon).foregroundStyle(Theme.actionText).frame(width: 28)
+                Image(systemName: icon).foregroundStyle(Theme.actionText).frame(minWidth: 28)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(name).font(.subheadline.bold()).lines(1)
                     Text(detail).font(.subheadline).foregroundStyle(Theme.text2).lines(2, large: 4)
