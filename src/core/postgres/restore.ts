@@ -1,7 +1,7 @@
 // What a restored copy goes through before anyone signs in to it (docs/postgres-restore.md). Used by the disposable
 // proof and by `server.js reconcile`, which restores a company's installation (docs/backup.md).
 import { isDeepStrictEqual } from 'node:util'
-import { eq, inArray, isNotNull, sql } from 'drizzle-orm'
+import { eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
 import type { Pool, PoolClient } from 'pg'
 import { lockAdministration, PostgresAdministration } from './administration'
 import { retireAgent } from './agent-deletion'
@@ -112,8 +112,11 @@ export async function reconcile(admin: Pool, log: RevocationLog, now: number): P
     await db.delete(runners)
     await db.delete(computerAccess)
     // Whatever its runner has of a desktop's files may be newer than the copy, or somebody may have had them erased. Each
-    // desktop waits for somebody to choose. What was to be erased still is: only the copies that somebody asked for go.
-    await db.update(deskHomes).set({ unsure: true })
+    // desktop waits for somebody to choose, also one that had none by then: it may have opened since. What was to be
+    // erased still is: only the copies that somebody asked for go.
+    await db.insert(deskHomes)
+      .select(db.select({ agentId: agents.id, runnerId: sql<string>`''`.as('runner_id'), countsId: sql<null>`null::text`.as('counts_id'), countsN: sql<null>`null::bigint`.as('counts_n'), lastN: sql<number>`0`.as('last_n'), unsure: sql<boolean>`true`.as('unsure') }).from(agents).where(isNull(agents.deletedAt)))
+      .onConflictDoUpdate({ target: deskHomes.agentId, set: { unsure: true } })
     // A phone may have been unlinked since the copy. Its grants, contacts, messages and events cascade.
     await db.delete(whatsappNumbers)
     // The recipe or its assignments may have been withdrawn after the copy.

@@ -719,6 +719,39 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(finds(again, agentId)).resolves.toBe("a letter");
     }, 60_000);
 
+    it.each([
+      ["that had been emptied by then", true],
+      ["that had never opened by then", false],
+    ])(
+      "aren't forgotten by a backup of a desktop %s, with their machine away",
+      async (_which, isEmptiedBefore) => {
+        const one = await machine();
+        const agentId = await agent();
+        if (isEmptiedBefore) {
+          await leaves(one, agentId, "a letter");
+          await desks.erase(owner, agentId);
+          await isEmptied(one, agentId);
+        }
+        // Kept after the backup, so the database has no word of it.
+        const copy = await puts(one, agentId, "a sheet");
+        await gone(one);
+        await reconcile(sql, revocationsOf(alpha), Date.now());
+        await computers.setAccess(owner, { agentId, allowed: true });
+        const other = await machine();
+        await expect(asks(agentId)).resolves.toStrictEqual({
+          state: "asks",
+          why: "unseen",
+        });
+        expect(other.box.opened).toHaveLength(1);
+        await machine(one.disk);
+        await expect(asks(agentId)).resolves.toMatchObject({
+          kept: { id: copy.id },
+          why: "other",
+        });
+      },
+      60_000
+    );
+
     it("are found on a runner nobody wrote down, instead of opening empty on another", async () => {
       const one = await machine();
       const agentId = await agent();
