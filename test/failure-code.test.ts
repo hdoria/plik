@@ -1,5 +1,5 @@
 // The code the server's log gives of a failure (failureCode, in
-// src/server/failure-code.ts): the long ones of certificates and TLS, and
+// src/core/failure-code.ts): the long ones of certificates and TLS, and
 // nothing else that is as long. And the log of the pages when a new connection
 // finds a certificate of the database that isn't accepted.
 import { once } from "node:events";
@@ -12,9 +12,9 @@ import { TLSSocket } from "node:tls";
 
 import { afterEach, describe, expect, it } from "vitest";
 
+import { failureCode } from "../src/core/failure-code";
 import { openPool } from "../src/core/postgres/installation";
 import type { RevocationLog } from "../src/core/postgres/revocations";
-import { failureCode } from "../src/server/failure-code";
 import { PostgresChatPages } from "../src/server/postgres-chat";
 
 const fixture = (name: string): string =>

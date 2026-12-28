@@ -4,15 +4,16 @@
 // with POSTGRES_PROOF=1.
 import { randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
 import type { Pool } from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
-import type { Mail } from "../src/core/mail/mailer";
+import type { Mail, Mailer } from "../src/core/mail/mailer";
 import { MailRefusedError } from "../src/core/mail/mailer";
+import { smtpMailer } from "../src/core/mail/smtp";
 import { PostgresAdministration } from "../src/core/postgres/administration";
 import { queueEmail } from "../src/core/postgres/email-codes";
 import { EmailOutbox } from "../src/core/postgres/email-outbox";
@@ -25,6 +26,7 @@ import { setEmail } from "../src/core/postgres/person-emails";
 import { Refusal } from "../src/core/postgres/refusal";
 import { transaction } from "../src/core/postgres/transaction";
 import type { Emails } from "../src/server/emails";
+import type { MailConfig } from "../src/server/mail-config";
 import type {
   PostgresChatPages,
   PostgresMethod,
@@ -33,6 +35,7 @@ import { servePeople } from "../src/server/postgres-people";
 import { emailWriter } from "../src/server/sign-in-email";
 import type { InviteMail } from "../src/shared/administration";
 import { setLang } from "../src/shared/lang";
+import { fakeSmtp } from "./helpers/fake-smtp";
 import { inviteBeside } from "./helpers/older-invites";
 import { waitFor } from "./helpers/postgres-page";
 import {
@@ -100,7 +103,10 @@ async function colleague(): Promise<string> {
 }
 
 // The queue of a server that starts now, over the same database.
-const another = (write: ReturnType<typeof emailWriter>): EmailOutbox =>
+const another = (
+  write: ReturnType<typeof emailWriter>,
+  mailer?: Mailer
+): EmailOutbox =>
   new EmailOutbox(pool, {
     invited: () => {
       told += 1;
@@ -108,7 +114,7 @@ const another = (write: ReturnType<typeof emailWriter>): EmailOutbox =>
     log: (line) => {
       log.push(line);
     },
-    mailer: {
+    mailer: mailer ?? {
       close: () => {
         count += 1;
       },
@@ -120,6 +126,36 @@ const another = (write: ReturnType<typeof emailWriter>): EmailOutbox =>
     secrets,
     write,
   });
+
+// One try to send an invite through a mail server that doesn't take it, and
+// only what the log says of it.
+async function triedOnce(mailer: Mailer): Promise<string[]> {
+  await invite(address());
+  const queue = another(emailWriter(SITE), mailer);
+  queue.kick();
+  await queue.stop();
+  return log;
+}
+
+// The installation's own way to a mail server on this machine.
+const mailerTo = (port: number, security: MailConfig["security"]): Mailer =>
+  smtpMailer(
+    {
+      from: "popos@example.com",
+      host: "127.0.0.1",
+      password: "hush",
+      port,
+      security,
+      user: "popos",
+    },
+    "PopOS"
+  );
+
+const fixture = (name: string): string =>
+  readFileSync(path.join(import.meta.dirname, "fixtures", name), "utf-8");
+
+// As long as the code of a certificate, and in the same letters, as some keys are.
+const KEY = "SECRET7".repeat(4);
 
 const queued = async (): Promise<number> => {
   const { rowCount } = await pool.query("SELECT 1 FROM email_outbox");
@@ -629,6 +665,112 @@ describe.skipIf(!PROOF)("an invite sent by email", () => {
       await waitFor("the pages to be told", () => told === 1);
       await expect(mailOf(id)).resolves.toBe("failed");
       expect(mails).toHaveLength(0);
+    },
+    LATE
+  );
+
+  it(
+    "says in the log that the mail server is stopped",
+    async () => {
+      const smtp = await fakeSmtp();
+      await smtp.close();
+      await expect(
+        triedOnce(mailerTo(smtp.port, "starttls"))
+      ).resolves.toStrictEqual(["[email] not sent yet: ESOCKET ECONNREFUSED"]);
+    },
+    LATE
+  );
+
+  it(
+    "says in the log that the mail server's certificate isn't accepted",
+    async () => {
+      const smtp = await fakeSmtp({
+        starttls: true,
+        tls: { cert: fixture("test-root.crt"), key: fixture("test-root.key") },
+      });
+      try {
+        await expect(
+          triedOnce(mailerTo(smtp.port, "starttls"))
+        ).resolves.toStrictEqual([
+          "[email] not sent yet: ESOCKET DEPTH_ZERO_SELF_SIGNED_CERT",
+        ]);
+      } finally {
+        await smtp.close();
+      }
+    },
+    LATE
+  );
+
+  // `tls` at the port of `starttls`.
+  it(
+    "says in the log that the mail server's port doesn't start with TLS",
+    async () => {
+      const smtp = await fakeSmtp();
+      try {
+        await expect(
+          triedOnce(mailerTo(smtp.port, "tls"))
+        ).resolves.toStrictEqual([
+          "[email] not sent yet: ESOCKET ERR_SSL_WRONG_VERSION_NUMBER",
+        ]);
+      } finally {
+        await smtp.close();
+      }
+    },
+    LATE
+  );
+
+  it.each([
+    [
+      "a key where the reason goes",
+      { code: "ESOCKET", originalCode: KEY },
+      ": ESOCKET",
+    ],
+    [
+      "a key in place of the code",
+      { code: KEY, originalCode: "ECONNREFUSED" },
+      ": ECONNREFUSED",
+    ],
+    [
+      "an address where the reason goes",
+      { code: "ESOCKET", originalCode: "10.0.0.2:587" },
+      ": ESOCKET",
+    ],
+    [
+      "a list where the reason goes",
+      { code: "ESOCKET", originalCode: ["ECONNREFUSED"] },
+      ": ESOCKET",
+    ],
+    [
+      "the same code twice",
+      { code: "ECONNRESET", originalCode: "ECONNRESET" },
+      ": ECONNRESET",
+    ],
+    [
+      "the answer to a sign-in that was refused",
+      { code: "EAUTH", response: `535 ${KEY}`, responseCode: 535 },
+      ": EAUTH 535",
+    ],
+    [
+      "a key where the answer's number goes",
+      { code: "EPROTOCOL", responseCode: KEY },
+      ": EPROTOCOL",
+    ],
+    ["no code", {}, ":"],
+  ])(
+    "says in the log only codes, each once, of a failure with %s",
+    async (_what, more, said) => {
+      const mailer: Mailer = {
+        close: () => {
+          count += 1;
+        },
+        send: async ({ to }) => {
+          await Promise.resolve();
+          throw Object.assign(new Error(`no ${to}, ${KEY}`), more);
+        },
+      };
+      await expect(triedOnce(mailer)).resolves.toStrictEqual([
+        `[email] not sent yet${said}`,
+      ]);
     },
     LATE
   );

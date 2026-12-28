@@ -1,7 +1,7 @@
 // The code of what failed, for the server's log. Of an error the log says only
 // its kind and this: its own words can carry an address, a credential or what
 // somebody wrote.
-import { codeOf } from "../core/postgres/installation";
+import { codeOf } from "./postgres/installation";
 
 // Why a certificate isn't accepted, in the names Node has for it
 // (X509Pointer::ErrorCode and checkServerIdentity, in its source) that are too
