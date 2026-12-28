@@ -189,6 +189,8 @@ struct ProposalView: View {
     var wholeOf: Data?
     /// What it is in a list with, so a tap meant for the one that was in its place decides nothing. Empty when it is alone.
     let among: String
+    /// Where the card is, when what is under it moves it.
+    var place: Binding<Standing>?
     /// Whether the card it was decided on stays to say how it ended.
     var staysToTell: () -> Bool = { false }
     var onDecided: () -> Void = {}
@@ -281,11 +283,11 @@ struct ProposalView: View {
             }
         }
         if !p.editableTexts.isEmpty { Button("Editar o texto") { editing = true }.accessibilityLabel(named(String(localized: "Editar o texto"), shown)).buttonStyle(.quiet) }
-        if !texts.isEmpty { Button("Desfazer minhas mudanças") { store.ownWords[p.id] = nil }.accessibilityLabel(named(String(localized: "Desfazer minhas mudanças"), shown)).buttonStyle(.quiet) }
+        if !texts.isEmpty { Button("Desfazer minhas mudanças") { if standing.takes(store, place: place?.wrappedValue) { store.ownWords[p.id] = nil } }.accessibilityLabel(named(String(localized: "Desfazer minhas mudanças"), shown)).buttonStyle(.quiet) }
     }
 
     private func decide(_ approve: Bool, _ texts: [String: String]) {
-        guard standing.takes(store) else { return }
+        guard standing.takes(store, place: place?.wrappedValue) else { return }
         refused = nil
         Task {
             do {
@@ -376,18 +378,20 @@ struct ChatProposal: View {
     let conversationId: String
     let thread: String?
     @Environment(Store.self) private var store
+    @State private var place = Standing()
 
     var body: some View {
         let waiting = store.proposals(conversationId, thread: thread).first
         if let reply = waiting ?? store.endedProposal(conversationId, thread: thread) {
             let card = VStack(spacing: 0) {
-                ProposalView(reply: reply, among: "", staysToTell: { ended(reply.id) })
+                ProposalView(reply: reply, among: "", place: $place, staysToTell: { ended(reply.id) })
                 if waiting == nil { Button("Fechar") { store.closeProposal(reply.proposal?.id ?? "") }.buttonStyle(.quiet) }
             }
             .padding(14)
             // As tall as it is, up to the limit: then it scrolls.
             ViewThatFits(in: .vertical) { card; ScrollView { card } }
                 .frame(maxHeight: 340)
+                .ends($place)
                 .background(Theme.panel, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
                 .padding(.horizontal, 12).padding(.bottom, 8)
                 .id(reply.id)

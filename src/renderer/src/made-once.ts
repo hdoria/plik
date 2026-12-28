@@ -1,10 +1,13 @@
-// A memory of mine, a message kept in the wiki and an agent: on PostgreSQL, each is
-// made once however many times it is sent before the server confirms it
+import type { Doc, DocFolder } from "../../shared/docs";
+// A memory of mine, a message kept in the wiki, an agent, and a file or a new folder
+// of Documentos: on PostgreSQL, each is made once however many times it is sent
+// before the server confirms it
 // (unconfirmed-requests.ts). Held for the whole page, since the screen that asked
 // may be left and opened again meanwhile.
 import { cleanName } from "../../shared/names";
 import type { Params } from "../../shared/rpc";
 import type { Agent, MemoryScope, Message } from "../../shared/types";
+import { digestOf } from "./digest";
 import { call } from "./rpc";
 import { FailedError, Refused, RpcRejection } from "./rpc-errors";
 import { onPostgres } from "./served";
@@ -12,6 +15,8 @@ import { UnconfirmedRequests } from "./unconfirmed-requests";
 
 const unconfirmed = new UnconfirmedRequests();
 const agents = new UnconfirmedRequests<Agent>();
+const docs = new UnconfirmedRequests<Doc>();
+const folders = new UnconfirmedRequests<DocFolder>();
 // The names of the agents asked for whose answer was lost: each may have been made.
 let lostNames = new Set<string>();
 
@@ -19,6 +24,8 @@ let lostNames = new Set<string>();
 export const forgetUnconfirmed = (): void => {
   unconfirmed.clear();
   agents.clear();
+  docs.clear();
+  folders.clear();
   lostNames = new Set();
 };
 
@@ -87,3 +94,63 @@ export const createAgentOnce = async (
 // An agent with this name was asked for, and no one knows whether it was made.
 export const mayBeMade = (name: string): boolean =>
   lostNames.has(nameKey(name));
+
+// `reading`: what is in the file, in base64, handed over as it is read. The same file may be answered for meanwhile.
+// The answer is the file as it is now, which may be in another folder than the one it was sent to.
+export const addDocOnce = async (
+  folderId: string,
+  name: string,
+  reading: Promise<string>
+): Promise<Doc> => {
+  if (!onPostgres()) {
+    return await call("docAdd", { data: await reading, folderId, name });
+  }
+  const digest = async (): Promise<string> =>
+    await digestOf(JSON.stringify(["docAdd", folderId, name, await reading]));
+  return await docs.send(
+    digest(),
+    async (clientId) =>
+      await call("docAdd", { clientId, data: await reading, folderId, name })
+  );
+};
+
+// The same, for Chegada. With a suggestion it is another request than without.
+export const addArrivalOnce = async (
+  name: string,
+  consent: boolean,
+  reading: Promise<string>
+): Promise<Doc> => {
+  const choice = consent ? { consent } : {};
+  if (!onPostgres()) {
+    return await call("docInboxAdd", { data: await reading, name, ...choice });
+  }
+  const digest = async (): Promise<string> =>
+    await digestOf(
+      JSON.stringify(["docInboxAdd", name, consent, await reading])
+    );
+  return await docs.send(
+    digest(),
+    async (clientId) =>
+      await call("docInboxAdd", {
+        clientId,
+        data: await reading,
+        name,
+        ...choice,
+      })
+  );
+};
+
+// `parentId`: the one it goes in, or null at the top.
+export const createFolderOnce = async (
+  parentId: string | null,
+  name: string
+): Promise<DocFolder> => {
+  const asked = { name, parentId, rule: "" };
+  if (!onPostgres()) {
+    return await call("docFolderSave", asked);
+  }
+  return await folders.send(
+    JSON.stringify([parentId, name.trim()]),
+    async (clientId) => await call("docFolderSave", { ...asked, clientId })
+  );
+};

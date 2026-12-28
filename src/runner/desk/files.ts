@@ -10,6 +10,7 @@ import {
   rmdirSync,
   unlinkSync,
 } from "node:fs";
+import type { Stats } from "node:fs";
 
 const SLASH = Buffer.from("/");
 const DOT = ".".codePointAt(0);
@@ -26,7 +27,7 @@ const inside = (folder: Buffer): One[] =>
   }));
 
 // Of a folder of one's own, also one that was shut to stop whoever empties it.
-const within = (folder: Buffer): One[] => {
+export const within = (folder: Buffer): One[] => {
   chmodSync(folder, 0o700);
   return inside(folder);
 };
@@ -43,13 +44,17 @@ export function remove(at: Buffer): void {
   }
 }
 
-// Files and folders with a name one can see, that nobody can run. A hidden one
-// is a program's own: settings, fonts and the like, which the next program would
-// read by itself, or the mark of a document that was open.
+// Files and folders with a name one can see. A hidden one is a program's own:
+// settings, fonts and the like, which the next program would read by itself, or
+// the mark of a document that was open.
+export const mayStay = (name: Buffer, it: Stats): boolean =>
+  name[0] !== DOT && (it.isDirectory() || it.isFile());
+
+// Only those, and that nobody can run.
 export function keepFiles(folder: Buffer): void {
   for (const { at, name } of within(folder)) {
     const it = lstatSync(at);
-    if (name[0] === DOT || !(it.isDirectory() || it.isFile())) {
+    if (!mayStay(name, it)) {
       remove(at);
     } else if (it.isDirectory()) {
       keepFiles(at);

@@ -32,7 +32,8 @@ Object.assign(document, { oninput: null });
 Object.assign(window, { tucano: {} });
 
 type Sent = Record<string, string | undefined>;
-const { rpc } = vi.hoisted(() => ({
+const { confirms, rpc } = vi.hoisted(() => ({
+  confirms: vi.fn<() => Promise<boolean>>(),
   rpc: vi.fn<(method: Method, params?: Sent) => Promise<unknown>>(),
 }));
 vi.mock(import("../src/renderer/src/rpc"), async (original) => ({
@@ -42,7 +43,7 @@ vi.mock(import("../src/renderer/src/rpc"), async (original) => ({
 }));
 vi.mock(import("../src/renderer/src/components/Dialogs"), async (original) => ({
   ...(await original()),
-  confirmDialog: async () => await Promise.resolve(true),
+  confirmDialog: confirms,
 }));
 vi.mock(import("../src/renderer/src/store"), async (original) => {
   const real = await original();
@@ -181,6 +182,7 @@ beforeEach(() => {
   knowsIds = true;
   count = 0;
   next = [];
+  confirms.mockReset().mockResolvedValue(true);
   setServed({
     postgres: { methods: ["snapshot", "addMemory", "wikiKeepMessage"] },
   });
@@ -361,5 +363,32 @@ describe("a memory", () => {
     await MEMORY.ask("Closed");
     await MEMORY.ask(" Closed ");
     expect(new Set(ids())).toHaveProperty("size", 1);
+  });
+});
+
+describe("a message kept in the wiki", () => {
+  it("is what it says once the person confirms, when it was edited with the window open", async () => {
+    await MESSAGE.open();
+    next = ["lost"];
+    const line: { confirm?: (yes: boolean) => void } = {};
+    confirms.mockImplementationOnce(
+      async () =>
+        await new Promise((resolve) => {
+          line.confirm = resolve;
+        })
+    );
+    await MESSAGE.ask("Closed on Mondays");
+    root.render(
+      <KeepInWiki icon message={{ id: "m1", text: "Open on Mondays" }} />
+    );
+    await settle();
+    expect(sent()).toHaveLength(0);
+    line.confirm?.(true);
+    await settle();
+    expect(said()).toContain("No answer.");
+    await MESSAGE.ask("Open on Mondays");
+    expect(new Set(ids())).toHaveProperty("size", 1);
+    expect(made).toStrictEqual(["item-1"]);
+    expect(MESSAGE.asks()).toBeFalsy();
   });
 });

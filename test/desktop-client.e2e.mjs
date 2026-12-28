@@ -81,6 +81,11 @@ async function launch() {
     dialog.showMessageBox = async (...a) => {
       const o = a.length > 1 ? a[1] : a[0]
       globalThis.__asked.push({ message: o.message, detail: o.detail })
+      // Too soon after the question came up, no yes counts.
+      // oxlint-disable-next-line promise/avoid-new -- a short wait
+      await new Promise((resolve) => {
+        setTimeout(resolve, 1000)
+      })
       return { response: 0 }
     }
   })

@@ -1561,6 +1561,7 @@ export class AgentReplies implements ChatAgents {
     }
     const only = readFrom(state.uses)
     const served = await this.options.services?.serve(asked, {
+      thread: row.thread_id,
       permit: async (c) => await this.permitted(c, row, call, state),
       signal: AbortSignal.any([signal, AbortSignal.timeout(left)]),
       ...(state.asking?.may === 'waits' ? { reads: true } : {}),
@@ -2151,11 +2152,11 @@ export class AgentReplies implements ChatAgents {
         }
         const also = missed === '' ? '' : `\n\n${missed}`
         // oxlint-disable-next-line eslint/no-await-in-loop -- the end of it, unless it starts over
-        await this.answer(row, made.text + also, 'done', undefined, Date.now(), { file: made.file, withoutFiles: made.withoutFile + also, inFile: `${JSON.stringify(state.file)}\n${outcome.text}`, reads: state.results, recalled, uses: state.uses, state })
+        await this.answer(row, made.text + also, 'done', undefined, Date.now(), { reportsReads: true, file: made.file, withoutFiles: made.withoutFile + also, inFile: `${JSON.stringify(state.file)}\n${outcome.text}`, reads: state.results, recalled, uses: state.uses, state })
       } else {
         const text = outcome.text.length > this.limits.answer ? `${cut(outcome.text, this.limits.answer - 1).text.trimEnd()}…` : outcome.text
         // oxlint-disable-next-line eslint/no-await-in-loop -- the end of it, unless it starts over
-        await this.answer(row, text, 'done', undefined, Date.now(), { reads: state.results, recalled, uses: state.uses, state, truncated: outcome.cut || outcome.text.length > this.limits.answer, quiet: isQuiet(row, outcome, state.missed) })
+        await this.answer(row, text, 'done', undefined, Date.now(), { reads: state.results, recalled, uses: state.uses, reportsReads: true, state, truncated: outcome.cut || outcome.text.length > this.limits.answer, quiet: isQuiet(row, outcome, state.missed) })
       }
       // oxlint-disable-next-line eslint/no-await-in-loop -- one try after the other
       if (state.edited !== true || !(await this.startOver(row, state))) {
@@ -2230,7 +2231,7 @@ export class AgentReplies implements ChatAgents {
     const truncated = text !== '' && (said?.cut === true || found.length > room)
     // Cut, its words come last: what continues them starts from where they end.
     const parts = truncated ? [note, text] : [text, note]
-    await this.answer(row, parts.filter(Boolean).join('\n\n'), 'done', undefined, Date.now(), { reads: state.results, recalled: state.recalled, state, truncated, uses: state.uses })
+    await this.answer(row, parts.filter(Boolean).join('\n\n'), 'done', undefined, Date.now(), { reads: state.results, recalled: state.recalled, state, truncated, reportsReads: text !== '', uses: state.uses })
   }
 
   private async nothing(row: ReplyRow, silent: boolean): Promise<void> {
@@ -2260,7 +2261,7 @@ export class AgentReplies implements ChatAgents {
   // With a question, only in their DM, and the question is written with the message. With its `state`, an answer that only
   // an edited wiki page keeps from going out says so there and goes on, for startOver. A `quiet` one passes the same
   // checks and ends without the message.
-  private async answer(row: ReplyRow, text: string, status: 'done' | 'failed', reason?: ReplyFailure, now = Date.now(), carries: { file?: NewAttachment | undefined; limitOf?: LimitOf | undefined; withoutFiles?: string; inFile?: string; named?: readonly string[] | undefined; proposal?: Proposal; question?: Question; reads?: KnowledgeRead[]; recalled?: readonly Recalled[]; uses?: ServiceUse[]; state?: Reading; truncated?: boolean; quiet?: boolean } = {}): Promise<void> {
+  private async answer(row: ReplyRow, text: string, status: 'done' | 'failed', reason?: ReplyFailure, now = Date.now(), carries: { file?: NewAttachment | undefined; limitOf?: LimitOf | undefined; withoutFiles?: string; inFile?: string; named?: readonly string[] | undefined; proposal?: Proposal; question?: Question; reads?: KnowledgeRead[]; recalled?: readonly Recalled[]; uses?: ServiceUse[]; state?: Reading; truncated?: boolean; quiet?: boolean; reportsReads?: boolean } = {}): Promise<void> {
     const { proposal, question, state } = carries
     // It starts over once they approve the internet, and makes them then.
     const made = proposal?.tool === 'use_network' ? [] : state?.computer?.attached ?? []
@@ -2315,7 +2316,15 @@ export class AgentReplies implements ChatAgents {
       return
     }
     if (!written) await this.end(row, 'refused', 'revoked', now)
-    else this.tell(row.requested_by, row.conversation_id)
+    else {
+      this.rememberPages(status, carries)
+      this.tell(row.requested_by, row.conversation_id)
+    }
+  }
+
+  // Approval and refusal notes need the same access checks as an answer, but show no pages on their own.
+  private rememberPages(status: 'done' | 'failed', { reportsReads, quiet, uses }: { reportsReads?: boolean; quiet?: boolean; uses?: ServiceUse[] }): void {
+    if (status === 'done' && reportsReads === true && quiet !== true && uses) this.options.services?.pages.published(uses)
   }
 
   // Ends a reply that is still running, without a message. Whatever ended it, when the agent the AI chose went meanwhile

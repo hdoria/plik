@@ -8,7 +8,7 @@ import { deflateSync } from 'node:zlib'
 import { parseHTML } from 'linkedom'
 import { describe, expect, it } from 'vitest'
 import product from '../config/product.json' with { type: 'json' }
-import { brandCss, brandPageCss, brandVars, checkBrandFile, contrast, defaultBrand, readableOn, readPublicBrand, SURFACES, TEXT_CONTRAST } from '../src/shared/brand'
+import { brandCss, brandPageCss, brandVars, checkBrandFile, contrast, defaultBrand, isBrandFile, readableOn, readPublicBrand, SURFACES, TEXT_CONTRAST, withoutMissingFiles } from '../src/shared/brand'
 import { SKINS } from '../src/shared/skins'
 import { IDENTITY } from '../src/shared/identity'
 import { parseProduct, PRODUCT } from '../src/shared/product'
@@ -220,6 +220,26 @@ describe('brand.json', () => {
   // The part of each rule that lets a look the person picked keep its own colors.
   const plain = ":not([data-skin]:not([data-skin='papel'],[data-skin='desktop']))"
 
+  // A backup takes, and a restore lets in, what isBrandFile says (ops/backup.ts, ops/restore.ts).
+  it('has one rule for the files of its folder, whether brand.json names them or a copy has them', () => {
+    const may = ['art/icon.png', 'art/_icon.png', 'art/-icon.png', 'art/2.icon.png', 'legal/terms.md', 'legal/terms.txt', 'legal/_terms.txt', 'legal/-terms.md', `legal/${'x'.repeat(78)}.md`]
+    const mayNot = ['art/icon.svg', 'art/icon.PNG', 'art/a..b.png', 'art/.icon.png', 'art/sub/icon.png', 'art/../icon.png', 'art/terms.md', '/art/icon.png', './art/icon.png', 'legal/icon.png', 'legal/terms.pdf', 'legal/terms.txt\n', 'legal/\u001B[2J.txt', 'legal\\terms.md', `legal/${'x'.repeat(79)}.md`, 'notes.txt', '']
+    const named = [...may, ...mayNot].filter((path) => [{ icon: path }, { legal: { terms: path } }, { legal: { privacy: path } }, { legal: { vendors: path } }].some((fields) => checkBrandFile({ name: 'Acme', ...fields }).brand !== undefined))
+    expect(named).toStrictEqual(may)
+    expect([...may, ...mayNot].filter(isBrandFile)).toStrictEqual(may)
+    expect(isBrandFile('brand.json')).toBeTruthy()
+  })
+
+  it('loses only the fields whose file is missing, and stays as it was written when none is', () => {
+    const written = '{ "name": "Ac\u3164me", "icon": "art/icon.png", "legal": { "terms": "legal/terms.txt", "privacy": "legal/privacy.pdf", "vendors": 3 }, "other": [1] }'
+    expect(withoutMissingFiles(written, (path) => ['art/icon.png', 'legal/terms.txt'].includes(path))).toStrictEqual({ json: written, missing: [] })
+    const { json, missing } = withoutMissingFiles(written, () => false)
+    expect(missing).toStrictEqual([{ field: 'icon', path: 'art/icon.png' }, { field: 'legal.terms', path: 'legal/terms.txt' }])
+    // What is wrong with it for any other reason is still there to be refused.
+    expect(JSON.parse(json)).toStrictEqual({ name: 'Ac\u3164me', legal: { privacy: 'legal/privacy.pdf', vendors: 3 }, other: [1] })
+    for (const other of ['{"name":', '[]', 'null', '{"name":"Acme","legal":"legal/terms.txt","icon":7}']) { expect(withoutMissingFiles(other, () => false)).toStrictEqual({ json: other, missing: [] }) }
+  })
+
   it('dresses the plain look, and leaves a look the person picked in its own colors', () => {
     const [root] = /html:root\[data-brand\]\S*\[data-theme='light'\](?=,)/u.exec(brandCss(checkBrandFile(ACME).brand!.theme!))!
     const dressed = (skin: string): boolean => parseHTML(`<html data-brand data-theme="light" ${skin}></html>`).document.documentElement.matches(root)
@@ -322,6 +342,39 @@ describe('a server with BRAND_DIR', () => {
     expect(bad({ name: 'Acme', icon: 'art/icon.png' }, { 'art/icon.png': '<svg onload=alert(1)>' })).toEqual(['icon: art/icon.png is not a PNG'])
     expect(bad({ name: 'Acme', legal: { terms: 'legal/terms.md' } }, { 'legal/terms.md': Buffer.from([0xff, 0xfe, 0x00]) })).toEqual(['legal.terms: legal/terms.md is not UTF-8 text'])
     expect(() => loadServerBrand({ brandDir: 'relative/brand', pageDir: pageDir() })).toThrow(BrandError)
+  })
+
+  it('reads files in memory as it reads the folder, and refuses them in the same words', () => {
+    const read = (o: { brandDir: string } | { files: Map<string, Buffer> }): unknown => {
+      try {
+        return loadServerBrand({ ...o, pageDir: page })
+      } catch (error) {
+        if (error instanceof BrandError) { return error.problems }
+        throw error
+      }
+    }
+    const page = pageDir()
+    const icon = { name: 'Acme', icon: 'art/icon.png' }
+    const terms = { name: 'Acme', legal: { terms: 'legal/terms.md' } }
+    const brands: [unknown, Record<string, Buffer | string>][] = [
+      [ACME, { 'art/icon.png': png(256), 'legal/terms.md': 'Terms', 'legal/privacy.md': 'Privacy' }],
+      [ACME, {}],
+      ['{not json', {}],
+      [{ name: 'Acme', support: { email: 'x'.repeat(16 * 1024) } }, {}],
+      [{ name: 'Ac\u3164me' }, {}],
+      [icon, { 'art/icon.png': png(100) }],
+      [icon, { 'art/icon.png': Buffer.alloc(256 * 1024 + 1) }],
+      [terms, { 'legal/terms.md': 'x'.repeat(64 * 1024) }],
+      [terms, { 'legal/terms.md': 'x'.repeat(64 * 1024 + 1) }],
+      [terms, { 'legal/terms.md': '' }]
+    ]
+    const told = brands.map(([brand, files]) => {
+      const inMemory = { 'brand.json': typeof brand === 'string' ? brand : JSON.stringify(brand), ...files }
+      const fromMemory = read({ files: new Map(Object.entries(inMemory).map(([name, body]) => [name, Buffer.from(body)])) })
+      expect(fromMemory).toStrictEqual(read({ brandDir: brandDir(brand, files) }))
+      return Array.isArray(fromMemory) ? fromMemory.length : 'taken'
+    })
+    expect(told).toStrictEqual(['taken', 3, 1, 1, 1, 1, 1, 'taken', 1, 'taken'])
   })
 
   it('says which hidden character stops the server, since the name looks right', () => {

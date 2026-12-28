@@ -30,7 +30,7 @@ The server asks for consent before catalogue suggestions and before answering a 
 
 ## Private arrivals and reminders
 
-Chegada stores each upload in the sender’s personal folder (`docInboxAdd`). The default choice sends nothing to AI. Opting in for that file lets the configured service receive its name, up to 12,000 characters and up to 40 visible paths of editable team folders. The service can suggest a name, folder, summary and up to six future dates. If the sender has a review in progress or the installation has two, the server refuses the request for analysis before saving. The sender can save without analysis or try later. Once accepted, the upload commits before the service call. The page waits for the suggestion before offering the next file. If [the server stops](server.md) meanwhile, the file stays without the suggestion. After a lost response, check the personal folder before retrying.
+Chegada stores each upload in the sender’s personal folder (`docInboxAdd`). The default choice sends nothing to AI. Opting in for that file lets the configured service receive its name, up to 12,000 characters and up to 40 visible paths of editable team folders. The service can suggest a name, folder, summary and up to six future dates. If the sender has a review in progress or the installation has two, the server refuses the request for analysis before saving. The sender can save without analysis or try later. Once accepted, the upload commits before the service call. The page waits for the suggestion before offering the next file. If [the server stops](server.md) meanwhile, the file stays without the suggestion. After a lost response, [the same file sent again](#asking-again-after-a-lost-answer) is found and not analysed again.
 
 Only the uploader sees suggestions. A move requires the reviewed version and, for a team destination, its current audience. `docUnfile` can return a filed document to the uploader’s personal folder only if nobody else can see it. New versions discard the earlier suggestions and dates.
 
@@ -106,6 +106,24 @@ The server allows one question per person at a time. It checks every file it sen
 The browser checks the 10 MiB limit before reading the file. For PDF, Word and Excel, the server starts a separate worker before opening the write transaction. At most two workers run at once. A third upload that needs a reader asks the person to retry. A worker gets 20 seconds and a 192 MiB limit on the old generation of its JavaScript heap. If extraction fails, the original file is still available and search can use the file name. If [the server stops](server.md) first, the file is not kept: its reader ends at once, or it leaves the line, and the person is told to try again. A file already read is saved before the server ends.
 
 Removing a person blocks access to their personal files. Their rows remain in the database and count towards the size of a backup. The server has no automatic retention schedule.
+
+## Asking again after a lost answer
+
+`docAdd`, `docInboxAdd` and `docFolderSave`, when it makes a folder, take a `clientId`: the id that the page gives each request, with up to 100 visible characters. The same request sent again with the same id makes nothing more, also when both arrive together. It answers with the file or the folder that the first one made, as it is now. The receipt stays in `made_receipts` for 7 days ([made-once.ts](../src/core/postgres/made-once.ts)), with a digest of what was sent and not its name or its bytes. It is written with the file or the folder, so a request that failed leaves none.
+
+- The server checks first that the person may still save in the folder they chose, with the refusals of any other request. Then comes the receipt, and only then the name, the limits and the space, which may be the ones that file took.
+- One renamed, with a new version, approved or moved to where the person can see it comes as it is now, in the folder it is in now. The page names that folder only if it is the one they chose. Otherwise it says that the file was kept in Documents.
+- One in the trash isn't made again and isn't said to be kept: the person hears that it is in the trash, where they can restore it.
+- One that was deleted, or that is now where the person can't see it, isn't made again either. Both get the same answer, that it doesn't exist or they don't have access to it, so nothing tells them its new name or place, or whether it is still there.
+- After those three answers, which have the code `not-found`, what the page sends next is another request.
+- The same id with other content is refused: another folder, name, summary or bytes, or for a folder its description, access or approval. The choice of asking AI for suggestions is part of it too.
+- Nothing is told or asked again. The pages don't read the documents again, whoever approves isn't asked twice, and the AI isn't called again, also when the first request ended without a suggestion. While the AI still reads the file, the same request finds it saved.
+- The text of a file isn't read again to find it.
+- With an `id`, `docFolderSave` changes a folder that is there, and takes no `clientId`. Without one, each request makes something, as before. The SQLite core doesn't use the field.
+
+`docSaveArtifact` and `docAddVersion` don't need it. Saving an attachment again finds [the copy in that folder](#saving-a-chat-attachment). A new version names the one it replaces, so the second try adds none. A page that already shows the new version hears that the file matches it. One that doesn't is asked to open the file again.
+
+The page sends the same id while the same file goes to the same folder, or the same folder name to the same place, and the first request wasn't confirmed. When several files go at once, each has its own. A file dropped again while it is still going up isn't sent twice, and both tries end the same way. Sent again after it was confirmed, it is another file. The page forgets the ids when it is reloaded or the person signs out.
 
 ## Versions
 
@@ -214,6 +232,8 @@ The document version tests cover stale edits, restoration, quota accounting and 
 ```sh
 POSTGRES_PROOF=1 npx vitest run test/postgres-documents.test.ts test/postgres-documents-team.test.ts test/postgres-document-versions.test.ts test/postgres-stop-ai.test.ts
 ```
+
+`test/postgres-document-made-once.test.ts` covers files and folders asked for again: twice in a row and at once, with other content, after a move, the trash or a deletion, without access, with the limits full, after a failure, and with approval or an AI suggestion. Run it with `POSTGRES_PROOF=1`. `test/documents-made-once-ui.test.tsx` runs in the normal suite: which id the page sends, and what it says.
 
 `test/postgres-document-audit.test.ts` covers the team's log: each entry, a refusal and a rollback leaving none, who reads them, and the limit on reminders when two are asked at once. Run it with `POSTGRES_PROOF=1`.
 

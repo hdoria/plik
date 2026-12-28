@@ -178,7 +178,7 @@
       "count": 1
     },
     "require-unicode-regexp": {
-      "count": 5
+      "count": 4
     },
     "typescript/dot-notation": {
       "count": 10
@@ -1238,9 +1238,6 @@
       "count": 10
     },
     "promise/prefer-await-to-callbacks": {
-      "count": 1
-    },
-    "require-await": {
       "count": 1
     },
     "require-unicode-regexp": {
@@ -10773,7 +10770,7 @@
       "count": 2
     },
     "require-await": {
-      "count": 15
+      "count": 14
     },
     "require-unicode-regexp": {
       "count": 1
@@ -10800,7 +10797,7 @@
       "count": 7
     },
     "typescript/return-await": {
-      "count": 16
+      "count": 14
     },
     "typescript/strict-boolean-expressions": {
       "count": 28
@@ -10812,7 +10809,7 @@
       "count": 1
     },
     "unicorn/no-await-expression-member": {
-      "count": 7
+      "count": 6
     },
     "unicorn/no-negated-condition": {
       "count": 3
@@ -24354,16 +24351,13 @@
       "count": 1
     },
     "no-await-in-loop": {
-      "count": 4
+      "count": 2
     },
     "no-inline-comments": {
       "count": 1
     },
-    "no-nested-ternary": {
-      "count": 1
-    },
     "no-plusplus": {
-      "count": 8
+      "count": 6
     },
     "no-void": {
       "count": 1
@@ -28573,7 +28567,7 @@
       "count": 1
     },
     "curly": {
-      "count": 28
+      "count": 25
     },
     "import/consistent-type-specifier-style": {
       "count": 3

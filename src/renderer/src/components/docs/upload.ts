@@ -3,11 +3,12 @@
 import { useRef, useState } from 'react'
 import { L } from '../../../../shared/lang'
 import { acceptsDoc, DOC_EXTENSIONS, MAX_DOC_BYTES, MAX_SERVER_DOC_BYTES, type Doc } from '../../../../shared/docs'
-import { call } from '../../rpc'
+import { addArrivalOnce, addDocOnce } from '../../made-once'
 import { onPostgres, serves } from '../../served'
 import { toast } from '../../store'
 import { message } from '../Invite'
 import { sendToWiki } from './DocActions'
+import { treeNow } from './useDocs'
 
 export const ACCEPT = DOC_EXTENSIONS.join(',') // for the file picker
 const MEDIA = /\.(mp4|mov|avi|mkv|webm|m4v|mp3|wav|m4a|aac|flac|ogg)$/i
@@ -40,6 +41,16 @@ export const base64 = (f: File): Promise<string> =>
     r.readAsDataURL(f)
   })
 
+const keptIn = (kept: number, folderName: string): string =>
+  kept === 1 ? L('ui.docs.upload.keptInFoldername', { folderName }) : L('ui.docs.upload.keptFilesKeptInFoldername', { kept, folderName })
+
+// One sent again after its answer was lost may have been moved meanwhile: the notice doesn't name a folder it isn't in.
+const isPersonal = async (docs: Doc[]): Promise<boolean> => {
+  const { folders } = await treeNow()
+  const mine = new Set(folders.filter((f) => f.privateTo !== null).map((f) => f.id))
+  return docs.every((d) => mine.has(d.folderId))
+}
+
 // `forAll`: the folder is one everyone sees, so what was just kept may go on to the wiki: the notice offers it.
 export function useDocUpload(): { sending: Sending[]; refused: Refusal[]; dismiss: (key: number) => void; send: (folderId: string, folderName: string, files: File[], forAll?: boolean) => Promise<void> } {
   const [sending, setSending] = useState<Sending[]>([])
@@ -55,20 +66,19 @@ export function useDocUpload(): { sending: Sending[]; refused: Refusal[]; dismis
     }
     if (no.length) setRefused((r) => [...r, ...no])
     setSending((s) => [...s, ...ok.map(({ f, key }) => ({ key, name: f.name, folderId }))])
-    let kept = 0
     const docs: Doc[] = []
     for (const { f, key } of ok) {
       try {
-        docs.push(await call('docAdd', { folderId, name: f.name, data: await base64(f) }))
-        kept++
+        docs.push(await addDocOnce(folderId, f.name, base64(f)))
       } catch (e) {
         setRefused((r) => [...r, { key: ++seq.current, text: `${f.name}: ${message(e)}` }])
       }
       setSending((s) => s.filter((x) => x.key !== key))
     }
     // Kept, and one step from the wiki when the folder is everyone's: nobody sends the same file twice.
-    const toWiki = forAll && serves('docToWiki') && docs.length ? { label: docs.length === 1 ? L('ui.docs.upload.sendToTheWiki') : L('ui.docs.upload.sendThemAllToTheWiki'), run: () => void sendToWiki(docs, true) } : undefined
-    if (kept) toast(kept === 1 ? L('ui.docs.upload.keptInFoldername', { folderName }) : L('ui.docs.upload.keptFilesKeptInFoldername', { kept, folderName }), toWiki)
+    const here = docs.filter((d) => d.folderId === folderId)
+    const toWiki = forAll && serves('docToWiki') && here.length ? { label: here.length === 1 ? L('ui.docs.upload.sendToTheWiki') : L('ui.docs.upload.sendThemAllToTheWiki'), run: () => void sendToWiki(here, true) } : undefined
+    if (docs.length) toast(keptIn(docs.length, here.length === docs.length ? folderName : L('ui.docs.docFolder.documents')), toWiki)
   }
   return { sending, refused, dismiss: (key) => setRefused((r) => r.filter((x) => x.key !== key)), send }
 }
@@ -94,17 +104,23 @@ export function useInboxUpload({ review = false } = {}) {
   }
   const upload = async (ok: Arrival[], consent = false): Promise<void> => {
     setSending((s) => [...s, ...ok.map(({ f, key }) => ({ key, name: f.name, folderId: '' }))])
-    let sent = 0
+    const docs: Doc[] = []
     for (const { f, key } of ok) {
       try {
-        await call('docInboxAdd', { name: f.name, data: await base64(f), ...(consent ? { consent: true } : {}) })
-        sent++
+        docs.push(await addArrivalOnce(f.name, consent, base64(f)))
       } catch (e) {
         setRefused((r) => [...r, { key: ++seq.current, text: `${f.name}: ${message(e)}` }])
       }
       setSending((s) => s.filter((x) => x.key !== key))
     }
-    if (sent) toast(onPostgres() ? L('ui.docs.arrivalServer.kept', { sent }) : sent === 1 ? L('ui.docs.upload.receivedTucaIsAlreadyReading') : L('ui.docs.upload.sentFilesReceivedTucaIsAlready', { sent }))
+    const sent = docs.length
+    if (!sent) return
+    if (onPostgres()) {
+      const personal = await isPersonal(docs).catch(() => false)
+      toast(personal ? L('ui.docs.arrivalServer.kept', { sent }) : keptIn(sent, L('ui.docs.docFolder.documents')))
+      return
+    }
+    toast(sent === 1 ? L('ui.docs.upload.receivedTucaIsAlreadyReading') : L('ui.docs.upload.sentFilesReceivedTucaIsAlready', { sent }))
   }
   // The catalogue accepts one request per person at a time. Wait for the reply before the next choice.
   const next = sending.length ? undefined : queue[0]

@@ -12,9 +12,12 @@ import { loadMigrations, pendingMigrations } from '../src/core/postgres/migratio
 import { checkRegistry, type CheckedRegistry, markOf } from '../src/core/postgres/revocations'
 import { parseAccessList } from '../src/core/postgres/standing'
 import type { Lowered } from '../src/core/postgres/restore'
+import { BrandError, loadServerBrand } from '../src/server/brand'
 import type { ReconcileInput, ReconcileReport } from '../src/server/reconcile'
+import type { MissingFile } from '../src/shared/brand'
+import { isBrandFile, withoutMissingFiles } from '../src/shared/brand'
 import { Age, checkKey, counted, opening, readAll, start, together } from './age'
-import { command, DATABASE_FILE, isBrandFile, type Manifest, MANIFEST_FILE, REGISTRY_FILE } from './backup'
+import { command, DATABASE_FILE, type Manifest, MANIFEST_FILE, REGISTRY_FILE } from './backup'
 import { type Copy, copyName, type GoodCopy, type Index, isGood, type Kind, listCopies, PEOPLE_FILE, verify } from './copies'
 import {
   checkBrand, checkDomain, checkRoot, checkSlug, DATABASE, domainTaken, type Env, identityIn, identityText, type Layout, layoutOf, networkName, otherNetwork, parseEnv, privateDir, proxyAt, proxyLine, published, readEnv, rolesSql, serverEnvFromCopy, setEnv,
@@ -114,7 +117,14 @@ export function checkExtends(entries: CheckedRegistry['entries'], known: Indexed
 // The same copy fetched into two folders is one, and a whole one stands for a damaged one.
 const oneOfEach = (copies: Copy[]): Copy[] => [...new Map([...copies].sort((a, b) => Number(isGood(a)) - Number(isGood(b))).map((c) => [c.name, c])).values()]
 
+// What comes from the copy, so that nothing in it reaches the terminal as a command to it.
+const printable = (text: string): string => text.replace(/[\p{Cc}\p{Cf}]/gu, '')
+
 const when = (at: number): string => `${new Date(at).toISOString().slice(0, 16).replace('T', ' ')} UTC`
+
+// What backups took before they had the brand's own rule. A few of these no brand.json can name, such as `art/a..b.png`:
+// one lying in the folder then doesn't make its copy useless now.
+const EARLIER_FILE = /^(?:art\/[A-Za-z0-9][\w.-]*\.png|legal\/[A-Za-z0-9][\w.-]*\.md)$/u
 
 function checkManifest(text: string, copy: GoodCopy, slug: string): Manifest {
   const m = JSON.parse(text) as Manifest
@@ -122,8 +132,24 @@ function checkManifest(text: string, copy: GoodCopy, slug: string): Manifest {
   if (m.slug !== slug || m.state.installation?.id !== copy.index.installation || m.takenAt !== copy.index.takenAt || JSON.stringify(m.registry) !== JSON.stringify(copy.index.registry)) {
     throw new Error(`What is inside ${copy.dir} is not what its index.json says. Its files were mixed with another copy's`)
   }
-  for (const name of Object.keys(m.brand)) if (!isBrandFile(name)) throw new Error(`${copy.dir} has a brand file it should not: ${JSON.stringify(name)}`)
+  for (const name of Object.keys(m.brand)) if (!isBrandFile(name) && !EARLIER_FILE.test(name)) throw new Error(`${copy.dir} has a brand file it should not: ${printable(JSON.stringify(name))}`)
   return m
+}
+
+// The brand as the server will read it, from what is already open: a dry run refuses what the restore would, and
+// neither has written anything yet. Backups used to leave out documents in .txt and names that start with _ or -, and
+// still go ahead without a file the folder lacks. The brand then comes back without the fields that name them.
+function brandIn(copy: GoodCopy, brand: Manifest['brand']): { files: Map<string, Buffer>; missing: MissingFile[] } {
+  const files = new Map(Object.entries(brand).map(([name, body]) => [name, Buffer.from(body, 'base64')]))
+  const { json, missing } = withoutMissingFiles(files.get('brand.json')?.toString() ?? '', (path) => files.has(path))
+  if (missing.length) { files.set('brand.json', Buffer.from(json)) }
+  try {
+    loadServerBrand({ files, pageDir: join(REPO, 'src', 'renderer', 'public') })
+  } catch (error) {
+    if (!(error instanceof BrandError)) { throw error }
+    throw new Error(`This checkout refuses the brand inside ${copy.dir}, and nothing inside a copy can be corrected. Restore it with a checkout of the version that made it, and correct the installation's brand before you update it. Nothing was restored. The brand's problems: ${printable(error.problems.join('; '))}`, { cause: error })
+  }
+  return { files, missing }
 }
 
 // What a restore that did not finish made, and only that: its marker's id is on each volume. The network to the proxy
@@ -206,6 +232,7 @@ export async function restore(o: Options, d: Deps): Promise<boolean> {
   if (identity.id !== own.id) throw new Error('installation.env in the copy is of another installation')
   const password = manifest.files['postgres-password'] ?? ''
   if (!/^[0-9a-f]{64}$/.test(password)) throw new Error('postgres-password in the copy is not one that new-client makes')
+  const brand = brandIn(backup, manifest.brand)
   const unfinished = existsSync(layout.restoring)
   if (!unfinished) {
     const why = await taken(slug, layout, run)
@@ -231,6 +258,7 @@ export async function restore(o: Options, d: Deps): Promise<boolean> {
   if (!people) say('WARNING: accesses taken away after the backup may be back. The end of a restore lists which kinds')
   if (wrong.length) say(`WARNING: settings.env in the copy has values it should not for ${wrong.join(', ')}. The usual ones are used`)
   if (serverEnv.left.length) say(`WARNING: server.env in the copy has more than a restore takes: ${serverEnv.left.join(', ')}. If they are yours, add them to ${join(layout.dir, 'server.env')} by hand`)
+  if (brand.missing.length) { say(`WARNING: the copy lacks ${brand.missing.map(({ field, path }) => `${path} (${field})`).join(', ')}, which brand.json names. Those fields are left out of the restored brand. To have them back, put the files in ${join(layout.dir, 'brand')}, name them in brand.json again and run npm run new-client -- ${slug}${rootFlag(root)}`) }
   say(`Nothing here knows of accesses taken away after ${when(Math.min(registry.index.takenAt, people?.index.takenAt ?? registry.index.takenAt))}. If the original still exists, turn it off first and fetch its last registry copy`)
 
   // The dump, decrypted whole into `to`, is good only once age and the digest say so.
@@ -275,14 +303,15 @@ export async function restore(o: Options, d: Deps): Promise<boolean> {
     writeFile(join(layout.restoring, 'postgres-password'), password)
     if (serverEnv.text) writeFile(join(layout.restoring, 'server.env'), serverEnv.text)
     const brandDir = join(layout.restoring, 'brand')
-    for (const [name, body] of Object.entries(manifest.brand)) {
+    for (const [name, body] of brand.files) {
       const path = join(brandDir, name)
       mkdirSync(dirname(path), { recursive: true })
-      writeFileSync(path, Buffer.from(body, 'base64'))
+      writeFileSync(path, body)
       // The server reads it as another user (checkBrand).
       chmodSync(path, 0o644)
       for (const dir of [brandDir, dirname(path)]) chmodSync(dir, 0o755)
     }
+    // Its content passed before anything was written. This is whether the server can read it here.
     checkBrand(brandDir, REPO)
     const stagingSettings = join(layout.restoring, 'settings.env')
     const saveSettings = (dir: string, more: Env = {}): void =>
@@ -407,7 +436,7 @@ export function reportText(people: Lowered | undefined, at: { backup: number; re
     )
   }
   lines.push('Never repeated, with or without that list: documents, messages and wiki pages deleted since are back, and a document moved to a narrower folder is in the one it was in. Move or delete them again.')
-  return lines.map((l) => l.replace(/[\p{Cc}\p{Cf}]/gu, '')).join('\n') + '\n'
+  return lines.map(printable).join('\n') + '\n'
 }
 
 function tellNext(slug: string, layout: Layout, say: (line: string) => void): void {

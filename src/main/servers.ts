@@ -23,7 +23,7 @@ import { finishSignIn } from './finish-sign-in'
 import { askForCamera, giveMedia, Refusals } from './server-media'
 import { ScreenShare } from './screen-share'
 import type { SharedFrame } from './screen-share'
-import { chooseScreen, sayNotShared, screenGate } from './server-screen'
+import { chooseScreen, sayNotShared, screenGate, TOO_SOON_MS } from './server-screen'
 import { redeemCode, thisDevice } from './redeem'
 import { saidName } from './said-name'
 import { signOut } from './sign-out'
@@ -111,21 +111,6 @@ function guard(ses: Session, origin: string, page: Page): void {
   })
   ses.setPermissionCheckHandler((_c, permission, requestingOrigin) => serverMayHave(permission, requestingOrigin, origin))
   ses.setDevicePermissionHandler(() => false)
-}
-
-// The address is always the question; anything else about the server comes after it. The yes is already chosen only for a
-// link pasted on the connection page, which waits for Enter to be let go. One that the system hands over opens the question
-// over whatever the person is typing, in any program, and in the menu Enter picks as it goes down.
-const saysYes = async (origin: string, detail: string, from: Brought): Promise<boolean> => {
-  const { response } = await dialog.showMessageBox({
-    type: 'question',
-    buttons: [L('main.servers.connect'), L('main.servers.cancel')],
-    defaultId: from === 'person' ? 0 : 1,
-    cancelId: 1,
-    message: L('main.servers.connectToTheTucanoAtName', { name: serverName(origin) }),
-    detail
-  })
-  return response === 0
 }
 
 const notFinished = async (detail: string): Promise<void> => {
@@ -305,12 +290,38 @@ export class Servers {
     return 'error' in r ? r.error : await this.keep(p.origin, r.key)
   }
 
+  // The address is always the question; anything else about the server comes after it. The yes is already chosen only for a
+  // link pasted on the connection page, which waits for Enter to be let go. One that the system hands over opens the question
+  // over whatever the person is typing, in any program, and in the menu Enter picks as it goes down.
+  // A yes too soon was a click or a key for something else: the question comes back, with a time of its own. A no always
+  // counts. The system doesn't tell when the question is in sight, so the time runs from just before it is asked for.
+  private async saysYes(origin: string, detail: string, from: Brought): Promise<boolean> {
+    const { quitting } = this
+    const since = performance.now()
+    const { response } = await dialog.showMessageBox({
+      type: 'question',
+      buttons: [L('main.servers.connect'), L('main.servers.cancel')],
+      defaultId: from === 'person' ? 0 : 1,
+      cancelId: 1,
+      message: L('main.servers.connectToTheTucanoAtName', { name: serverName(origin) }),
+      detail
+    })
+    if (response !== 0) {
+      return false
+    }
+    if (performance.now() - since >= TOO_SOON_MS) {
+      return true
+    }
+    // The app is quitting since: a question now would hold it open.
+    return this.quitting === quitting && (await this.saysYes(origin, detail, from))
+  }
+
   // The person's yes to a link's server, before anything of the link is used, with the name the server gives itself. A
   // link they brought is their own go-ahead to ask it for that name, so the question already has it. To the address of
   // one the system hands over nothing goes before the yes: the name comes after it, in a question of its own.
   private async agreed(link: string, origin: string, from: Brought): Promise<boolean> {
     const warning = L('main.servers.thisLinkGivesAccessToATucano')
-    if (from === 'system' && !(await saysYes(origin, warning, from))) {
+    if (from === 'system' && !(await this.saysYes(origin, warning, from))) {
       return false
     }
     // The same link again, before the question that the first one brings.
@@ -327,9 +338,9 @@ export class Servers {
     }
     const named = said === undefined ? undefined : L('main.servers.itCallsItself', { name: said })
     if (from === 'system') {
-      return named === undefined || (await saysYes(origin, named, from))
+      return named === undefined || (await this.saysYes(origin, named, from))
     }
-    return await saysYes(origin, named === undefined ? warning : `${named}\n\n${warning}`, from)
+    return await this.saysYes(origin, named === undefined ? warning : `${named}\n\n${warning}`, from)
   }
 
   // A key of this computer's own at a server (a link's, or signing in by email: door.ts): sealed, and the

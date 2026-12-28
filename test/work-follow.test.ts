@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Computers } from '../src/core/computer'
 import { changesKey, EDITS } from '../src/core/changes'
 import { Db } from '../src/core/db'
@@ -29,9 +29,15 @@ const system: Record<string, string> = {}
 let dir: string, db: Db, gateway: Gateway, runner: Runner, plays: Record<string, Play[]>
 const env: NodeJS.ProcessEnv = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 'a', GIT_AUTHOR_EMAIL: 'a@b.c', GIT_COMMITTER_NAME: 'a', GIT_COMMITTER_EMAIL: 'a@b.c' }
 const git = (cwd: string, ...args: string[]): string => execFileSync('git', args, { cwd, env, encoding: 'utf8' }).trim()
+// Seconds a test makes go by at once, for the server and for the agent's computer alike, and how far apart it puts their
+// clocks: the server's ahead by so many.
+let gone = 0
+let apart = 0
+const realNow = Date.now.bind(Date)
+const laterThere = (command: string): string => `date() { if [ "$1" = +%s ]; then echo $(($(command date +%s) + ${gone})); else command date "$@"; fi; }\n${command}`
 const bash = (command: string): Promise<ReturnType<typeof textResult>> =>
   new Promise((r) => {
-    const sh = shellCommand(command, env)
+    const sh = shellCommand(gone > 0 ? laterThere(command) : command, env)
     execFile(sh.file, sh.args, { cwd: dir, env: sh.env, windowsVerbatimArguments: sh.verbatim }, (e, out, err) => r(textResult(`exit code ${e ? 1 : 0}\n--- stdout ---\n${out}${err}`, !!e)))
   })
 const agent = (id: string, o: Partial<Agent> = {}): Agent => ({ id, name: id[0]!.toUpperCase() + id.slice(1), handle: id, role: '', color: 'sky', instructions: '', modelId: 'sonnet', effort: 'low', limit: 1_000_000, used: 0, grants: {}, memory: 'auto', computer: true, computerKind: 'mac', archived: false, ...o })
@@ -63,6 +69,9 @@ interface Insides {
   readChanges: (m: Message, edits: unknown) => Promise<void>
 }
 const insides = (): Insides => runner as unknown as Insides
+// How the scripts begin that say which repositories a reply went into, and what changed in one.
+const PLACES = '# Tucano: the projects this work went into'
+const LOOK = '# Tucano: what this work changed'
 // Each look at what changed waits to be let go, and is noted once it is over.
 interface Looks {
   asked: { open: () => void }[]
@@ -74,7 +83,7 @@ const holdLooks = (): Looks => {
   const shell = inside.placeShell.bind(runner)
   const read = inside.readChanges.bind(runner)
   inside.placeShell = async (at, script) => {
-    if (script.startsWith('# Tucano: what this work changed')) {
+    if (script.startsWith(LOOK)) {
       const look = gate()
       looks.asked.push(look)
       await look.wait
@@ -86,6 +95,33 @@ const holdLooks = (): Looks => {
     looks.over.add(m.id)
   }
   return looks
+}
+// A minute goes by, or so many seconds, before the agent's computer does what these scripts ask, or before it says so.
+const slowly = (scripts: string, when: 'to start' | 'to answer', secs = 60): void => {
+  const inside = insides()
+  const shell = inside.placeShell.bind(runner)
+  inside.placeShell = async (at, script) => {
+    const late = script.startsWith(scripts)
+    if (late && when === 'to start') {
+      gone += secs
+    }
+    const said = await shell(at, script)
+    if (late && when === 'to answer') {
+      gone += secs
+    }
+    return said
+  }
+}
+// Over once the next look at what changed is, by its own word: until() goes by the clock, which such a test moves.
+const nextLook = async (): Promise<void> => {
+  const over = gate()
+  const inside = insides()
+  const read = inside.readChanges.bind(runner)
+  inside.readChanges = async (m, edits) => {
+    await read(m, edits)
+    over.open()
+  }
+  await over.wait
 }
 const letGo = async (looks: Looks, n: number, id: string): Promise<void> => {
   await until(() => looks.asked.length > n)
@@ -110,6 +146,10 @@ const oneAfterTheOther = async (at: string, looks: Looks, when: string, first: s
   const one = last().id
   plays.lia!.push(async (...a) => {
     const said = await runsIn(there, next)(...a)
+    if (gone > 0) {
+      // The disk goes by the real clock: what was just written there is dated by the one the test moved.
+      utimesSync(join(there, 'b.txt'), Date.now() / 1000, Date.now() / 1000)
+    }
     if (when === BEFORE_IT_ENDS) {
       await letGo(looks, n, one)
     }
@@ -140,6 +180,9 @@ const seeded = (name = 'seed'): string => {
 }
 
 beforeEach(async () => {
+  gone = 0
+  apart = 0
+  vi.spyOn(Date, 'now').mockImplementation(() => realNow() + (gone + apart) * 1000)
   dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'follow-')))
   plays = { lia: [], rui: [] }
   db = new Db(join(dir, 'server.db'))
@@ -163,6 +206,7 @@ afterEach(async () => {
   runner.stopAll()
   await gateway.stop()
   db.close()
+  vi.restoreAllMocks()
 })
 
 describe('the stages', () => {
@@ -335,6 +379,12 @@ describe('the files of a repository the app did not open', () => {
     await expect(oneAfterTheOther(at, holdLooks(), DURING_ITS_LOOK, 'sh muda.sh', 'echo mais >> b.txt', other)).resolves.toStrictEqual([['b.txt'], ['b.txt']])
   })
 
+  it('one the next reply wrote over too is still of the first, however long it took to find the place', async () => {
+    const looks = holdLooks()
+    slowly(PLACES, 'to start', 5)
+    await expect(oneAfterTheOther(seeded(), looks, BEFORE_IT_ENDS, 'echo dois >> b.txt && echo novo > c.txt', 'echo mais >> b.txt')).resolves.toStrictEqual([['b.txt', 'c.txt'], ['b.txt']])
+  })
+
   const open = (): string => {
     const at = join(dir, 'loja')
     mkdirSync(at)
@@ -403,6 +453,33 @@ describe('the files of a repository the app did not open', () => {
     await until(() => last().run!.changes)
     expect(last().run!.changes![0]!.files.map((f) => f.path)).toEqual(['a.txt'])
     expect(Object.keys(patches(last(), last().run!.changes![0]!.id))).toEqual(['a.txt'])
+  })
+
+  it.each([
+    { when: 'the look at it waits to start', slow: [LOOK, 'to start'] },
+    { when: 'the look at it is slow to answer', slow: [LOOK, 'to answer'] },
+    { when: 'the computer has to wake up first', slow: [PLACES, 'to start'] },
+    { when: 'the computer’s clock is an hour behind', behind: 3600 },
+    { when: 'the computer’s clock is an hour ahead', behind: -3600 }
+  ] as { when: string; slow?: Parameters<typeof slowly>; behind?: number }[])('what the work changed shows, and nothing from before it, when $when', async ({ slow, behind }) => {
+    const loja = open()
+    // Theirs, half a minute before: one saved in Git, the other not.
+    const before = new Date(realNow() - 30_000)
+    writeFileSync(join(loja, 'a.txt'), 'one\ntwo\ntheirs\n')
+    writeFileSync(join(loja, 'dele.txt'), 'dois\n')
+    utimesSync(join(loja, 'a.txt'), before, before)
+    utimesSync(join(loja, 'dele.txt'), before, before)
+    execFileSync('git', ['commit', '-qm', 'theirs', 'a.txt'], { cwd: loja, env: { ...env, GIT_COMMITTER_DATE: before.toISOString() } })
+    plays.lia!.push(runsIn(loja, 'echo tres >> a.txt'))
+    apart = behind ?? 0
+    if (slow !== undefined) {
+      slowly(...slow)
+    }
+    const over = nextLook()
+    await runner.send('dm', 'muda')
+    await runner.idle()
+    await over
+    expect(last().run!.changes?.map((c) => c.files.map((f) => [f.path, f.adds, f.dels]))).toStrictEqual([[['a.txt', 1, 0]]])
   })
   it('what an approved command changed shows too, though the reply was over', async () => {
     const loja = open()

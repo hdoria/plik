@@ -16,8 +16,9 @@ export class Standing {
     this.since = now
   }
 
-  takes(now: number): boolean {
-    return this.among !== null && now - this.since >= SETTLING
+  /** `place`: where it is on screen, when something else than the ones around it moves it. The tap is for both or for none. */
+  takes(now: number, place?: Standing): boolean {
+    return this.among !== null && now - this.since >= SETTLING && place?.takes(now) !== false
   }
 }
 

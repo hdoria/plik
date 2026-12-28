@@ -388,7 +388,12 @@ When it can't confirm one of these, the box ends the environment, and nobody get
 
 A handover takes about a second when the programs close by themselves, and up to about two when one asks whether to save. One that is saving takes longer. On a slow machine its steps may add up to 85 seconds. The link waits a bit over twice that, 180 seconds, because the one before may still be under way. Whatever asks for `pass` at the server has to wait longer than the link does, and ask for one at a time: past either limit the environment ends, with the files in it.
 
-Everything is lost when the environment ends, the folder too. Nothing keeps it yet.
+Everything is lost when the environment ends, the folder too. The box can already give the person's files to the link, and take them back when it opens again, but nothing in the link asks for that yet:
+
+- **`keep`** gives them all as one run of bytes, up to 544 MB and 20,000 files and folders, with a digest at the end. It gives nothing that the folder couldn't take back: a file with holes counts whole, and one with several names counts once for each. While the desktop is in use, its programs stand still until the copy is done, so that it is of one moment. The hands wait meanwhile, and the screen doesn't change. As it closes, the programs are ended first, as in steps 1 to 3 above, and nobody has that desktop again.
+- **`bring`** puts them back, before anybody has the desktop: whoever asks for it meanwhile waits. What doesn't match its digest, or doesn't fit, ends the environment: nobody gets half of the files.
+
+Only the files and folders of step 3 go in, and the same rule goes over them again when they come back, because the box that packed them may have been taken over. A file keeps the day it was changed, and no other property.
 
 ### Who sees it and takes it
 
@@ -466,7 +471,7 @@ Don't change `security_opt` to a seccomp profile that allows more than Docker's 
 RUNNER_PROOF=1 npx vitest run test/runner-docker.test.ts
 ```
 
-`test/runner-desk-docker.test.ts` does it for [the desktop](#the-desktop), in CI on the same two kernels: it opens and saves a document by hand, hands the screen over with a program that refuses to close, looks for anything else its user could run, opens a document with a macro, fills the memory and ends the screen in the middle. Who may see it and take it is in `test/postgres-desks.test.ts`, with the database, and the page in `test/postgres-web-desks-ui.test.ts`, in a browser.
+`test/runner-desk-docker.test.ts` does it for [the desktop](#the-desktop), in CI on the same two kernels: it opens and saves a document by hand, keeps the files and brings them back, hands the screen over with a program that refuses to close, looks for anything else its user could run, opens a document with a macro, fills the memory and ends the screen in the middle. Who may see it and take it is in `test/postgres-desks.test.ts`, with the database, and the page in `test/postgres-web-desks-ui.test.ts`, in a browser.
 
 `test/runner-proxies-docker.test.ts` puts the published link behind Caddy, with the site that [`new-client`](new-client.md) writes, and behind nginx, with the settings [above](#connect-it-to-a-server), over `https`. It sees that a [live line](#live-lines) passes each word at once and 8 MB whole, stays open for 75 seconds with nothing to say and beside others that nobody reads, and gives all that came before an end. It sees too that neither lets a visitor say where they are. It also adds a site to Caddy, has both read their settings again, kills both, and has a new line each time. What answers there is a box made for the proof, not the desktop.
 

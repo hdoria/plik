@@ -87,7 +87,7 @@ Servers used to accept these names. One that has such a name doesn't start on a 
 Tucano server cannot start: the brand in BRAND_DIR was refused: name has hidden characters (U+3164): write it again without them
 ```
 
-Type the name again in `brand.json`, instead of copying it, and start the server. On an installation made by [`new-client`](new-client.md), `npm run update` says this before it stops anything. Correct the name, run `npm run new-client` for that installation, and then update. A backup with such a name is restored only from a checkout of a version before this rule, and the restore's `--dry-run` doesn't say so.
+Type the name again in `brand.json`, instead of copying it, and start the server. On an installation made by [`new-client`](new-client.md), `npm run update` says this before it stops anything. Correct the name, run `npm run new-client` for that installation, and then update. A [backup](backup.md#restore) with such a name is restored only from a checkout of a version before this rule. Then correct the name the same way, before you update.
 
 This also goes for variation selectors, which ask for another drawing of the character before them: `U+FE00` to `U+FE0F`, `U+E0100` to `U+E01EF`, which some Japanese names have, and the Mongolian ones, `U+180B` to `U+180D` and `U+180F`. The name without them is accepted.
 

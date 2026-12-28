@@ -63,7 +63,13 @@ export interface BoxState {
   standing: BoxStanding;
 }
 
-export type JobRequest = Exclude<BoxRequest, { op: "close" | "out" | "probe" }>;
+// What only the link asks of a box, by itself.
+const OWN = ["bring", "close", "keep", "out", "probe"] as const;
+type OwnRequest = Extract<BoxRequest, { op: (typeof OWN)[number] }>;
+const isOwn = (request: BoxRequest): request is OwnRequest =>
+  OWN.some((op) => op === request.op);
+
+export type JobRequest = Exclude<BoxRequest, OwnRequest>;
 export type Job = JobRequest & { id: string; kind: BoxKind };
 
 // hold: every environment that should still be open. The link ends any other,
@@ -174,9 +180,7 @@ const jobOf = (v: unknown): Job | undefined => {
     isWireId(v.id) &&
     isBoxKind(v.kind) &&
     request !== undefined &&
-    request.op !== "close" &&
-    request.op !== "out" &&
-    request.op !== "probe"
+    !isOwn(request)
     ? { ...request, id: v.id, kind: v.kind }
     : undefined;
 };

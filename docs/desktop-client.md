@@ -138,7 +138,10 @@ people ([ADR 0020](adr/0020-link-de-convite-geral.md)) the app asks for the emai
 from before either of them shows the server's answer: open the link in the browser.
 
 1. Main shows its own dialog with the server's address, and [the name the server gives itself](#the-servers-name). Nothing is
-   spent before the person confirms. The button already chosen depends on who brought the link:
+   spent before the person confirms. A yes in the first 0.7 s of a question confirms nothing: it was a click or a key for
+   something else, and the same question comes back, with a time of its own. A no always counts. The system doesn't tell the
+   app when the question is in sight, so the time runs from just before the app asks for it. The button already chosen
+   depends on who brought the link:
    - **On the connection page**, Enter in the link's field and on its button sends the link as it is let go, so a key held down
      doesn't go on to answer the dialog, which opens with **Connect** chosen. With Cmd down it acts as it goes down, because a
      Mac doesn't tell the page when it is let go.
