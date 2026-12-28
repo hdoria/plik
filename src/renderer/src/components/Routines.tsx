@@ -50,6 +50,7 @@ import {
   windowless
 } from '../store'
 import { useAgentsOff } from '../agents-off'
+import { Refused } from '../rpc-errors'
 import { useAgentAccess, useBoardReplies } from '../postgres-agents'
 import { onPostgres, serves, serverTimeZone } from '../served'
 import { radioKeys } from '../radio-keys'
@@ -194,6 +195,13 @@ function inputOf(draft: Draft): RoutineInput {
     ...(id ? { id } : {}), name, prompt, agentId, conversationId, schedule, enabled, scope,
     ...(wasEnabled === undefined ? {} : { wasEnabled }), ...(wasSchedule ? { wasSchedule } : {})
   }
+}
+
+// What makes two new routines the same one, as the server reads them: a space at an end or the order of the days doesn't
+// tell them apart.
+function wordsOf({ name, prompt, agentId, conversationId, schedule, enabled, scope }: RoutineInput): string {
+  const { date, days, monthDay, once } = schedule
+  return JSON.stringify([name.trim(), prompt.trim(), agentId, conversationId, enabled, scope, days.toSorted((a, b) => a - b), timesOf(schedule), once, date, monthDay])
 }
 
 const takesRoutine = (c: Conversation, agentId: string): boolean =>
@@ -1283,6 +1291,26 @@ function RoutineForm({ access, draft, onChange, onClose }: { access: Access; dra
   const cannotSave = locked || saving || !serves('saveRoutine') || !agent || missingTarget ||
     (!available && draft.enabled) || !draft.name.trim() || !draft.prompt.trim() || invalidSchedule
   const submitting = useRef(false)
+  // On PostgreSQL, the id of each new routine sent from here. Sent again after its answer was lost, the same one goes
+  // with the same id, and the server makes nothing twice. With other words it is another routine.
+  const ids = useRef(new Map<string, string>())
+  const send = async (input: RoutineInput): Promise<Routine> => {
+    if (!pg || input.id !== undefined) {
+      return await saveRoutine(input)
+    }
+    const words = wordsOf(input)
+    const clientId = ids.current.get(words) ?? crypto.randomUUID()
+    ids.current.set(words, clientId)
+    try {
+      return await saveRoutine(input, clientId)
+    } catch (error_) {
+      // Made then, and deleted since: the person reads it now, and the next one they send is another.
+      if (error_ instanceof Refused && error_.code === 'not-found') {
+        ids.current.delete(words)
+      }
+      throw error_
+    }
+  }
   const save = async (): Promise<void> => {
     if (cannotSave || submitting.current) return
     submitting.current = true
@@ -1293,7 +1321,7 @@ function RoutineForm({ access, draft, onChange, onClose }: { access: Access; dra
       // Every time it has, even one: without them, the server would keep the ones it had.
       const sorted = cleanTimes(times)
       const schedule = t ? draft.schedule : { ...draft.schedule, time: sorted[0]!, times: sorted }
-      const r = await saveRoutine(inputOf({ ...draft, schedule, trigger: withArgs(t), conversationId }))
+      const r = await send(inputOf({ ...draft, schedule, trigger: withArgs(t), conversationId }))
       if (canWatch && r.scope === 'channel' && watch !== !!r.watchers?.includes(you)) watchRoutine(r.id, watch)
       // Called from the internet: its address, and the step left in the service, here before closing.
       if (!pg && r.trigger?.kind === 'webhook' && source) {

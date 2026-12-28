@@ -2767,7 +2767,8 @@ export const browserInput = (agentId: string, input: BrowserInput, whose: 'mine'
 export const openExternal = (url: string): void =>
   (window as { __TUCANO_WEB__?: boolean }).__TUCANO_WEB__ ? void window.open(url, '_blank', 'noopener') : void fire(L('ui.store.iCouldntOpenTheLink'), 'openExternal', { url })
 
-export const saveRoutine = (routine: RoutineInput): Promise<Routine> => call('saveRoutine', { routine })
+// `clientId`: a new routine's own id, the same when the form sends it again after a lost answer (Routines.tsx).
+export const saveRoutine = (routine: RoutineInput, clientId?: string): Promise<Routine> => call('saveRoutine', { routine, ...(clientId === undefined ? {} : { clientId }) })
 export const setJevKey = (key: string | null): Promise<void> => call('setJevKey', { key })
 // An address in OpenAI's format the agents run on with no harness: tried (what it lists), then saved.
 export const probeEndpoint = (baseUrl: string, key?: string): Promise<{ models: string[]; error?: string }> => call('probeEndpoint', { baseUrl, ...(key ? { key } : {}) })
