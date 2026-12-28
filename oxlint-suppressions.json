@@ -1240,9 +1240,6 @@
     "promise/prefer-await-to-callbacks": {
       "count": 1
     },
-    "require-await": {
-      "count": 1
-    },
     "require-unicode-regexp": {
       "count": 2
     },
@@ -28570,7 +28567,7 @@
       "count": 1
     },
     "curly": {
-      "count": 28
+      "count": 25
     },
     "import/consistent-type-specifier-style": {
       "count": 3

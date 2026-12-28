@@ -2,10 +2,19 @@
 // writer's way, and ended when nothing of it leaves. The socket here takes a
 // piece only when the test says so, so nothing depends on how much a system's
 // own buffers hold.
+import { once } from "node:events";
 import { Writable } from "node:stream";
 import type { InflateRaw } from "node:zlib";
 
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest";
 
 import { outbox } from "../src/server/outbox";
 
@@ -30,10 +39,12 @@ const STALL = 10_000;
 const socketThatWaits = () => {
   const held: (() => void)[] = [];
   const got: Buffer[] = [];
+  const ear = new EventTarget();
   const socket = new Writable({
     write: (chunk: Buffer, _encoding, done) => {
       got.push(chunk);
       held.push(done);
+      ear.dispatchEvent(new Event("piece"));
     },
   });
   // Destroyed without a listener, an error would stop the test's process.
@@ -46,7 +57,14 @@ const socketThatWaits = () => {
       await Promise.resolve();
     }
   };
-  return { got, socket, take };
+  // Waits by no clock: `expect.poll` moves the one of a test that has stopped it.
+  const gets = async (pieces: number): Promise<void> => {
+    while (got.length < pieces) {
+      // oxlint-disable-next-line no-await-in-loop -- one piece after another
+      await once(ear, "piece");
+    }
+  };
+  return { got, gets, socket, take };
 };
 
 describe(outbox, () => {
@@ -232,28 +250,27 @@ describe("a large answer in the outbox", () => {
   it("keeps a slow line for as long as some of its pieces leave", async () => {
     // Only the clock: the system's threads still answer for real.
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
-    try {
-      const { got, socket, take } = socketThatWaits();
-      const out = outbox(socket, { stallMs: () => STALL });
-      out.pack(large);
-      // Ten pieces, each just inside the limit. The count does not change
-      // before the last piece left, so only the pieces show that it moves.
-      for (let piece = 1; piece <= 10; piece += 1) {
-        // oxlint-disable-next-line no-await-in-loop -- one piece after another, as a socket takes them
-        await expect.poll(() => got.length).toBe(piece);
-        vi.advanceTimersByTime(STALL - 100);
-        expect(socket.destroyed).toBeFalsy();
-        // oxlint-disable-next-line no-await-in-loop -- as above
-        await take();
-      }
-      expect(out.unsent()).toBeGreaterThan(0);
-
-      // Then none leaves: it ends like any other line.
-      vi.advanceTimersByTime(STALL);
-      expect(socket.destroyed).toBeTruthy();
-    } finally {
+    onTestFinished(() => {
       vi.useRealTimers();
+    });
+    const { gets, socket, take } = socketThatWaits();
+    const out = outbox(socket, { stallMs: () => STALL });
+    out.pack(large);
+    // Ten pieces, each just inside the limit. The count does not change
+    // before the last piece left, so only the pieces show that it moves.
+    for (let piece = 1; piece <= 10; piece += 1) {
+      // oxlint-disable-next-line no-await-in-loop -- one piece after another, as a socket takes them
+      await gets(piece);
+      vi.advanceTimersByTime(STALL - 100);
+      expect(socket.destroyed).toBeFalsy();
+      // oxlint-disable-next-line no-await-in-loop -- as above
+      await take();
     }
+    expect(out.unsent()).toBeGreaterThan(0);
+
+    // Then none leaves: it ends like any other line.
+    vi.advanceTimersByTime(STALL);
+    expect(socket.destroyed).toBeTruthy();
   });
 
   it("keeps what was written before and after it in order", async () => {

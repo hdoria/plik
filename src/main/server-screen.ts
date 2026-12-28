@@ -20,8 +20,9 @@ import type { SharedFrame } from "./screen-share";
 export type Shown = DesktopCapturerSource;
 
 const PICKER = "popos-picker";
-// A click or a key meant for what was there before the choices came up.
-const TOO_SOON_MS = 700;
+// A click or a key meant for what was there before the choices, or a question,
+// came up.
+export const TOO_SOON_MS = 700;
 const MAC_SETTINGS =
   "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture";
 

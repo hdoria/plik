@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync,
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { changesScript, Edits, inside, parseChanges, parseRepos, Places, readWhole, repoScript, repoSet, reposScript, touchedBy, wentInto, workedInCopies, type Read } from '../src/core/changes'
+import { aheadBy, changesScript, Edits, inside, parseChanges, parseRepos, Places, readWhole, repoScript, repoSet, reposScript, touchedBy, wentInto, workedInCopies, type Read } from '../src/core/changes'
 import { formatExec } from '../src/core/computer'
 import { shellCommand } from '../src/core/platform'
 import type { WorkCopy } from '../src/core/work-copies'
@@ -24,7 +24,7 @@ const shell = (script: string, cwd = tmpdir(), more: NodeJS.ProcessEnv = {}): Pr
 }
 const posix = (p: string): string => p.replaceAll('\\', '/')
 const read = async (mask?: (t: string) => string): Promise<Read> => parseChanges(await readWhole((next) => shell(changesScript({ path: posix(repo), base: 'main', commit: base }, next))), mask)!
-const readRepo = async (secs = 60, at = repo): Promise<Read> => parseChanges(await readWhole((next) => shell(repoScript(posix(at), secs, next))))!
+const readRepo = async (secs = 60, at = repo): Promise<Read> => parseChanges(await readWhole((next) => shell(repoScript(posix(at), Date.now() / 1000 - secs, next))))!
 const numbered = (n: number, word = 'line'): string => Array.from({ length: n }, (_, i) => `${word} ${i + 1}\n`).join('')
 
 beforeEach(() => {
@@ -133,8 +133,8 @@ type Worked = Pick<Message, 'run'>
 type Told = NonNullable<Parameters<typeof touchedBy>[5]>
 const ranStep = (tool: string, input: string, at: number, more: Partial<Step> = {}): Worked => ({ run: { status: 'done', steps: [{ id: `${tool}-${at}`, label: 'Ran', tool, input, status: 'done', at, ms: 50, ...more }] } })
 // Asked at 100 s and answered at 103, with src/b.txt written 2 s before: from 97 to 102, by the server's clock.
-const toldLate = (m: Worked, others: Worked[] = [], shown: Told = []): string[] =>
-  touchedBy(m, { files: [{ path: 'src/b.txt', adds: 1, dels: 0, state: 'changed' }], ages: { 'src/b.txt': [2] }, more: 0, patches: {} }, 103_000, 100_000, others, shown)
+const toldLate = (m: Worked, others: Worked[] = [], shown: Told = [], began?: number): string[] =>
+  touchedBy(m, { files: [{ path: 'src/b.txt', adds: 1, dels: 0, state: 'changed' }], ages: { 'src/b.txt': [2] }, more: 0, patches: {} }, 103_000, 100_000, others, shown, began)
 const shownAt = (at: number, by = ranStep('bash', 'echo y > src/b.txt', 97_000)): Told => [{ by, at: new Map([['src/b.txt', at]]) }]
 
 describe('whose a file is when the place is slow to tell', () => {
@@ -146,6 +146,19 @@ describe('whose a file is when the place is slow to tell', () => {
     expect(toldLate(ranStep('bash', 'make', 99_900))).toStrictEqual(FILE)
     expect(toldLate(ranStep('bash', 'make', 99_900), [ranStep('bash', 'cat src/b.txt', 99_900)])).toStrictEqual(FILE)
     expect(toldLate(ranStep('bash', 'make', 99_900), [ranStep('bash', 'echo x > src/b.txt', 101_000)])).toStrictEqual([])
+  })
+
+  it('one a step of its own names may have been written over since the look was due, and no other', () => {
+    // Over by 93 s, with the look due at 95: without that, only what ran from 97 on counts.
+    const wrote = ranStep('bash', 'echo x >> src/b.txt', 93_000)
+    expect(toldLate(wrote)).toStrictEqual([])
+    expect(toldLate(wrote, [ranStep('bash', 'echo y > src/b.txt', 101_000)], [], 95_000)).toStrictEqual(FILE)
+    // Saved meanwhile by the person, or only read or saved in Git by the reply.
+    expect(toldLate(ranStep('bash', 'make', 93_000), [], [], 95_000)).toStrictEqual([])
+    expect(toldLate(ranStep('bash', 'cat src/b.txt', 93_000), [], [], 95_000)).toStrictEqual([])
+    expect(toldLate(ranStep('bash', 'git add src/b.txt', 93_000), [], [], 95_000)).toStrictEqual([])
+    // Nor does a colleague who was over by then take it from this one.
+    expect(toldLate(ranStep('bash', 'make', 98_000), [wrote], [], 95_000)).toStrictEqual(FILE)
   })
 
   it('one stopped halfway may have written, though it is kept as a look', () => {
@@ -292,6 +305,17 @@ describe('a repository the app did not open', () => {
     git('worktree', 'add', '-q', '-b', 'side', `${repo}-side`)
     expect(parseRepos(await shell(reposScript([`${posix(repo)}-side`])))[0]).toMatchObject({ branch: 'side', main: expect.stringMatching(/it's a repo$/) })
     git('worktree', 'remove', `${repo}-side`)
+  })
+
+  it('comes with the time it is there, never more than it was, and without one when the answer is cut short', async () => {
+    const asked = Date.now()
+    const text = await shell(reposScript([posix(repo)]))
+    const came = Date.now()
+    const ahead = aheadBy(text, came)
+    // The same clock as here: told in whole seconds, and a moment before it came.
+    expect(ahead).toBeLessThanOrEqual(0)
+    expect(ahead).toBeGreaterThan(asked - came - 1000)
+    expect(aheadBy(text.replace(/TUCANO_CLOCK.*/su, ''), came)).toBeUndefined()
   })
   it('names folders in every way a command does', () => {
     const p = new Places()

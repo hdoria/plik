@@ -6,12 +6,14 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFi
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { checkKey } from '../ops/age'
-import { brandFiles, checkDir, checkRecipient, command, NOT_SENT, prune, runStatus } from '../ops/backup'
+import { Age, checkKey, start } from '../ops/age'
+import { brandFiles, checkDir, checkRecipient, command, DATABASE_FILE, MANIFEST_FILE, NOT_SENT, prune, REGISTRY_FILE, runStatus } from '../ops/backup'
+import type { Manifest } from '../ops/backup'
 import { copyName, DAY, freshness, type GoodCopy, type Kind, listCopies, markSent, prunable, publish, verify } from '../ops/copies'
-import { layoutOf, parseEnv, serverEnvFromCopy, settingsFromCopy } from '../ops/installation'
-import { checkExtends, choose, parseOptions, reportText } from '../ops/restore'
-import { markOf, type Revocation } from '../src/core/postgres/revocations'
+import { identityText, layoutOf, newIdentity, parseEnv, serverEnvFromCopy, settingsFromCopy } from '../ops/installation'
+import type { Docker } from '../ops/new-client'
+import { checkExtends, choose, parseOptions, reportText, restore } from '../ops/restore'
+import { markOf, type Revocation, RevocationLog } from '../src/core/postgres/revocations'
 
 // The commands are for Linux and macOS: Windows has no way to force a folder to disk.
 const WINDOWS = process.platform === 'win32'
@@ -250,6 +252,93 @@ describe('what a restore takes from a copy', () => {
   it('is only the server settings this knows, and says the names of the others', () => {
     const forged = "# mine\nTUCANO_OPENAI_API_KEY=sk-a_b-1\nTUCANO_OPENAI_MODEL='${AWS_SECRET_ACCESS_KEY}'\nNODE_OPTIONS=--import=data:text/javascript,1\nexport TUCANO_TELEMETRY_URL=https://evil.example\nHOME\n\u001b[2J\n"
     expect(serverEnvFromCopy(forged)).toEqual({ text: "TUCANO_OPENAI_API_KEY='sk-a_b-1'\n", left: ['TUCANO_OPENAI_MODEL', 'NODE_OPTIONS', 'TUCANO_TELEMETRY_URL', 'HOME', 'a line that names no setting'] })
+  })
+})
+
+// A Docker that only answers what a restore asks before it makes anything.
+const emptyDocker: Docker = async ([what, how]) => {
+  if (what === 'version') { return '28.0.0 28.0.0' }
+  if (what === 'compose' && how === 'version') { return '2.40.0' }
+  if (what === 'ps' || how === 'ls') { return '' }
+  throw new Error(`Docker was asked for ${what} ${how}`)
+}
+const everythingInHome = (): string[] => readdirSync(home, { recursive: true }).map(String).toSorted()
+
+describe.skipIf(WINDOWS)('the brand in a copy', () => {
+  // No installation has this name.
+  const slug = 'brand-in-a-copy'
+  const { signal } = new AbortController()
+
+  // Everything this uses is inside `home`, the system's temporary folder too, so whatever a restore writes shows there.
+  // A `docker` that only fails stands for the real one, which cleaning up after a restore calls by itself.
+  beforeEach(() => {
+    mkdirSync(join(home, 'tmp'))
+    mkdirSync(join(home, 'bin'))
+    writeFileSync(join(home, 'bin', 'docker'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+    vi.stubEnv('TMPDIR', join(home, 'tmp'))
+    vi.stubEnv('PATH', `${join(home, 'bin')}:${process.env.PATH}`)
+    // The copies here are in the clear.
+    vi.spyOn(Age, 'ready').mockResolvedValue(Age.prototype)
+    vi.spyOn(Age.prototype, 'read').mockImplementation(async (file) => readFileSync(file))
+    vi.spyOn(Age.prototype, 'decrypt').mockImplementation((file) => start('cat', [file], signal))
+  })
+  afterEach(() => {
+    vi.unstubAllEnvs()
+    vi.restoreAllMocks()
+  })
+
+  const copyWith = async (brand: Record<string, string>): Promise<GoodCopy> => {
+    const identity = newIdentity(slug)
+    const installation = { id: identity.id, name: 'Acme', keyFingerprint: 'f'.repeat(64) }
+    const log = RevocationLog.create(home, installation)
+    const registry = { id: log.registry, ...markOf([]) }
+    const manifest: Manifest = {
+      format: 1, slug, takenAt: NOW, state: { installation, migrations: [], tables: {} }, registry, serverVersion: '18',
+      files: { 'installation.env': identityText(identity), 'postgres-password': 'a'.repeat(64), 'settings.env': "POPOS_DOMAIN='chat.acme.example'\n", 'server.key': 'key' },
+      brand: Object.fromEntries(Object.entries(brand).map(([name, body]) => [name, Buffer.from(body).toString('base64')])), database: sum('dump')
+    }
+    const put = async (kind: Kind, texts: Record<string, string>): Promise<GoodCopy> => await publish(join(home, slug), kind, NOW, async (dir) => {
+      for (const [name, text] of Object.entries(texts)) { writeFileSync(join(dir, name), text) }
+      return { slug, installation: identity.id, registry, files: Object.fromEntries(Object.entries(texts).map(([name, text]) => [name, sum(text)])) }
+    })
+    await put('registry', { [REGISTRY_FILE]: readFileSync(log.path, 'utf-8') })
+    return await put('backups', { [DATABASE_FILE]: 'dump', [MANIFEST_FILE]: JSON.stringify(manifest) })
+  }
+  const said = async (dryRun: boolean): Promise<string[]> => {
+    const lines: string[] = []
+    const say = (line: string): void => { lines.push(line) }
+    const o = { slug, from: home, key: `AGE-SECRET-KEY-${'1'.repeat(59)}`, dryRun, root: join(home, 'root'), image: 'popos-server:test' }
+    try {
+      await restore(o, { docker: emptyDocker, say, signal, env: {}, now: () => NOW })
+    } catch (error) {
+      say(`REFUSED: ${error instanceof Error ? error.message : 'without saying why'}`)
+    }
+    return lines
+  }
+
+  it.each([
+    ['a name this version refuses', { 'brand.json': '{"name":"Ac\u3164me"}' }, 'name has hidden characters (U+3164): write it again without them'],
+    ['an icon that is no picture', { 'brand.json': '{"name":"Acme","icon":"art/icon.png"}', 'art/icon.png': '<svg/>' }, 'icon: art/icon.png is not a PNG'],
+    ['a document that is not there', { 'brand.json': '{"name":"Acme","legal":{"terms":"legal/terms.md"}}' }, 'legal.terms: legal/terms.md is not in BRAND_DIR'],
+    ['no brand.json', {}, 'brand.json: brand.json is not in BRAND_DIR'],
+    ['a sign the terminal would obey', { 'brand.json': JSON.stringify({ name: 'Acme', '\u001B[2J': 1 }) }, '[2J is not a brand field']
+  ])('is refused by the dry run and by the restore in the same words, with nothing written: %s', async (_, brand, why) => {
+    const copy = await copyWith(brand)
+    const before = everythingInHome()
+    const dry = await said(true)
+    expect(dry).toStrictEqual([
+      `REFUSED: This checkout refuses the brand inside ${copy.dir}, and nothing inside a copy can be corrected. Restore it with a checkout of the version that made it, and correct the installation's brand before you update it. Nothing was restored. The brand's problems: ${why}`
+    ])
+    await expect(said(false)).resolves.toStrictEqual(dry)
+    expect(everythingInHome()).toStrictEqual(before)
+  })
+
+  it('passes the dry run when the server would take it, with nothing written', async () => {
+    await copyWith({ 'brand.json': '{"name":"Acme","legal":{"terms":"legal/terms.md"}}', 'legal/terms.md': 'Our terms' })
+    const before = everythingInHome()
+    const dry = await said(true)
+    expect(dry.at(-1)).toContain('Everything opens and checks out')
+    expect(everythingInHome()).toStrictEqual(before)
   })
 })
 

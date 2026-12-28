@@ -17,4 +17,7 @@ public struct Standing: Sendable {
     }
 
     public func takes(at now: TimeInterval) -> Bool { among != nil && now - since >= Self.settling }
+
+    /// `place`: where it is on screen, when something else than the ones around it moves it. The tap is for both or for none.
+    public func takes(at now: TimeInterval, place: Standing?) -> Bool { takes(at: now) && place?.takes(at: now) != false }
 }

@@ -76,6 +76,7 @@ export interface Props {
   style?: unknown
   onClick?: () => void
   onPress?: () => void
+  onLayout?: (e: { nativeEvent: { layout: { x: number; y: number; width: number; height: number } } }) => void
   disabled?: boolean
   confirm?: string | null
   footer?: string | null

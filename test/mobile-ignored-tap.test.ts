@@ -21,8 +21,10 @@ test("an ignored tap is said on the iPhone, and in the same words on Android", (
       .split("\n")
       .slice(1, lines + 1)
       .map((line) => line.trim());
-  expect(after("func takes(_ store: Store) -> Bool {", 3)).toStrictEqual([
-    "if takes(at: ProcessInfo.processInfo.systemUptime) { return true }",
+  expect(
+    after("func takes(_ store: Store, place: Standing? = nil) -> Bool {", 3)
+  ).toStrictEqual([
+    "if takes(at: ProcessInfo.processInfo.systemUptime, place: place) { return true }",
     "store.tellIgnoredTap()",
     "return false",
   ]);
@@ -35,16 +37,17 @@ test("an ignored tap is said on the iPhone, and in the same words on Android", (
   );
 });
 
+// In a conversation, what is under a request moves it too, and it asks that of the tap with the rest.
 test.each([
-  ["Today", 3],
-  ["Proposals", 1],
-  ["Documents", 1],
+  ["Today", 3, "standing.takes(store)"],
+  ["Proposals", 1, "standing.takes(store, place: place?.wrappedValue)"],
+  ["Documents", 1, "standing.takes(store)"],
 ])(
   "every decision of the iPhone's %s asks whether the tap was meant for it",
-  (screen, decisions) => {
+  (screen, decisions, asks) => {
     const source = read(`mobile/ios/Tucano/${screen}.swift`);
-    expect(
-      source.split("guard standing.takes(store) else { return }")
-    ).toHaveLength(decisions + 1);
+    expect(source.split(`guard ${asks} else { return }`)).toHaveLength(
+      decisions + 1
+    );
   }
 );

@@ -31,7 +31,11 @@ const { Servers } = await import("../src/main/servers");
 
 const CODE = "C".repeat(32);
 const KEY = "shared-key-of-the-team";
+const YES = 0;
 const NO = 1;
+// What the person takes, in milliseconds, for a yes to count, and just less.
+const READ = 700;
+const TOO_SOON = 699;
 type Answers = (res: ServerResponse, req: IncomingMessage) => void;
 
 // A busy computer may take over a second to answer itself: only the tests of
@@ -115,6 +119,55 @@ const question = (origin: string, detail: string) => ({
 });
 const paths = (): string[] => asked.map((req) => `${req.method} ${req.url}`);
 
+// The app's clock, which goes on only by what the test says: nothing waits.
+let clock = 0;
+const stopClock = (): void => {
+  vi.spyOn(performance, "now").mockImplementation(() => clock);
+};
+type Answer = [took: number, response: number];
+const answer =
+  ([took, response]: Answer) =>
+  async () => {
+    clock += took;
+    return await Promise.resolve({ response });
+  };
+// No, whatever is asked, but not for ever: a question that never stops coming
+// back fails its test, and doesn't hang it.
+const refuses = async (): Promise<{ response: number }> => {
+  expect(showMessageBox.mock.calls.length).toBeLessThan(20);
+  return await Promise.resolve({ response: NO });
+};
+// What a person takes to answer each question, and the button they take. They
+// say no to any other.
+const inTurn = (...answers: Answer[]): void => {
+  stopClock();
+  for (const each of answers) {
+    showMessageBox.mockImplementationOnce(answer(each));
+  }
+};
+
+// Brings a link, and waits for the end of it.
+type Brings = (
+  list: InstanceType<typeof Servers>,
+  link: string
+) => Promise<void>;
+// Picks the copied link in the menu.
+const fromTheMenu: Brings = async (list, link) => {
+  const brought = vi.spyOn(list, "pairFromOutside");
+  const copied = list
+    .menu(() => link)
+    .find(({ label }) => label === L("main.servers.connectWithTheCopiedLink"));
+  const { click }: { click?: unknown } = { ...copied };
+  if (typeof click !== "function") {
+    throw new TypeError("The menu has no copied link");
+  }
+  Reflect.apply(click, undefined, []);
+  await vi.waitFor(() => {
+    expect(brought).toHaveBeenCalledOnce();
+  });
+  await brought.mock.results[0]?.value;
+};
+
 beforeEach(() => {
   asked = [];
   limits.length = 0;
@@ -122,7 +175,7 @@ beforeEach(() => {
   limitAs((ms) => ms * 30);
   dir = mkdtempSync(path.join(tmpdir(), "popos-said-name-"));
   writeFileSync(path.join(dir, "servers.json"), "[]");
-  showMessageBox.mockReset().mockResolvedValue({ response: NO });
+  showMessageBox.mockReset().mockImplementation(refuses);
 });
 afterEach(async () => {
   vi.restoreAllMocks();
@@ -183,9 +236,11 @@ describe("a pasted link", () => {
       }
       sends(brand("Acme Works"))(res, req);
     });
-    showMessageBox.mockImplementation(async () => {
+    stopClock();
+    showMessageBox.mockImplementationOnce(async () => {
       expect(paths()).toStrictEqual(["GET /brand.json"]);
-      return { response: 0 };
+      clock += READ;
+      return { response: YES };
     });
     await expect(pasted(linkTo(origin))).resolves.toBe("used");
     expect(paths()).toStrictEqual(["GET /brand.json", "POST /pair"]);
@@ -301,7 +356,7 @@ describe("a server that takes its time or sends too much", () => {
     const origin = await serverThat((...to) => {
       void answersLate(...to);
     });
-    showMessageBox.mockImplementation(async () => {
+    showMessageBox.mockImplementationOnce(async () => {
       asking.open();
       await answered.opened;
       return { response: NO };
@@ -363,11 +418,9 @@ describe("a server that takes its time or sends too much", () => {
   });
 });
 
-// A person who says yes, then what is given.
+// A person who reads and says yes, then what is given.
 const saysYesAnd = (response: number): void => {
-  showMessageBox
-    .mockResolvedValueOnce({ response: 0 })
-    .mockResolvedValueOnce({ response });
+  inTurn([READ, YES], [READ, response]);
 };
 const byItself = (): string =>
   L("main.servers.itCallsItself", { name: "Acme Works" });
@@ -444,24 +497,6 @@ describe("what the person did not agree to", () => {
   });
 });
 
-// Picks the copied link in the menu, and waits for its question.
-const fromTheMenu = async (origin: string): Promise<void> => {
-  const opened = latch();
-  showMessageBox.mockImplementation(async () => {
-    opened.open();
-    return { response: NO };
-  });
-  const copied = servers()
-    .menu(() => linkTo(origin))
-    .find(({ label }) => label === L("main.servers.connectWithTheCopiedLink"));
-  const { click }: { click?: unknown } = { ...copied };
-  if (typeof click !== "function") {
-    throw new TypeError("The menu has no copied link");
-  }
-  Reflect.apply(click, undefined, []);
-  await opened.opened;
-};
-
 describe("the button already chosen", () => {
   const connect = L("main.servers.connect");
   const cancel = L("main.servers.cancel");
@@ -480,7 +515,7 @@ describe("the button already chosen", () => {
   // The Enter that picks it in the menu may still be down.
   it("refuses the copied link that the menu takes", async () => {
     const origin = await serverThat(sends(brand("Acme Works")));
-    await fromTheMenu(origin);
+    await fromTheMenu(servers(), linkTo(origin));
     expect(taken()).toStrictEqual([{ enter: cancel, esc: cancel }]);
   });
 
@@ -496,10 +531,133 @@ describe("the button already chosen", () => {
   });
 });
 
+// Each question of each way to bring a link: what was answered before it, the
+// button already chosen, and what the server was asked by then.
+const fromTheSystem: Brings = async (list, link) => {
+  await list.openLink(link);
+};
+const fromThePage: Brings = async (list, link) => {
+  await list.pair(link, true, "person");
+};
+const NAME = "GET /brand.json";
+const ways: {
+  before: Answer[];
+  bring: Brings;
+  chosen: "cancel" | "connect";
+  read: string[];
+  way: string;
+}[] = [
+  {
+    before: [],
+    bring: fromThePage,
+    chosen: "connect",
+    read: [NAME],
+    way: "a pasted link",
+  },
+  {
+    before: [],
+    bring: fromTheMenu,
+    chosen: "cancel",
+    read: [NAME],
+    way: "the copied link in the menu",
+  },
+  {
+    before: [],
+    bring: fromTheSystem,
+    chosen: "cancel",
+    read: [],
+    way: "the address of a link the system hands over",
+  },
+  {
+    before: [[READ, YES]],
+    bring: fromTheSystem,
+    chosen: "cancel",
+    read: [NAME],
+    way: "the name at a link the system hands over",
+  },
+];
+
+describe.each(ways)(
+  "a yes too soon to $way",
+  ({ before, bring, chosen, read }) => {
+    it.each([
+      ["a one-time code", `code=${CODE}`],
+      ["an invite", `invite=${CODE}`],
+      ["a server's own key", `token=${KEY}`],
+    ])(
+      "brings the same question back, and uses nothing: %s",
+      async (_, carries) => {
+        const origin = await serverThat(sends(brand("Acme Works")));
+        const list = servers();
+        inTurn(...before, [TOO_SOON, YES], [TOO_SOON, YES], [0, NO]);
+        await bring(list, linkTo(origin, carries));
+        const [first, ...back] = questions().slice(before.length);
+        expect(back).toStrictEqual([first, first]);
+        expect(taken().at(-1)).toStrictEqual({
+          enter: L(`main.servers.${chosen}`),
+          esc: L("main.servers.cancel"),
+        });
+        expect(paths()).toStrictEqual(read);
+        expect(invited).not.toHaveBeenCalled();
+        expect(list.list()).toStrictEqual([]);
+      }
+    );
+
+    it("is followed by one that counts", async () => {
+      const origin = await serverThat(sends(brand("Acme Works")));
+      inTurn(...before, [TOO_SOON, YES], [READ, YES], [READ, YES]);
+      await bring(servers(), linkTo(origin, `invite=${CODE}`));
+      expect(invited.mock.calls).toStrictEqual([[origin, CODE]]);
+    });
+
+    it("is not a no, which counts at once", async () => {
+      const origin = await serverThat(sends(brand("Acme Works")));
+      inTurn(...before, [0, NO], [READ, YES]);
+      await bring(servers(), linkTo(origin, `invite=${CODE}`));
+      expect(questions()).toHaveLength(before.length + 1);
+      expect(invited).not.toHaveBeenCalled();
+    });
+
+    it("brings no question back in an app that quits meanwhile", async () => {
+      const origin = await serverThat(sends(brand("Acme Works")));
+      const list = servers();
+      inTurn(...before);
+      showMessageBox.mockImplementationOnce(async () => {
+        list.quit();
+        return await answer([TOO_SOON, YES])();
+      });
+      await bring(list, linkTo(origin, `invite=${CODE}`));
+      expect(questions()).toHaveLength(before.length + 1);
+      expect(invited).not.toHaveBeenCalled();
+    });
+  }
+);
+
+describe("the time a yes waits for", () => {
+  it("starts with the question, not with the link", async () => {
+    const origin = await serverThat((res, req) => {
+      clock += READ;
+      sends(brand("Acme Works"))(res, req);
+    });
+    inTurn([TOO_SOON, YES]);
+    await expect(pasted(linkTo(origin))).resolves.toBe("cancelled");
+    expect(questions()).toHaveLength(2);
+  });
+
+  it("still counts in an app that gave up quitting", async () => {
+    const list = servers();
+    const origin = await serverThat(sends(brand("Acme Works")));
+    list.quit();
+    inTurn([TOO_SOON, YES]);
+    await list.pair(linkTo(origin), true, "person");
+    expect(questions()).toHaveLength(2);
+  });
+});
+
 describe("the question", () => {
   it("the menu's copied link is one the person brought", async () => {
     const origin = await serverThat(sends(brand("Acme Works")));
-    await fromTheMenu(origin);
+    await fromTheMenu(servers(), linkTo(origin));
     expect(questions()).toStrictEqual([
       question(origin, withName("Acme Works")),
     ]);
