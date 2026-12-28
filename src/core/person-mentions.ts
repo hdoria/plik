@@ -1,9 +1,27 @@
 // Which people a message calls with @name. No database behind it: the
 // reference core and the PostgreSQL server share it.
-import { MENTION } from "../shared/mention-text";
+import { isChannelMention, MENTION } from "../shared/mention-text";
 import type { Agent, Person } from "../shared/types";
 import { CODE_SPANS } from "../shared/types";
 import { personHandles } from "./people-rules";
+
+// A call to the whole channel must stand on its own. In particular, don't alert
+// everyone for a URL, email, or the start of a longer name with an accent.
+const WHOLE_HANDLE =
+  /(?:^|[\s([{"'“‘*>~])@(?<handle>[a-z]+)(?![\p{L}\p{N}\p{M}_@/-]|\.[\p{L}\p{N}])/giu;
+
+export function mentionsChannel(text: string): boolean {
+  if (!text.includes("@")) {
+    return false;
+  }
+  const plain = text.replaceAll(CODE_SPANS, " ");
+  for (const [, handle = ""] of plain.matchAll(WHOLE_HANDLE)) {
+    if (isChannelMention(handle)) {
+      return true;
+    }
+  }
+  return false;
+}
 
 // How much of what follows an @ is read for a whole name.
 const NAME_ROOM = 200;

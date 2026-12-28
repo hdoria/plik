@@ -3,7 +3,7 @@
 // team-rules.test.ts and team-round4.test.ts.
 import { describe, expect, it, vi } from "vitest";
 
-import { mentionedPeople } from "../src/core/person-mentions";
+import { mentionedPeople, mentionsChannel } from "../src/core/person-mentions";
 import type { Person } from "../src/shared/types";
 
 const person = (id: string, name: string): Person => ({
@@ -21,6 +21,27 @@ const called = (text: string): string[] =>
   mentionedPeople(text, everyone, []).map(({ id }) => id);
 
 describe("the people a message calls", () => {
+  it("recognizes a whole channel mention outside code, regardless of case", () => {
+    for (const text of [
+      "@all",
+      "Hi @EVERYONE!",
+      "(@All)",
+      "`@all`\n@Everyone, news",
+    ]) {
+      expect(mentionsChannel(text)).toBeTruthy();
+    }
+    for (const text of [
+      "all everyone",
+      "ana@all.com @@everyone",
+      "é@all @allá @all-hands @everyone_else @allison",
+      "https://example.org/@all @everyone.example @all/team",
+      "`@all` and ```\n@everyone\n```",
+      "~~~\n@all",
+    ]) {
+      expect(mentionsChannel(text)).toBeFalsy();
+    }
+  });
+
   it("reads each name in its own place, whatever accents, spaces, code and other @ come before it", () => {
     expect(
       called(

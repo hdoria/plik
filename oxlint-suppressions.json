@@ -17944,7 +17944,7 @@
       "count": 1
     },
     "react/button-has-type": {
-      "count": 90
+      "count": 89
     },
     "react/capitalized-calls": {
       "count": 1
@@ -17998,7 +17998,7 @@
       "count": 1
     },
     "typescript/no-non-null-assertion": {
-      "count": 40
+      "count": 36
     },
     "typescript/no-unnecessary-type-conversion": {
       "count": 8

@@ -22,6 +22,7 @@ import { PostgresPeople } from "../src/core/postgres/people";
 import { transaction } from "../src/core/postgres/transaction";
 import { PostgresChatPages } from "../src/server/postgres-chat";
 import { INBOX_NOTICES } from "../src/shared/inbox-notices";
+import { L } from "../src/shared/lang";
 import type { Snapshot } from "../src/shared/rpc";
 import type { Inbox, InboxNotice, Message } from "../src/shared/types";
 import type { Page } from "./helpers/postgres-page";
@@ -265,6 +266,70 @@ describe.skipIf(!PROOF)("messages to read on PostgreSQL", () => {
     expect(told()).toStrictEqual([bia.id]);
   });
 
+  it("mentions every other reader of a closed channel once, even in a thread", async () => {
+    const [ana, bia, caio, outside] = [
+      await newcomer(),
+      await newcomer(),
+      await newcomer(),
+      await newcomer("admin"),
+    ];
+    const id = await room([ana, bia, caio]);
+    const readers = [owner.id, bia.id, caio.id].toSorted();
+    const start = await say(ana, id, "@EVERYONE, news");
+    expect(told()).toStrictEqual(readers);
+    await quiet();
+    const text = `@all @all ${bia.at} details`;
+    await say(ana, id, text, start.id);
+    expect(told()).toStrictEqual(readers);
+    await expect(said(bia)).resolves.toStrictEqual([
+      `mention ${text}`,
+      "mention @EVERYONE, news",
+    ]);
+    await expect(said(caio)).resolves.toStrictEqual(await said(bia));
+    await expect(kept(ana)).resolves.toBe(0);
+    await expect(kept(outside)).resolves.toBe(0);
+    await expect(say(outside, id, "@all")).rejects.toThrow(
+      L("core.people.thatConversationBelongsTo")
+    );
+  });
+
+  it("does not send a channel mention on behalf of an agent", async () => {
+    const bia = await newcomer();
+    const id = await room([bia]);
+    await answer(id, "You can type @all or @everyone");
+    expect(told()).toStrictEqual([]);
+  });
+
+  it("uses the readers at the first send even if an open channel grows before a retry", async () => {
+    const [ana, bia, caio] = [
+      await newcomer(),
+      await newcomer(),
+      await newcomer(),
+    ];
+    const id = await room(null);
+    const request = {
+      clientId: "news",
+      conversationId: id,
+      text: "@all @everyone",
+    };
+    await chat.view(caio, id);
+    const sent = await chat.sendMessage(ana, request);
+    await chat.idle();
+    await expect(said(bia)).resolves.toStrictEqual(["mention @all @everyone"]);
+    await expect(toRead(caio)).resolves.toStrictEqual([]);
+    await expect(kept(caio)).resolves.toBe(1);
+    chat.unview(caio, id);
+    const joined = await newcomer();
+    await quiet();
+    await expect(chat.sendMessage(ana, request)).resolves.toMatchObject({
+      id: sent?.id,
+    });
+    await chat.idle();
+    expect(told()).toStrictEqual([]);
+    await expect(kept(joined)).resolves.toBe(0);
+    await expect(kept(bia)).resolves.toBe(1);
+  });
+
   it("calls no one with a name inside code, a name an agent answers by, or one two people share", async () => {
     const [ana, bia] = [await newcomer(), await newcomer()];
     const id = await room([ana, bia]);
@@ -420,7 +485,7 @@ describe.skipIf(!PROOF)("messages to read on PostgreSQL", () => {
       "INSERT INTO conversation_people (conversation_id, person_id, joined_at) SELECT $1, unnest($2::text[]), 1",
       [id, [ana.id, bia.id]]
     );
-    await say(ana, id, `${bia.at}, hi`);
+    await say(ana, id, `${bia.at}, hi @all @everyone`);
     await expect(toRead(bia)).resolves.toStrictEqual([]);
     const { rowCount } = await sql.query(
       "SELECT 1 FROM unread u JOIN messages m ON m.id = u.message_id WHERE m.conversation_id = $1",
@@ -755,7 +820,7 @@ describe.skipIf(!PROOF)("messages to read on PostgreSQL", () => {
     await expect(
       failing.sendMessage(
         { id: ana.id },
-        { conversationId: id, text: `${bia.at}, no` }
+        { conversationId: id, text: `@everyone ${bia.at}, no` }
       )
     ).rejects.toThrow("simulated failure");
     await expect(toRead(bia)).resolves.toStrictEqual([]);

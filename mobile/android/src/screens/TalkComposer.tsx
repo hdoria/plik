@@ -7,7 +7,7 @@ import * as Clipboard from 'expo-clipboard';
 import * as DocumentPicker from 'expo-document-picker';
 import { File } from 'expo-file-system';
 import { stopReading } from '../app/ReadAloud';
-import { type FileLeave, type FilesChoice, follow } from '../core/AgentFiles';
+import { type FileLeave, type FilesChoice, channelMention, follow, isChannelMention } from '../core/AgentFiles';
 import { Attach } from '../core/Attach';
 import { mayRepeat } from '../core/Outgoing';
 import type { ThreadStanding } from '../core/ThreadRoots';
@@ -259,13 +259,15 @@ export function Composer({ conversationId, thread, standing = 'here' }: { conver
   let suggestions: ReactNode = null;
   if (open && mentionQuery != null) {
     const q = mentionQuery;
-    const options = store.team.filter((a) => q.length === 0 || a.name.toLowerCase().startsWith(q) || a.handle.toLowerCase().startsWith(q)).slice(0, 6);
+    const channel = store.people.length > 1 ? channelMention(q, store.conversation(conversationId)) : undefined;
+    const options = store.team.filter((a) => !isChannelMention(a.handle) && (q.length === 0 || a.name.toLowerCase().startsWith(q) || a.handle.toLowerCase().startsWith(q))).slice(0, 6);
     // Someone of the team too, with a server shared by several people: @ana asks Ana.
     const people = store.people.filter((p) => p.id !== store.you && p.handle.length > 0 && (q.length === 0 || p.handle.startsWith(q) || p.name.toLowerCase().startsWith(q))).slice(0, 4);
     suggestions = (
       <>
       {options.length > 0 ? <PausedMention conversationId={conversationId} threadRootId={thread} /> : null}
       <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 12, gap: 8 }}>
+        {channel && <MentionChip name={t('@%@ · Pessoas do canal', channel)} face={<Icon name={Icons.Group} size={24} />} onClick={() => mention(channel)} />}
         {options.map((a) => <MentionChip key={`agent-${a.id}`} name={a.name} face={<AgentFace agent={a} size={24} />} onClick={() => mention(a.handle)} />)}
         {people.map((p) => <MentionChip key={`person-${p.id}`} name={p.name} face={<PersonFace person={p} size={24} />} onClick={() => mention(p.handle)} />)}
       </ScrollView>

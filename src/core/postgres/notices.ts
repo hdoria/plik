@@ -8,7 +8,7 @@ import type { PoolClient } from "pg";
 import { MENTION } from "../../shared/mention-text";
 import type { Conversation, Person } from "../../shared/types";
 import type { NewMessage } from "../message-routing";
-import { mentionedPeople } from "../person-mentions";
+import { mentionedPeople, mentionsChannel } from "../person-mentions";
 import { drizzleOn } from "./drizzle";
 import { agents, messageNotices } from "./schema";
 
@@ -75,10 +75,15 @@ export async function insertNotices(
   if (shown.size === 0) {
     return [];
   }
-  const named = await calledBy(c, message.text, to.everyone);
-  const called = named.filter((id) => shown.has(id));
+  // Only a person can call the whole channel. The readers already include
+  // every eligible follower, even when someone also named them individually.
+  const channel = author.kind === "person" && mentionsChannel(message.text);
+  const named = channel ? [] : await calledBy(c, message.text, to.everyone);
+  const called = channel ? [...shown] : named.filter((id) => shown.has(id));
   const all =
-    threadId === undefined ? [] : await followers(c, conv.id, threadId);
+    channel || threadId === undefined
+      ? []
+      : await followers(c, conv.id, threadId);
   const follow = all.filter((id) => shown.has(id) && !called.includes(id));
   const ids = [...called, ...follow];
   if (ids.length === 0) {
