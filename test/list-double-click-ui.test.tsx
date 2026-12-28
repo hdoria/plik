@@ -13,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { postgresSnapshot } from "../src/server/postgres-chat";
 import type { Doc, InboxDoc, InboxDocDate } from "../src/shared/docs";
+import { INBOX_NOTICES } from "../src/shared/inbox-notices";
 import { L, setLang } from "../src/shared/lang";
 import type { CoreEvent, Method, Params, Result } from "../src/shared/rpc";
 import {
@@ -25,12 +26,16 @@ import type {
   Approval,
   Delegation,
   Inbox,
+  InboxLimit,
+  InboxNotice,
   InboxProposal,
   Memory,
   Message,
   Person,
+  Routine,
   Skill,
   Task,
+  TucaLeave,
   WikiChange,
   WikiFinding,
 } from "../src/shared/types";
@@ -236,6 +241,66 @@ const task = (id: string, position: number): Task => ({
   position,
   title: `Do ${id}`,
 });
+const routine = (id: string): Routine => ({
+  agentId: "lia",
+  conversationId: "dm",
+  createdAt: age(id),
+  enabled: true,
+  id,
+  name: `Report ${id}`,
+  owner: "ana",
+  prompt: `Send ${id}`,
+  schedule: { days: [1], time: "09:00" },
+});
+const leave = (id: string): TucaLeave => ({
+  at: age(id),
+  id,
+  kind: `Looking up ${id}`,
+  person: "ana",
+  uses: 1,
+  web: true,
+  what: `Look up ${id}`,
+});
+const notice = (id: string): InboxNotice => ({
+  at: age(id),
+  author: { id: "lia", kind: "agent" },
+  conversationId: "dm",
+  id,
+  text: `About ${id}`,
+  why: "mention",
+});
+const limit = (id: string): InboxLimit => ({
+  id,
+  limit: 100,
+  name: id,
+  of: "agent",
+  used: 90,
+});
+const joiner = (id: string): Person => ({
+  about: "",
+  id,
+  name: `Person ${id}`,
+  role: "member",
+});
+// A reply of the Tuca that changed two agents, each still to be undone.
+const applied = (): Message => ({
+  at: 1,
+  author: { id: "lia", kind: "agent" },
+  conversationId: "dm",
+  id: "applied",
+  run: {
+    proposals: IDS.map((id) => ({
+      agentId: id,
+      changes: {},
+      kind: "agent",
+      state: "applied",
+      undo: { until: FAR },
+    })),
+    status: "done",
+    steps: [],
+  },
+  text: "",
+});
 // A request on the board, and its reply that waits for the person.
 const asked = (
   id: string,
@@ -269,10 +334,17 @@ interface Waiting {
   findings: WikiFinding[];
   // The wiki's pages that wait to be given to the team, by title.
   held: string[];
+  joined: NonNullable<Inbox["joined"]>;
+  leaves: TucaLeave[];
+  limits: InboxLimit[];
   memories: Memory[];
   messages: Message[];
+  notices: InboxNotice[];
+  // How many of them the page is given at once.
+  noticesAtOnce: number;
   proposals: InboxProposal[];
   questions: Inbox["questions"];
+  routines: Routine[];
   skills: Skill[];
   tasks: Task[];
 }
@@ -284,20 +356,32 @@ const NOTHING: Waiting = {
   documents: [],
   findings: [],
   held: [],
+  joined: [],
+  leaves: [],
+  limits: [],
   memories: [],
   messages: [],
+  notices: [],
+  noticesAtOnce: INBOX_NOTICES,
   proposals: [],
   questions: [],
+  routines: [],
   skills: [],
   tasks: [],
 };
 let waiting = NOTHING;
 let people: Person[];
 let lia: Agent;
+// What a server on PostgreSQL answers. None: the older installation, which answers all.
+let served: Method[] | undefined;
 const inboxNow = (): Inbox => ({
   approvals: waiting.approvals,
   docDates: waiting.docDates,
   documents: waiting.documents,
+  joined: waiting.joined,
+  limits: waiting.limits,
+  ...(waiting.notices.length > waiting.noticesAtOnce && { moreNotices: true }),
+  notices: waiting.notices.slice(0, waiting.noticesAtOnce),
   proposals: waiting.proposals,
   questions: waiting.questions,
 });
@@ -360,6 +444,10 @@ const settleChange = (id: string): void => {
   };
   emit({ type: "wiki" });
 };
+// The server on PostgreSQL only says that there is news, and the page reads it again.
+const inboxNews = (): void => {
+  emit(served ? { type: "inbox" } : { inbox: inboxNow(), type: "inbox" });
+};
 type Answers = {
   [M in Method]?: (params: Params<M>) => Result<M>;
 };
@@ -409,6 +497,11 @@ const answers: Answers = {
     told("decideSkill", id, approve);
     emit({ id, type: "skill_removed" });
   },
+  dismissAiLimit: ({ id }) => {
+    told("dismissAiLimit", id!);
+    waiting = { ...waiting, limits: waiting.limits.filter((l) => l.id !== id) };
+    inboxNews();
+  },
   dismissProposal: ({ messageId }) => {
     told("dismissProposal", messageId);
     leaves(messageId, "proposals");
@@ -431,16 +524,50 @@ const answers: Answers = {
     told("forgetMemory", id);
     forget(id);
   },
+  inbox: () => inboxNow(),
+  joinedNoticeSeen: ({ personId }) => {
+    told("joinedNoticeSeen", personId);
+    waiting = {
+      ...waiting,
+      joined: waiting.joined.filter((j) => j.personId !== personId),
+    };
+    inboxNews();
+  },
+  openPair: ({ personId }) => {
+    told("openPair", personId);
+    return "dm";
+  },
   purgeMemory: ({ id }) => {
     told("purgeMemory", id);
     forget(id);
+  },
+  readNotices: ({ ids = [] }) => {
+    told("readNotices", ids.join(" "));
+    waiting = {
+      ...waiting,
+      notices: waiting.notices.filter((n) => !ids.includes(n.id)),
+    };
+    inboxNews();
+  },
+  removeRoutine: ({ id }) => {
+    told("removeRoutine", id);
+    waiting = {
+      ...waiting,
+      routines: waiting.routines.filter((r) => r.id !== id),
+    };
+    emit({ id, type: "routine_removed" });
+  },
+  removeTucaLeave: ({ id }) => {
+    told("removeTucaLeave", id);
+    waiting = { ...waiting, leaves: waiting.leaves.filter((l) => l.id !== id) };
+    emit({ leaves: waiting.leaves, type: "leaves" });
   },
   retryRun: ({ messageId }) => {
     told("retryRun", messageId);
     goesOn(messageId);
   },
   snapshot: () => {
-    const { postgres: _, ...snapshot } = postgresSnapshot(
+    const { postgres, ...snapshot } = postgresSnapshot(
       {
         agents: [lia],
         boardReplies: [],
@@ -461,13 +588,16 @@ const answers: Answers = {
         people,
         you: "ana",
       },
-      { installation: "Casa", methods: [], name: "Ana", prefs: {} }
+      { installation: "Casa", methods: served ?? [], name: "Ana", prefs: {} }
     );
     return {
       ...snapshot,
+      ...(served && { postgres }),
       approvals: waiting.approvals,
       delegations: waiting.delegations,
       inbox: inboxNow(),
+      leaves: waiting.leaves,
+      routines: waiting.routines,
       skills: waiting.skills,
     };
   },
@@ -478,6 +608,21 @@ const answers: Answers = {
     return { conversationId: "dm" };
   },
   tasks: () => waiting.tasks,
+  undoProposal: ({ index }) => {
+    told("undoProposal", IDS[index!]!);
+    const reply = waiting.messages.find((m) => m.id === "applied")!;
+    const message: Message = {
+      ...reply,
+      run: {
+        ...reply.run!,
+        proposals: reply.run!.proposals!.map((p, i) =>
+          i === index ? { ...p, state: "undone" } : p
+        ),
+      },
+    };
+    waiting = { ...waiting, messages: [message] };
+    emit({ message, type: "message" });
+  },
   vaultKeys: () => [
     {
       agents: [],
@@ -555,22 +700,31 @@ vi.mock(import("../src/renderer/src/rpc"), async (original) => ({
 const { createRoot } = await import("react-dom/client");
 const store = await import("../src/renderer/src/store");
 const { BoardPage } = await import("../src/renderer/src/components/Board");
-const { MemoryNotes } =
+const { MemoryNotes, RoutineNotes } =
   await import("../src/renderer/src/components/Conversation");
+const { JoinedNotice } =
+  await import("../src/renderer/src/components/InviteFlow");
 const { MemoryPage } = await import("../src/renderer/src/components/Memory");
+const { TucaLeavesMenu } =
+  await import("../src/renderer/src/components/Onboarding");
 const { InboxPage } = await import("../src/renderer/src/components/Pages");
 const { SkillsPage } = await import("../src/renderer/src/components/Skills");
 const { WikiView } = await import("../src/renderer/src/components/Wiki");
 const { Decide } = await import("../src/renderer/src/components/leve/Decide");
 const { Files } = await import("../src/renderer/src/components/leve/Files");
 const { Home } = await import("../src/renderer/src/components/leve/Home");
+const { LeveArranged } =
+  await import("../src/renderer/src/components/leve/Message");
+const { JoinedCards } =
+  await import("../src/renderer/src/components/leve/team/Arrival");
 const { SharedWaiting } =
   await import("../src/renderer/src/components/leve/team/SharedWaiting");
 
 let root: Root;
 const button = (label: string): Element | undefined =>
   [...document.querySelectorAll("button")].find(
-    (b) => b.textContent.trim() === label
+    // An icon says what it does only to who can't see it.
+    (b) => (b.textContent.trim() || b.getAttribute("aria-label")) === label
   );
 // `count`: which click of the same burst it is, as the browser tells it.
 const click = async (el: Element | undefined, count: number): Promise<void> => {
@@ -600,16 +754,21 @@ interface List {
   answer: () => string;
   // What opens the list on that page.
   first?: () => string;
+  // What the button also tells the server of the item, before that.
+  before?: Method;
   page: ReactNode;
   // Whoever is there besides Ana.
   others?: Person[];
   says: [method: Method, answer?: unknown];
+  // On PostgreSQL, with what its server answers.
+  serves?: Method[];
   view?: Parameters<typeof store.navigate>[0];
   waits: Partial<Waiting>;
   what: string;
 }
 const show = async (list: List): Promise<void> => {
   const { agent, first, others = [], page, view, waits } = list;
+  served = list.serves;
   waiting = { ...NOTHING, ...waits };
   people = [{ about: "", id: "ana", name: "Ana", role: "owner" }, ...others];
   lia = { ...LIA, ...agent };
@@ -627,9 +786,29 @@ const show = async (list: List): Promise<void> => {
     await click(button(first()), 1);
   }
 };
-const saidOf = ({ says: [method, ...answer] }: List, ids: readonly string[]) =>
-  ids.map((id) => [method, id, ...answer]);
+const saidOf = (
+  { before, says: [method, ...answer] }: List,
+  ids: readonly string[]
+) =>
+  ids.flatMap((id) => [
+    ...(before ? [[before, id]] : []),
+    [method, id, ...answer],
+  ]);
 
+// What got arranged in a reply, with the reply as the page has it now.
+const Arranged = ({ run }: Pick<Message, "run">): ReactNode => {
+  const message = store.useStore((s) =>
+    store.messagesIn(s, "dm").find((m) => m.id === "applied")
+  );
+  return <LeveArranged message={message ?? { ...applied(), run }} />;
+};
+const arranged: Message["run"] = { status: "done", steps: [] };
+
+const whoJoined: Pick<List, "others" | "says" | "waits"> = {
+  others: IDS.map(joiner),
+  says: ["joinedNoticeSeen"],
+  waits: { joined: IDS.map((id) => ({ at: age(id), personId: id })) },
+};
 const leve: List[] = [
   {
     answer: () => L("ui.leve.home.goAhead2"),
@@ -712,6 +891,41 @@ const leve: List[] = [
     waits: { documents: IDS.map(file) },
     what: "In Leve's Files, approving a file",
   },
+  {
+    answer: () => L("ui.leve.message.undo"),
+    page: <Arranged run={{ ...arranged, routineIds: [...IDS] }} />,
+    says: ["removeRoutine"],
+    waits: { routines: IDS.map(routine) },
+    what: "In Leve, undoing a routine from a reply",
+  },
+  {
+    answer: () => L("ui.leve.message.undo"),
+    page: <Arranged run={{ ...arranged, memoryIds: [...IDS] }} />,
+    says: ["forgetMemory"],
+    waits: { memories: IDS.map((id) => memory(id, { state: "active" })) },
+    what: "In Leve, undoing what a reply noted",
+  },
+  {
+    answer: () => L("ui.leve.message.undo"),
+    page: <Arranged run={arranged} />,
+    says: ["undoProposal"],
+    waits: { messages: [applied()] },
+    what: "In Leve, undoing a change the Tuca made",
+  },
+  {
+    ...whoJoined,
+    answer: () => L("ui.leve.team.arrival.seeInPeople"),
+    page: <JoinedCards />,
+    what: "In Leve, seeing who joined in People",
+  },
+  {
+    ...whoJoined,
+    answer: () => L("ui.leve.team.arrival.sayHi"),
+    before: "joinedNoticeSeen",
+    page: <JoinedCards />,
+    says: ["openPair"],
+    what: "In Leve, saying hi to who joined",
+  },
 ];
 
 const BIA: Person = { about: "", id: "bia", name: "Bia", role: "member" };
@@ -747,6 +961,12 @@ const stopped = (status: "failed" | "paused"): Partial<Waiting> => ({
     asked(id, 1 + i * 2, { endedAt: NOW + age(id), status })
   ),
 });
+const joined: Omit<List, "answer" | "what"> = {
+  ...whoJoined,
+  page: <JoinedNotice />,
+  serves: ["inbox", "joinedNoticeSeen", "openPair", "setPersonAccess"],
+};
+const toRead: Partial<List> = { serves: ["inbox", "readNotices"] };
 const completo: List[] = [
   forYou(
     "Approving a call",
@@ -1080,6 +1300,67 @@ const completo: List[] = [
     waits: stopped("failed"),
     what: "Trying a reply again on the board",
   },
+  {
+    answer: () => L("ui.conversation.undo"),
+    first: () => L("ui.conversation.scheduledNRoutines", { n: IDS.length }),
+    page: <RoutineNotes ids={[...IDS]} />,
+    says: ["removeRoutine"],
+    waits: { routines: IDS.map(routine) },
+    what: "Undoing a routine from a reply",
+  },
+  {
+    answer: () => L("ui.onboarding.takeBack"),
+    first: () => L("ui.onboarding.allowedListcount", { listCount: IDS.length }),
+    page: <TucaLeavesMenu />,
+    says: ["removeTucaLeave"],
+    waits: { leaves: IDS.map(leave) },
+    what: "Taking back what the Tuca may do himself",
+  },
+  {
+    ...joined,
+    answer: () => L("ui.modal.close"),
+    what: "Closing the notice of who joined",
+  },
+  {
+    // There the notice leaves before the server answers.
+    ...whoJoined,
+    answer: () => L("ui.modal.close"),
+    page: <JoinedNotice />,
+    what: "Closing the notice of who joined, on SQLite",
+  },
+  {
+    ...joined,
+    answer: () => L("ui.invite.sayHi"),
+    before: "openPair",
+    what: "Saying hi to who joined",
+  },
+  {
+    ...joined,
+    answer: () => L("ui.invite.seeTheirAccess"),
+    what: "Seeing the access of who joined",
+  },
+  forYou(
+    "Marking a message as read",
+    () => L("ui.notices.markRead"),
+    ["readNotices"],
+    { notices: IDS.map(notice) },
+    toRead
+  ),
+  forYou(
+    // The page lists only the newest, and the older ones come up once those are read.
+    "Marking all messages as read, with more to come",
+    () => L("ui.notices.markAll"),
+    ["readNotices"],
+    { notices: IDS.map(notice), noticesAtOnce: 1 },
+    toRead
+  ),
+  forYou(
+    "Dismissing a limit that is near",
+    () => L("ui.limitsNear.dismiss"),
+    ["dismissAiLimit"],
+    { limits: IDS.map(limit) },
+    { serves: ["dismissAiLimit", "inbox"] }
+  ),
 ];
 
 beforeEach(() => {
@@ -1132,6 +1413,20 @@ describe.each([...leve, ...completo])("$what", (list) => {
     await focus(button(list.answer()));
     await press(key);
     expect(told.mock.calls).toStrictEqual(saidOf(list, IDS));
+  });
+});
+
+describe("What opens with the access of who joined", () => {
+  it("stays on the one clicked, with a double click", async () => {
+    const list = completo.find(
+      ({ what }) => what === "Seeing the access of who joined"
+    )!;
+    const ofOne = { kind: "person-access", personId: "one" };
+    await show(list);
+    await click(button(list.answer()), 1);
+    expect(store.getState().dialog).toStrictEqual(ofOne);
+    await click(button(list.answer()), 2);
+    expect(store.getState().dialog).toStrictEqual(ofOne);
   });
 });
 

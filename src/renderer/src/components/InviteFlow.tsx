@@ -32,6 +32,7 @@ import {
 import { onPostgres, serves } from '../served'
 import { inviteSubject, inviteText, mailtoUrl, whatsappUrl } from '../invite-share'
 import { radioKeys } from '../radio-keys'
+import { ownClick } from '../repeat-click'
 import { confirmDialog } from './Dialogs'
 import { Modal } from './Modal'
 import { AccessChoice, PersonAccessDialog } from './PersonAccess'
@@ -337,19 +338,19 @@ export function JoinedNotice(): ReactNode {
           <strong>{next.restored ? L('ui.invite.nameIsBack', { name: person.name }) : L('ui.invite.nameJoinedTheTeam', { name: person.name })}</strong>
           <span className="muted small">{summary}</span>
         </div>
-        <button className="icon-btn icon-btn--sm" title={L('ui.modal.close')} aria-label={L('ui.modal.close')} disabled={busy} onClick={() => void dismiss()}>
+        <button className="icon-btn icon-btn--sm" title={L('ui.modal.close')} aria-label={L('ui.modal.close')} disabled={busy} onClick={ownClick(() => void dismiss())}>
           <Icon name="x" size={14} />
         </button>
       </div>
       {(serves('openPair') || seeAccess) && (
         <div className="joined-card__actions">
           {serves('openPair') && (
-            <button className="btn btn--primary btn--sm" disabled={busy} onClick={() => void dismiss(true)}>
+            <button className="btn btn--primary btn--sm" disabled={busy} onClick={ownClick(() => void dismiss(true))}>
               {L('ui.invite.sayHi')}
             </button>
           )}
           {seeAccess && (
-            <button className="btn btn--sm" disabled={busy} onClick={() => { void dismiss(); openDialog({ kind: 'person-access', personId: person.id }) }}>
+            <button className="btn btn--sm" disabled={busy} onClick={ownClick(() => { void dismiss(); openDialog({ kind: 'person-access', personId: person.id }) })}>
               {L('ui.invite.seeTheirAccess')}
             </button>
           )}

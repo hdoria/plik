@@ -6,6 +6,7 @@ import { useState, type ReactNode } from 'react'
 import { L } from '../../../../../shared/lang'
 import { restricted } from '../../../../../shared/access'
 import { isTeam } from '../../../../../shared/types'
+import { ownClick } from '../../../repeat-click'
 import { getState, joinedNoticeSeen, navigate, personName, updateSettings, useInvites, useStore } from '../../../store'
 import { AgentAvatar, Icon, type IconName } from '../../ui'
 import { askTuca } from '../Home'
@@ -108,10 +109,10 @@ export function JoinedCards(): ReactNode {
             <span>{inviteLine(p.role === 'admin' ? 'admin' : 'member', p.about, restricted(p))}</span>
           </span>
           <span className="lvt-h-joined__actions">
-            <button type="button" className="lv-btn" onClick={() => (dismiss(p.id), navigate({ kind: 'pessoas', id: p.id }))}>
+            <button type="button" className="lv-btn" onClick={ownClick(() => (dismiss(p.id), navigate({ kind: 'pessoas', id: p.id })))}>
               {L('ui.leve.team.arrival.seeInPeople')}
             </button>
-            <button type="button" className="lv-btn lv-btn--go" onClick={() => (dismiss(p.id), talkTo(p.id))}>
+            <button type="button" className="lv-btn lv-btn--go" onClick={ownClick(() => (dismiss(p.id), talkTo(p.id)))}>
               {L('ui.leve.team.arrival.sayHi')}
             </button>
           </span>

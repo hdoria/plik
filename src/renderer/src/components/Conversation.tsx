@@ -3356,7 +3356,7 @@ export function RoutineNotes({ ids }: { ids: string[] }): ReactNode {
               </button>
             )}
             {serves('removeRoutine') && (!onPostgres() || (me && (r.scope === 'channel' ? me.role !== 'member' : r.owner === me.id))) && (
-              <button className="link" onClick={() => removeRoutine(r.id)}>
+              <button className="link" onClick={ownClick(() => removeRoutine(r.id))}>
                 {L('ui.conversation.undo')}
               </button>
             )}
