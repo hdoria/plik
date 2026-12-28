@@ -379,7 +379,8 @@ const Reason = ({
 const Kept = ({ kept }: { kept: { field: AgentField } }): ReactNode => {
   const at = useRef<HTMLSpanElement>(null);
   useEffect(() => {
-    at.current?.focus();
+    // At the end of the page and never seen: the page stays where it was.
+    at.current?.focus({ preventScroll: true });
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- each one says it was done again
   }, [kept]);
   return (
