@@ -34,10 +34,10 @@ export function useMyPicture(): { field: ReactNode; pick: () => void; clear: () 
 }
 
 // A person by their id, with their picture when they chose one; no id (an agent hidden from me, an
-// old message): the initials only.
-export function PersonAvatar({ id, initials, size }: { id: string | undefined; initials: string; size?: number }): ReactNode {
+// old message): the initials only. `alone`: the name to say, where nothing beside it does (MeAvatar).
+export function PersonAvatar({ id, initials, size, alone }: { id: string | undefined; initials: string; size?: number; alone?: string | undefined }): ReactNode {
   const picture = useStore((s) => (id ? s.people.find((p) => p.id === id)?.picture : undefined))
-  return <MeAvatar initials={initials} size={size} picture={picture} />
+  return <MeAvatar initials={initials} size={size} picture={picture} alone={alone} />
 }
 
 // Me, wherever my own face shows (the org chart's card, a reply I wrote).

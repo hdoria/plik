@@ -243,7 +243,7 @@ export function ChatPicker({ n, agent, mode: initial = 'read', onClose, onSubmit
     <Modal usage="whatsapp" title={L('ui.whatsAppAdd.allowConversationsForName', { name: agent.name })} onClose={busy ? () => undefined : onClose} className="wa-modal">
       <div className="wa-modal__body wa-picker">
         <div className="wa-picker__agent">
-          <AgentAvatar agent={agent} size={24} still />
+          <AgentAvatar agent={agent} size={24} still alone={readOnly} />
           <span className="muted small">{readOnly ? L('ui.whatsApp.readOnlyNotice') : L('ui.whatsAppAdd.nameWillOnlySeeWhatYouTick', { name: agent.name })}</span>
         </div>
         {n.kind === 'cloud' && (

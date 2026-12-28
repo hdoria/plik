@@ -248,7 +248,7 @@ function NumberRow({ n, agents, onOpen, onChanged }: { n: WhatsAppNumber; agents
       {who.length > 0 && (
         <span className="stack" aria-label={who.map((a) => a.name).join(', ')}>
           {who.slice(0, 4).map((a) => (
-            <span className="stack__item" key={a.id} title={a.name}><AgentAvatar agent={a} size={22} still /></span>
+            <span className="stack__item" key={a.id} title={a.name}><AgentAvatar agent={a} size={22} still alone /></span>
           ))}
           {who.length > 4 && <span className="stack__count">+{who.length - 4}</span>}
         </span>

@@ -344,7 +344,7 @@ function Agents({ ids }: { ids: string[] }): ReactNode {
   return (
     <>
       {agents.map((a) => (
-        <AgentAvatar key={a.id} agent={a} size={16} />
+        <AgentAvatar key={a.id} agent={a} size={16} alone />
       ))}
     </>
   )

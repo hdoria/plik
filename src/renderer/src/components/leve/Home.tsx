@@ -245,10 +245,10 @@ function Ask({ ideas = true }: { ideas?: boolean }): ReactNode {
   )
 }
 
-export function Face({ agentId, size = 40 }: { agentId?: string; size?: number }): ReactNode {
+export function Face({ agentId, size = 40, alone }: { agentId?: string; size?: number; alone?: boolean }): ReactNode {
   const agent = useStore((s) => s.agents.find((a) => a.id === agentId))
-  if (!agent) return <TucaMark size={size} />
-  return <AgentAvatar agent={agent} size={size} still />
+  if (!agent) return <TucaMark size={size} alone={alone} />
+  return <AgentAvatar agent={agent} size={size} still alone={alone} />
 }
 
 function NeedCard({ need, now }: { need: Need; now: number }): ReactNode {
@@ -486,7 +486,7 @@ function NeedCard({ need, now }: { need: Need; now: number }): ReactNode {
           <Icon name="doc" size={20} />
         </span>
       ) : (
-        <Face agentId={saver?.kind === 'agent' ? saver.id : need.agentId} size={40} />
+        <Face agentId={saver?.kind === 'agent' ? saver.id : need.agentId} size={40} alone={need.kind === 'service' || need.kind === 'ai'} />
       )}
       <div className="lv-need__body">
         <div className="lv-need__meta">
@@ -647,7 +647,7 @@ function WaitingOthers({ pending, decided, now }: { pending: Approval[]; decided
         const keeper = keeperOf({ agents, people: names.people }, a.agentId)
         return (
           <div key={a.id} className="lv-card lvt-h-wait">
-            <Face agentId={a.agentId} size={32} />
+            <Face agentId={a.agentId} size={32} alone />
             <span className="lvt-h-wait__text">
               <strong>{approvalTitle(a)}</strong>
               <span>
@@ -662,7 +662,7 @@ function WaitingOthers({ pending, decided, now }: { pending: Approval[]; decided
       })}
       {decided.map((a) => (
         <div key={a.id} className="lv-card lvt-h-wait lvt-h-wait--decided">
-          <Face agentId={a.agentId} size={32} />
+          <Face agentId={a.agentId} size={32} alone />
           <span className="lvt-h-wait__text">
             <strong>{approvalTitle(a)}</strong>
             <span>

@@ -275,7 +275,7 @@ function Knows({ page }: { page?: string }): ReactNode {
         </form>
         {noticed.map((m) => (
           <div key={m.id} className="lv-card lv-noticed">
-            <Face agentId={m.agentId} size={26} />
+            <Face agentId={m.agentId} size={26} alone={(m.agentId ?? '') === ''} />
             <span className="grow">
               <span className="lv-muted lv-small">{m.agentId ? L('ui.leve.files.teamNoticed', { name: agents.find((a) => a.id === m.agentId)?.name, hasName: agents.find((a) => a.id === m.agentId)?.name != null }) : L('ui.leve.files.learnedInConversations')}</span>
               <span className="lv-block-text">{m.text}</span>

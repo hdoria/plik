@@ -113,6 +113,7 @@ function useWho(): (by: string) => string {
   const agents = useStore((s) => s.agents)
   return useMemo(() => wikiWho({ you, me, people, former, agents }), [you, me, people, former, agents])
 }
+// Always beside the name of whoever it is: only for the eyes.
 function Who({ by, size = 22 }: { by: string; size?: number }): ReactNode {
   const me = useStore((s) => s.me)
   const agent = useStore((s) => (by.length > 20 ? agentById(s, by) : undefined))
@@ -121,7 +122,7 @@ function Who({ by, size = 22 }: { by: string; size?: number }): ReactNode {
   const icon: IconName | null = by === 'auto' ? 'layers' : by === 'review' ? 'shield' : by === 'outside' || by === 'import' ? 'folder' : null
   const initials = person ? person.name.split(/\s+/).slice(0, 2).map((w) => w[0]?.toUpperCase() ?? '').join('') : me.initials
   return (
-    <span className={`wk-who ${by === 'auto' || by === 'review' ? 'wk-who--curator' : ''}`} style={{ width: size, height: size, fontSize: size * 0.42 }}>
+    <span className={`wk-who ${by === 'auto' || by === 'review' ? 'wk-who--curator' : ''}`} style={{ width: size, height: size, fontSize: size * 0.42 }} aria-hidden>
       {icon ? <Icon name={icon} size={Math.round(size * 0.55)} /> : initials}
     </span>
   )

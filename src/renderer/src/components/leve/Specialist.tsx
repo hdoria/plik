@@ -102,7 +102,7 @@ export function LeveNewColleague(): ReactNode {
         <Back to={{ kind: 'home' }} label={L('ui.leve.chat.home')} />
         <div className="lv-page">
           <div className="lv-new lv-job">
-            <TucaMark size={44} />
+            <TucaMark size={44} alone />
             <h1 className="lv-title lv-title--sheet">{L('ui.onboarding.whatWillItDo')}</h1>
             <p className="lv-lead">{L('ui.leve.specialist.sayItYourWay')}</p>
             <form
@@ -160,7 +160,7 @@ export function LeveNewColleague(): ReactNode {
         </div>
         <section className="lv-draft lv-job__card" aria-label={name || L('ui.onboarding.name')}>
           <div className="lv-draft__head">
-            <Popover label={<AgentAvatar agent={{ ...agent, name: name || '?' }} size={48} still />} title={L('ui.onboarding.look')} className="lv-job__face" panelClass="look-pop lv-job__pop">
+            <Popover label={<AgentAvatar agent={{ ...agent, name: name || '?' }} size={48} still alone />} title={L('ui.onboarding.look')} className="lv-job__face" panelClass="look-pop lv-job__pop">
               {() => (
                 <>
                   <span className="field__label">{L('ui.onboarding.color')}</span>
@@ -233,7 +233,7 @@ export function LeveStudy({ id }: { id: string }): ReactNode {
       <Back to={{ kind: 'agent', id }} label={agent.name} />
       <div className="lv-page lv-study">
         <header className="lv-who">
-          <AgentAvatar agent={agent} size={64} still />
+          <AgentAvatar agent={agent} size={64} still alone={!studying && s.state === 'stopped'} />
           <div className="grow">
             <span className="lv-kicker">{studying ? L('ui.specialty.nameIsStudying', { name: agent.name }) : s.state === 'stopped' ? L('ui.specialty.studyStopped') : L('ui.specialty.nameFinishedStudying', { name: agent.name })}</span>
             <h1 className="lv-title lv-study__area">{s.area}</h1>
