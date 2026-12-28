@@ -4,7 +4,7 @@
 
 Read "Coding standard" in `CONTRIBUTING.md` before writing code. In short:
 
-- **Before you finish:** run `npm run verify` (standard, commit messages, tests and build) and show the output. Don't claim that something passes without having run it.
+- **Before you finish**, and always before you open a PR: run `npm run verify` (standard, commit messages, tests and build) and show the output. Don't claim that something passes without having run it. When a brief says to skip it, run the parts that cover your change and list what did not run, skipped tests included, in the PR and in your answer.
 - **New files** follow the Ultracite format and rules from the first commit. In a file listed in `oxfmt-legacy.json`, keep the style around your change.
 - **Never** loosen a rule, add an entry to `oxlint-suppressions.json` or `oxfmt-legacy.json`, or run `oxlint --suppress-all` to pass a check, and never run `oxlint --fix` on an old file. Change the code. The one exception is a merge from upstream.
 - **Input from outside** (a request, an answer from a service, a file) is `unknown` until validated. No `any`.
@@ -14,6 +14,16 @@ Read "Coding standard" in `CONTRIBUTING.md` before writing code. In short:
 - **Tests:** a bug gets a test that fails before the fix. A new operation covers success, invalid input, refused access and a failing dependency.
 - **Migrations** that reached `main` are never edited: write a new one.
 - **Commits** follow Conventional Commits, one logical change each.
+
+### What reviews keep sending back
+
+Check your change against each of these before you call it done. They are the most common corrections in this project.
+
+- **A lost answer is not a "no".** A call that times out or loses the connection may have been done on the server. Keep three results apart: done, refused (the server answered with a reason: show it, and the next try is a new one), unknown (no answer). On unknown, read the state again and wait for that reading before you answer the person. Never send a create a second time without looking for the first one, also when the person asks again with the same content. Say "could not confirm", not "failed".
+- **An answer can arrive too late.** After sign-out, a change of server or lost access, it must change nothing and show nothing. Anything new that holds personal data is cleared in the same places the existing holders are: find them and add yours.
+- **Web, Android and iPhone share their rules.** After you fix one, open the same file in the others (`src/renderer`, `mobile/android/src/core`, `mobile/ios/Core`). Fix the same defect there, or name the file that still has it in your answer.
+- **A test must fail when the rule breaks.** For each rule in the request, break that rule in the code, see one of your tests fail, and put the code back. A rule you can break with everything green has no test yet.
+- **A merge without conflicts can still be broken.** On the merged commit, run the types and the tests of every file that both sides touched before you call it ready.
 
 ### Where this project differs from the house standard
 
