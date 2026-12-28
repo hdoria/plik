@@ -50,7 +50,7 @@ struct ComputersScreen: View {
                     if view.runners.isEmpty { Text("Nenhum computador está conectado ainda.").foregroundStyle(Theme.text2) }
                     ForEach(view.runners) { row($0) }
                 } footer: {
-                    Text("Pra conectar, testar ou remover um computador, abra o Tucano completo, em Pessoas e papéis.")
+                    Text("Pra conectar, testar ou remover um computador, abra a página completa, em Pessoas e papéis.")
                 }
                 // What an agent was given stays without any computer, for the next one.
                 if !view.runners.isEmpty || !view.agents.isEmpty {

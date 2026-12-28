@@ -25,7 +25,7 @@ colado, ou aberto pelo sistema. O link de acesso do navegador (`https://…/?tok
 | `Tucano/TextStyles.swift` | Todos os tamanhos de texto e até onde cada um cresce com o tamanho escolhido nos Ajustes do iPhone. As telas pedem um estilo pelo nome (`.textStyle(.body)`); `test/mobile-text-sizes.test.ts` recusa um tamanho escrito numa tela |
 | `Tucano/AgentEditor.swift`, `RoutineEditor.swift`, `Channels.swift`, `ConnectorScreens.swift`, `ServiceSheet.swift`, `AiAccountScreens.swift`, `SkillScreens.swift`, `WikiReview.swift` | Criar e mudar: agentes (do zero ou pelo cartão da Tuca), rotinas, canais, conectores, contas de IA, skills, as mudanças pendentes da wiki e editar páginas |
 | `Tucano/Avatars.swift`, `Resources/avatar.js`, `Resources/avatars.json` | Os personagens desenhados (open-bot-avatar, MIT): parados viram imagem em cache, vivos são uma página WebKit transparente |
-| `Tucano/WebView.swift` | "Tucano completo": a tela do servidor, sem nenhuma ponte do app, presa no servidor |
+| `Tucano/WebView.swift` | "Página completa": a tela do servidor, sem nenhuma ponte do app, presa no servidor |
 | `Tucano/Servers.swift` | Os servidores pareados; cada token no Keychain, só deste aparelho |
 
 `scripts/typecheck.sh` confere os tipos do app inteiro (a Store e as telas, com o Core), em Swift 6

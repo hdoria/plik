@@ -1196,18 +1196,18 @@
     "Preencha o Client ID do aplicativo para continuar.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Fill in the app's Client ID to go on."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Preencha o Client ID do aplicativo para continuar."}}}},
     "Renovação bloqueada": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Renewal blocked"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Renovação bloqueada"}}}},
     "Sem acesso": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "No access"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Sem acesso"}}}},
-    "Pra conectar, testar ou remover um computador, abra o Tucano completo, em Pessoas e papéis.": {
+    "Pra conectar, testar ou remover um computador, abra a página completa, em Pessoas e papéis.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "To connect, test or remove a computer, open the full Tucano, under People and roles."
+            "value": "To connect, test or remove a computer, open the full page, under People and roles."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pra conectar, testar ou remover um computador, abra o Tucano completo, em Pessoas e papéis."
+            "value": "Pra conectar, testar ou remover um computador, abra a página completa, em Pessoas e papéis."
           }
         }
       }
@@ -1262,7 +1262,7 @@
     },
     "Semana": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Week"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Semana"}}}},
     "Renova em": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Resets on"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Renova em"}}}},
-    "Este agendamento avançado será mantido. Para alterar os horários, abra o Tucano completo.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "This advanced schedule will be preserved. To change its timing, open the full Tucano app."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Este agendamento avançado será mantido. Para alterar os horários, abra o Tucano completo."}}}},
+    "Este agendamento avançado será mantido. Para alterar os horários, abra a página completa, em Você.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "This advanced schedule will be preserved. To change its timing, open the full page, under You."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Este agendamento avançado será mantido. Para alterar os horários, abra a página completa, em Você."}}}},
     "Um arquivo leva até %lld agentes.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "A file takes up to %lld agents."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Um arquivo leva até %lld agentes."}}}},
     "Exportar": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Export"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Exportar"}}}},
     "Exportar agentes": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Export agents"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Exportar agentes"}}}},
@@ -3951,18 +3951,18 @@
         }
       }
     },
-    "Abrindo seu Tucano…": {
+    "Abrindo seu servidor…": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Opening your Tucano…"
+            "value": "Opening your server…"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Abrindo seu Tucano…"
+            "value": "Abrindo seu servidor…"
           }
         }
       }
@@ -4063,18 +4063,18 @@
         }
       }
     },
-    "Achamos seu Tucano": {
+    "Achamos seu servidor": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "We found your Tucano"
+            "value": "We found your server"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Achamos seu Tucano"
+            "value": "Achamos seu servidor"
           }
         }
       }
@@ -4223,34 +4223,34 @@
         }
       }
     },
-    "Ainda não tem um Tucano?": {
+    "Ainda não tem %@?": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Don't have a Tucano yet?"
+            "value": "Don't have %@ yet?"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ainda não tem um Tucano?"
+            "value": "Ainda não tem %@?"
           }
         }
       }
     },
-    "Ainda não tenho um Tucano": {
+    "Ainda não tenho %@": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "I don't have a Tucano yet"
+            "value": "I don't have %@ yet"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ainda não tenho um Tucano"
+            "value": "Ainda não tenho %@"
           }
         }
       }
@@ -4576,18 +4576,18 @@
         }
       }
     },
-    "Aponte pro QR que o seu Tucano mostra": {
+    "Aponte pro QR de conexão": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Point at the QR your Tucano shows"
+            "value": "Point at the connection QR"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Aponte pro QR que o seu Tucano mostra"
+            "value": "Aponte pro QR de conexão"
           }
         }
       }
@@ -5326,18 +5326,18 @@
         }
       }
     },
-    "Conectando ao seu Tucano…": {
+    "Conectando ao seu servidor…": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Connecting to your Tucano…"
+            "value": "Connecting to your server…"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Conectando ao seu Tucano…"
+            "value": "Conectando ao seu servidor…"
           }
         }
       }
@@ -5390,18 +5390,18 @@
         }
       }
     },
-    "Conectar ao Tucano em %@?": {
+    "Conectar ao servidor em %@?": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Connect to the Tucano at %@?"
+            "value": "Connect to the server at %@?"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Conectar ao Tucano em %@?"
+            "value": "Conectar ao servidor em %@?"
           }
         }
       }
@@ -5541,18 +5541,18 @@
         }
       }
     },
-    "Conte o que há de errado com esta mensagem (opcional):\n\n\n---\nDe: %@\nTucano: %@\nMensagem: %@\n\n%@": {
+    "Conte o que há de errado com esta mensagem (opcional):\n\n\n---\nDe: %@\nServidor: %@\nMensagem: %@\n\n%@": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tell us what's wrong with this message (optional):\n\n\n---\nFrom: %@\nTucano: %@\nMessage: %@\n\n%@"
+            "value": "Tell us what's wrong with this message (optional):\n\n\n---\nFrom: %@\nServer: %@\nMessage: %@\n\n%@"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Conte o que há de errado com esta mensagem (opcional):\n\n\n---\nDe: %@\nTucano: %@\nMensagem: %@\n\n%@"
+            "value": "Conte o que há de errado com esta mensagem (opcional):\n\n\n---\nDe: %@\nServidor: %@\nMensagem: %@\n\n%@"
           }
         }
       }
@@ -5797,18 +5797,18 @@
         }
       }
     },
-    "Copie o link do convite que te mandaram (ou o de conexão do seu Tucano) e toque aqui de novo.": {
+    "Copie o link do convite que te mandaram (ou o de conexão do seu servidor) e toque aqui de novo.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Copy the invite link you got (or your Tucano's connection link) and tap here again."
+            "value": "Copy the invite link you got (or your server's connection link) and tap here again."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Copie o link do convite que te mandaram (ou o de conexão do seu Tucano) e toque aqui de novo."
+            "value": "Copie o link do convite que te mandaram (ou o de conexão do seu servidor) e toque aqui de novo."
           }
         }
       }
@@ -5910,18 +5910,18 @@
         }
       }
     },
-    "Deixe o iPhone no mesmo Wi-Fi do computador, com o computador ligado e o Tucano aberto. Se você negou o acesso à rede local, ligue em Ajustes › Tucano › Rede local. Se o computador mudou de rede, volte e leia o QR de novo.": {
+    "Deixe o iPhone no mesmo Wi-Fi do computador, com o computador ligado e o aplicativo aberto nele. Se você negou o acesso à rede local, ligue em Ajustes › Tucano › Rede local. Se o computador mudou de rede, volte e leia o QR de novo.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Keep the iPhone on the computer's Wi-Fi, with the computer on and Tucano open. If you denied local network access, turn it on in Settings › Tucano › Local Network. If the computer changed networks, go back and scan the QR again."
+            "value": "Keep the iPhone on the computer's Wi-Fi, with the computer on and the app open on it. If you denied local network access, turn it on in Settings › Tucano › Local Network. If the computer changed networks, go back and scan the QR again."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Deixe o iPhone no mesmo Wi-Fi do computador, com o computador ligado e o Tucano aberto. Se você negou o acesso à rede local, ligue em Ajustes › Tucano › Rede local. Se o computador mudou de rede, volte e leia o QR de novo."
+            "value": "Deixe o iPhone no mesmo Wi-Fi do computador, com o computador ligado e o aplicativo aberto nele. Se você negou o acesso à rede local, ligue em Ajustes › Tucano › Rede local. Se o computador mudou de rede, volte e leia o QR de novo."
           }
         }
       }
@@ -5958,18 +5958,18 @@
         }
       }
     },
-    "Denúncia: uma mensagem no Tucano": {
+    "Denúncia: uma mensagem em %@": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Report: a message in Tucano"
+            "value": "Report: a message in %@"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Denúncia: uma mensagem no Tucano"
+            "value": "Denúncia: uma mensagem em %@"
           }
         }
       }
@@ -6072,18 +6072,18 @@
     },
     "Desligar link": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Turn off link"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Desligar link"}}}},
     "Desligar o link para várias pessoas?": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Turn off the link for several people?"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Desligar o link para várias pessoas?"}}}},
-    "Deslize pra esquerda pra esquecer um servidor neste iPhone. O Tucano dele continua lá, com tudo.": {
+    "Deslize pra esquerda pra esquecer um servidor neste iPhone. Ele continua no ar, com tudo.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Swipe left to forget a server on this iPhone. Its Tucano stays there, with everything in it."
+            "value": "Swipe left to forget a server on this iPhone. It stays up, with everything in it."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Deslize pra esquerda pra esquecer um servidor neste iPhone. O Tucano dele continua lá, com tudo."
+            "value": "Deslize pra esquerda pra esquecer um servidor neste iPhone. Ele continua no ar, com tudo."
           }
         }
       }
@@ -6484,19 +6484,19 @@
         }
       }
     },
-    "Entre no nosso Tucano por este link (vale por 7 dias)": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Join our Tucano with this link (it works for 7 days)"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Entre no nosso Tucano por este link (vale por 7 dias)"}}}},
-    "Entre no nosso Tucano por este link (vale uma vez, por 7 dias)": {
+    "Entre no nosso time em %@ por este link (vale por 7 dias)": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Join our team on %@ with this link (it works for 7 days)"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Entre no nosso time em %@ por este link (vale por 7 dias)"}}}},
+    "Entre no nosso time em %@ por este link (vale uma vez, por 7 dias)": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Join our Tucano with this link (works once, for 7 days)"
+            "value": "Join our team on %@ with this link (works once, for 7 days)"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Entre no nosso Tucano por este link (vale uma vez, por 7 dias)"
+            "value": "Entre no nosso time em %@ por este link (vale uma vez, por 7 dias)"
           }
         }
       }
@@ -6806,18 +6806,18 @@
         }
       }
     },
-    "Esse código já foi usado ou passou do prazo. Gere outro no seu Tucano e tente de novo.": {
+    "Esse código já foi usado ou passou do prazo. Gere outro e tente de novo.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "That code was already used or has expired. Make another in your Tucano and try again."
+            "value": "That code was already used or has expired. Make another and try again."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Esse código já foi usado ou passou do prazo. Gere outro no seu Tucano e tente de novo."
+            "value": "Esse código já foi usado ou passou do prazo. Gere outro e tente de novo."
           }
         }
       }
@@ -6826,50 +6826,50 @@
     "Esse código não confere. Restam %lld tentativas.": {"localizations": {"en": {"variations": {"plural": {"one": {"stringUnit": {"state": "translated", "value": "That code isn’t right. One try left."}}, "other": {"stringUnit": {"state": "translated", "value": "That code isn’t right. %lld tries left."}}}}}, "pt-BR": {"variations": {"plural": {"one": {"stringUnit": {"state": "translated", "value": "Esse código não confere. Resta uma tentativa."}}, "other": {"stringUnit": {"state": "translated", "value": "Esse código não confere. Restam %lld tentativas."}}}}}}},
     "Esse código não vale mais. Peça outro.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "That code no longer works. Ask for another one."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Esse código não vale mais. Peça outro."}}}},
     "Esse e-mail parece errado. Confira e tente de novo.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "That email doesn’t look right. Check it and try again."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Esse e-mail parece errado. Confira e tente de novo."}}}},
-    "Esse link dá acesso a um Tucano num servidor: quem tem o link controla os agentes de lá. Conecte só se foi você quem criou esse servidor ou se confia em quem mandou.": {
+    "Esse link dá acesso a um servidor: quem tem o link controla os agentes de lá. Conecte só se foi você quem criou esse servidor ou se confia em quem mandou.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This link gives access to a Tucano on a server: whoever has the link controls the agents there. Only connect if you set up that server yourself or you trust whoever sent it."
+            "value": "This link gives access to a server: whoever has the link controls the agents there. Only connect if you set up that server yourself or you trust whoever sent it."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Esse link dá acesso a um Tucano num servidor: quem tem o link controla os agentes de lá. Conecte só se foi você quem criou esse servidor ou se confia em quem mandou."
+            "value": "Esse link dá acesso a um servidor: quem tem o link controla os agentes de lá. Conecte só se foi você quem criou esse servidor ou se confia em quem mandou."
           }
         }
       }
     },
-    "Esse não é um link de conexão do Tucano": {
+    "Esse não é um link de conexão": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "That isn't a Tucano connection link"
+            "value": "That isn't a connection link"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Esse não é um link de conexão do Tucano"
+            "value": "Esse não é um link de conexão"
           }
         }
       }
     },
-    "Esse não é um link do Tucano. Leia o QR que o seu Tucano mostra, ou cole o link de convite que te mandaram.": {
+    "Esse não é um link de conexão. Leia o QR de conexão, ou cole o link de convite que te mandaram.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "That isn't a Tucano link. Scan the QR your Tucano shows, or paste the invite link you were sent."
+            "value": "That isn't a connection link. Scan the connection QR, or paste the invite link you were sent."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Esse não é um link do Tucano. Leia o QR que o seu Tucano mostra, ou cole o link de convite que te mandaram."
+            "value": "Esse não é um link de conexão. Leia o QR de conexão, ou cole o link de convite que te mandaram."
           }
         }
       }
@@ -6906,18 +6906,18 @@
         }
       }
     },
-    "Este Tucano é seu: ele não tem como sair de você. Pra apagar tudo, desligue o servidor e apague a pasta de dados dele. Neste iPhone, dá pra só esquecer o servidor em Você › Trocar de servidor.": {
+    "Este servidor é seu: ele não tem como sair de você. Pra apagar tudo, desligue e apague a pasta de dados dele. Neste iPhone, dá pra só esquecer o servidor em Você › Trocar de servidor.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This Tucano is yours, so you can't leave it. To delete everything, shut down the server and delete its data folder. On this iPhone, you can just forget the server in You › Switch server."
+            "value": "This server is yours, so you can't leave it. To delete everything, shut it down and delete its data folder. On this iPhone, you can just forget the server in You › Switch server."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Este Tucano é seu: ele não tem como sair de você. Pra apagar tudo, desligue o servidor e apague a pasta de dados dele. Neste iPhone, dá pra só esquecer o servidor em Você › Trocar de servidor."
+            "value": "Este servidor é seu: ele não tem como sair de você. Pra apagar tudo, desligue e apague a pasta de dados dele. Neste iPhone, dá pra só esquecer o servidor em Você › Trocar de servidor."
           }
         }
       }
@@ -7293,18 +7293,18 @@
         }
       }
     },
-    "Instale o Tucano e abra Configurações › Celular › Seu iPhone › Conectar meu iPhone. Num servidor, é em Configurações › Pessoas › Conectar um celular. Aí é só ler o QR.": {
+    "Instale %@ e abra Configurações › Celular › Seu iPhone › Conectar meu iPhone. Num servidor, é em Configurações › Pessoas › Conectar um celular. Aí é só ler o QR.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Install Tucano and open Settings › Phone › Your iPhone › Connect my iPhone. On a server, it's in Settings › People › Connect a phone. Then just scan the QR."
+            "value": "Install %@ and open Settings › Phone › Your iPhone › Connect my iPhone. On a server, it's in Settings › People › Connect a phone. Then just scan the QR."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Instale o Tucano e abra Configurações › Celular › Seu iPhone › Conectar meu iPhone. Num servidor, é em Configurações › Pessoas › Conectar um celular. Aí é só ler o QR."
+            "value": "Instale %@ e abra Configurações › Celular › Seu iPhone › Conectar meu iPhone. Num servidor, é em Configurações › Pessoas › Conectar um celular. Aí é só ler o QR."
           }
         }
       }
@@ -7405,34 +7405,34 @@
         }
       }
     },
-    "Ler o QR code do seu Tucano": {
+    "Ler o QR code de conexão": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Scan your Tucano's QR code"
+            "value": "Scan the connection QR code"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ler o QR code do seu Tucano"
+            "value": "Ler o QR code de conexão"
           }
         }
       }
     },
-    "Ler o QR do Tucano": {
+    "Ler o QR de conexão": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Scan the Tucano QR"
+            "value": "Scan the connection QR"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ler o QR do Tucano"
+            "value": "Ler o QR de conexão"
           }
         }
       }
@@ -7533,18 +7533,18 @@
         }
       }
     },
-    "Link do Tucano copiado": {
+    "Há um link copiado": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tucano link copied"
+            "value": "You copied a link"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Link do Tucano copiado"
+            "value": "Há um link copiado"
           }
         }
       }
@@ -9038,18 +9038,18 @@
         }
       }
     },
-    "Não achei seu computador. Deixe o iPhone no mesmo Wi-Fi, com o Tucano aberto no computador. Se o iPhone perguntou sobre a rede local e você não permitiu, ligue em Ajustes › Tucano › Rede local e leia o QR de novo.": {
+    "Não achei seu computador. Deixe o iPhone no mesmo Wi-Fi, com o aplicativo aberto no computador. Se o iPhone perguntou sobre a rede local e você não permitiu, ligue em Ajustes › Tucano › Rede local e leia o QR de novo.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "I couldn't find your computer. Keep the iPhone on the same Wi-Fi, with Tucano open on the computer. If the iPhone asked about the local network and you didn't allow it, turn it on in Settings › Tucano › Local Network and scan the QR again."
+            "value": "I couldn't find your computer. Keep the iPhone on the same Wi-Fi, with the app open on the computer. If the iPhone asked about the local network and you didn't allow it, turn it on in Settings › Tucano › Local Network and scan the QR again."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Não achei seu computador. Deixe o iPhone no mesmo Wi-Fi, com o Tucano aberto no computador. Se o iPhone perguntou sobre a rede local e você não permitiu, ligue em Ajustes › Tucano › Rede local e leia o QR de novo."
+            "value": "Não achei seu computador. Deixe o iPhone no mesmo Wi-Fi, com o aplicativo aberto no computador. Se o iPhone perguntou sobre a rede local e você não permitiu, ligue em Ajustes › Tucano › Rede local e leia o QR de novo."
           }
         }
       }
@@ -9358,18 +9358,18 @@
         }
       }
     },
-    "Não consegui falar com o seu Tucano. Confira a internet e tente de novo.": {
+    "Não consegui falar com o seu servidor. Confira a internet e tente de novo.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "I couldn't reach your Tucano. Check your internet connection and try again."
+            "value": "I couldn't reach your server. Check your internet connection and try again."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Não consegui falar com o seu Tucano. Confira a internet e tente de novo."
+            "value": "Não consegui falar com o seu servidor. Confira a internet e tente de novo."
           }
         }
       }
@@ -9886,55 +9886,39 @@
         }
       }
     },
-    "O Tucano": {
+    "A página completa é a tela do seu servidor, como no computador.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The Tucano"
+            "value": "The full page is your server's screen, as on the computer."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "O Tucano"
+            "value": "A página completa é a tela do seu servidor, como no computador."
           }
         }
       }
     },
-    "O Tucano completo é a tela do seu Tucano, como no computador.": {
+    "O servidor continua no ar, com tudo.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Full Tucano is your Tucano's screen, as on the computer."
+            "value": "The server stays up, with everything in it."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "O Tucano completo é a tela do seu Tucano, como no computador."
+            "value": "O servidor continua no ar, com tudo."
           }
         }
       }
     },
-    "O Tucano dele continua lá, com tudo.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Its Tucano stays there, with everything."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "O Tucano dele continua lá, com tudo."
-          }
-        }
-      }
-    },
-    "O Tucano não pôde ler o que você copiou. Cole o link neste campo.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Tucano couldn't read what you copied. Paste the link in this field."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "O Tucano não pôde ler o que você copiou. Cole o link neste campo."}}}},
+    "Não consegui ler o que você copiou. Cole o link neste campo.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "I couldn't read what you copied. Paste the link in this field."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Não consegui ler o que você copiou. Cole o link neste campo."}}}},
     "O Tucano não tem acesso à câmera. Libere nos Ajustes do iPhone, ou cole um link.": {
       "localizations": {
         "en": {
@@ -9951,18 +9935,18 @@
         }
       }
     },
-    "O acesso a este Tucano não vale mais": {
+    "O acesso a este servidor não vale mais": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Access to this Tucano is no longer valid"
+            "value": "Access to this server is no longer valid"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "O acesso a este Tucano não vale mais"
+            "value": "O acesso a este servidor não vale mais"
           }
         }
       }
@@ -9999,34 +9983,34 @@
         }
       }
     },
-    "O app conecta num Tucano que já existe. Ele pode vir de dois lugares.": {
+    "O app conecta num servidor que já existe. Ele pode vir de dois lugares.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The app connects to a Tucano that already exists. It can come from two places."
+            "value": "The app connects to a server that already exists. It can come from two places."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "O app conecta num Tucano que já existe. Ele pode vir de dois lugares."
+            "value": "O app conecta num servidor que já existe. Ele pode vir de dois lugares."
           }
         }
       }
     },
-    "O app só fala com o seu Tucano.": {
+    "O app só fala com o seu servidor.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The app only talks to your Tucano."
+            "value": "The app only talks to your server."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "O app só fala com o seu Tucano."
+            "value": "O app só fala com o seu servidor."
           }
         }
       }
@@ -10367,18 +10351,18 @@
         }
       }
     },
-    "O que você manda vai pros provedores de IA deste Tucano, como Anthropic, OpenAI ou Google, pra gerar as respostas.": {
+    "O que você manda vai pros provedores de IA deste servidor, como Anthropic, OpenAI ou Google, pra gerar as respostas.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "What you send goes to this Tucano's AI providers, like Anthropic, OpenAI or Google, to generate the replies."
+            "value": "What you send goes to this server's AI providers, like Anthropic, OpenAI or Google, to generate the replies."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "O que você manda vai pros provedores de IA deste Tucano, como Anthropic, OpenAI ou Google, pra gerar as respostas."
+            "value": "O que você manda vai pros provedores de IA deste servidor, como Anthropic, OpenAI ou Google, pra gerar as respostas."
           }
         }
       }
@@ -10431,18 +10415,18 @@
         }
       }
     },
-    "Oi! Seu Tucano está no ar, mas o time ainda está vazio.": {
+    "Oi! %@ está no ar, mas o time ainda está vazio.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Hi! Your Tucano is up, but the team is still empty."
+            "value": "Hi! %@ is up, but the team is still empty."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Oi! Seu Tucano está no ar, mas o time ainda está vazio."
+            "value": "Oi! %@ está no ar, mas o time ainda está vazio."
           }
         }
       }
@@ -10495,18 +10479,18 @@
         }
       }
     },
-    "Oi, %@! Seu Tucano está no ar, mas o time ainda está vazio.": {
+    "Oi, %@! %@ está no ar, mas o time ainda está vazio.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Hi, %@! Your Tucano is up, but the team is still empty."
+            "value": "Hi, %@! %@ is up, but the team is still empty."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Oi, %@! Seu Tucano está no ar, mas o time ainda está vazio."
+            "value": "Oi, %@! %@ está no ar, mas o time ainda está vazio."
           }
         }
       }
@@ -11777,34 +11761,34 @@
         }
       }
     },
-    "Quem cuida do Tucano cria os agentes": {
+    "Quem cuida do servidor cria os agentes": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Whoever runs the Tucano creates the agents"
+            "value": "Whoever runs the server creates the agents"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Quem cuida do Tucano cria os agentes"
+            "value": "Quem cuida do servidor cria os agentes"
           }
         }
       }
     },
-    "Quem cuida do Tucano decide": {
+    "Quem cuida do servidor decide": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Whoever runs the Tucano decides"
+            "value": "Whoever runs the server decides"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Quem cuida do Tucano decide"
+            "value": "Quem cuida do servidor decide"
           }
         }
       }
@@ -11938,18 +11922,18 @@
         }
       }
     },
-    "Remover %@ do Tucano?": {
+    "Remover %@ do servidor?": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Remove %@ from this Tucano?"
+            "value": "Remove %@ from this server?"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Remover %@ do Tucano?"
+            "value": "Remover %@ do servidor?"
           }
         }
       }
@@ -11986,18 +11970,18 @@
         }
       }
     },
-    "Remover do Tucano": {
+    "Remover do servidor": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Remove from this Tucano"
+            "value": "Remove from this server"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Remover do Tucano"
+            "value": "Remover do servidor"
           }
         }
       }
@@ -12450,34 +12434,34 @@
         }
       }
     },
-    "Sair deste Tucano": {
+    "Sair deste servidor": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Leave this Tucano"
+            "value": "Leave this server"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Sair deste Tucano"
+            "value": "Sair deste servidor"
           }
         }
       }
     },
-    "Sair deste Tucano?": {
+    "Sair deste servidor?": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Leave this Tucano?"
+            "value": "Leave this server?"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Sair deste Tucano?"
+            "value": "Sair deste servidor?"
           }
         }
       }
@@ -12546,18 +12530,18 @@
         }
       }
     },
-    "Sem conexão com o seu Tucano.": {
+    "Sem conexão com o seu servidor.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "No connection to your Tucano."
+            "value": "No connection to your server."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Sem conexão com o seu Tucano."
+            "value": "Sem conexão com o seu servidor."
           }
         }
       }
@@ -12578,18 +12562,18 @@
         }
       }
     },
-    "Seu Tucano não respondeu": {
+    "Seu servidor não respondeu": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Your Tucano didn't answer"
+            "value": "Your server didn't answer"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Seu Tucano não respondeu"
+            "value": "Seu servidor não respondeu"
           }
         }
       }
@@ -12690,18 +12674,18 @@
         }
       }
     },
-    "Seus Tucanos": {
+    "Seus servidores": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Your Tucanos"
+            "value": "Your servers"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Seus Tucanos"
+            "value": "Seus servidores"
           }
         }
       }
@@ -13348,50 +13332,50 @@
         }
       }
     },
-    "Tucano completo": {
+    "Página completa": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Full Tucano"
+            "value": "Full page"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tucano completo"
+            "value": "Página completa"
           }
         }
       }
     },
-    "Tucano de %@": {
+    "Servidor de %@": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@'s Tucano"
+            "value": "%@'s server"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tucano de %@"
+            "value": "Servidor de %@"
           }
         }
       }
     },
-    "Tucano no iPhone": {
+    "%@ no iPhone": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tucano on iPhone"
+            "value": "%@ on iPhone"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tucano no iPhone"
+            "value": "%@ no iPhone"
           }
         }
       }
@@ -13479,18 +13463,18 @@
         }
       }
     },
-    "Um Tucano": {
+    "Um servidor": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "A Tucano"
+            "value": "A server"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Um Tucano"
+            "value": "Um servidor"
           }
         }
       }

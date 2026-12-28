@@ -118,6 +118,10 @@ vi.mock("../../core/Link", async () => {
   };
 });
 vi.mock("../Account", () => ({ useAccountLook: () => null }));
+vi.mock("../Brand", () => ({
+  brand: { erase: () => null },
+  useServerBrand: () => undefined,
+}));
 vi.mock("../Help", () => ({ Help: {} }));
 vi.mock("../Links", () => ({ Links: {} }));
 vi.mock("../ReadAloud", () => ({

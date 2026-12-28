@@ -87,7 +87,7 @@ struct FirstAgentFlow: View {
     private var greeting: String {
         let first = store.me?.firstName ?? ""
         if store.team.isEmpty {
-            return first.isEmpty ? String(localized: "Oi! Seu Tucano está no ar, mas o time ainda está vazio.") : String(localized: "Oi, \(first)! Seu Tucano está no ar, mas o time ainda está vazio.")
+            return first.isEmpty ? String(localized: "Oi! \(BrandNames.shared.name) está no ar, mas o time ainda está vazio.") : String(localized: "Oi, \(first)! \(BrandNames.shared.name) está no ar, mas o time ainda está vazio.")
         }
         return first.isEmpty ? String(localized: "Quem mais entra no time?") : String(localized: "Oi, \(first)! Quem mais entra no time?")
     }
