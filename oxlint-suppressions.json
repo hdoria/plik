@@ -1240,9 +1240,6 @@
     "promise/prefer-await-to-callbacks": {
       "count": 1
     },
-    "require-await": {
-      "count": 1
-    },
     "require-unicode-regexp": {
       "count": 2
     },
