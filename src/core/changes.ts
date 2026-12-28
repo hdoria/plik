@@ -65,14 +65,15 @@ export const changesScript = (c: Pick<WorkCopy, 'path' | 'base' | 'commit'>, nex
   )
 
 // Any other repository, which may be the person's own folder with work of theirs in it: only the files committed there
-// in the last `secs`, or written since and not committed. What Git itself brought (a pull, a merge, a branch looked at)
-// is nobody's change. They are compared with where the first of those commits left from; brought up to date with the
-// main branch on the way, with that.
-export const repoScript = (path: string, secs: number, next?: Piece): string =>
+// from `since` on, or written since and not committed. What Git itself brought (a pull, a merge, a branch looked at) is
+// nobody's change. They are compared with where the first of those commits left from; brought up to date with the main
+// branch on the way, with that. `since` is a moment of that computer's own clock, in seconds, and not "so long ago": it
+// may be long until this runs, and what the work did first would be left out.
+export const repoScript = (path: string, since: number, next?: Piece): string =>
   packed(
     path,
     [
-      `since=$((now-${Math.max(1, Math.ceil(secs))})); empty=$(git hash-object -t tree /dev/null); head=$(git rev-parse -q --verify HEAD) || head=$empty`,
+      `since=${Math.floor(since)}; empty=$(git hash-object -t tree /dev/null); head=$(git rev-parse -q --verify HEAD) || head=$empty`,
       COMMITS,
       'b=; if [ $head != $empty ]; then',
       '  while read -r t c; do [ -n "$c" ] && git merge-base --is-ancestor $c $head 2>/dev/null || continue; b=$(git rev-parse -q --verify "$c^") || b=$empty; break; done <<< "$log"',
@@ -105,6 +106,7 @@ export interface RepoFound {
   branch: string
 }
 const REPO = 'TUCANO_REPO'
+const CLOCK = 'TUCANO_CLOCK'
 
 // Which repositories these paths are in, and what of the work may be there: `~` is that computer's, a path that isn't
 // from the root is from the folder the agent's commands start in, and one gone by now counts as the folder it was in.
@@ -124,7 +126,7 @@ export function reposScript(paths: readonly string[], known: readonly string[] =
     '  cd "$top" || continue',
     `  echo "${REPO} $top"; echo "main=$(git worktree list --porcelain | sed -n '1s/^worktree //p')"; echo "branch=$(git branch --show-current)"`,
     '  n=$((n+1)); [ $n -lt 12 ] || break',
-    'done; true'
+    `done; echo "${CLOCK} $(date +%s)"`
   ].join('\n')
 }
 
@@ -134,6 +136,15 @@ export function parseRepos(text: string): RepoFound[] {
     const one = (k: string): string => rest.find((l) => l.startsWith(`${k}=`))?.slice(k.length + 1) ?? ''
     return { path, main: one('main').replace(/\/\.git$/, '') || path, branch: one('branch') }
   })
+}
+
+// How far that computer's clock is ahead of the server's, in ms, by what `reposScript` told and when that came. It says the
+// time last, with only the answer left to come. By as long as that takes, this is less than it is and what is looked for
+// begins earlier: it may bring in what was saved right before the work, where the other way round the work's own would be
+// lost. Undefined when the time isn't there, and then the rest may not be whole either.
+export function aheadBy(text: string, came: number): number | undefined {
+  const clock = new RegExp(String.raw`^${CLOCK} (\d+)\r?$`, 'mu').exec(text)?.[1]
+  return clock === undefined ? undefined : Number(clock) * 1000 - came
 }
 
 // The places on a computer that commands and file tools name: whole paths, and folders gone into from where they start.
@@ -257,6 +268,9 @@ export function repoSet(r: RepoFound & { id: string }, read: Read, mine: string[
 // and `now`: a place slow to tell leaves room for whoever came right after, so `others` has those too, over or not.
 // `told`: what others already showed as theirs and reads the same now, by when that was written. It isn't this reply's,
 // unless a step of its own that names the file came after theirs and could have written it by then.
+// `began`: when the look was due. Finding the place comes first and may take long, and what is written over meanwhile
+// bears the later date: a file that a step of its own names goes by this one. Any other doesn't, or what the person
+// saved right after would be taken for the reply's.
 const SLACK_MS = 1_000
 type Worked = Pick<Message, 'run'>
 type Ran = Step & { tool: string; at: number }
@@ -277,7 +291,7 @@ export interface Told {
   by: Worked
   at: ReadonlyMap<string, number>
 }
-export function touchedBy(m: Worked, read: Read, now: number, asked = now, others: readonly Worked[] = [], told: readonly Told[] = []): string[] {
+export function touchedBy(m: Worked, read: Read, now: number, asked = now, others: readonly Worked[] = [], told: readonly Told[] = [], began = asked): string[] {
   // One cut off halfway keeps no time of its own: it was over when its reply was.
   const endOf = (s: Ran, w: Worked): number => {
     if (s.status === 'running' || (s.ms === undefined && w.run?.status === 'working')) {
@@ -285,7 +299,7 @@ export function touchedBy(m: Worked, read: Read, now: number, asked = now, other
     }
     return s.ms === undefined ? (w.run?.endedAt ?? s.at) : s.at + s.ms
   }
-  const teller = (w: Worked): { names: (f: FileChange) => boolean; during: (f: FileChange) => Ran[]; took: (f: FileChange) => boolean } => {
+  const teller = (w: Worked): { names: (f: FileChange) => boolean; during: (f: FileChange, first?: number) => Ran[]; took: (f: FileChange) => boolean } => {
     const ran = ranIn(w)
     const wrote = ran.filter(mayWrite)
     const said = ran.map(textOf).join('\n')
@@ -293,10 +307,10 @@ export function touchedBy(m: Worked, read: Read, now: number, asked = now, other
     return {
       names,
       took: (f) => names(f) && /\b(rm|del|unlink|mv)\b/.test(said),
-      during: (f) =>
+      during: (f, first = asked) =>
         wrote.filter((s) =>
           (read.ages?.[f.path] ?? []).some((age) => {
-            const [from, to] = [asked - age * 1000 - SLACK_MS, now - age * 1000 + SLACK_MS]
+            const [from, to] = [first - age * 1000 - SLACK_MS, now - age * 1000 + SLACK_MS]
             return to >= s.at && from <= endOf(s, w)
           })
         )
@@ -310,7 +324,7 @@ export function touchedBy(m: Worked, read: Read, now: number, asked = now, other
     if ((read.ages?.[f.path] ?? []).length === 0) {
       return f.state === 'gone' && me.took(f) && shown.length === 0
     }
-    const then = me.during(f)
+    const then = [...new Set([...me.during(f), ...me.during(f, began).filter((s) => unsaved(s).includes(name))])]
     // Theirs, when they were at it at the same time: a test run while its file was being written names it too.
     const atOnce = (s: Ran, w: Worked): boolean => ranIn(w).some((o) => mayWrite(o) && textOf(o).includes(name) && o.at <= endOf(s, m) && s.at <= endOf(o, w))
     return (
