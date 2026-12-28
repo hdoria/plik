@@ -11,12 +11,13 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { L, setLang } from "../src/shared/lang";
 import type { Agent } from "../src/shared/types";
-import type { OtherSaves } from "./fixtures/agent-page";
+import type { OtherSaves, RefuseSaves } from "./fixtures/agent-page";
 import { FIXTURE_PAGE, fixturePage, untilReady } from "./helpers/fixture-page";
 
 declare global {
   interface Window {
     otherSaves: OtherSaves;
+    refuseSaves: RefuseSaves;
   }
 }
 
@@ -40,9 +41,10 @@ let serve: Awaited<ReturnType<typeof fixturePage>>;
 
 const visit = async (
   width: number,
-  check: (page: Page) => Promise<void>
+  check: (page: Page) => Promise<void>,
+  height = 800
 ): Promise<void> => {
-  const page = await browser!.newPage({ viewport: { height: 800, width } });
+  const page = await browser!.newPage({ viewport: { height, width } });
   page.setDefaultTimeout(60_000);
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
@@ -89,24 +91,55 @@ const press = async (page: Page, button: Locator): Promise<void> => {
 const BAR = ".agent-page__save";
 // Where Tab stops in the bar: its buttons, and what someone else made of a field.
 const STOPS = `${BAR} :is(button, [tabindex="0"])`;
-const BARS = ["only its buttons", "a change of theirs", "several of theirs"];
-const change = async (page: Page, bar: string): Promise<void> => {
-  await page.getByLabel(L("ui.pages.role"), { exact: true }).fill("Sells");
+const LONG = "Say the price.\n".repeat(30);
+// Why each channel, skill and service of a save was refused, all in one.
+const REFUSAL =
+  "Support: this channel was archived meanwhile. Sales: only who manages the channel may change this. Follow up: this skill is not in the team any more. Calendar: the service asks for its password again. Drive: the service did not answer, and nothing was changed there.";
+// What someone else made of the fields being changed.
+const THEIRS = {
+  "a change of theirs": { role: "Buys" },
+  "long instructions of theirs": { instructions: LONG },
+  "only its buttons": {},
+  "several beside a refusal": { handle: "bia", name: "Bia", role: "Buys" },
+  // More than the bar shows at once.
+  "several of theirs": {
+    handle: "bia",
+    instructions: LONG,
+    name: "Bia",
+    role: "Buys",
+  },
+  "three of theirs": { instructions: LONG, name: "Bia", role: "Buys" },
+} satisfies Record<string, Partial<Agent>>;
+type Bar = keyof typeof THEIRS;
+const change = async (page: Page, bar: Bar): Promise<void> => {
+  const theirs: Partial<Agent> = THEIRS[bar];
+  if (bar !== "long instructions of theirs") {
+    await page.getByLabel(L("ui.pages.role"), { exact: true }).fill("Sells");
+  }
+  if (theirs.name !== undefined) {
+    await page.getByLabel(L("ui.pages.name"), { exact: true }).fill("Nia");
+  }
+  if (theirs.handle !== undefined) {
+    await page.getByLabel("@handle", { exact: true }).fill("nia");
+  }
+  if (theirs.instructions !== undefined) {
+    await page
+      .getByLabel(L("ui.postgresAgents.instructions"), { exact: true })
+      .press("a");
+  }
   if (bar === "only its buttons") {
     await page.locator(BAR).waitFor();
     return;
   }
-  const theirs: Partial<Agent> = { role: "Buys" };
-  // More than the bar shows at once.
-  if (bar === "several of theirs") {
-    await page.getByLabel(L("ui.pages.name"), { exact: true }).fill("Nia");
-    await page.getByLabel("@handle", { exact: true }).fill("nia");
+  if (bar === "several beside a refusal") {
+    await page.evaluate((why) => {
+      window.refuseSaves(why);
+    }, REFUSAL);
     await page
-      .getByLabel(L("ui.postgresAgents.instructions"), { exact: true })
-      .press("a");
-    theirs.name = "Bia";
-    theirs.handle = "bia";
-    theirs.instructions = "Say the price.\n".repeat(30);
+      .locator(BAR)
+      .getByRole("button", { name: L("ui.dialogs.save") })
+      .click();
+    await page.locator(BAR).getByText(REFUSAL).waitFor();
   }
   await page.evaluate((what) => {
     window.otherSaves(what);
@@ -134,23 +167,48 @@ const key = async (page: Page, name: string): Promise<void> => {
   );
 };
 // Where the page is, which stop of the bar has the keyboard, and whether all of
-// that stop shows: the changes of theirs scroll inside the bar.
+// that stop shows, with the ring around it: in the bar, and in whatever scrolls
+// inside it.
 const stopOf = async (
   page: Page
 ): Promise<{ at: number; shown: boolean; stop: number }> =>
-  await page.evaluate((stops) => {
-    const on = document.activeElement!;
-    const scroller = document.querySelector(".page__scroll")!;
-    const box = on.getBoundingClientRect();
-    const around = (on.closest("ul") ?? scroller).getBoundingClientRect();
-    return {
-      at: scroller.scrollTop,
-      shown: box.top >= around.top - 1 && box.bottom <= around.bottom + 1,
-      stop: [...document.querySelectorAll(stops)].indexOf(on),
-    };
-  }, STOPS);
-// How far above the bar a row of the instructions ends.
-const roomOverBar = async (field: Locator, row: number): Promise<number> =>
+  await page.evaluate(
+    ({ bar, stops }) => {
+      const on = document.activeElement!;
+      const box = on.getBoundingClientRect();
+      const { outlineOffset, outlineWidth } = getComputedStyle(on);
+      const ring =
+        Number(outlineOffset.replace("px", "")) +
+        Number(outlineWidth.replace("px", ""));
+      let shown = ring > 0;
+      for (
+        let around = on.parentElement;
+        around !== null;
+        around = around.parentElement
+      ) {
+        if (
+          around.matches(bar) ||
+          getComputedStyle(around).overflowY !== "visible"
+        ) {
+          const { bottom, top } = around.getBoundingClientRect();
+          shown &&=
+            box.top - ring >= top - 1 && box.bottom + ring <= bottom + 1;
+        }
+      }
+      return {
+        at: document.querySelector(".page__scroll")!.scrollTop,
+        shown,
+        stop: [...document.querySelectorAll(stops)].indexOf(on),
+      };
+    },
+    { bar: BAR, stops: STOPS }
+  );
+// How far above the bar, and above the end of the window, a row of the
+// instructions ends.
+const roomUnder = async (
+  field: Locator,
+  row: number
+): Promise<{ bar: number; end: number }> =>
   await field.evaluate(
     (text, { bar, rows }) => {
       const { lineHeight, paddingTop } = getComputedStyle(text);
@@ -159,7 +217,10 @@ const roomOverBar = async (field: Locator, row: number): Promise<number> =>
         text.clientTop +
         Number(paddingTop.replace("px", "")) +
         rows * Number(lineHeight.replace("px", ""));
-      return document.querySelector(bar)!.getBoundingClientRect().top - end;
+      return {
+        bar: document.querySelector(bar)!.getBoundingClientRect().top - end,
+        end: innerHeight - end,
+      };
     },
     { bar: BAR, rows: row + 1 }
   );
@@ -237,10 +298,21 @@ describe.skipIf(!browser)("an agent's page longer than the window", () => {
     }
   );
 
-  it.each([1280, 390].flatMap((width) => BARS.map((bar) => ({ bar, width }))))(
-    "stays where it was as Tab goes along the bar, at $width, with $bar",
-    async ({ bar, width }) => {
-      await visit(width, async (page) => {
+  it.each<{ bar: Bar; height: number; width: number }>([
+    { bar: "only its buttons", height: 800, width: 1280 },
+    { bar: "a change of theirs", height: 800, width: 1280 },
+    { bar: "several of theirs", height: 800, width: 1280 },
+    { bar: "only its buttons", height: 800, width: 390 },
+    { bar: "a change of theirs", height: 800, width: 390 },
+    { bar: "several of theirs", height: 800, width: 390 },
+    // A phone on its side.
+    { bar: "several of theirs", height: 390, width: 844 },
+    // The narrowest phone, where the refusal takes most of the bar.
+    { bar: "several beside a refusal", height: 568, width: 320 },
+  ])(
+    "stays where it was as Tab goes along the bar, at $width by $height, with $bar",
+    async ({ bar, height, width }) => {
+      const check = async (page: Page): Promise<void> => {
         await change(page, bar);
         const stops = await page.locator(STOPS).count();
         // From the last field, at its first line.
@@ -266,18 +338,29 @@ describe.skipIf(!browser)("an agent's page longer than the window", () => {
         expect(went).toStrictEqual(
           [...forth, ...back].map((stop) => ({ at: 300, shown: true, stop }))
         );
-      });
+      };
+      await visit(width, check, height);
     }
   );
 
-  it.each(
-    [1280, 390].flatMap((width) =>
-      BARS.slice(0, 2).map((bar) => ({ bar, width }))
-    )
-  )(
-    "keeps the line being typed above the bar, at $width, with $bar",
-    async ({ bar, width }) => {
-      await visit(width, async (page) => {
+  it.each<{ bar: Bar; height: number; width: number }>([
+    { bar: "only its buttons", height: 800, width: 1280 },
+    { bar: "a change of theirs", height: 800, width: 1280 },
+    { bar: "only its buttons", height: 800, width: 390 },
+    { bar: "a change of theirs", height: 800, width: 390 },
+    // Windows that are low, or narrow, for all that the bar may have to show.
+    { bar: "a change of theirs", height: 500, width: 1280 },
+    { bar: "three of theirs", height: 500, width: 1280 },
+    { bar: "a change of theirs", height: 844, width: 390 },
+    { bar: "three of theirs", height: 844, width: 390 },
+    { bar: "a change of theirs", height: 500, width: 390 },
+    { bar: "long instructions of theirs", height: 500, width: 390 },
+    { bar: "three of theirs", height: 500, width: 390 },
+    { bar: "several beside a refusal", height: 500, width: 390 },
+  ])(
+    "keeps the line being typed above the bar, at $width by $height, with $bar",
+    async ({ bar, height, width }) => {
+      const check = async (page: Page): Promise<void> => {
         await change(page, bar);
         const field = page.getByLabel(L("ui.postgresAgents.instructions"), {
           exact: true,
@@ -289,6 +372,9 @@ describe.skipIf(!browser)("an agent's page longer than the window", () => {
         await scrollTo(page, 0);
         let row = 0;
         const room: number[] = [];
+        // How far above the end of the window the line was whenever the page moved.
+        const movedAt: number[] = [];
+        let { at } = await placeOf(page);
         // Past the end of the window, and then new lines there.
         for (const name of [
           ...Array.from({ length: 40 }, () => "ArrowDown"),
@@ -299,21 +385,31 @@ describe.skipIf(!browser)("an agent's page longer than the window", () => {
           await key(page, name);
           row += 1;
           // oxlint-disable-next-line no-await-in-loop -- one key after the other
-          room.push(await roomOverBar(field, row));
+          const under = await roomUnder(field, row);
+          room.push(under.bar);
+          // oxlint-disable-next-line no-await-in-loop -- one key after the other
+          const now = await placeOf(page);
+          if (now.at !== at) {
+            movedAt.push(under.end - (now.at - at));
+            ({ at } = now);
+          }
         }
-        const { at } = await placeOf(page);
-        expect(at).toBeGreaterThan(0);
+        // It moves, and never before the line is past the middle of the window.
+        expect(movedAt).not.toStrictEqual([]);
+        expect(Math.max(...movedAt)).toBeLessThanOrEqual(height / 2);
 
         // Behind the bar, it comes back with the next letter, and with the keyboard
         // on its way back from the bar.
         const behind = async (): Promise<void> => {
           const { at: from } = await placeOf(page);
-          await scrollTo(page, from - (await roomOverBar(field, row)) - 20);
-          await expect(roomOverBar(field, row)).resolves.toBeLessThan(0);
+          const { bar: over } = await roomUnder(field, row);
+          await scrollTo(page, from - over - 20);
+          const { bar: covered } = await roomUnder(field, row);
+          expect(covered).toBeLessThan(0);
         };
         await behind();
         await key(page, "a");
-        room.push(await roomOverBar(field, row));
+        const typed = await roomUnder(field, row);
         await page
           .locator(STOPS)
           .first()
@@ -323,9 +419,12 @@ describe.skipIf(!browser)("an agent's page longer than the window", () => {
         await behind();
         await key(page, "Shift+Tab");
         await field.and(page.locator(":focus")).waitFor();
-        room.push(await roomOverBar(field, row));
-        expect(Math.min(...room)).toBeGreaterThanOrEqual(0);
-      });
+        const returned = await roomUnder(field, row);
+        expect(
+          Math.min(...room, typed.bar, returned.bar)
+        ).toBeGreaterThanOrEqual(0);
+      };
+      await visit(width, check, height);
     }
   );
 });

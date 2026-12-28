@@ -548,38 +548,40 @@ export const SaveEdits = ({
               wanted={wanted}
             />
           )}
-          {refusal === undefined ||
-          (refusal.changed !== undefined && changed.length > 0) ? (
-            <Unsaved heldRef={heldRef} />
-          ) : (
-            <Reason
-              at={place}
-              heldRef={heldRef}
-              known={refusal === found}
-              wanted={wanted}
-              why={refusal.why}
-            />
-          )}
-          <button
-            className="btn btn--ghost btn--sm"
-            disabled={saving}
-            onClick={() => {
-              discardEdits(agent.id);
-            }}
-            type="button"
-          >
-            {L("ui.teams.discard")}
-          </button>
-          <button
-            className="btn btn--primary btn--sm"
-            disabled={saving || none}
-            onClick={() => {
-              void save();
-            }}
-            type="button"
-          >
-            {saveWords(saving, changed.length > 0)}
-          </button>
+          <div className="agent-page__save-row">
+            {refusal === undefined ||
+            (refusal.changed !== undefined && changed.length > 0) ? (
+              <Unsaved heldRef={heldRef} />
+            ) : (
+              <Reason
+                at={place}
+                heldRef={heldRef}
+                known={refusal === found}
+                wanted={wanted}
+                why={refusal.why}
+              />
+            )}
+            <button
+              className="btn btn--ghost btn--sm"
+              disabled={saving}
+              onClick={() => {
+                discardEdits(agent.id);
+              }}
+              type="button"
+            >
+              {L("ui.teams.discard")}
+            </button>
+            <button
+              className="btn btn--primary btn--sm"
+              disabled={saving || none}
+              onClick={() => {
+                void save();
+              }}
+              type="button"
+            >
+              {saveWords(saving, changed.length > 0)}
+            </button>
+          </div>
         </div>
       )}
     </>
