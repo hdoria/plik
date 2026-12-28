@@ -1,6 +1,6 @@
 // Executions through the real core: who may ask, and what each person gets back.
 import { join } from 'node:path'
-import { beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { Db } from '../src/core/db'
 import { weekStart } from '../src/core/report'
 import type { Agent, ExecutionPage, ExecutionStep, Report } from '../src/shared/types'
@@ -11,7 +11,13 @@ let admin: Client
 let member: Client
 const agent: Agent = { id: 'exec-a', name: 'Exec', handle: 'exec-a', role: '', color: 'sky', instructions: '', modelId: 'sonnet', effort: 'low', limit: 0, grants: {} } as unknown as Agent
 
+// The Report is of one week, from Monday at midnight (src/core/week-start.ts), and what is written here is up to two
+// minutes old: run just after that midnight, it was in the week before. So it is noon of a Wednesday, in any time zone,
+// for the core too. Only the date stands still: the core's timers are the real ones.
+const NOW = new Date(2026, 0, 7, 12)
+
 beforeAll(async () => {
+  vi.useFakeTimers({ toFake: ['Date'], now: NOW })
   const core = await bootCore({ server: true })
   const db = new Db(join(core.dataDir, 'tucano.db'))
   db.addPerson({ id: 'exec-admin', name: 'Ana', role: 'admin', about: '' })
@@ -30,6 +36,10 @@ beforeAll(async () => {
   admin = core.connect('exec-admin')
   member = core.connect('exec-member')
 }, 30_000)
+
+afterAll(() => {
+  vi.useRealTimers()
+})
 
 const ids = async (c: Client): Promise<string[]> => (await c.call<ExecutionPage>('executions', { days: 1, agentId: agent.id })).rows.map((r) => r.id)
 

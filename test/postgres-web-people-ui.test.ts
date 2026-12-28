@@ -16,7 +16,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PostgresAdministration } from '../src/core/postgres/administration'
 import { PostgresPeople } from '../src/core/postgres/people'
 import { firstNavigation } from './helpers/first-navigation'
-import { skipFirstSetup } from './helpers/first-setup'
+import { keptFirstSetup, skipFirstSetup } from './helpers/first-setup'
 import { pageErrors } from './helpers/page-errors'
 import { pastTheEdge } from './helpers/past-the-edge'
 import { cleanProof, connection, discardRevocations, ensureRoot, ensureServer, freePort, proofInstallation, type ProofInstallation } from './helpers/postgres-proof'
@@ -225,6 +225,7 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     // A member and an admin come in with the links the owner copied.
     const memberLink = await invite(owner, 'Bruno Ficticio', 'Membro')
     const adminLink = await invite(owner, 'Carla Ficticia', 'Admin')
+    await keptFirstSetup(admin, 'later')
     const ownerTab = await owner.context().newPage()
     const tabWatch = watch(ownerTab)
     await firstNavigation(ownerTab, url() + '/')

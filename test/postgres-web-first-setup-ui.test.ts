@@ -24,6 +24,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { PostgresPeople } from "../src/core/postgres/people";
 import { firstNavigation } from "./helpers/first-navigation";
+import { keptFirstSetup } from "./helpers/first-setup";
 import { pageErrors } from "./helpers/page-errors";
 import { pastTheEdge } from "./helpers/past-the-edge";
 import {
@@ -332,6 +333,7 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
     await owner.locator(FIELD).waitFor();
     await notice(owner, "Falta criar o primeiro agente.").waitFor();
     await shots(owner, "2-skipped");
+    await keptFirstSetup(admin, "later");
     await owner.reload();
     await owner.locator(FIELD).waitFor();
     await expect(setup(owner).count()).resolves.toBe(0);
@@ -354,6 +356,7 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
 
     // The same step is open on the phone while the agent is made here, from the
     // keyboard: the third job, its own name, Enter.
+    await keptFirstSetup(admin, "started");
     const phone = await signIn(PHONE);
     await title(phone, JOB).waitFor();
     const name = setup(owner).getByLabel("Nome do agente");
@@ -404,6 +407,7 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
     // Another page with the same style has it, without loading the app again.
     await owner.keyboard.press("Escape");
     await press(owner, "Conectar depois");
+    await keptFirstSetup(admin, "later");
     await owner.getByRole("button", { name: "Pessoas e papéis" }).click();
     await expect
       .poll(
@@ -419,6 +423,7 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
       .click();
     await owner.getByRole("radio", { name: "Só eu" }).check();
     await press(owner, "Continuar");
+    await keptFirstSetup(admin, "started");
     await lost(owner).getByRole("button", { name: "Recarregar" }).click();
     // The page before is there until the server answers, the title too.
     await dialog.waitFor({ state: "detached" });

@@ -54929,7 +54929,7 @@
   },
   "test/runner.test.ts": {
     "curly": {
-      "count": 8
+      "count": 7
     },
     "func-names": {
       "count": 3
@@ -54938,7 +54938,7 @@
       "count": 4
     },
     "no-await-in-loop": {
-      "count": 6
+      "count": 5
     },
     "no-inline-comments": {
       "count": 18
@@ -54947,10 +54947,10 @@
       "count": 2
     },
     "no-plusplus": {
-      "count": 8
+      "count": 7
     },
     "no-promise-executor-return": {
-      "count": 11
+      "count": 10
     },
     "no-sequences": {
       "count": 2
@@ -54962,13 +54962,13 @@
       "count": 1
     },
     "promise/param-names": {
-      "count": 7
+      "count": 6
     },
     "require-unicode-regexp": {
       "count": 4
     },
     "typescript/no-confusing-void-expression": {
-      "count": 17
+      "count": 9
     },
     "typescript/no-unsafe-type-assertion": {
       "count": 16
@@ -54983,10 +54983,10 @@
       "count": 3
     },
     "typescript/strict-boolean-expressions": {
-      "count": 12
+      "count": 4
     },
     "typescript/strict-void-return": {
-      "count": 18
+      "count": 17
     },
     "unicorn/consistent-function-scoping": {
       "count": 6
@@ -55022,7 +55022,7 @@
       "count": 4
     },
     "vitest/prefer-to-be-truthy": {
-      "count": 18
+      "count": 12
     },
     "vitest/require-to-throw-message": {
       "count": 3

@@ -30,6 +30,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { READY_TEAM_FILE } from "../src/server/ready-team-file";
 import { firstNavigation } from "./helpers/first-navigation";
+import { keptFirstSetup } from "./helpers/first-setup";
 import { pageErrors } from "./helpers/page-errors";
 import { pastTheEdge } from "./helpers/past-the-edge";
 import {
@@ -348,6 +349,7 @@ describe.skipIf(!ready)("the team that came with it, in the browser", () => {
     await shots(owner, "1-team");
     await press(owner, "Pular");
     await owner.locator(FIELD).waitFor();
+    await keptFirstSetup(admin, "later");
     await owner.reload();
     await owner.locator(FIELD).waitFor();
     await expect(setup(owner).count()).resolves.toBe(0);
@@ -358,6 +360,7 @@ describe.skipIf(!ready)("the team that came with it, in the browser", () => {
       .click();
     await title(phone, WAITS).waitFor();
     // Taken up again on one device, it is what opens on the other too.
+    await keptFirstSetup(admin, "started");
     await owner.reload();
     await title(owner, WAITS).waitFor();
     await expect(brought()).resolves.toStrictEqual(NOTHING);
