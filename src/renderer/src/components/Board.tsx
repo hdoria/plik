@@ -6,7 +6,7 @@
 // On PostgreSQL (served.ts) the page offers only what the server answers: the to-dos are kept there, a to-do goes
 // to its agent's DM alone, and it starts only while agents answer on that server. A started to-do opens its DM
 // when the answer comes, if the person is still on the board.
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react'
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react'
 import { L, locale } from '../../../shared/lang'
 import { CONNECT_ACCOUNT, MAX_TASK_NOTES, MAX_TASK_TITLE, type Approval, type Inbox, type Task } from '../../../shared/types'
 import { headsOf, sectorName, sectorOf } from '../../../shared/org'
@@ -285,43 +285,64 @@ export function BoardPage(): ReactNode {
     try {
       return await call('saveTask', { task })
     } catch (e) {
-      toast(e instanceof Error ? e.message : L('ui.board.couldntSaveTheTask'))
+      // Leaving a field saves it, and so does the click that left it: refused twice, it is said once.
+      const why = e instanceof Error ? e.message : L('ui.board.couldntSaveTheTask')
+      if (!getState().toasts.some((said) => said.text === why && said.leaving !== true)) {
+        toast(why)
+      }
       return undefined
     }
   }
-  // One start per to-do at a time: a second click, key or drop while the first is on its way does nothing.
+  // An open to-do keeps what was written in it: it closes, gives way to another card or lets a to-do start once its
+  // words are saved, and stays open, with them, when they couldn't be.
+  const leaveTask = useRef<(() => Promise<Task | undefined>) | null>(null)
+  // This to-do once the open one was left, with the words just saved if it is the open one. Nothing if they weren't.
+  const leftAs = async (t: Task): Promise<Task | undefined> => {
+    const left = leaveTask.current ? await leaveTask.current() : t
+    return left && left.id !== t.id ? t : left
+  }
+  // One start per to-do at a time, from the press on, also while the open one is saved: a second click, key or drop
+  // meanwhile does nothing.
   const startingRef = useRef(new Set<string>())
   const [starting, setStarting] = useState<ReadonlySet<string>>(new Set())
   const candidates = (t: Task | undefined): Agent[] => t?.conversationId ? team.filter((a) => takesTask(convs.get(t.conversationId!), a.id)) : team
-  const start = async (t: Task, anchor?: HTMLElement | null): Promise<void> => {
-    if (!canStart || startingRef.current.has(t.id)) return
-    if (!t.agentId || !agents.has(t.agentId)) {
-      if (!candidates(t).length) {
-        // Its card has the keyboard again once it closes, whatever was open before. Already open, it stays as it is.
-        if (open !== `t:${t.id}`) {
-          mark(`t:${t.id}`)
-        }
-        setOpen('t:' + t.id)
-        return
-      }
-      const r = (anchor ?? root.current!.querySelector(`[data-card="t:${t.id}"]`))?.getBoundingClientRect()
-      setPop({ x: r?.left ?? 200, y: r?.bottom ?? 200, kind: 'pick', task: t.id })
-      return
-    }
-    startingRef.current.add(t.id)
+  // `who`: the agent picked for it in "Who does it?".
+  const start = async (asked: Task, anchor?: HTMLElement | null, who?: string): Promise<void> => {
+    if (startingRef.current.has(asked.id)) return
+    startingRef.current.add(asked.id)
     setStarting(new Set(startingRef.current))
     try {
+      const kept = await leftAs(asked)
+      const t = kept && who !== undefined ? await save({ id: kept.id, title: kept.title, agentId: who }) : kept
+      if (!t || !canStart) return
+      if (!t.agentId || !agents.has(t.agentId)) {
+        if (!candidates(t).length) {
+          // Its card has the keyboard again once it closes, whatever was open before. Already open, it stays as it is.
+          if (open !== `t:${t.id}`) {
+            mark(`t:${t.id}`)
+          }
+          setOpen('t:' + t.id)
+          return
+        }
+        const r = (anchor ?? root.current?.querySelector(`[data-card="t:${t.id}"]`))?.getBoundingClientRect()
+        setPop({ x: r?.left ?? 200, y: r?.bottom ?? 200, kind: 'pick', task: t.id })
+        return
+      }
       const r = await call('startTask', { id: t.id })
       setOpen((o) => (o === `t:${t.id}` ? null : o))
       const name = agents.get(t.agentId)?.name
       toast(L('ui.board.agentStarted', { name, hasName: name != null }))
-      // To its DM, if the person is still on the board (a start doesn't take them away from where they went since).
-      const s = getState()
-      if (pg && r?.conversationId && s.view?.kind === 'board' && s.view.team === undefined && s.conversations.some((c) => c.id === r.conversationId)) navigate({ kind: 'conversation', id: r.conversationId })
+      // To its DM, if the person is still on the board (a start doesn't take them away from where they went since), and
+      // once what they wrote meanwhile in another to-do is saved.
+      const isHere = (): boolean => {
+        const s = getState()
+        return s.view?.kind === 'board' && s.view.team === undefined && s.conversations.some((c) => c.id === r.conversationId)
+      }
+      if (pg && r?.conversationId && isHere() && (await leftAs(t)) && isHere()) navigate({ kind: 'conversation', id: r.conversationId })
     } catch (e) {
       toast(e instanceof Error && e.message ? e.message : L('ui.board.couldntStartTheTask'))
     } finally {
-      startingRef.current.delete(t.id)
+      startingRef.current.delete(asked.id)
       setStarting(new Set(startingRef.current))
     }
   }
@@ -444,9 +465,6 @@ export function BoardPage(): ReactNode {
   })
 
   // ---------- keys ----------
-  // An open to-do keeps what was written in it: it closes (or gives way to another card) once its words are saved,
-  // and stays open, with them, when they couldn't be.
-  const leaveTask = useRef<(() => Promise<boolean>) | null>(null)
   const away = (then: () => void): void => {
     const leave = open?.startsWith('t:') ? leaveTask.current : null
     if (!leave) return then()
@@ -640,9 +658,6 @@ export function BoardPage(): ReactNode {
     mark(null)
     setOpen(null)
   }, [open, openTask, openC, mark])
-  useEffect(() => {
-    if (!openTask) leaveTask.current = null
-  }, [openTask])
 
   return (
     <div className={`bd ${group === 'none' ? 'flat' : ''}`} ref={root}>
@@ -772,12 +787,10 @@ export function BoardPage(): ReactNode {
             <>
               <p>{L('ui.board.whoDoesIt')}</p>
               {candidates(tasks.find((x) => x.id === pop.task)).map((a) => (
-                <button key={a.id} onClick={async () => {
+                <button key={a.id} onClick={() => {
                   const t = tasks.find((x) => x.id === pop.task)
                   setPop(null)
-                  if (!t || startingRef.current.has(t.id)) return
-                  const saved = await save({ id: t.id, title: t.title, agentId: a.id })
-                  if (saved) void start(saved)
+                  if (t) void start(t, null, a.id)
                 }}><AgentAvatar agent={a} size={26} /><span>{a.name} <span style={{ color: 'var(--text-3)' }}>· {a.role}</span></span></button>
               ))}
             </>
@@ -1244,7 +1257,7 @@ function CardPanel({ c, ctx, onNav, onClose, onAgain }: { c: BoardCard; ctx: Ctx
 
 // ---------- a to-do, being written ----------
 
-function TaskPanel({ t, team, conversations, leave, canSave, canStart, agentsOff, starting, onClose, save, onStart, onRemove }: { t: Task; team: Agent[]; conversations: Conversation[]; leave: { current: (() => Promise<boolean>) | null }; canSave: boolean; canStart: boolean; agentsOff?: string; starting: boolean; onClose: () => void; save: (t: Partial<Task> & { title: string }) => Promise<Task | undefined>; onStart: (t: Task) => void; onRemove?: (t: Task) => void }): ReactNode {
+function TaskPanel({ t, team, conversations, leave, canSave, canStart, agentsOff, starting, onClose, save, onStart, onRemove }: { t: Task; team: Agent[]; conversations: Conversation[]; leave: RefObject<(() => Promise<Task | undefined>) | null>; canSave: boolean; canStart: boolean; agentsOff?: string; starting: boolean; onClose: () => void; save: (t: Partial<Task> & { title: string }) => Promise<Task | undefined>; onStart: (t: Task) => void; onRemove?: (t: Task) => void }): ReactNode {
   const [title, setTitle] = useState(t.title)
   const [notes, setNotes] = useState(t.notes ?? '')
   const a = t.agentId ? team.find((x) => x.id === t.agentId) : undefined
@@ -1256,22 +1269,37 @@ function TaskPanel({ t, team, conversations, leave, canSave, canStart, agentsOff
   // The words as last saved, and the save on its way: a blur and a close right after it save them once.
   const kept = useRef({ title: t.title, notes: t.notes ?? '' })
   const saving = useRef<{ title: string; notes: string; done: Promise<Task | undefined> } | null>(null)
+  // What was saved from here: the list may not say so yet.
+  const savedHere = useRef<{ title: string; notes: string } | null>(null)
   const words = async (): Promise<Task | undefined> => {
-    const tt = title.trim()
-    if (!tt) return t
-    if (tt === kept.current.title && notes === kept.current.notes) return t
+    // An empty title keeps the saved one, or the one on its way.
+    const tt = title.trim() || (saving.current ?? kept.current).title
+    // Words that went back to the saved ones are saved again when others are on their way.
+    if (!saving.current && tt === kept.current.title && notes === kept.current.notes) return { ...t, ...savedHere.current }
     if (!canSave) return undefined
     if (saving.current && saving.current.title === tt && saving.current.notes === notes) return saving.current.done
     const done = save({ id: t.id, title: tt, notes }).then((x) => {
-      if (x) kept.current = { title: tt, notes }
+      if (x) {
+        kept.current = { title: tt, notes }
+        savedHere.current = kept.current
+      }
       if (saving.current?.done === done) saving.current = null
       return x
     })
     saving.current = { title: tt, notes, done }
     return done
   }
-  // How the board leaves this to-do: only with its words saved (an empty title keeps the saved one).
-  leave.current = async () => !!(await words())
+  // How the board leaves this to-do: only with its words saved, also the ones written while others were on their way.
+  const newest = useRef(words)
+  const left = async (): Promise<Task | undefined> => {
+    const saveWords = newest.current
+    const saved = await saveWords()
+    return saved && newest.current !== saveWords ? await left() : saved
+  }
+  useLayoutEffect(() => {
+    newest.current = words
+  })
+  useImperativeHandle(leave, () => left)
   const close = (): void => void words().then((x) => x && onClose())
   return (
     <aside className="bd-side" role="dialog" aria-label={t.title}>
@@ -1284,10 +1312,10 @@ function TaskPanel({ t, team, conversations, leave, canSave, canStart, agentsOff
           <button className="bd-icon-btn" onClick={close} aria-label={L('ui.board.close')}>✕</button>
         </div>
         <div className="bd-form">
-          <input className="title-in" value={title} maxLength={MAX_TASK_TITLE} readOnly={!canSave} onChange={(e) => setTitle(e.target.value)} onBlur={() => void words()} aria-label={L('ui.board.title')} />
+          <input className="title-in" value={title} maxLength={MAX_TASK_TITLE} readOnly={!canSave || starting} onChange={(e) => setTitle(e.target.value)} onBlur={() => void words()} aria-label={L('ui.board.title')} />
           <label>
             {L('ui.board.detailsForTheAgent')}
-            <textarea value={notes} maxLength={MAX_TASK_NOTES} readOnly={!canSave} onChange={(e) => setNotes(e.target.value)} onBlur={() => void words()} placeholder={L('ui.board.includeContextCompletion')} />
+            <textarea value={notes} maxLength={MAX_TASK_NOTES} readOnly={!canSave || starting} onChange={(e) => setNotes(e.target.value)} onBlur={() => void words()} placeholder={L('ui.board.includeContextCompletion')} />
           </label>
           <label>
             {L('ui.board.whoDoesIt2')}
