@@ -32,6 +32,8 @@ import type { RemoteSession } from "../remote-mcp/session";
 import { audit } from "./administration";
 import type { Asked } from "./agent-access";
 import { audienceOf } from "./agent-knowledge";
+import { ConnectorPages, scopeOf } from "./connector-pages";
+import type { Progress as PageProgress } from "./connector-pages";
 import type { ConnectorRow, PostgresConnectors } from "./connectors";
 import { blockedPlace, tellBlocked } from "./destinations";
 import { drizzleOn } from "./drizzle";
@@ -59,6 +61,8 @@ export interface ServiceUse {
   connectorId: string;
   grantedAt: number;
   sent: boolean;
+  progress?: PageProgress;
+  signedInAt?: number;
 }
 
 // Whoever asked, where and the agent, or undefined once the answer or the
@@ -248,8 +252,19 @@ function wordsOf({ content, structuredContent }: CallAnswer): string {
     : said.join("\n");
 }
 
-function answered(answer: CallAnswer, clean: (text: string) => string): string {
+function answered(
+  answer: CallAnswer,
+  clean: (text: string) => string,
+  use: ServiceUse,
+  progress?: (text: string) => PageProgress | undefined
+): string {
   const words = cut(clean(wordsOf(answer)), SERVICE_LIMITS.said);
+  if (!words.cut && answer.isError !== true && progress) {
+    const page = progress(words.text);
+    if (page) {
+      use.progress = page;
+    }
+  }
   return JSON.stringify({
     note: UNTRUSTED,
     ...(answer.isError === true ? { error: "service_error" } : {}),
@@ -427,7 +442,12 @@ export async function stillGranted(
 ): Promise<boolean> {
   const given = uses.length === 0 ? [] : await granted(c, a);
   return uses.every((u) =>
-    given.some((s) => s.row.id === u.connectorId && s.grantedAt === u.grantedAt)
+    given.some(
+      (s) =>
+        s.row.id === u.connectorId &&
+        s.grantedAt === u.grantedAt &&
+        (u.signedInAt === undefined || u.signedInAt === s.row.signedInAt)
+    )
   );
 }
 
@@ -567,6 +587,7 @@ export function offerServices(
 }
 
 export class ConnectorUse {
+  readonly pages = new ConnectorPages();
   private readonly pool: Pool;
   private readonly connectors: PostgresConnectors;
 
@@ -580,7 +601,13 @@ export class ConnectorUse {
   // One call of an answer. Null: it may no longer go on. `reads`: it asks for no change now.
   async serve(
     call: ServiceCall,
-    o: { permit: Permit; signal: AbortSignal; only?: string; reads?: boolean }
+    o: {
+      permit: Permit;
+      signal: AbortSignal;
+      thread: string | null;
+      only?: string;
+      reads?: boolean;
+    }
   ): Promise<Served | null> {
     const found = await transaction(this.pool, async (c) => {
       const a = await o.permit(c);
@@ -613,7 +640,13 @@ export class ConnectorUse {
         return turnedDown(call, "blocked", { output: notAllowed(place) });
       }
       const routine = a.routine?.name;
-      return { by, routine, service, tools: await offers(c, service.row.id) };
+      return {
+        by,
+        routine,
+        scope: scopeOf(a, service, o.thread),
+        service,
+        tools: await offers(c, service.row.id),
+      };
     });
     if (found === null || !("service" in found)) {
       return found;
@@ -645,7 +678,13 @@ export class ConnectorUse {
       return { output: failure("one_service_per_answer"), use };
     }
     return await this.read(
-      { args: call.arguments, by, service, tool: call.tool },
+      {
+        args: call.arguments,
+        by,
+        scope: found.scope,
+        service,
+        tool: call.tool,
+      },
       o
     );
   }
@@ -655,6 +694,7 @@ export class ConnectorUse {
   private async read(
     wanted: {
       args: Record<string, unknown>;
+      scope: string | undefined;
       by: { actor: string; agent: string; routine?: "yes" };
       service: Service;
       tool: string;
@@ -662,7 +702,7 @@ export class ConnectorUse {
     o: { permit: Permit; signal: AbortSignal }
   ): Promise<Served | null> {
     const { args, by, service } = wanted;
-    const use = {
+    const use: ServiceUse = {
       connectorId: service.row.id,
       grantedAt: service.grantedAt,
       sent: false,
@@ -687,8 +727,23 @@ export class ConnectorUse {
               use,
             };
           }
+          const page = this.pages.prepare(wanted.scope, tool, args);
+          if (!page) {
+            return {
+              output: failure("no_matching_page", {
+                fix: "No saved next page for these arguments. Tell the person before restarting.",
+              }),
+              use,
+            };
+          }
+          if (page.progress) {
+            if (used.signedInAt !== service.row.signedInAt) {
+              return null;
+            }
+            use.signedInAt = used.signedInAt;
+          }
           const end = await settled(
-            session.call(tool.name, args, async (go) => {
+            session.call(tool.name, page.args, async (go) => {
               may = await transaction(this.pool, async (c) => {
                 const a = await o.permit(c);
                 if (a === undefined || !(await stillGranted(c, a, [use]))) {
@@ -723,7 +778,10 @@ export class ConnectorUse {
             return null;
           }
           if ("answer" in end) {
-            return { output: answered(end.answer, clean), use };
+            return {
+              output: answered(end.answer, clean, use, page.progress),
+              use,
+            };
           }
           if (end.problem === "unauthorized" || end.problem === "blocked") {
             // Renewed and read again by withService, or told below with where.
