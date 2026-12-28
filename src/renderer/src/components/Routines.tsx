@@ -429,7 +429,7 @@ export function RoutinesPage({ agent }: { agent?: string }): ReactNode {
                     onClick={(e) => pick({ key: `watch-${r.id}`, routine: r, name: r.name, agentId: r.agentId, at: 0, conversationId: r.conversationId }, e.currentTarget.getBoundingClientRect())}
                   >
                     <i />
-                    {a && <AgentAvatar agent={a} size={15} />}
+                    {a && <AgentAvatar agent={a} size={15} alone />}
                     {r.name}
                   </button>
                 )
@@ -464,7 +464,7 @@ export function RoutinesPage({ agent }: { agent?: string }): ReactNode {
                 const a = agents.find((x) => x.id === r.agentId)
                 return (
                   <div key={r.id} className="cal-off__row">
-                    {a && <AgentAvatar agent={a} size={18} />}
+                    {a && <AgentAvatar agent={a} size={18} alone />}
                     <strong className="truncate">{r.name}</strong>
                     <span className="muted small truncate">{describeRoutine(r)}</span>
                     <span className="grow" />

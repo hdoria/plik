@@ -214,7 +214,7 @@ export function LookPicker({
         ))}
         {tile && picture !== undefined && (
           <span className="look is-active" title={L("ui.pages.yourPicture")}>
-            <AgentAvatar agent={{ ...base, picture }} size={30} />
+            <AgentAvatar agent={{ ...base, picture }} alone size={30} />
           </span>
         )}
         {pictures && tile && (
@@ -269,7 +269,7 @@ export function LookPicker({
           </label>
           {picture !== undefined && (
             <>
-              <AgentAvatar agent={{ ...base, picture }} size={30} />
+              <AgentAvatar agent={{ ...base, picture }} alone size={30} />
               <button
                 className="btn btn--sm btn--ghost"
                 onClick={() => {

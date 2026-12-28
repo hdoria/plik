@@ -57,7 +57,7 @@ export function Requests(): ReactNode {
         <div className="lv-card lv-rows">
           {list.map((c) => (
             <button key={c.id} className="lv-row" onClick={() => navigate({ kind: 'conversation', id: c.id })}>
-              {c.agent ? <AgentAvatar agent={c.agent} size={20} still /> : <TucaMark size={20} />}
+              {c.agent ? <AgentAvatar agent={c.agent} size={20} still alone={c.state === 'waiting' || c.state === 'stopped'} /> : <TucaMark size={20} alone />}
               <span className="lv-row__text">
                 <strong>{c.title}</strong>
                 <span>

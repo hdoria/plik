@@ -2469,7 +2469,8 @@ export function ConnectorsPage(): ReactNode {
   )
 }
 
-// The agents that can use something, as faces in a row: four at most, then "+n".
+// The agents that can use something, as faces in a row: four at most, then "+n". Beside them, `whoUses` writes one name
+// or two, and only how many from three on.
 function AgentFaces({ ids, max = 4 }: { ids: string[]; max?: number }): ReactNode {
   const agents = useStore((s) => s.agents)
   const shown = ids.map((id) => agents.find((a) => a.id === id)).filter((a): a is Agent => !!a)
@@ -2478,7 +2479,7 @@ function AgentFaces({ ids, max = 4 }: { ids: string[]; max?: number }): ReactNod
     <span className="conn-faces">
       {shown.slice(0, max).map((a) => (
         <span key={a.id} title={a.name}>
-          <AgentAvatar agent={a} size={22} still />
+          <AgentAvatar agent={a} size={22} still alone={shown.length > 2} />
         </span>
       ))}
       {shown.length > max && <span className="conn-faces__more">+{shown.length - max}</span>}

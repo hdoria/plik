@@ -168,6 +168,7 @@ const Face = ({
   ) : (
     <>
       <PersonAvatar
+        alone={you?.name}
         id={you?.id}
         initials={initials(you?.name ?? "")}
         size={72}

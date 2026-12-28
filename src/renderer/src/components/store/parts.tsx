@@ -12,10 +12,10 @@ import { SocialMark } from './Social'
 
 // The app's own face (ui.tsx), so a store agent looks like the agent it becomes. `--lj-s` lets the
 // shade under it grow with the face: the app's is drawn for small ones.
-export function Face({ agent, size, still }: { agent: Pick<StoreAgent, 'name' | 'color'>; size: number; still?: boolean }): ReactNode {
+export function Face({ agent, size, still, alone }: { agent: Pick<StoreAgent, 'name' | 'color'>; size: number; still?: boolean; alone?: boolean }): ReactNode {
   return (
     <span className="lj-face" style={{ '--lj-s': `${size}px` } as CSSProperties}>
-      <AgentAvatar agent={{ name: agent.name, color: agent.color, ...FELT_LOOK }} size={size} still={still} />
+      <AgentAvatar agent={{ name: agent.name, color: agent.color, ...FELT_LOOK }} size={size} still={still} alone={alone} />
     </span>
   )
 }
