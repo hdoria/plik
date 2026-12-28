@@ -1,6 +1,7 @@
 // The board, over a core that answers from a list, for a browser to press its keys (test/board-keys-browser.test.ts).
 // With `?pg`, the board of an installation whose data is in PostgreSQL. `skin` is the look it wears. Without `?pg`, two
-// agents are on one of the tasks, and only one is at work (test/avatar-names-browser.test.ts).
+// agents are on one of the tasks, and only one is at work (test/avatar-names-browser.test.ts). With `?long`, more to-dos
+// and more work than the columns have room for (test/board-scroll-browser.test.ts).
 import { createRoot } from "react-dom/client";
 
 import { BoardPage } from "../../src/renderer/src/components/Board";
@@ -38,6 +39,9 @@ import "../../src/renderer/src/completo.css";
 
 const query = new URLSearchParams(location.search);
 const pg = query.has("pg");
+const MORE = query.has("long")
+  ? Array.from({ length: 24 }, (_, n) => String(n + 1))
+  : [];
 document.documentElement.dataset.skin = query.get("skin") ?? DEFAULT_SKIN;
 document.documentElement.dataset.theme = query.get("theme") ?? "light";
 
@@ -64,14 +68,15 @@ const dm: Conversation = {
   name: "Cedar",
   owner: "raven",
 };
-let tasks: Task[] = ["buy", "water"].map((id, position) => ({
+const taskOf = (id: string, position: number): Task => ({
   agentId: "cedar",
   createdAt: 1,
   id,
   owner: "raven",
   position,
   title: `To do: ${id}`,
-}));
+});
+let tasks: Task[] = ["buy", "water", ...MORE].map(taskOf);
 
 // What was asked of the agent, and how each reply goes. In this order they wait for the person.
 const REPLIES: Record<string, Partial<Run>> = {
@@ -82,7 +87,8 @@ const REPLIES: Record<string, Partial<Run>> = {
   sown: { endedAt: NOW, status: "done" },
   two: { approvalId: "two", status: "waiting_approval" },
 };
-const IDS = ["one", "two", "day", "dug", "sown", "lost"];
+const JOBS = MORE.map((n) => `job${n}`);
+const IDS = ["one", "two", "day", "dug", "sown", "lost", ...JOBS];
 const replyOf = (id: string, run: Partial<Run>): Message => ({
   at: NOW - 1000 + IDS.indexOf(id) * 2 + 1,
   author: { id: "cedar", kind: "agent" },
@@ -100,7 +106,9 @@ const messages: Message[] = IDS.flatMap((id, n): Message[] => {
     text: `Do ${id}`,
   };
   // On PostgreSQL there is a message only once the agent answered.
-  return pg ? [request] : [request, replyOf(id, REPLIES[id] ?? {})];
+  return pg
+    ? [request]
+    : [request, replyOf(id, REPLIES[id] ?? { status: "working" })];
 });
 const approvalOf = (id: string): Approval => ({
   agentId: "cedar",
@@ -157,6 +165,15 @@ const handed: Delegation = {
   to: "rowan",
 };
 const boardReplies: BoardReplyProgress[] = [
+  ...JOBS.map((id) => ({
+    agentId: "cedar",
+    answerId: null,
+    approvalUntil: null,
+    conversationId: "dm",
+    finishedAt: null,
+    requestId: `q-${id}`,
+    status: "running" as const,
+  })),
   {
     agentId: "cedar",
     answerId: null,
@@ -330,10 +347,22 @@ port2.addEventListener("message", ({ data }: MessageEvent<Request>) => {
 port2.start();
 
 const board = {
+  // Another to-do, from another page, before the one that is in this place.
+  add: (id: string, place: number): void => {
+    tasks = [...tasks, taskOf(id, place - 0.5)];
+    tell({ for: "raven", type: "tasks" });
+  },
   // Someone else answers it, from another page.
   answered,
   // The to-do goes, from another page.
   dropTask,
+  // The to-do goes before the one that is in this place, from another page.
+  move: (id: string, place: number): void => {
+    tasks = tasks.map((t) =>
+      t.id === id ? { ...t, position: place - 0.5 } : t
+    );
+    tell({ for: "raven", type: "tasks" });
+  },
   // What had stopped asks for a yes.
   asks: (id: string): void => {
     approvals = [...approvals, approvalOf(id)];

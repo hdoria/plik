@@ -4,10 +4,11 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync,
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { changesScript, Edits, inside, parseChanges, parseRepos, Places, readWhole, repoScript, repoSet, reposScript, touchedBy, workedInCopies, type Read } from '../src/core/changes'
+import { changesScript, Edits, inside, parseChanges, parseRepos, Places, readWhole, repoScript, repoSet, reposScript, touchedBy, wentInto, workedInCopies, type Read } from '../src/core/changes'
 import { formatExec } from '../src/core/computer'
 import { shellCommand } from '../src/core/platform'
 import type { WorkCopy } from '../src/core/work-copies'
+import type { Message, Step } from '../src/shared/types'
 import { changedPart, mostFirst, parsePatch, totals } from '../src/shared/patch'
 
 let repo: string, base: string
@@ -125,6 +126,88 @@ describe('whose each file is', () => {
     const r = await read()
     expect(touchedBy(run('rm gone.txt', Date.now()), r, Date.now())).toEqual(['gone.txt'])
     expect(touchedBy(run('cat gone.txt', Date.now()), r, Date.now())).toEqual([])
+  })
+})
+
+type Worked = Pick<Message, 'run'>
+type Told = NonNullable<Parameters<typeof touchedBy>[5]>
+const ranStep = (tool: string, input: string, at: number, more: Partial<Step> = {}): Worked => ({ run: { status: 'done', steps: [{ id: `${tool}-${at}`, label: 'Ran', tool, input, status: 'done', at, ms: 50, ...more }] } })
+// Asked at 100 s and answered at 103, with src/b.txt written 2 s before: from 97 to 102, by the server's clock.
+const toldLate = (m: Worked, others: Worked[] = [], shown: Told = []): string[] =>
+  touchedBy(m, { files: [{ path: 'src/b.txt', adds: 1, dels: 0, state: 'changed' }], ages: { 'src/b.txt': [2] }, more: 0, patches: {} }, 103_000, 100_000, others, shown)
+const shownAt = (at: number, by = ranStep('bash', 'echo y > src/b.txt', 97_000)): Told => [{ by, at: new Map([['src/b.txt', at]]) }]
+
+describe('whose a file is when the place is slow to tell', () => {
+  const FILE = ['src/b.txt']
+
+  it('never of one that only read, which takes it from nobody either', () => {
+    expect(toldLate(ranStep('bash', 'cat src/b.txt', 99_900))).toStrictEqual([])
+    expect(toldLate(ranStep('read_file', 'src/b.txt', 99_900, { work: 'look' }))).toStrictEqual([])
+    expect(toldLate(ranStep('bash', 'make', 99_900))).toStrictEqual(FILE)
+    expect(toldLate(ranStep('bash', 'make', 99_900), [ranStep('bash', 'cat src/b.txt', 99_900)])).toStrictEqual(FILE)
+    expect(toldLate(ranStep('bash', 'make', 99_900), [ranStep('bash', 'echo x > src/b.txt', 101_000)])).toStrictEqual([])
+  })
+
+  it('one stopped halfway may have written, though it is kept as a look', () => {
+    const stopped = { status: 'error', work: 'look', ms: undefined } as const
+    expect(toldLate(ranStep('bash', 'npm run codegen', 99_900, stopped))).toStrictEqual(FILE)
+    expect(toldLate(ranStep('write_file', 'src/b.txt', 99_900, stopped))).toStrictEqual(FILE)
+    expect(toldLate(ranStep('bash', 'cat src/b.txt', 99_900, stopped))).toStrictEqual([])
+    // Cut off long before, with its reply, it isn't still at it: whoever came next has what it wrote.
+    const cut = ranStep('bash', 'npx vitest run src/b.txt', 50_000, stopped)
+    const make = ranStep('bash', 'make', 99_900)
+    expect(toldLate(make, [cut])).toStrictEqual(FILE)
+    expect(toldLate(make, [{ run: { ...cut.run!, endedAt: 60_000 } }])).toStrictEqual(FILE)
+    expect(toldLate(make, [{ run: { ...cut.run!, endedAt: 99_000 } }])).toStrictEqual([])
+    expect(toldLate(make, [{ run: { ...cut.run!, status: 'working' } }])).toStrictEqual([])
+  })
+
+  it('a file tool is no command, and of a command kept cut short nobody knows the rest', () => {
+    expect(toldLate(ranStep('write_file', 'cat', 99_900))).toStrictEqual(FILE)
+    expect(toldLate(ranStep('edit_file', 'cat', 99_900))).toStrictEqual(FILE)
+    expect(toldLate(ranStep('bash', 'cat a b c…', 99_900))).toStrictEqual(FILE)
+  })
+
+  it('shown by somebody else and the same now, only of a step that names it and could have written that', () => {
+    const wrote = ranStep('bash', 'echo x >> src/b.txt', 101_000)
+    expect(toldLate(wrote, [], shownAt(101_000))).toStrictEqual(FILE)
+    // In whole seconds, it may be the same moment.
+    expect(toldLate(wrote, [], shownAt(100_000))).toStrictEqual(FILE)
+    expect(toldLate(wrote, [], shownAt(99_900))).toStrictEqual([])
+    expect(toldLate(ranStep('bash', 'make', 101_000), [], shownAt(101_000))).toStrictEqual([])
+    // Named only by something else it ran, long before.
+    const both: Worked = { run: { status: 'done', steps: [...wrote.run!.steps.map((s) => ({ ...s, at: 50_000 })), ...ranStep('bash', 'make', 101_000).run!.steps] } }
+    expect(toldLate(both)).toStrictEqual(FILE)
+    expect(toldLate(both, [], shownAt(101_000))).toStrictEqual([])
+  })
+
+  it('not of one that only ran it, or saved it, while somebody else wrote it', () => {
+    const test = ranStep('bash', 'npx vitest run src/b.txt', 95_000, { ms: 10_000 })
+    expect(toldLate(test)).toStrictEqual(FILE)
+    expect(toldLate(test, [], shownAt(101_000, ranStep('write_file', 'src/b.txt', 100_000)))).toStrictEqual([])
+    expect(toldLate(test, [], shownAt(101_000, ranStep('bash', 'cat src/b.txt', 100_000)))).toStrictEqual(FILE)
+    const wrote = "echo x > src/b.txt && git add src/b.txt && git commit -qm 'b.txt'"
+    expect(toldLate(ranStep('bash', "git -C . add src/b.txt && git commit -qm 'b.txt'", 101_000), [], shownAt(101_000))).toStrictEqual([])
+    expect(toldLate(ranStep('bash', wrote, 101_000), [], shownAt(101_000))).toStrictEqual(FILE)
+    // Shown by two, it has to be later than both.
+    expect(toldLate(ranStep('bash', wrote, 101_000), [], [...shownAt(101_000), ...shownAt(99_000)])).toStrictEqual([])
+  })
+
+  it.each([
+    ['cd ~/dev/loja && make', true],
+    ['cd loja', true],
+    ["git -C '/Users/ana/dev/Loja' status", true],
+    ['ls loja/src', true],
+    ['cd ~/dev/loja-azul && make', false],
+    ['cd minha-loja', false],
+    ['cd lojas', false],
+    ['make', false]
+  ])('who went into a place is told by its folder, named whole: %s', (command, went) => {
+    expect(wentInto(ranStep('bash', command, 1), '/Users/ana/dev/loja')).toBe(went)
+  })
+
+  it('also with what a pattern would read as its own in the name', () => {
+    expect([wentInto(ranStep('bash', "cd '/x/a+b (1)'", 1), '/x/a+b (1)'), wentInto(ranStep('bash', 'cd /x/aab', 1), '/x/a+b')]).toStrictEqual([true, false])
   })
 })
 
