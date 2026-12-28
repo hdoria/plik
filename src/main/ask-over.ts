@@ -21,3 +21,9 @@ export async function askOver(
     asking.abort();
   }
 }
+
+// Whether a question is over the window already. A Mac keeps the next one
+// waiting unseen, and a second click on the first could go on to answer it.
+export function isCovered(window: BrowserWindow | null): boolean {
+  return process.platform === "darwin" && window?.isEnabled() === false;
+}
