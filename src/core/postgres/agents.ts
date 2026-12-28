@@ -17,6 +17,7 @@ import type { Agent, Conversation, Person, PersonAccess, Role } from '../../shar
 import type { AiChoice } from '../../shared/ai-providers'
 import { aiChoice, sameChoice } from '../../shared/ai-providers'
 import { L } from '../../shared/lang'
+import { canonical } from '../policy'
 import { isAdmin } from '../policy-people'
 import type { AiServices } from './ai-services'
 import { aiServices } from './ai-services'
@@ -34,6 +35,7 @@ import type { AgentReplies } from './agent-replies'
 import { AGENT_COLUMNS, type AgentRow, toRecord, visibleAgents } from './agent-rows'
 import { drizzleOn, type Tx } from './drizzle'
 import { beginFirstSetup } from './first-setup'
+import { askedBy, madeBefore, recordMade } from './made-once'
 import { agentNameKey, matchesPerson, NAME_LOCK } from './person-names'
 import { openSince } from './person-suspension'
 import { agentQuestions, agentReplies, agents, conversations, routines, tasks, toolApprovals } from './schema'
@@ -146,6 +148,21 @@ export interface NewAgent extends Identity {
   testing: boolean
 }
 
+// The agent a request made before, for whoever asks again: as it is now, if they see it. Otherwise only what they asked
+// for, as the first answer said it: what was done to it since isn't theirs to know. One deleted isn't made again.
+async function madeThen(c: PoolClient, actor: Person, made: string[], asked: NewAgent): Promise<AgentRecord> {
+  const { rows } = await c.query<AgentRow>(`SELECT ${AGENT_COLUMNS} FROM agents WHERE id = ANY($1) AND deleted_at IS NULL`, [made])
+  if (rows[0] === undefined) {
+    throw new Refusal(L('core.index.thatAgentNoLongerExists'), 'not-found')
+  }
+  const now = toRecord(rows[0])
+  if (seesAgent(actor, [], now.id)) {
+    return now
+  }
+  const { look, ...rest } = asked
+  return { ...rest, ...(look === null ? {} : { look }), id: now.id, createdAt: now.createdAt, updatedAt: now.createdAt }
+}
+
 // What an agent does with the web from now on: what was asked, over what it has. Searching takes a page it may open and
 // a key to search with, and goes when either is not there to be asked for.
 async function webAsked(c: PoolClient, p: { web?: unknown; webSearch?: unknown }, old: { web?: boolean; webSearch?: boolean }): Promise<{ web: boolean; webSearch: boolean }> {
@@ -203,17 +220,26 @@ export class PostgresAgents {
   // whether it reads the team wiki; unset, it doesn't. `ai`: the provider and model it answers through; unset, the
   // installation's default. `first`: the installation's first agent, asked for by its owner (first-setup.ts). Asked
   // again from another tab or device, it answers with the agent already here and makes no other.
-  // `testing`: seen only by whoever manages agents until release().
-  async create(actorId: string, p: { name: unknown; handle?: unknown; wiki?: unknown; ai?: unknown; first?: unknown; testing?: boolean } & AskedIdentity, now = Date.now()): Promise<Agent> {
+  // `testing`: seen only by whoever manages agents until release(). `clientId`: the request's own id. Asked again with it,
+  // the answer is the agent the first made (made-once.ts), and no one is told again. The first agent needs none, being
+  // found already.
+  async create(actorId: string, p: { name: unknown; handle?: unknown; wiki?: unknown; ai?: unknown; first?: unknown; testing?: boolean; clientId?: string } & AskedIdentity, now = Date.now()): Promise<Agent> {
     const name = agentName(p.name)
     const handle = agentHandle(p.handle, name)
     const { role, look, effort, instructions } = identityOf(p)
     const wiki = agentWiki(p.wiki, 'none')
     const ai = agentAi(p.ai, undefined)
     const testing = p.testing === true
+    const agent: NewAgent = { name, handle, role, look, effort, instructions, wiki, testing, ...(ai ? { ai } : {}) }
+    const asked = p.first === true ? undefined : askedBy(actorId, 'createAgent', p.clientId, canonical(agent))
     const { record, out } = await transaction(this.pool, async (c) => {
       await shareAdministration(c)
-      await this.manager(c, actorId)
+      const actor = await this.manager(c, actorId)
+      // Looked for ahead of the name, the handle and the room there is, which are the ones of the agent it made.
+      const before = asked && (await madeBefore(c, asked.request, asked.content, now))
+      if (before !== undefined) {
+        return { record: await madeThen(c, actor, before, agent), out: [] }
+      }
       await c.query('SELECT pg_advisory_xact_lock($1)', [NAME_LOCK])
       if (p.first === true) {
         const { agentId } = (await beginFirstSetup(c, actorId)) ?? refuseAgent('not-allowed')
@@ -222,7 +248,11 @@ export class PostgresAgents {
           return { record: there, out: [] }
         }
       }
-      return await this.add(c, actorId, { name, handle, role, look, effort, instructions, wiki, testing, ...(ai ? { ai } : {}) }, now)
+      const made = await this.add(c, actorId, agent, now)
+      if (asked) {
+        await recordMade(c, asked.request, [made.record.id])
+      }
+      return made
     })
     this.announce(out)
     return toAgent(record, true)
