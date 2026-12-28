@@ -76,6 +76,7 @@ import { FAILED } from '../shared/rpc'
 import type { AgentAccess, CoreEvent, Method, Params, Snapshot, Wire } from '../shared/rpc'
 import { ENGINE_IDS, type EngineId, type EngineStatus, type Person, type Settings } from '../shared/types'
 import { isPage, openEventStream } from './event-stream'
+import { failureCode } from '../core/failure-code'
 import { languageOf } from './page-language'
 import { serveAgentDrafts } from './postgres-agent-drafts'
 import { serveAgentTransfer } from './postgres-agent-transfer'
@@ -1039,8 +1040,8 @@ export class PostgresChatPages {
   // carry SQL, values, hosts or paths, and logs get kept and shared.
   private log(what: string, error: unknown): void {
     const kind = error instanceof Error ? error.name.replace(/[^\w]/g, '').slice(0, 40) : typeof error
-    const code = (error as { code?: unknown } | null)?.code
-    const line = `[server] postgres ${what.replace(/[^\w-]/g, '').slice(0, 40)} failed: ${kind}${typeof code === 'string' && /^[A-Z0-9_]{1,24}$/.test(code) ? ` ${code}` : ''}`
+    const code = failureCode(error)
+    const line = `[server] postgres ${what.replace(/[^\w-]/g, '').slice(0, 40)} failed: ${kind}${code === undefined ? '' : ` ${code}`}`
     if (this.o.log) this.o.log(line)
     else console.error(line)
   }

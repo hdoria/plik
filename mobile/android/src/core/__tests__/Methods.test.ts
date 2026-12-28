@@ -371,6 +371,9 @@ it.each([
 /** What the iPhone's sheet asks of the core on the way to a service's page. Android's is run (ServiceSheet.test.ts). */
 const PAGE_OPENED: Record<string, RegExp> = {
   'before the tap, it says where one signs in': /if target\.atItsPage\(service\.typed\) \{ Section \{ Text\("Você entra na página do serviço, que abre no navegador\. Use uma conta que tenha só o que os agentes precisam\."\) \} \}/,
+  "the fields of the company's own app are there only when the core asks for them": /\n {16}if service\.asksApp \{\n[^\n]*\n {20}OwnApp\(/,
+  'and it is missed only when the core says so': /var error: String\? \{ failed \?\? \(service\.missingApp \? String\(localized: "Preencha o Client ID do aplicativo para continuar\."\) : nil\) \}/,
+  'how one signs in is picked in the form itself': /Picker\("Como entrar", selection: Binding\(get: [^\n]*, set: \{ typed\["auth"\] = \$0 \}\)\)/,
   'the tap asks once, before anything waits': /SavingButton\("Conectar", busy: busy\) \{ connect\(target\) \}[\s\S]*func connect\([^{]*\{\s+guard let turn = opening\.ask\(\) else \{ return \}\s+failed = nil\s+Task \{ await go\(target, turn\) \}\s+\}/,
   'the answer opens only what the core says, and a failure is said only there':
     /let out = try await store\.connect\(target, service\.typed\)\s+guard let answer = opening\.answered\(turn, out, manages: store\.managesConnections\) else \{ return \}\s+now = Date\(\)\s+service\.answered\(answer\.out, now: now\)\s+if answer\.out == \.connected \{ close\(\) \}[\s\S]*?guard let page = answer\.opens else \{ return \}\s+SignInsUnderWay\.here\.begin\([^\n]*\s+await show\(page\)\s+\} catch \{ if opening\.failed\(turn\) \{ failed = error\.localizedDescription \} \}/,
@@ -529,6 +532,13 @@ it.each([
   expect(readFileSync(join(mobile, 'ios/Tucano', file), 'utf8')).toMatch(code)
 })
 
+// The rule is the Core's (RoutineForm.nextRun), and Android's screen is drawn (RoutineEditor.test.ts).
+it("on the iPhone, an advanced schedule's next run is the one the core says, and no other", () => {
+  const editor = readFileSync(join(mobile, 'ios/Tucano/RoutineEditor.swift'), 'utf8')
+  expect(editor).toMatch(/if form\.keepsSchedule \{\s+Section\("Quando"\) \{\s+Text\("Este agendamento avançado[^\n]*\n\s+if let at = form\.nextRun\(fields\) \{ Text\(Date\(timeIntervalSince1970: at \/ 1000\)\.formatted\(\)\) \}\n/)
+  expect(editor).not.toContain('nextAt')
+})
+
 // The Android Store is run against a server that keeps what it is sent (Store.test.ts, and the root's
 // test/postgres-mobile-preferences.test.ts). The iPhone's isn't, so what it writes in the call is read here.
 const PREFERENCES = {
@@ -662,6 +672,18 @@ const KEPT: Record<string, [string, RegExp][]> = {
     ['AgentEditor.swift', /try await store\.createAgent\(now, handleTyped: handleTyped, first: first, known: known\)/],
     ['AgentEditor.swift', /\} catch let e as Overwrite \{\s+replacing = e\n/],
     ['AgentEditor.swift', /Button\("Salvar o meu", role: \.destructive\) \{ Task \{ known\.append\(\.init\(other\.theirs, only: other\.fields\)\); await save\(\) \} \}/],
+  ],
+  // When one waits for another is the Core's to say (RepliesTests.swift); the Store of Android has these in Store.test.ts.
+  'the replies of a conversation are read once for all the news that comes together, and at once for who acted': [
+    ['Store.swift', /private func refreshReplies\(_ conversationId: String\) async \{\n {8}guard let since = replyBook\.ask\(conversationId\) else \{ return \}\n {8}await loadReplies\(conversationId, since: since\)\n {8}if replyBook\.landed\(conversationId, since: since\) \{ await refreshReplies\(conversationId\) \}\n {4}\}\n/],
+    ['Store.swift', /private func loadReplies\([^\n]*\n {8}let since = asked \?\? replyBook\.reading\(\)\n {8}guard !stopped, phase == \.live, serves\("agentReplies"\), !lost\(conversationId\) else \{ return \.failed \}\n[^\n]*\n[^\n]*as: \[AgentReply\]\.self\), !stopped else \{ return \.failed \}\n {8}guard replyBook\.read\(conversationId, since: since, list\) else \{ return \.overtaken \}\n/],
+    ['Store.swift', /func opened\((?:(?!\n {4}\}\n)[\s\S])*Task \{ await refreshReplies\(conversationId\) \}/],
+    ['Store.swift', /if replyBook\.answered\(m\) \{(?:(?!\n {12}\}\n)[\s\S])*Task \{ await refreshReplies\(m\.conversationId\) \}/],
+    ['Store.swift', /answersLike\(c\) != true, onScreen\.contains\(c\.id\) \{ Task \{ await refreshReplies\(c\.id\) \} \}/],
+    ['Store.swift', /func loadOpenReplies\([^\n]*\n {8}for id in Set\(onScreen \+ others \+ replyBook\.doubtful\) \{ Task \{ await refreshReplies\(id\) \} \}/],
+    ['Store.swift', /func attempt\(_ reply: AgentReply, [^\n]*\n {8}defer \{ Task \{ await refreshReplies\(reply\.conversationId\) \} \}/],
+    ['Store.swift', /func stop\(_ reply: AgentReply\) async \{\n[^\n]*\n {12}guard await self\.loadReplies\(reply\.conversationId\) != \.failed else \{ return false \}\n[^\n]*\n {8}\}\n {8}await loadReplies\(reply\.conversationId\)\n/],
+    ['Store.swift', /await readBack\(accepted: failed == nil\) \{\n {16}visit == self\.visit \? await loadReplies\(reply\.conversationId\) : \.failed/],
   ],
   // Which failure is a no is the Core's to say (InviteDeskTests.swift); the Store of Android has these in Store.test.ts.
   'a server that failed is a doubt, as an answer that never came, and only its no takes away what was here': [

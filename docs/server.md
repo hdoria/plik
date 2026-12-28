@@ -178,7 +178,7 @@ With `TUCANO_URL` set to the address people open, that invite also goes by email
 
 A device that came in by email is in **Your devices** like any other. Behind a reverse proxy, set `TUCANO_TRUST_PROXY=1`, or everyone shares one network's limit.
 
-When a message doesn't go, or the mail server's answer to it is lost, the log has a line that starts with `[email]` and the mail server's error code. It never has the address or the code of a sign-in. Up to 5 tries are made while the code still works, and an invite's message waits up to a day. Whoever is confirming their own address reads in the settings that the server couldn't confirm that the code was sent. The sign-in page never says it, since that would tell which addresses have an account.
+When a message doesn't go, or the mail server's answer to it is lost, the log has a line that starts with `[email]` and the mail server's error code. After `ESOCKET`, a second code says why the connection failed, as in `ESOCKET ECONNREFUSED` for a mail server that is stopped, `ESOCKET DEPTH_ZERO_SELF_SIGNED_CERT` for one whose certificate isn't accepted, or `ESOCKET ERR_SSL_WRONG_VERSION_NUMBER` for `tls` at a port that doesn't start with it. The line never has the address or the code of a sign-in. Up to 5 tries are made while the code still works, and an invite's message waits up to a day. Whoever is confirming their own address reads in the settings that the server couldn't confirm that the code was sent. The sign-in page never says it, since that would tell which addresses have an account.
 
 At most 3,000 sign-in codes and invites go out in an hour. Past that, the log says `[email] not sent, too many this hour`.
 
@@ -203,7 +203,7 @@ With `TUCANO_VOICE_BRIDGE_TOKEN`, a person can also call an agent in their priva
 - LiveKit 1.14.1 is the oldest version this server is tested with. Don't use an older one.
 - Set `room.auto_create: false` in LiveKit. Otherwise a credential reopens a room that was closed. Don't give it Redis: after a crash, it would bring back whoever was in a call. `calls-host` does both.
 - A reverse proxy in front of this server must pass WebSocket connections under `/calls/`. Caddy, which [`new-client`](new-client.md) sets up, closes them when it loads another configuration: the calls connect again by themselves, and the audio and video, which don't go through it, don't stop.
-- When something goes wrong with the media, the log has the status the service gave, never its words, the token or a credential. The same line comes at most once a minute.
+- When something goes wrong with the media, the log has the status the service gave, or the code of why it wasn't reached, such as `ECONNREFUSED` when it is stopped or `DEPTH_ZERO_SELF_SIGNED_CERT` when its certificate isn't accepted. It never has the service's words, the token or a credential. The same line comes at most once a minute.
 
 ## Signing in with the company's account
 

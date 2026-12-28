@@ -240,16 +240,16 @@ describe('another go at a run, when its routine is changed, turned off or delete
     expect(offered()).toEqual(['r2', 'r1'])
   })
 
-  test('goes also when the news comes while the replies are being read, in whatever order the answers come', async () => {
+  test('goes also when the news comes while the replies are being read', async () => {
     const answers = held('agentReplies')
     store.opened('c')
     await settled()
     await news({ type: 'routines_changed' })
     await settled()
+    answers[0]!(ended())
+    await settled()
     expect(answers).toHaveLength(2)
     answers[1]!(ended({ attemptUnavailable: true }))
-    await settled()
-    answers[0]!(ended())
     await settled()
     expect(offered()).toEqual([])
     expect(store.replyOver('c', null)?.id).toBe('r2')
@@ -268,6 +268,149 @@ describe('another go at a run, when its routine is changed, turned off or delete
     answers[0]!({ you: 'me', postgres: { methods: server.methods!, agents: { service: 'available' } }, conversations: [{ id: 'c', kind: 'channel', name: 'team', members: ['a'] }] })
     await settled()
     expect(offered()).toEqual([])
+  })
+})
+
+/** The iPhone's Store does the same (Methods.test.ts). */
+describe('the replies, when news only says that they may be others now', () => {
+  type Read = { bring: (body: Json) => void; fail: () => void }
+  let reads: Record<'c' | 'd', Read[]>
+  const access = (): Promise<void> => news({ type: 'agent_access', access: { service: 'available', manage: false } })
+  const of = (conversationId: string, id: string, status: string): Json => [reply(id, status, { conversationId })]
+  const going = (conversationId: string): string[] => store.goingReplies(conversationId, null).map((r) => r.id)
+  const out = (): Promise<void> => line.hear({ kind: 'notify', title: '', body: 'signed-out', conversationId: null }) as Promise<void>
+
+  beforeEach(async () => {
+    server.snapshot = { conversations: ['c', 'd'].map((id) => ({ id, kind: 'channel', name: id, members: ['a'] })) }
+    await store.reload()
+    reads = { c: [], d: [] }
+    const others = line.call
+    line.call = (method, params) => {
+      const answer = others(method, params)
+      if (method !== 'agentReplies') return answer
+      return new Promise((bring, no) => { reads[(params as { conversationId: 'c' | 'd' }).conversationId].push({ bring, fail: () => no(new Error('the line fell')) }) })
+    }
+  })
+
+  test('ten changes of access in a row read each conversation twice at most, and a slow one holds no other', async () => {
+    store.opened('c')
+    store.opened('d')
+    for (let i = 0; i < 10; i++) await access()
+    await settled()
+    expect([reads.c.length, reads.d.length]).toEqual([1, 1])
+    reads.d[0]!.bring(of('d', 'before', 'running'))
+    await settled()
+    expect([reads.c.length, reads.d.length]).toEqual([1, 2])
+    reads.d[1]!.bring(of('d', 'after', 'running'))
+    await settled()
+    expect(going('d')).toEqual(['after'])
+    reads.c[0]!.bring(of('c', 'before', 'running'))
+    await settled()
+    reads.c[1]!.bring(of('c', 'after', 'running'))
+    await settled()
+    expect(going('c')).toEqual(['after'])
+    expect([reads.c.length, reads.d.length]).toEqual([2, 2])
+    // Nothing is left on its way: the next change reads at once.
+    await access()
+    expect([reads.c.length, reads.d.length]).toEqual([3, 3])
+  })
+
+  test('one that fails is followed by the one asked for meanwhile, and by no other', async () => {
+    store.opened('c')
+    await access()
+    reads.c[0]!.fail()
+    await settled()
+    expect(reads.c).toHaveLength(2)
+    reads.c[1]!.fail()
+    await settled()
+    expect(reads.c).toHaveLength(2)
+    await access()
+    expect(reads.c).toHaveLength(3)
+  })
+
+  test('whether one stopped is told by a read from after it was asked, not by the one on its way', async () => {
+    store.opened('c')
+    const others = line.call
+    line.call = (method, params) => {
+      const answer = others(method, params)
+      if (method === 'cancelAgentReply') throw new Error('the line fell')
+      return answer
+    }
+    let stopped = false
+    void store.stopReply(AgentReply.decode(reply('r1', 'running'))).then(() => { stopped = true })
+    await settled()
+    expect(reads.c).toHaveLength(2)
+    reads.c[0]!.bring(of('c', 'r1', 'running'))
+    await settled()
+    expect([store.problem, stopped]).toEqual([null, false])
+    reads.c[1]!.bring(of('c', 'r1', 'cancelled'))
+    await settled()
+    expect(going('c')).toEqual([])
+    reads.c[2]!.bring(of('c', 'r1', 'cancelled'))
+    await settled()
+    expect([store.problem, stopped, reads.c.length]).toEqual([null, true, 3])
+  })
+
+  test('how a decision ended is told by a read from after it, also when the one on its way never answers', async () => {
+    const proposing = (status: string): Json => [reply('r1', 'done', { proposal: { id: 'p1', tool: 'remember', status, state: status, text: 'x', createdAt: 1, expiresAt: 9 } })]
+    server.methods = [...server.methods!, 'decideApproval']
+    await store.reload()
+    await news({ type: 'agent_replies', conversationId: 'c', replies: proposing('pending') })
+    store.opened('c')
+    await access()
+    expect(reads.c).toHaveLength(1)
+    let ended: unknown = 'deciding'
+    void store.decideProposal(store.proposals('c')[0]!, true).then((end) => { ended = end })
+    await settled()
+    expect(reads.c).toHaveLength(2)
+    expect(ended).toBe('deciding')
+    reads.c[1]!.bring(proposing('done'))
+    await settled()
+    expect(ended).toMatchObject({ id: 'p1', status: 'done' })
+  })
+
+  test('nothing more is read of a conversation this person lost, and one that comes back is read at once', async () => {
+    store.opened('c')
+    await access()
+    await news({ type: 'conversation_removed', id: 'c' })
+    const back = (): Promise<void> => news({ type: 'conversation', conversation: { id: 'c', kind: 'channel', name: 'c', members: ['a'], people: [{ id: 'me', since: 1 }] } })
+    await back()
+    await settled()
+    expect(reads.c).toHaveLength(2)
+    // The one from before is dropped, and neither goes again nor ends the wait for the new one.
+    reads.c[0]!.bring(of('c', 'old', 'running'))
+    await settled()
+    await access()
+    expect([going('c'), reads.c.length]).toEqual([[], 2])
+    await news({ type: 'conversation_removed', id: 'c' })
+    reads.c[1]!.bring(of('c', 'old', 'running'))
+    await settled()
+    expect([going('c'), reads.c.length]).toEqual([[], 2])
+  })
+
+  test.each([['signing out', out], ['going to another server', async () => { store.close() }]])('nothing more is read after %s, and what was on its way is dropped', async (_, leave) => {
+    store.opened('c')
+    await access()
+    await leave()
+    reads.c[0]!.bring(of('c', 'old', 'running'))
+    await settled()
+    expect([going('c'), reads.c.length]).toEqual([[], 1])
+  })
+
+  test('one from before the line came back, that never answered, holds none after it', async () => {
+    store.opened('c')
+    await access()
+    await line.hear({ kind: 'down' })
+    await line.hear({ kind: 'hello', client: 'y' })
+    await settled()
+    expect(reads.c).toHaveLength(2)
+    await access()
+    reads.c[0]!.fail()
+    await settled()
+    expect(reads.c).toHaveLength(2)
+    reads.c[1]!.bring(of('c', 'now', 'running'))
+    await settled()
+    expect([going('c'), reads.c.length]).toEqual([['now'], 3])
   })
 })
 
@@ -384,10 +527,12 @@ describe('a reply while it is written', () => {
     expect(going()).toEqual([])
     expect(store.working).toEqual([])
 
+    answers[0]!([writing('Good')])
+    await settled()
+    expect(going()).toEqual([])
     // The message may answer someone else, so the server is asked again.
     expect(answers).toHaveLength(2)
     answers[1]!([reply('r1', 'done')])
-    answers[0]!([writing('Good')])
     await settled()
     await wrote('Good morn')
     expect(going()).toEqual([])

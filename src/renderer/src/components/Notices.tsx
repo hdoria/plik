@@ -148,9 +148,10 @@ function Notices({ seen, onClose }: { seen: number; onClose: () => void }): Reac
       const at = e.target as Element
       if (!card.current?.contains(at) && !at.closest?.('.desk-bell')) close.current()
     }
-    // Captured before the page's own keys, so an Esc here doesn't also act on what's behind.
+    // Captured before the page's own keys, so an Esc here doesn't also act on what's behind. With a window over the list,
+    // such as the search that a shortcut opens there, Esc is the window's.
     const keys = (e: KeyboardEvent): void => {
-      if (e.key !== 'Escape') return
+      if (e.key !== 'Escape' || document.querySelector('.modal')) return
       e.stopImmediatePropagation()
       e.preventDefault()
       close.current()

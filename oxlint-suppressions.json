@@ -15736,7 +15736,7 @@
       "count": 1
     },
     "unicorn/no-negated-condition": {
-      "count": 2
+      "count": 1
     },
     "unicorn/numeric-separators-style": {
       "count": 1
@@ -17257,7 +17257,7 @@
       "count": 5
     },
     "curly": {
-      "count": 36
+      "count": 35
     },
     "eqeqeq": {
       "count": 1
@@ -17335,7 +17335,7 @@
       "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 50
+      "count": 48
     },
     "typescript/no-meaningless-void-operator": {
       "count": 2
@@ -17345,9 +17345,6 @@
     },
     "typescript/no-non-null-assertion": {
       "count": 1
-    },
-    "typescript/no-unsafe-type-assertion": {
-      "count": 2
     },
     "typescript/prefer-includes": {
       "count": 1
@@ -17362,13 +17359,10 @@
       "count": 45
     },
     "typescript/strict-void-return": {
-      "count": 5
+      "count": 4
     },
     "unicorn/catch-error-name": {
       "count": 4
-    },
-    "unicorn/consistent-function-scoping": {
-      "count": 1
     },
     "unicorn/escape-case": {
       "count": 1
@@ -18862,15 +18856,12 @@
   },
   "src/renderer/src/components/Modal.tsx": {
     "curly": {
-      "count": 9
+      "count": 8
     },
     "import/consistent-type-specifier-style": {
       "count": 1
     },
     "jsx-a11y/no-static-element-interactions": {
-      "count": 1
-    },
-    "no-void": {
       "count": 1
     },
     "promise/catch-or-return": {
@@ -18898,16 +18889,13 @@
       "count": 1
     },
     "typescript/consistent-return": {
-      "count": 2
-    },
-    "typescript/no-confusing-void-expression": {
-      "count": 7
-    },
-    "typescript/no-meaningless-void-operator": {
       "count": 1
     },
+    "typescript/no-confusing-void-expression": {
+      "count": 6
+    },
     "typescript/no-unsafe-type-assertion": {
-      "count": 3
+      "count": 2
     },
     "typescript/strict-boolean-expressions": {
       "count": 3
@@ -20058,7 +20046,7 @@
       "count": 3
     },
     "curly": {
-      "count": 12
+      "count": 11
     },
     "eqeqeq": {
       "count": 1
@@ -21304,13 +21292,13 @@
       "count": 1
     },
     "react/button-has-type": {
-      "count": 6
+      "count": 4
     },
     "typescript/consistent-return": {
       "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 8
+      "count": 6
     },
     "typescript/strict-boolean-expressions": {
       "count": 8
@@ -22959,7 +22947,7 @@
       "count": 1
     },
     "curly": {
-      "count": 5
+      "count": 4
     },
     "import/consistent-type-specifier-style": {
       "count": 8
@@ -24061,7 +24049,7 @@
       "count": 11
     },
     "react/jsx-handler-names": {
-      "count": 2
+      "count": 1
     },
     "react/purity": {
       "count": 1
@@ -24087,10 +24075,10 @@
       "count": 1
     },
     "react/button-has-type": {
-      "count": 3
+      "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 2
+      "count": 1
     }
   },
   "src/renderer/src/components/leve/Numbers.tsx": {
@@ -27422,7 +27410,7 @@
       "count": 3
     },
     "require-unicode-regexp": {
-      "count": 3
+      "count": 2
     },
     "typescript/dot-notation": {
       "count": 9
@@ -27440,7 +27428,7 @@
       "count": 4
     },
     "typescript/no-unsafe-type-assertion": {
-      "count": 4
+      "count": 3
     },
     "typescript/prefer-includes": {
       "count": 2
@@ -27893,7 +27881,7 @@
       "count": 1
     },
     "require-unicode-regexp": {
-      "count": 3
+      "count": 2
     },
     "typescript/consistent-return": {
       "count": 2
@@ -27908,7 +27896,7 @@
       "count": 1
     },
     "typescript/no-unsafe-type-assertion": {
-      "count": 8
+      "count": 7
     },
     "typescript/parameter-properties": {
       "count": 2

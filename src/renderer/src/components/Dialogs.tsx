@@ -9,7 +9,7 @@ import { followEnter, isHeldOrComposing } from '../held-enter'
 import { searchClosed, used } from '../usage'
 import { WorkspaceManager } from './WorkspaceManager'
 import { WorkspacePage } from './WorkspacePage'
-import { Modal } from './Modal'
+import { Modal, takeKeyboard } from './Modal'
 import { CallPreview } from './CallPreview'
 import { NewAgentDialog } from './NewAgent'
 import { AgentArchiveDialog } from './AgentArchive'
@@ -89,11 +89,19 @@ function ConfirmBody({ ask }: { ask: Ask }): ReactNode {
   )
 }
 
+const idOf = (dialog: State['dialog']): string | undefined => (dialog && 'id' in dialog ? dialog.id : undefined)
+
 function DialogBody(): ReactNode {
   const dialog = useStore((s) => s.dialog)
   const dialogAsks = useStore((s) => s.dialogAsks)
-  const conv = useStore((s) => (s.dialog && 'id' in s.dialog ? s.conversations.find((c) => c.id === (s.dialog as { id: string }).id) : undefined))
-  const close = (): void => openDialog(null)
+  const conv = useStore((s) => (s.dialog && 'id' in s.dialog ? s.conversations.find((c) => c.id === idOf(s.dialog)) : undefined))
+  // Its own window only: it may be asked for by an answer that comes once another one has its place.
+  const close = (): void => {
+    const now = getState().dialog
+    if (now?.kind === dialog?.kind && idOf(now) === idOf(dialog)) {
+      openDialog(null)
+    }
+  }
   if (dialog?.kind === 'workspaces') {
     const { edit, copy } = dialog
     if (edit) return <WorkspacePage key={edit} id={edit} onClose={close} />
@@ -106,7 +114,7 @@ function DialogBody(): ReactNode {
   if (dialog?.kind === 'archived') return <Archived onClose={close} />
   if (dialog?.kind === 'oauth') return <OAuthDialog id={dialog.id} url={dialog.url} onClose={close} />
   if (dialog?.kind === 'feedback') return <FeedbackDialog {...(dialog.image ? { image: dialog.image } : {})} {...(dialog.draft ? { draft: dialog.draft } : {})} {...(dialog.from ? { from: dialog.from } : {})} onClose={close} />
-  if (dialog?.kind === 'new-channel') return serves('createChannel') ? <SettingsDialog onClose={() => getState().dialog?.kind === 'new-channel' && close()} /> : null
+  if (dialog?.kind === 'new-channel') return serves('createChannel') ? <SettingsDialog onClose={close} /> : null
   if (dialog?.kind === 'new-agent') {
     return serves('createAgent', 'updateAgent') ? <NewAgentDialog onClose={close} /> : null
   }
@@ -117,16 +125,12 @@ function DialogBody(): ReactNode {
   if (dialog.kind === 'members') return <MembersDialog id={conv.id} name={conv.name} members={conv.members} onClose={close} />
   if (dialog.kind === 'channel-people') return <ChannelPeopleDialog conv={conv} onClose={close} />
   if (dialog.kind === 'call') {
-    const left = (): void => {
-      if (getState().dialog?.kind === 'call') {
-        close()
-      }
-    }
-    return <CallPreview key={conv.id} conversation={conv} onClose={left} />
+    return <CallPreview key={conv.id} conversation={conv} onClose={close} />
   }
   // A conversation between two people has no settings of its own.
   if (conv.pair) return null
-  return <SettingsDialog conv={conv} onClose={close} />
+  // By its channel: what was typed in it is of no other, nor of a new one.
+  return <SettingsDialog key={conv.id} conv={conv} onClose={close} />
 }
 
 // A channel's name, topic and where its agents answer; a DM's, only where. Without `conv`, a new channel.
@@ -794,12 +798,19 @@ function Search({ onClose, conversationId }: { onClose: () => void; conversation
   const near = (query ? [...quick, ...all].filter((h) => fold(`${h.label} ${h.detail}`).includes(query)).sort((a, b) => Number(!fold(a.label).replace(/^#/, '').startsWith(query)) - Number(!fold(b.label).replace(/^#/, '').startsWith(query))) : [...recent.slice(0, 5), ...quick.map((h) => ({ ...h, group: L('ui.desktop.actions') })), ...all.filter((h) => !recent.some((r) => r.key === 'recent-' + h.key)).map((h) => ({ ...h, group: h.group ?? L('ui.dialogs.goTo') }))]).slice(0, query && found.length ? 8 : 12)
   const list = scopeId ? found : query ? [...near, ...found] : near
   const input = useRef<HTMLInputElement>(null)
-  useLayoutEffect(followEnter, [])
+  const close = useRef(onClose)
   useLayoutEffect(() => {
-    const previous = document.activeElement as HTMLElement | null
-    input.current?.focus()
-    return () => previous?.focus?.({ preventScroll: true })
-  }, [])
+    close.current = onClose
+  }, [onClose])
+  useLayoutEffect(followEnter, [])
+  // On the page, not in the field: a click on the list or beside the field takes the keyboard out of it.
+  useLayoutEffect(
+    () =>
+      takeKeyboard(input.current, () => {
+        close.current()
+      }),
+    []
+  )
   useLayoutEffect(() => {
     document.getElementById('hit-' + at)?.scrollIntoView?.({ block: 'nearest' })
   }, [at, q, list.length])
@@ -846,7 +857,6 @@ function Search({ onClose, conversationId }: { onClose: () => void; conversation
               else if (e.key === 'ArrowDown') setAt(Math.max(0, Math.min(at + 1, list.length - 1)))
               else if (e.key === 'ArrowUp') setAt(Math.max(at - 1, 0))
               else if (e.key === 'Enter') pick(list[at])
-              else if (e.key === 'Escape') onClose()
               else return
               e.preventDefault()
             }}

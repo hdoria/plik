@@ -1387,6 +1387,7 @@
   "main.servers.forget": "Unut",
   "main.servers.forgetAServer": "Bir sunucuyu unut",
   "main.servers.forgetTheTucanoAtServername": "{serverName} adresindeki {product} unutulsun mu?",
+  "main.servers.itCallsItself": "Sunucu kendine “{name}” diyor. Bu adı sunucuyu yöneten kişi seçer, bu yüzden adrese bak.",
   "main.servers.onlyThisComputerForgetsThe": "Erişimi yalnızca bu bilgisayar unutur. Sunucudaki {product} her şeyiyle yerinde kalır.",
   "main.servers.signInFromElsewhere": "Bu uygulama {name} adresine bağlı değil. Başladığın uygulamada ya da tarayıcıda tamamla veya oradan yeniden başla.",
   "main.servers.signInInDoubt": "Sunucu bunu doğrulamadı. Hizmetin Bağlayıcılar bölümünde olup olmadığına bak. Yoksa yeniden bağla.",

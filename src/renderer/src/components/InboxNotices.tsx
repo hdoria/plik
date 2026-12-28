@@ -8,6 +8,7 @@ import { INBOX_NOTICES } from "../../../shared/inbox-notices";
 import { L } from "../../../shared/lang";
 import type { InboxNotice } from "../../../shared/types";
 import { productName } from "../brand";
+import { ownClick } from "../repeat-click";
 import {
   agentById,
   channelTitle,
@@ -110,7 +111,7 @@ const ToRead = ({
         aria-label={L("ui.notices.markOne", { what: says })}
         className="btn btn--ghost btn--sm"
         disabled={busy}
-        onClick={onRead}
+        onClick={ownClick(onRead)}
         type="button"
       >
         {L("ui.notices.markRead")}
@@ -144,9 +145,9 @@ export const NoticesToRead = (): ReactNode => {
         <button
           className="link"
           disabled={busy}
-          onClick={() => {
+          onClick={ownClick(() => {
             void read(notices.map((n) => n.id));
-          }}
+          })}
           type="button"
         >
           {L("ui.notices.markAll")}

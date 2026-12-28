@@ -301,7 +301,7 @@ export function LeveArranged({ message }: { message: Message }): ReactNode {
             </button>
           )}
           {it.undo && (
-            <button className="lva__btn" onClick={it.undo}>
+            <button className="lva__btn" onClick={ownClick(it.undo)}>
               {L('ui.leve.message.undo')}
             </button>
           )}

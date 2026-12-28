@@ -25,6 +25,7 @@ import { ScreenShare } from './screen-share'
 import type { SharedFrame } from './screen-share'
 import { chooseScreen, sayNotShared, screenGate } from './server-screen'
 import { redeemCode, thisDevice } from './redeem'
+import { saidName } from './said-name'
 import { signOut } from './sign-out'
 
 interface Saved {
@@ -64,6 +65,9 @@ export interface ServerInfo {
 // used (a one-time code already spent or past its time); unreachable (the server didn't answer);
 // invite (the person said yes to an invite's server: the app's page asks their name)
 export type PairResult = 'invite' | 'paired' | 'cancelled' | 'invalid' | 'unsafe' | 'used' | 'unreachable'
+
+// Who a link comes from: the person, who pasted it, or the system, which any web page can have open one.
+type Brought = 'person' | 'system'
 
 export interface ServersDeps {
   dataDir: () => string
@@ -108,6 +112,19 @@ function guard(ses: Session, origin: string, page: Page): void {
   ses.setDevicePermissionHandler(() => false)
 }
 
+// The address is always the question; anything else about the server comes after it.
+const saysYes = async (origin: string, detail: string): Promise<boolean> => {
+  const { response } = await dialog.showMessageBox({
+    type: 'question',
+    buttons: [L('main.servers.connect'), L('main.servers.cancel')],
+    defaultId: 0,
+    cancelId: 1,
+    message: L('main.servers.connectToTheTucanoAtName', { name: serverName(origin) }),
+    detail
+  })
+  return response === 0
+}
+
 const notFinished = async (detail: string): Promise<void> => {
   await dialog.showMessageBox({ type: 'warning', message: L('main.servers.signInNotFinished'), detail })
 }
@@ -123,6 +140,8 @@ export class Servers {
   private host: BrowserWindow | null = null // the window the view is in now
   private guarded = new WeakSet<Session>()
   private quitting = false
+  // The links whose servers are being asked for their names now.
+  private readonly reading = new Set<string>()
   // The question about a camera that is open now.
   private cameraAsked: { access: string; answer: Promise<boolean> } | undefined
   private screenAsked = false
@@ -252,8 +271,8 @@ export class Servers {
   }
 
   // A pairing link from outside the app (the system, the menu's clipboard): it says so when it isn't one.
-  async pairFromOutside(link: string): Promise<void> {
-    const r = await this.pair(link, true)
+  async pairFromOutside(link: string, from: Brought = 'system'): Promise<void> {
+    const r = await this.pair(link, true, from)
     if (r !== 'invalid' && r !== 'used' && r !== 'unreachable') return
     const { title, detail } = pairProblem(r)
     await dialog.showMessageBox({ type: 'warning', message: title, detail })
@@ -263,19 +282,10 @@ export class Servers {
   // A pairing link. One from outside the app may come from any web page (it can make the system
   // hand one over), so the person is asked first, with the address in plain sight. One pasted in
   // Settings was put there by the person, who reads the same warning on that screen.
-  async pair(link: string, ask: boolean): Promise<PairResult> {
+  async pair(link: string, ask: boolean, from: Brought = 'system'): Promise<PairResult> {
     const p = parsePairing(link)
     if (!p) return 'invalid'
-    const name = serverName(p.origin)
-    const { response } = !ask ? { response: 0 } : await dialog.showMessageBox({
-      type: 'question',
-      buttons: [L('main.servers.connect'), L('main.servers.cancel')],
-      defaultId: 0,
-      cancelId: 1,
-      message: L('main.servers.connectToTheTucanoAtName', { name }),
-      detail: L('main.servers.thisLinkGivesAccessToATucano')
-    })
-    if (response !== 0) return 'cancelled'
+    if (ask && !(await this.agreed(link, p.origin, from))) return 'cancelled'
     // Whoever an invite brings says their name first, on the app's own page: nothing is spent yet.
     if ('invite' in p) {
       this.showLocal()
@@ -290,6 +300,33 @@ export class Servers {
     }
     const r = await redeemCode(p.origin, p.code, thisDevice(hostname(), process.platform))
     return 'error' in r ? r.error : await this.keep(p.origin, r.key)
+  }
+
+  // The person's yes to a link's server, before anything of the link is used, with the name the server gives itself. A
+  // link they brought is their own go-ahead to ask it for that name, so the question already has it. To the address of
+  // one the system hands over nothing goes before the yes: the name comes after it, in a question of its own.
+  private async agreed(link: string, origin: string, from: Brought): Promise<boolean> {
+    const warning = L('main.servers.thisLinkGivesAccessToATucano')
+    if (from === 'system' && !(await saysYes(origin, warning))) {
+      return false
+    }
+    // The same link again, before the question that the first one brings.
+    if (this.reading.has(link)) {
+      return false
+    }
+    const { quitting } = this
+    this.reading.add(link)
+    const said = await saidName(origin)
+    this.reading.delete(link)
+    // The app is quitting since: a question now would hold it open.
+    if (this.quitting !== quitting) {
+      return false
+    }
+    const named = said === undefined ? undefined : L('main.servers.itCallsItself', { name: said })
+    if (from === 'system') {
+      return named === undefined || (await saysYes(origin, named))
+    }
+    return await saysYes(origin, named === undefined ? warning : `${named}\n\n${warning}`)
   }
 
   // A key of this computer's own at a server (a link's, or signing in by email: door.ts): sealed, and the
@@ -808,7 +845,7 @@ export class Servers {
       { label: L('main.servers.thisComputer'), click: () => (this.showLocal(), this.deps.showLocal()) },
       ...this.windowsMenu(),
       { type: 'separator' },
-      { label: L('main.servers.connectWithTheCopiedLink'), click: () => void Promise.resolve(pasted()).then((t) => this.pairFromOutside(t)) },
+      { label: L('main.servers.connectWithTheCopiedLink'), click: () => void Promise.resolve(pasted()).then((t) => this.pairFromOutside(t, 'person')) },
       ...(list.length
         ? [{ label: L('main.servers.forgetAServer'), submenu: list.map((s): MenuItemConstructorOptions => ({ label: serverName(s.origin), click: () => void this.forget(s.id, true) })) }]
         : [])

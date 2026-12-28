@@ -108,6 +108,17 @@ describe('what a routine sends up', () => {
     expect(form1.moved({ id: 'r', schedule: { time: '08:00' }, nextAt: 1 }, form1.clock([]), f)).toBeNull()
   })
 
+  test('its next run is said only while it is on, saved and in the form', () => {
+    const monthly = { schedule: { days: [], time: '12:00', monthDay: 5 } }
+    const next = (existing: Routine | null, enabled: boolean): number | null => form(existing).nextRun(fields({ enabled }))
+    expect(next(routine(monthly), true)).toBe(NOON)
+    expect(next(routine(monthly), false)).toBeNull()
+    // Turned on in the form, it has none until it is saved, whatever it had before.
+    expect(next(routine({ ...monthly, enabled: false }), true)).toBeNull()
+    expect(next(routine({ ...monthly, enabled: false, nextAt: null }), true)).toBeNull()
+    expect(next(null, true)).toBeNull()
+  })
+
   test('turned on or off, it goes whole, and without what it lacks', () => {
     expect(turned(routine(), false)).toEqual({
       routine: { id: 'r', name: 'Morning', agentId: 'a', conversationId: 'c', prompt: 'Sum up', enabled: false, schedule: { days: [1, 2], time: '12:00' } },

@@ -63,6 +63,12 @@ public struct RoutineForm: Sendable {
         existing?.trigger != nil || ["date", "monthDay", "times"].contains { schedule?[$0] != nil }
     }
 
+    /// When a schedule that stays as it is runs next. Nil while the routine is off, and until one turned on here is saved: only the server says when.
+    public func nextRun(_ f: RoutineFields) -> Double? {
+        guard f.enabled, let r = existing, r.enabled else { return nil }
+        return r.nextAt
+    }
+
     /// The routine's own schedule goes back just as it came: the form doesn't change it, or nobody touched it there. Made
     /// again from the fields, it could come out another one, and another time turns on again a routine that ran its only one.
     private func keeps(_ f: RoutineFields) -> Bool {

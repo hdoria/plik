@@ -1,5 +1,6 @@
 import { type JSON, Author, type Conversation, Decodable, type Message, arr, at, keyed, listOf, obj, str } from './Models'
 import { ToolProposal } from './Proposals'
+import { Reread } from './Reread'
 
 /** Whether agents answer on this server, and whether someone paused them. */
 export interface ReplyAccess {
@@ -164,6 +165,8 @@ export class ReplyBook {
   private readonly doubts = new Map<string, string>()
   // Where each proposal seen here was made.
   private readonly places = new Map<string, string>()
+  // The read of each conversation that news asked for, while it is on its way, by when it went out.
+  private readonly asked = new Map<string, { readonly since: number; readonly reads: Reread }>()
 
   /** A new snapshot: what was here is from before it. */
   open(access: ReplyAccess, atWork: readonly AtWork[] = []): void {
@@ -173,6 +176,7 @@ export class ReplyBook {
     this.lists.clear()
     this.told.clear()
     this.news.clear()
+    this.asked.clear()
     this.opened = ++this.clock
   }
 
@@ -263,6 +267,7 @@ export class ReplyBook {
     this.lists.delete(conversationId)
     this.news.delete(conversationId)
     this.heardWords.delete(conversationId)
+    this.asked.delete(conversationId)
     this.atOpening = this.atOpening.filter((w) => w.conversationId !== conversationId)
     for (const [proposal, place] of this.doubts) if (place === conversationId) this.doubts.delete(proposal)
     return proposals
@@ -279,6 +284,34 @@ export class ReplyBook {
     this.told.set(conversationId, since)
     this.keep(conversationId, list)
     return true
+  }
+
+  /**
+   * News says that these may be others now. Null: a read it asked for is on its way, and another follows it. Else what
+   * `reading` gives, for `landed` too. Whoever acted on the server and needs to know how that went doesn't ask here:
+   * the one on its way may be from before it, so theirs goes out at once.
+   */
+  ask(conversationId: string): number | null {
+    const going = this.asked.get(conversationId)
+    if (going !== undefined) {
+      going.reads.ask()
+      return null
+    }
+    const asked = { since: this.reading(), reads: new Reread() }
+    asked.reads.ask()
+    this.asked.set(conversationId, asked)
+    return asked.since
+  }
+
+  /**
+   * The read that `ask` let out ended, with an answer or not. True: news asked meanwhile, unless a snapshot, signing out
+   * or losing the conversation came first.
+   */
+  landed(conversationId: string, since: number): boolean {
+    const asked = this.asked.get(conversationId)
+    if (asked?.since !== since) return false
+    this.asked.delete(conversationId)
+    return asked.reads.ended().again
   }
 
   /** What can be stopped, the latest last. In a thread, only its own. */

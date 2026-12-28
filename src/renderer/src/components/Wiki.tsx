@@ -23,6 +23,7 @@ import { confirmDialog } from './Dialogs'
 import { AgentAvatar, Icon, type IconName } from './ui'
 import { screenOf } from '../../../shared/screens'
 import { onPostgres, serves } from '../served'
+import { hasWindowOver, isPageBehind } from '../window-over'
 
 const DEFAULT_KINDS = (): string[] => [L('ui.wiki.person'), L('ui.wiki.project'), L('ui.wiki.topic'), L('ui.wiki.decision')]
 const CODE = /```[\s\S]*?```|`[^`\n]*`/g
@@ -844,10 +845,6 @@ export function WikiView(): ReactNode {
 // The search shortcut as the keyboard in front of the person says it (a browser on a server included).
 const SEARCH_KEY = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.userAgent) ? '⌘K' : 'Ctrl K'
 
-// Not every window is `aria-modal`: the wiki's settings, what came of an import and the app's search are only `.modal`,
-// as is the wiki's own search, which is no window over it.
-const hasWindowOver = (): boolean => document.querySelector('.modal:not(.wk-palette-back), [aria-modal="true"]') !== null
-
 function WikiShell({ view }: { view: WikiViewState }): ReactNode {
   const data = useWikiData()
   const rev = useStore((s) => s.wikiRev)
@@ -947,7 +944,7 @@ function WikiShell({ view }: { view: WikiViewState }): ReactNode {
     const onKey = (e: KeyboardEvent): void => {
       const typing = (e.target as HTMLElement | null)?.closest('input, textarea, select, [contenteditable]')
       if (typing || e.metaKey || e.ctrlKey || e.altKey || searching || settings) return
-      if (e.key !== 'Escape' && (hasWindowOver() || document.querySelector('.notices') !== null)) {
+      if (e.key !== 'Escape' && isPageBehind()) {
         return
       }
       if (e.key === '/') setSearching(true)

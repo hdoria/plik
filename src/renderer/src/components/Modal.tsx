@@ -5,8 +5,11 @@ import { followEnter, followSpace } from '../held-enter'
 import { openedWindow } from '../usage'
 import { Icon } from './ui'
 
-// Open windows, newest last: Esc and Tab belong to the one on top only.
-const openModals: object[] = []
+// Open windows, newest last: Esc and Tab belong to the one on top only. `back`: once closed, where it gave the keyboard back.
+interface OpenWindow {
+  back?: HTMLElement
+}
+const openModals: OpenWindow[] = []
 // What does something in a window, unlike a way out of it: the main button, a switch, a choice.
 const DOES = '.btn--primary, .btn--danger, [type="submit"], [role="switch"], [role="radio"], [role="checkbox"], [aria-pressed], [data-use]'
 const FOCUSABLE = 'button:not([disabled], [tabindex="-1"]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
@@ -44,6 +47,37 @@ function hearEsc(e: KeyboardEvent, close: () => void): void {
   }
 }
 
+// Where the keyboard goes back to as a window closes: to what had it before. When that went away with the window whose
+// place this one took, to where that one would have given it back. `below`: the window on top as this one came. While it is
+// open it has no `back`: then this one was over it, and took no place.
+function backFrom(before: Element | null, below: OpenWindow | undefined): HTMLElement | undefined {
+  const from = before as HTMLElement | null
+  return from?.isConnected && from !== document.body ? from : below?.back
+}
+
+// For what is over the page as a window is, and isn't one: the search ("Go to"). It has the keyboard, in `field`, and gives
+// it back. Wherever the keyboard is, Esc closes it and goes no further. A window that opened over it since is on top, and
+// has its own. Returns what to call as it closes.
+export function takeKeyboard(field: HTMLElement | null, close: () => void): () => void {
+  const me: OpenWindow = {}
+  const below = openModals.at(-1)
+  const before = document.activeElement
+  const onKey = (e: KeyboardEvent): void => {
+    if (e.key === 'Escape' && openModals.at(-1) === me) {
+      hearEsc(e, close)
+    }
+  }
+  openModals.push(me)
+  window.addEventListener('keydown', onKey, true)
+  field?.focus()
+  return () => {
+    window.removeEventListener('keydown', onKey, true)
+    openModals.splice(openModals.indexOf(me), 1)
+    me.back = backFrom(before, below)
+    me.back?.focus({ preventScroll: true })
+  }
+}
+
 // `className`: a card of another size (the news after an update). `variant: 'form'`: a form
 // that draws its own heading (a routine, a skill). `actions`: buttons beside the close one. `usage`: which
 // window it is, for the usage data (usage.ts), which also hears whether anything in it was used. The windows
@@ -68,8 +102,9 @@ export function Modal({ usage, title, onClose, onClosing, children, className, v
     onClosing?.()
     closeAnimated(shade.current, () => open.current && onClose())
   }
-  // What had the focus before a field inside took it (autoFocus runs before the effect below).
-  const [opener] = useState(() => (typeof document === 'undefined' ? null : document.activeElement as HTMLElement | null))
+  // What had the focus before a field inside took it (autoFocus runs before the effect below), and the window on top, whose
+  // place this one may take.
+  const [came] = useState(() => ({ below: openModals.at(-1), opener: typeof document === 'undefined' ? null : document.activeElement }))
   useEffect(() => {
     if (!usage) return
     const closed = openedWindow(usage)
@@ -81,10 +116,10 @@ export function Modal({ usage, title, onClose, onClosing, children, className, v
   useLayoutEffect(followEnter, [])
   useLayoutEffect(followSpace, [])
   useEffect(() => {
-    const me = {}
+    const me: OpenWindow = {}
     open.current = true
     openModals.push(me)
-    const before = document.activeElement as HTMLElement | null
+    const before = document.activeElement
     const taken = !!card.current?.contains(before)
     if (!taken) card.current?.querySelector<HTMLElement>(FOCUSABLE)?.focus()
     // Captured before the page's own keys, so an Esc here doesn't also close what's behind.
@@ -114,8 +149,13 @@ export function Modal({ usage, title, onClose, onClosing, children, className, v
       window.removeEventListener('keydown', keys, true)
       open.current = false
       openModals.splice(openModals.indexOf(me), 1)
-      if (!taken) return void (before?.isConnected && before.focus())
-      if (opener?.isConnected && (!document.activeElement || document.activeElement === document.body)) opener.focus()
+      me.back = backFrom(taken ? came.opener : before, came.below)
+      // What took the place of this one may have the keyboard by now, in a field of its own: it stays there. Not in the
+      // window this one was over, where a click on the words of this one leaves it on what is around both.
+      const here = document.activeElement
+      const there = here?.closest('.modal')
+      const stays = taken ? here && here !== document.body : there && !there.contains(me.back ?? null)
+      if (!stays) me.back?.focus()
     }
   }, [])
   // The second press of a double click closes nothing: the first may have shrunk the card and left the shade there.

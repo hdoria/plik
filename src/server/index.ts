@@ -19,6 +19,7 @@ import { BASE_HEADERS, decodedPath, Doors, doorOf, PAGE_HEADERS, PERSON_KEY, sam
 import { openSite } from './open-site'
 import { askedMinutes, MAX_CODE_MINUTES, PairCodes } from './pair-codes'
 import { cookieFor, htmlPage, pairLinkPage, pairPost, type PairDoor } from './pair-http'
+import { failureCode } from '../core/failure-code'
 import { changeFolderKey, folderSecret } from './folder-key'
 import type { FolderKeys } from './folder-key'
 import { heldKey } from './key-cookie'
@@ -383,8 +384,7 @@ const notOnPostgresYet = (_req: IncomingMessage, res: ServerResponse): void =>
   void res.writeHead(503, { ...BASE_HEADERS, 'content-type': 'text/plain; charset=utf-8' }).end('Not available on PostgreSQL yet: only the chat runs there so far.')
 // A URL can contain a pairing code and an error message can contain query parameters.
 function reportFailure(req: IncomingMessage, error: unknown): void {
-  const code = (error as { code?: unknown } | null)?.code
-  console.error('[server]', req.method, 'request failed', typeof code === 'string' && /^[A-Z0-9_]{1,24}$/.test(code) ? code : '')
+  console.error('[server]', req.method, 'request failed', failureCode(error) ?? '')
 }
 
 // The language of the page of whoever is signed in. Theirs not read, it opens in the installation's, and the app

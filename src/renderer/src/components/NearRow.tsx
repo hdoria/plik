@@ -4,6 +4,7 @@ import { useState } from "react";
 import type { ReactNode } from "react";
 
 import { L } from "../../../shared/lang";
+import { ownClick } from "../repeat-click";
 import { toast } from "../store";
 import { useLeaving } from "./agent-answer";
 
@@ -31,7 +32,7 @@ export const NearRow = ({
         aria-disabled={busy || undefined}
         aria-label={L("ui.limitsNear.dismissOne", { what })}
         className="btn btn--ghost btn--sm"
-        onClick={onDismiss}
+        onClick={ownClick(onDismiss)}
         type="button"
       >
         {L("ui.limitsNear.dismiss")}

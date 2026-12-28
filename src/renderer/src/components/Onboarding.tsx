@@ -56,6 +56,7 @@ import { FELT_LOOK } from '../../../shared/felt'
 import { AgentAvatar, ago, Icon, type IconName } from './ui'
 import { ConnectorTile } from './ConnectorStore'
 import { lastSaid, tucaConversations, tucaTitle } from '../tuca-conversations'
+import { ownClick } from '../repeat-click'
 import { leaveRows, type LeaveRow } from '../tuca-leaves'
 import { latestAsk, newestDraft, subjectOf, tucaStage, type Subject, type TucaStage, type Want } from '../tuca-screen'
 import { TeamSide } from './TucaTeam'
@@ -525,7 +526,7 @@ export function TucaConversations({ current, onPick }: { current?: string; onPic
 
 // What the person let the Tuca do himself, with a way to take each back: he asks again the next time.
 // In sight only while there is something to take back.
-function TucaLeavesMenu(): ReactNode {
+export function TucaLeavesMenu(): ReactNode {
   const rows = useStore((s) => JSON.stringify(leaveRows(s)))
   const list = JSON.parse(rows) as LeaveRow[]
   const [open, setOpen] = useState(false)
@@ -558,7 +559,7 @@ function TucaLeavesMenu(): ReactNode {
                   {L('ui.onboarding.usingUses', { uses: l.uses })} · {l.where}
                 </span>
               </span>
-              <button className="link" onClick={() => void removeTucaLeave(l.id)}>
+              <button className="link" onClick={ownClick(() => void removeTucaLeave(l.id))}>
                 {L('ui.onboarding.takeBack')}
               </button>
             </div>
