@@ -35,8 +35,11 @@ const write = async (store: PhoneStore, name: string): Promise<PhoneSkill> => {
   return named(store, name);
 };
 
-/** The next save on this phone reaches the server, and its answer doesn't come back. */
-const loseNextAnswer = (store: PhoneStore): void => {
+/** The next save on this phone reaches the server, and its answer doesn't come back. `meanwhile`: what happens until then. */
+const loseNextAnswer = (
+  store: PhoneStore,
+  meanwhile: () => Promise<void> = async () => {}
+): void => {
   const { request } = store;
   store.request = async (method, params) => {
     const answer = await request.call(store, method, params);
@@ -44,6 +47,7 @@ const loseNextAnswer = (store: PhoneStore): void => {
       return answer;
     }
     store.request = request;
+    await meanwhile();
     throw Object.assign(new Error("the line fell"), { offline: true });
   };
 };
@@ -159,6 +163,49 @@ describe.skipIf(!builtServerReady)("the skills on a phone", () => {
     await expect(kept(name.slice(0, -1))).resolves.toStrictEqual([
       "# Outros passos",
     ]);
+  }, 60_000);
+
+  it("are one when someone else renamed or archived the lost one, however often it is saved again", async () => {
+    const desk = owner.skillDesk(null);
+    desk.edit((form) =>
+      form.with({ body: "# Lost", description: "When lost", name: "lost-one" })
+    );
+    loseNextAnswer(owner, async () => {
+      await vi.waitFor(() => named(other, "lost-one"), SOON);
+      const theirs = other.skillDesk(named(other, "lost-one"));
+      theirs.edit((form) => form.with({ name: "their-name" }));
+      await expect(theirs.save()).resolves.toBeTruthy();
+      await expect(
+        other.archiveSkill(named(other, "their-name"), true)
+      ).resolves.toBeTruthy();
+    });
+    await expect(desk.save()).resolves.toBeFalsy();
+    expect(desk.notice).toStrictEqual({ kind: "lost" });
+    await expect(desk.save()).resolves.toBeTruthy();
+    await expect(kept("lost-one")).resolves.toStrictEqual([]);
+    await expect(kept("their-name")).resolves.toStrictEqual(["# Lost"]);
+  }, 60_000);
+
+  it("deleted before the lost one is asked for again are said to be gone, and made only when asked once more", async () => {
+    const desk = owner.skillDesk(null);
+    desk.edit((form) =>
+      form.with({ body: "# Gone", description: "When gone", name: "gone-one" })
+    );
+    loseNextAnswer(owner, async () => {
+      await vi.waitFor(() => named(other, "gone-one"), SOON);
+      await expect(
+        other.removeSkill(named(other, "gone-one"))
+      ).resolves.toBeTruthy();
+    });
+    await expect(desk.save()).resolves.toBeFalsy();
+    await expect(desk.save()).resolves.toBeFalsy();
+    expect(desk.notice).toMatchObject({
+      error: { code: "not-found" },
+      kind: "refused",
+    });
+    await expect(kept("gone-one")).resolves.toStrictEqual([]);
+    await expect(desk.save()).resolves.toBeTruthy();
+    await expect(kept("gone-one")).resolves.toStrictEqual(["# Gone"]);
   }, 60_000);
 
   it("deleted while open are told apart from changed ones", async () => {
