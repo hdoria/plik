@@ -14,7 +14,7 @@ vi.mock('../../app/Nav', () => ({}))
 vi.mock('../../app/Store', () => ({ useStore: () => phone.store }))
 vi.mock('../../ui/Design', () => ({ ...named('Icon', 'Pill'), Icons: {} }))
 vi.mock('../../ui/L10n', () => ({ L10n: { get isEnglish() { return phone.english }, locale: 'pt-BR' }, t: (x: string, ...with_: string[]) => with_.reduce((s, w) => s.replace('%@', w), x) }))
-vi.mock('../../ui/Scaffolds', () => named('Confirm', 'Screen', 'Sheet'))
+vi.mock('../../ui/Scaffolds', () => named('Confirm', 'Screen', 'Sheet', 'WholeTitle'))
 vi.mock('../../ui/Theme', () => ({ Theme: { agent: () => '' }, alpha: () => '', body: () => ({}), display: () => ({}), useTheme: () => ({}) }))
 vi.mock('../YouForms', () => ({
   ...named('YouAction', 'YouBarMenu', 'YouDivider', 'YouErrorLine', 'YouField', 'YouList', 'YouLoading', 'YouMenuItem', 'YouPicker', 'YouRow', 'YouRows', 'YouSearchField', 'YouSection', 'YouSpinner', 'YouText', 'YouUnavailable'),

@@ -32,7 +32,7 @@ import type { PageChanged, WikiHistory } from '../core/WikiDesk';
 import { inline, MarkdownView } from '../ui/Components';
 import { card, GroupLabel, Icon, IconTile, Icons, Pill, PillButton, type IconName } from '../ui/Design';
 import { t, tp } from '../ui/L10n';
-import { BarAction, Confirm, Screen, Sheet } from '../ui/Scaffolds';
+import { BarAction, Confirm, Screen, Sheet, WholeTitle } from '../ui/Scaffolds';
 import { alpha, body, useTheme } from '../ui/Theme';
 import { When } from '../ui/When';
 import {
@@ -1468,6 +1468,7 @@ export function WikiEditor({ page, saved, onDismiss }: { page: WikiPage; saved: 
       >
         {error != null ? <Text style={[body(13), { color: T.danger, padding: 8 }]}>{error}</Text> : null}
         <ScrollView style={{ flex: 1 }} keyboardShouldPersistTaps="handled">
+          <WholeTitle />
           <YouField placeholder="" value={text} onChange={setText} singleLine={false} mono size={16} padding={{ horizontal: 16, vertical: 8 }} />
         </ScrollView>
       </Sheet>

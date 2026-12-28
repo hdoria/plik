@@ -12,7 +12,7 @@ import { avatars } from '../generated/avatar';
 import { LiveAvatar, StillAvatar } from '../ui/Avatars';
 import { Icon, Icons } from '../ui/Design';
 import { t } from '../ui/L10n';
-import { Confirm, Notice, Sheet } from '../ui/Scaffolds';
+import { Confirm, Notice, Sheet, WholeTitle } from '../ui/Scaffolds';
 import { Theme, alpha, body, useTheme, type Color } from '../ui/Theme';
 import { TestFirst } from './AgentTest';
 import { FormButton, FormColumn, FormField, FormPicker, FormSection, FormSheet, FormToggle, rememberHaptics } from './TeamKit';
@@ -252,6 +252,7 @@ export function AgentEditor({
         onConfirm={() => save()}
       >
         <FormColumn>
+          <WholeTitle />
           {/* How it looks: the character (tap to pick) and its color. */}
           <View style={{ alignSelf: 'stretch', alignItems: 'center', gap: 10 }}>
             <AgentPreview avatar={avatar} tint={tint} enabled={!busy} onClick={unlessSending(() => setPicking(true))} />
