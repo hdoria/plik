@@ -15,6 +15,7 @@ import {
 import { UnconfirmedRequests } from "../src/renderer/src/unconfirmed-requests";
 import type { ConnectionView } from "../src/shared/connections";
 import type { Method } from "../src/shared/rpc";
+import { digestsDone, followed } from "./helpers/digests";
 import { Gate } from "./helpers/gate";
 
 const { document, window } = parseHTML(
@@ -38,6 +39,9 @@ vi.mock(import("../src/renderer/src/rpc"), async (original) => ({
   // oxlint-disable-next-line no-unsafe-type-assertion -- the test's own server answers for every method
   call: rpc as never,
 }));
+vi.mock(import("../src/renderer/src/digest"), async (original) =>
+  followed(await original())
+);
 const { createRoot } = await import("react-dom/client");
 const { ConnectServiceDialog } =
   await import("../src/renderer/src/components/ConnectService");
@@ -100,11 +104,7 @@ const ids = (): unknown[] => sent().map((one) => one.clientId);
 const alert = (): string | null | undefined =>
   host.querySelector("[role=alert]")?.textContent;
 const settle = async (): Promise<void> => {
-  await act(async () => {
-    await new Promise((resolve) => {
-      setTimeout(resolve, 5);
-    });
-  });
+  await act(digestsDone);
 };
 const press = async (selector: string, event = "click"): Promise<void> => {
   host
