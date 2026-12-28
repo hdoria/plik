@@ -184,6 +184,9 @@ const KEEPS_BUSY = `
   child_process.spawn(process.execPath, ["-e", "for (;;);"], {
     detached: true, stdio: "ignore" }).unref();
 `;
+// A file with one letter in it, as it is packed.
+const packedFile = (name: string): string =>
+  `${JSON.stringify({ changed: 0, file: Buffer.from(name).toString("base64"), size: 1 })}\nx`;
 // Nothing says when a window that is there takes the keyboard.
 const settles = async (): Promise<void> => {
   // oxlint-disable-next-line promise/avoid-new -- a short wait
@@ -196,12 +199,15 @@ const settles = async (): Promise<void> => {
 
 // Does what each line it reads says, one after the other, and answers each.
 const HANDS = `
+import { createHash } from "node:crypto";
 import { createInterface } from "node:readline";
 import { boxesAt } from "/opt/runner/boxes.ts";
 import { firstLine } from "/opt/runner/protocol.ts";
+import { Readable, Writable } from "node:stream";
 const box = boxesAt("/boxes").find(({ kind }) => kind === "desk");
 const env = "one";
 const lines = new Map();
+let kept;
 const line = async (to) => {
   const had = lines.get(to);
   if (had !== undefined && !had.destroyed) return had;
@@ -233,6 +239,24 @@ const does = {
   pass: async ({ fresh, turn }) => { await box.pass(env, turn, fresh); },
   hands: async (what) => await asked("hands", what),
   screen: async (what) => await asked("screen", what),
+  // As the link does, but in its memory.
+  keep: async ({ ends, meanwhile, most }) => {
+    const parts = [];
+    const to = new Writable({ write: (part, _, done) => { parts.push(part); done(); } });
+    const keeping = box.keep(env, to, { ends, most });
+    if (meanwhile !== undefined) await Promise.all([keeping, asked("hands", meanwhile)]);
+    kept = { parts, size: await keeping };
+    return { seq: kept.size };
+  },
+  bring: async ({ made, wrong }) => {
+    if (made) {
+      const inside = Buffer.from(made);
+      const parts = [inside, createHash("sha256").update(inside).digest()];
+      kept = { parts, size: inside.length + 32 };
+    }
+    if (wrong) kept.parts.at(-1)[0] ^= 1;
+    await box.bring(env, Readable.from(kept.parts), kept.size);
+  },
   close: async () => { lines.clear(); await box.close(env); },
   // In the middle of passing on.
   leave: async ({ turn }) => {
@@ -318,6 +342,8 @@ class Link {
 }
 // What the server waits for one act (src/core/runners/desk-hands.ts).
 const ACT_MS = 60_000;
+// For a few hundred megabytes, on a machine with others at work.
+const KEEP_MS = 20_000;
 const FILE_MANAGER = 0;
 const WRITER = 1;
 const EDITOR = 4;
@@ -709,6 +735,147 @@ describe.runIf(process.env.RUNNER_PROOF === "1")("an agent's desktop", () => {
     await link.presses(1, "tab", "alt");
     await settles();
     expect(front()).toBe(files);
+  }, 120_000);
+
+  it("keeps its files while they are in use, and brings them back", async () => {
+    await opened();
+    await link.ask("pass", { fresh: true, turn: 1 });
+    asUser(`
+      fs.mkdirSync("${FILES}/Contas/2026", { recursive: true });
+      fs.writeFileSync("${FILES}/Contas/2026/ação.csv", "a;b");
+      fs.writeFileSync("${FILES}/.hidden", "x");
+      fs.symlinkSync("/etc/passwd", "${FILES}/way");
+      fs.writeFileSync("${FILES}/large.bin", Buffer.alloc(200 * 1024 * 1024, "popos"));
+    `);
+    await link.starts(1, EDITOR);
+    await shows("mousepad");
+    await settles();
+    await link.types(1, "before");
+    // The hands wait meanwhile, and nothing of them is lost.
+    const first = await link.ask("keep", {
+      ends: false,
+      meanwhile: { do: "type", text: " and after", turn: 1 },
+    });
+    expect(first.error).toBeUndefined();
+    expect(first.seq).toBeGreaterThan(200 * 1024 * 1024);
+    expect(first.took).toBeLessThan(KEEP_MS);
+    await link.presses(1, "a", "ctrl");
+    await link.presses(1, "c", "ctrl");
+    await settles();
+    expect(onScreen("xsel", "--output", "--clipboard")).toBe(
+      "before and after"
+    );
+    // What doesn't fit is said, and what is open goes on.
+    const tooBig = await link.ask("keep", { ends: false, most: 1000 });
+    expect(tooBig.error).toBe("too-big");
+    await shows("mousepad");
+
+    // As it closes.
+    await link.presses(1, "s", "ctrl");
+    await settles();
+    await link.types(1, "nota.txt");
+    await settles();
+    await link.presses(1, "enter");
+    await vi.waitFor(() => {
+      expect(contents("nota.txt")).toBe("before and after");
+    }, 10_000);
+    const last = await link.ask("keep", { ends: true });
+    expect(last.error).toBeUndefined();
+    const late = await link.ask("hands", { do: "type", text: "x", turn: 1 });
+    expect(late.error).toBe("turn");
+    const next = await link.ask("pass", { fresh: true, turn: 2 });
+    expect(next.error).toBe("invalid");
+    await link.ask("close");
+
+    await link.ask("open", { lifeMs: 600_000 });
+    const back = await link.ask("bring");
+    expect(back.error).toBeUndefined();
+    // Once, and before anybody has it.
+    const twice = await link.ask("bring");
+    expect(twice.error).toBe("busy");
+    await link.ask("pass", { fresh: true, turn: 1 });
+    expect(listed(FILES)).toStrictEqual(["Contas", "large.bin", "nota.txt"]);
+    expect(contents("Contas/2026/ação.csv")).toBe("a;b");
+    expect(contents("nota.txt")).toBe("before and after");
+    // Something to use, like any other of its files.
+    await link.starts(1, FILE_MANAGER);
+    await shows("pcmanfm");
+  }, 240_000);
+
+  it("keeps its files as they were at one moment", async () => {
+    await opened();
+    await link.ask("pass", { fresh: true, turn: 1 });
+    // The same number in each of them, one after the other, and on to the next.
+    const files = Array.from({ length: 10 }, (_, n) => `${FILES}/${n}.bin`);
+    asUser(`
+      for (const at of ${JSON.stringify(files)}) {
+        fs.writeFileSync(at, Buffer.alloc(8 * 1024 * 1024));
+      }
+      const counts = \`
+        const files = ${JSON.stringify(files)}.map((at) => fs.openSync(at, "r+"));
+        const n = Buffer.alloc(4);
+        for (let next = 1; ; next += 1) {
+          n.writeUInt32LE(next);
+          for (const file of files) fs.writeSync(file, n, 0, 4, 0);
+        }\`;
+      child_process
+        .spawn(process.execPath, ["-e", counts], { detached: true, stdio: "ignore" })
+        .unref();
+    `);
+    const numbers = (): number[] => {
+      const said: unknown = JSON.parse(
+        asUser(`
+          console.log(JSON.stringify(${JSON.stringify(files)}.map((at) => {
+            const n = Buffer.alloc(4);
+            fs.readSync(fs.openSync(at), n, 0, 4, 0);
+            return n.readUInt32LE();
+          })));
+        `)
+      );
+      return Array.isArray(said) ? said.map(Number) : [];
+    };
+    await vi.waitFor(() => {
+      expect(Math.min(...numbers())).toBeGreaterThan(0);
+    }, 10_000);
+    const kept = await link.ask("keep", { ends: false });
+    expect(kept.error).toBeUndefined();
+    // It went on after that.
+    const then = Math.max(...numbers());
+    await vi.waitFor(() => {
+      expect(Math.min(...numbers())).toBeGreaterThan(then);
+    }, 10_000);
+    await link.ask("close");
+    await link.ask("open", { lifeMs: 600_000 });
+    const back = await link.ask("bring");
+    expect(back.error).toBeUndefined();
+    await link.ask("pass", { fresh: true, turn: 1 });
+    const were = numbers();
+    expect(Math.min(...were)).toBeGreaterThan(0);
+    expect(Math.max(...were) - Math.min(...were)).toBeLessThan(2);
+  }, 120_000);
+
+  it("takes back only what may be there, whoever packed it", async () => {
+    await opened();
+    const back = await link.ask("bring", {
+      made: `${packedFile(".profile")}${packedFile("nota.txt")}{"end":true}\n`,
+    });
+    expect(back.error).toBeUndefined();
+    await link.ask("pass", { fresh: true, turn: 1 });
+    expect(listed(FILES)).toStrictEqual(["nota.txt"]);
+  }, 120_000);
+
+  it("ends when what it is brought isn't what was kept", async () => {
+    await opened();
+    await link.ask("pass", { fresh: true, turn: 1 });
+    write("nota.txt", "kept");
+    const kept = await link.ask("keep", { ends: true });
+    expect(kept.error).toBeUndefined();
+    await link.ask("close");
+    await link.ask("open", { lifeMs: 600_000 });
+    const back = await link.ask("bring", { wrong: true });
+    expect(back.error).toBe("invalid");
+    const next = await link.ask("pass", { fresh: true, turn: 1 });
+    expect(next.error).toBeDefined();
   }, 120_000);
 
   it("lets a program finish what it was saving", async () => {

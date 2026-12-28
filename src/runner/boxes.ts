@@ -4,9 +4,11 @@
 import type { Socket } from "node:net";
 import path from "node:path";
 import { Readable } from "node:stream";
+import type { Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
 import { BoxError } from "./box-error.ts";
+import { Sealed } from "./desk/package.ts";
 import { doorAt, foldersIn, hasDoor, tell } from "./door.ts";
 import type { Door } from "./door.ts";
 import { BOX_LIMITS, Counted, ranOf } from "./protocol.ts";
@@ -155,6 +157,43 @@ export class Box {
       throw new BoxError("broken");
     }
     return file;
+  }
+
+  // The person's files, whole or not at all: it rejects when anything of them
+  // didn't come as the box said, and what was written is of no use. How many
+  // bytes they are, all in all.
+  async keep(
+    env: string,
+    to: Writable,
+    { ends, most = BOX_LIMITS.kept }: { ends: boolean; most?: number }
+  ): Promise<number> {
+    let size = 0;
+    await tell(
+      this.door,
+      { ends, env, most, op: "keep" },
+      BOX_LIMITS.passMs + BOX_LIMITS.keepMs + GRACE_MS,
+      {
+        rest: async (said, link) => {
+          size = typeof said.size === "number" ? said.size : 0;
+          if (!(size > 0 && size <= most)) {
+            throw new BoxError("broken");
+          }
+          await pipeline(link, new Sealed(size), to);
+        },
+      }
+    );
+    return size;
+  }
+
+  // What was kept, before the desktop is anybody's. When this fails, the
+  // environment has to end.
+  async bring(env: string, from: Readable, size: number): Promise<void> {
+    await tell(
+      this.door,
+      { env, op: "bring", size },
+      BOX_LIMITS.keepMs + GRACE_MS,
+      { data: from }
+    );
   }
 
   // The box exits, and comes back empty.

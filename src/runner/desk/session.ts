@@ -29,6 +29,7 @@ const XVFB =
 // What is seen behind the windows.
 const BEHIND = "#3d4a5c";
 const LOOK_MS = 150;
+const HALT_MS = 10;
 
 const SCREEN_ENV = { DISPLAY: ":0", LANG: "C.UTF-8", PATH: "/usr/bin" };
 // Everything the programs get from here.
@@ -48,6 +49,28 @@ const ENV = {
   XDG_STATE_HOME: `${STATE}/state`,
 };
 
+// Ended, or standing still.
+const RESTS = new Set(["T", "X", "Z", "t"]);
+const restsNow = (pid: string): boolean => {
+  try {
+    return readdirSync(`/proc/${pid}/task`).every((one) =>
+      RESTS.has(statOf(`${pid}/task/${one}`)[0] ?? "")
+    );
+  } catch {
+    return true;
+  }
+};
+
+const tellAll = (pids: readonly string[], signal: NodeJS.Signals): void => {
+  for (const pid of pids) {
+    try {
+      process.kill(Number(pid), signal);
+    } catch {
+      // It ended meanwhile.
+    }
+  }
+};
+
 const uidOf = (pid: string): number | undefined => {
   try {
     const said = readFileSync(`/proc/${pid}/status`, "utf-8");
@@ -61,16 +84,20 @@ const uidOf = (pid: string): number | undefined => {
   }
 };
 
+const all = (): string[] =>
+  readdirSync("/proc").filter((pid) => /^\d+$/u.test(pid));
+const programs = (): string[] => all().filter((pid) => uidOf(pid) === USER);
+
 // Whether any of its threads runs or would, and how long it has, its own time
 // and the kernel's for it, which are counted in hundredths of a second.
 const workOf = (pid: string): { runs: boolean; worked: number } => {
   try {
-    const all = statOf(pid);
+    const said = statOf(pid);
     return {
       runs: readdirSync(`/proc/${pid}/task`).some((one) =>
         ["D", "R"].includes(statOf(`${pid}/task/${one}`)[0] ?? "")
       ),
-      worked: (Number(all[11]) + Number(all[12])) * 10,
+      worked: (Number(said[11]) + Number(said[12])) * 10,
     };
   } catch {
     // It ended meanwhile, which is something it did.
@@ -97,6 +124,22 @@ const over = async (act: Promise<unknown>): Promise<void> => {
 };
 
 const now = (): number => performance.now();
+
+// One that was starting another when it was looked at leaves that one out, so
+// they are looked at once more after all of them stand still.
+const halt = async (): Promise<void> => {
+  const end = now() + PASSING.toolMs;
+  for (let looks = 0; looks < 2;) {
+    const moving = programs().filter((pid) => !restsNow(pid));
+    if (now() >= end) {
+      throw new Error("A program goes on");
+    }
+    tellAll(moving, "SIGSTOP");
+    looks = moving.length === 0 ? looks + 1 : 0;
+    // oxlint-disable-next-line no-await-in-loop -- one look after the other
+    await wait(HALT_MS);
+  }
+};
 
 const inScreen = async (
   name: string,
@@ -240,6 +283,23 @@ export class Session implements Steps {
     return await own;
   }
 
+  // With every program of the desktop's user standing still, so that its files
+  // are of one moment. The hands wait.
+  async still(act: () => Promise<void>): Promise<void> {
+    const before = this.act;
+    const own = (async (): Promise<void> => {
+      await before;
+      try {
+        await halt();
+        await act();
+      } finally {
+        tellAll(programs(), "SIGCONT");
+      }
+    })();
+    this.act = over(own);
+    await own;
+  }
+
   // One that didn't answer may still do so, and that would pass for the answer
   // to what is asked next.
   private async byHand(hands: Hands, step: Step): Promise<void> {
@@ -267,9 +327,7 @@ export class Session implements Steps {
 
   readonly left = (): ReturnType<Steps["left"]> => {
     const always = new Set(this.always.map(({ pid }) => String(pid)));
-    const uids = readdirSync("/proc")
-      .filter((pid) => /^\d+$/u.test(pid))
-      .map((pid) => [pid, uidOf(pid)] as const);
+    const uids = all().map((pid) => [pid, uidOf(pid)] as const);
     const opened = uids
       .filter(([pid, uid]) => uid === USER && !always.has(pid))
       .map(([pid]) => workOf(pid));
