@@ -15,6 +15,7 @@ vi.mock('react', async (original) => ({ ...(await original<object>()), ...(await
 vi.mock('react-native', () => ({ Text: 'Text', View: 'View' }))
 vi.mock('../../app/Store', () => ({ useStore: () => phone.store }))
 vi.mock('../../ui/L10n', () => ({ L10n: { isEnglish: false }, t: (x: string, ...args: unknown[]) => args.reduce<string>((out, arg) => out.replace('%@', String(arg)), x) }))
+vi.mock('../../ui/Scaffolds', () => ({ WholeTitle: 'WholeTitle' }))
 vi.mock('../../ui/Theme', () => ({ body: () => ({}), useTheme: () => ({}) }))
 vi.mock('../RoutineEditor', () => ({ RoutineEditor: 'RoutineEditor' }))
 vi.mock('../TeamKit', () => ({ FormColumn: 'FormColumn', FormSection: 'FormSection', FormSheet: 'FormSheet', SmallButton: 'SmallButton' }))

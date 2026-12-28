@@ -28,7 +28,7 @@ vi.mock('../../ui/When', () => ({ When: { ago: () => 'agora' } }))
 vi.mock('../../ui/Theme', () => ({ alpha: () => '', body: () => ({}), useTheme: () => ({}) }))
 vi.mock('../../ui/Components', () => names('MarkdownView'))
 vi.mock('../../ui/Design', () => ({ ...names('GroupLabel', 'Icon', 'IconTile', 'Pill', 'PillButton'), Icons: {}, card: () => ({}) }))
-vi.mock('../../ui/Scaffolds', () => names('BarAction', 'Confirm', 'Screen', 'Sheet'))
+vi.mock('../../ui/Scaffolds', () => names('BarAction', 'Confirm', 'Screen', 'Sheet', 'WholeTitle'))
 vi.mock('../Connectors', () => names('YouSearchField'))
 vi.mock('../YouForms', () => ({
   ...names('YouBarMenu', 'YouDiscardAsk', 'YouField', 'YouList', 'YouRow', 'YouSection', 'YouSpinner', 'YouUnavailable'),

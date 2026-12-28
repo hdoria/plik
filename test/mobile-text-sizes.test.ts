@@ -189,6 +189,31 @@ describe("text sizes in the iPhone app", () => {
     ).toStrictEqual([]);
   });
 
+  it("the whole title is the first thing in each form about something with a name", () => {
+    const forms = screens.flatMap(({ file, source }) =>
+      source.includes(".formTitle(") && file !== "Forms.swift"
+        ? [`${file}: ${source.match(/\bWholeTitle\(\)/gu)?.length ?? 0}`]
+        : []
+    );
+
+    expect(forms).toStrictEqual([
+      "AgentEditor.swift: 1",
+      "AiAccountScreens.swift: 1",
+      "RoutineSources.swift: 1",
+      // What it asks for, and the wait for the sign-in.
+      "ServiceSheet.swift: 2",
+      "WikiReview.swift: 1",
+    ]);
+
+    // VoiceOver already reads it whole at the top, and with the normal size of text the form is as it was.
+    const source = read("Forms.swift");
+    const title = source.slice(source.indexOf("struct WholeTitle"));
+    expect(title.slice(0, title.indexOf("\n}\n"))).toContain(
+      ".accessibilityHidden(true)"
+    );
+    expect(source).toContain("large && cut ? title : nil");
+  });
+
   it("a part that stops at a height scrolls there", () => {
     const stopped = screens.flatMap(({ file, source }) =>
       [
@@ -353,6 +378,8 @@ describe("text sizes in the iPhone app", () => {
       "Chat.swift: Text(work.map(Activity.word) ?? a.role)",
       // The range of the answer's field, by its name.
       "Decisions.swift: TextField(placeholder, text: text, axis: .vertical)",
+      // The title at the top of a form, between its two buttons. When it is cut, the form begins with all of it.
+      "Forms.swift: Text(verbatim: title)",
       // A long proposal shows its beginning, says so and opens whole.
       "Proposals.swift: Text(verbatim: text)",
       "TabBar.swift: Text(title)",

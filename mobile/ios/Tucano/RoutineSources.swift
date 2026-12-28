@@ -112,11 +112,14 @@ private struct RoutineSourcesSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form { RoutineSourcesSection(shelf: shelf) }
-                .scrollContentBackground(.hidden).background(Theme.bg)
-                .navigationTitle(routine.name).navigationBarTitleDisplayMode(.inline)
-                .routineSources($shelf, of: routine)
-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fechar") { dismiss() } } }
+            Form {
+                WholeTitle()
+                RoutineSourcesSection(shelf: shelf)
+            }
+            .scrollContentBackground(.hidden).background(Theme.bg)
+            .formTitle(routine.name)
+            .routineSources($shelf, of: routine)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fechar") { dismiss() } } }
         }
         .tint(Theme.accent)
         .presentationDetents([.medium, .large])
