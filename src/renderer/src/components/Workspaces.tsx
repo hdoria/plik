@@ -3,6 +3,7 @@ import { L } from '../../../shared/lang'
 import { sortWorkspaces, workspaceLabel, type WorkspaceList } from '../../../shared/workspaces'
 import { amAdmin, amOwner, getState, navigate, openDialog, pauseAgents, teamMode, updateSettings, useStore, windowless, type State } from '../store'
 import { Icon } from './ui'
+import { takeEsc } from './Modal'
 import { useServers } from './Servers'
 import { railServers, useDesktopPlaces } from './desktop-places'
 import { useSidebarParts } from './Missions'
@@ -133,17 +134,17 @@ export function WorkspaceMenu({ leve }: { leve?: { face: ReactNode; who: ReactNo
     const outside = (event: MouseEvent): void => { if (!root.current?.contains(event.target as Node)) setOpen(false) }
     document.addEventListener('mousedown', outside)
     // Also with the keyboard somewhere else, as after a shortcut of the app: while it is open, the keys of the page do nothing.
-    const esc = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') {
-        setOpen(false)
+    const letEscGo = takeEsc(() => {
+      setOpen(false)
+      if (root.current?.contains(document.activeElement) === true) {
+        button.current?.focus()
       }
-    }
-    window.addEventListener('keydown', esc)
+    })
     const menu = root.current
     ;(menu?.querySelector<HTMLButtonElement>('[role="menuitemradio"][aria-checked="true"]') ?? menu?.querySelector<HTMLButtonElement>('[role^="menuitem"]'))?.focus()
     return () => {
       document.removeEventListener('mousedown', outside)
-      window.removeEventListener('keydown', esc)
+      letEscGo()
     }
   }, [open])
   const perform = async (action: () => Promise<void>): Promise<void> => {
@@ -185,7 +186,7 @@ export function WorkspaceMenu({ leve }: { leve?: { face: ReactNode; who: ReactNo
       </button>
       {open && opens && <div className="workspace-picker__menu ws-menu__list" role="menu" aria-label={name} onKeyDown={(event) => {
         // With Tab, the focus goes on from the button.
-        if (event.key === 'Escape' || event.key === 'Tab') { setOpen(false); button.current?.focus() }
+        if (event.key === 'Tab') { setOpen(false); button.current?.focus() }
         if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
           event.preventDefault()
           const items = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')]
