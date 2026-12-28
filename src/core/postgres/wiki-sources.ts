@@ -14,8 +14,8 @@ import { blockedRefusal, destinationRules, tellBlocked } from './destinations'
 import { bodyOf, cleanFileName, decodeUpload, DOC_LIMITS, fileKind, refuseIfStopped, TEXTUAL } from './documents-rules'
 import type { Extract } from './documents-rules'
 import type { Tx } from './drizzle'
-import { alreadyMade, madeBefore, recordMade } from './made-once'
-import type { MadeRequest } from './made-once'
+import { alreadyMade, askedBy, madeBefore, recordMade } from './made-once'
+import type { Asked } from './made-once'
 import type { Reach } from './page-reach'
 import { readWithin } from './page-reach'
 import { reopeningsNow } from './person-suspension'
@@ -46,13 +46,6 @@ interface LinkReading {
   // Ends it.
   stop: AbortController
 }
-// A source asked for with an id of its own (made-once.ts), and what was sent, to know it again.
-interface Asked {
-  content: string
-  request: MadeRequest
-}
-const askedBy = (personId: string, method: MadeRequest['method'], clientId: string | undefined, content: string): Asked | undefined =>
-  clientId === undefined ? undefined : { content, request: { clientId, method, personId } }
 type Revision = { documentId: string; documentVersion: number }
 type Contribution = Pick<typeof sources.$inferSelect, 'kind' | 'title' | 'body' | 'data'> & { url?: string }
 const META = { id: sources.id, file: sources.file, title: sources.title, kind: sources.kind, url: sources.url, addedAt: sources.addedAt, addedBy: sources.addedBy }
