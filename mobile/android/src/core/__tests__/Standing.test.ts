@@ -13,6 +13,19 @@ test('a card takes no decision when it has just come up, nor when what is around
   expect([card.takes(2024), card.takes(2599), card.takes(2600)]).toEqual([false, false, true])
 })
 
+test('nor when it has just been moved with the same ones around it', () => {
+  const [card, place] = [new Standing(), new Standing()]
+  card.seen('', 1000)
+  expect(card.takes(9000, place)).toBe(false)
+  place.seen('636', 1100)
+  expect([1600, 1700].map((now) => card.takes(now, place))).toEqual([false, true])
+  place.seen('700', 5000)
+  expect([5100, 5599, 5600].map((now) => card.takes(now, place))).toEqual([false, false, true])
+  // Nor is it enough that it stands where the other was.
+  card.seen('p2', 9000)
+  expect([9100, 9600].map((now) => card.takes(now, place))).toEqual([false, true])
+})
+
 test('a tap is from when the finger went down, however late the app gets to it', () => {
   const finger = new Finger()
   finger.down(1000)

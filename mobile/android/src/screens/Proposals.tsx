@@ -7,12 +7,13 @@ import {
 } from '../core/Proposals';
 import type { RoutineTimes } from '../core/ProposalTimes';
 import type { AgentReply } from '../core/Replies';
+import type { Standing } from '../core/Standing';
 import { AgentFace } from '../ui/Components';
 import { QuietButton, SoftButton } from '../ui/Design';
 import { L10n, t } from '../ui/L10n';
 import { endingWords, endsWell } from '../ui/ProposalEnding';
 import { Sheet } from '../ui/Scaffolds';
-import { useStanding } from '../ui/Standing';
+import { usePlace, useStanding } from '../ui/Standing';
 import { body, useTheme } from '../ui/Theme';
 import { FormColumn, FormError, FormField, FormSection, FormSheet, rememberHaptics } from './TeamKit';
 
@@ -133,16 +134,17 @@ function asWritten(store: Store, p: ToolProposal): { shown: ToolProposal; texts:
  * All it would do, and the decision. A long one shows its beginning here and opens whole: only there can it be approved,
  * while it says what it said when it was opened. `wholeOf`: those words, in the sheet that shows them.
  * `among`: what it is in a list with, so a tap meant for the one that was in its place decides nothing. Empty when it is alone.
+ * `place`: where the card is, when what is under it moves it (Standing.ts).
  * `staysToTell`: whether the card it was decided on stays to say how it ended.
  */
-export function Proposal({ reply, wholeOf = null, among, staysToTell, onDecided }: { reply: AgentReply; wholeOf?: string | null; among: string; staysToTell?: () => boolean; onDecided?: () => void }) {
+export function Proposal({ reply, wholeOf = null, among, place, staysToTell, onDecided }: { reply: AgentReply; wholeOf?: string | null; among: string; place?: Standing; staysToTell?: () => boolean; onDecided?: () => void }) {
   const store = useStore();
   const T = useTheme();
   const haptics = rememberHaptics();
   const [opened, setOpened] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
-  const takes = useStanding(among);
+  const takes = useStanding(among, place);
   const p = reply.proposal;
   if (p === null) return null;
   const agent = store.agent(reply.agentId);
@@ -301,6 +303,7 @@ export function ChatProposal({ conversationId, threadRootId }: { conversationId:
   const store = useStore();
   const T = useTheme();
   const { height } = useWindowDimensions();
+  const { place, onLayout } = usePlace();
   const waiting = store.proposals(conversationId, threadRootId)[0];
   const reply = waiting ?? store.endedProposal(conversationId, threadRootId);
   if (reply == null) return null;
@@ -310,11 +313,12 @@ export function ChatProposal({ conversationId, threadRootId }: { conversationId:
   return (
     <ScrollView
       key={reply.id}
+      onLayout={onLayout}
       keyboardShouldPersistTaps="handled"
       style={{ flexGrow: 0, flexShrink: 0, maxHeight: height * 0.45, marginHorizontal: 12, marginBottom: 8, backgroundColor: T.panel, borderRadius: 20 }}
       contentContainerStyle={{ padding: 14 }}
     >
-      <Proposal reply={reply} among="" staysToTell={staysToTell} />
+      <Proposal reply={reply} among="" place={place} staysToTell={staysToTell} />
       {waiting === undefined ? <QuietButton title={t('Fechar')} onClick={() => store.closeProposal(id)} /> : null}
     </ScrollView>
   );

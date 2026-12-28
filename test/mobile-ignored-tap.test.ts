@@ -21,8 +21,10 @@ test("an ignored tap is said on the iPhone, and in the same words on Android", (
       .split("\n")
       .slice(1, lines + 1)
       .map((line) => line.trim());
-  expect(after("func takes(_ store: Store) -> Bool {", 3)).toStrictEqual([
-    "if takes(at: ProcessInfo.processInfo.systemUptime) { return true }",
+  expect(
+    after("func takes(_ store: Store, place: Standing? = nil) -> Bool {", 3)
+  ).toStrictEqual([
+    "if takes(at: ProcessInfo.processInfo.systemUptime, place: place) { return true }",
     "store.tellIgnoredTap()",
     "return false",
   ]);
@@ -43,8 +45,11 @@ test.each([
   "every decision of the iPhone's %s asks whether the tap was meant for it",
   (screen, decisions) => {
     const source = read(`mobile/ios/Tucano/${screen}.swift`);
+    // In a conversation, what is under the card moves it too, and it asks that of the tap in the same line.
     expect(
-      source.split("guard standing.takes(store) else { return }")
+      source.split(
+        /guard standing\.takes\(store(?:, place: place\?\.wrappedValue)?\) else \{ return \}/u
+      )
     ).toHaveLength(decisions + 1);
   }
 );

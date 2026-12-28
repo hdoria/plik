@@ -90,6 +90,10 @@ const tap = async (place: Place, title: string, wait = 600): Promise<void> => {
   buttons(onScreen(place()), title).at(-1)!.props.onClick!()
   await Promise.all(working)
 }
+/** Draws it for the first time, and what asks where it is hears it, as on a phone. */
+const laid = (place: Place): void => {
+  for (const p of onScreen(place())) p.props.onLayout?.({ nativeEvent: { layout: { x: 12, y: 300, width: 336, height: 200 } } })
+}
 const height = (p: Piece): boolean => /"(maxH|h)eight"/.test(JSON.stringify(p.props.style ?? null))
 /** Where the words are on screen, and the button that approves them. */
 const screen = (place: Place, words: string) => {
@@ -174,7 +178,7 @@ describe('a second quick tap', () => {
       waiting = waiting.filter((w) => w !== r)
       return null
     })
-    onScreen(place())
+    laid(place)
     now += 600
     buttons(onScreen(place()), 'Aprovar')[0]!.props.onClick!()
     await Promise.all(working)
