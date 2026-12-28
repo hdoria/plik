@@ -215,6 +215,8 @@ export interface State {
   // What is connected, for an agent's page (PostgreSQL): null until one of an owner or admin asks (loadServices).
   services: ConnectionView[] | null
   computersRev: number
+  // Up by one each time an agent's desktop changed hands, opened or closed, or somebody began or stopped watching it.
+  desksRev: number
   myEmailRev: number
   // Per team, goes up when its board changes (PostgreSQL): the page that shows it reads again.
   teamBoardRevs: Record<string, number>
@@ -299,6 +301,7 @@ let state: State = {
   connectionsRev: 0,
   services: null,
   computersRev: 0,
+  desksRev: 0,
   myEmailRev: 0,
   teamBoardRevs: {},
   companySignInRev: 0,
@@ -1488,9 +1491,8 @@ function apply(e: CoreEvent): void {
       case 'agent_computers': {
         return { ...s, computersRev: s.computersRev + 1 }
       }
-      // No page shows a desktop yet.
       case 'agent_desks': {
-        return s
+        return { ...s, desksRev: s.desksRev + 1 }
       }
       case 'docs':
         return { ...s, docsRev: s.docsRev + 1 }
