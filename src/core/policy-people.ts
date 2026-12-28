@@ -301,6 +301,7 @@ export const NEEDS: Record<Method, Need> = {
   localSkills: 'admin',
   linkSkill: 'admin',
   linkSkills: 'admin',
+  importSkills: 'admin',
   importSkill: 'admin',
   decideSkill: 'admin',
   restoreSkill: 'admin',

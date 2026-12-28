@@ -13059,5 +13059,17 @@
   "ui.decisions.choose": "Escolher",
   "ui.decisions.chooseLabel": "Escolher {label}",
   "ui.decisions.seeItLarge": "Ver grande",
-  "ui.lightbox.askForAChange": "Pedir uma mudança"
+  "ui.lightbox.askForAChange": "Pedir uma mudança",
+  "shared.skills.batchLimit": "Escolha até 64 arquivos que somem no máximo 4 MiB.",
+  "ui.skills.batch.imported": "Importada",
+  "ui.skills.batch.folder": "Importar pasta",
+  "ui.skills.batch.search": "Buscar nos arquivos escolhidos",
+  "ui.skills.batch.unknown": "Não foi possível confirmar a importação. Tente de novo para conferir o mesmo pedido.",
+  "ui.skills.batch.confirm": "Importar e ativar ({n})",
+  "ui.skills.batch.reading": "Lendo arquivos…",
+  "ui.skills.batch.invalid": "Use um arquivo UTF-8 chamado SKILL.md com conteúdo e até 256 KiB.",
+  "ui.skills.batch.name": "Dê um nome pra skill.",
+  "ui.skills.batch.description": "Diga quando usar.",
+  "ui.skills.batch.body": "Escreva a receita.",
+  "ui.skills.batch.duplicate": "Já existe uma skill chamada {name}."
 }

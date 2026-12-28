@@ -410,3 +410,105 @@ test('archives every picked skill when the list is being read again halfway', as
   expect(call.mock.calls.flatMap(([method, params]) => (method === 'archiveSkill' && isRecord(params) ? [params.id] : []))).toStrictEqual([skill.id, second.id])
   expect(store.getState().selectedSkills.size).toBe(0)
 })
+
+const packFile = (name: string) => new File([`---\nname: ${name}\ndescription: After testing\n---\nRun.`], 'SKILL.md')
+async function reviewFiles(files: File[]): Promise<void> {
+  setServed({ postgres: { methods: [...methods, 'importSkills'] } })
+  await render()
+  const input = el.querySelector<HTMLInputElement>('input[type=file]:not([webkitdirectory])')
+  if (!input) {
+    throw new Error('Missing multiple picker')
+  }
+  expect(input.multiple).toBeTruthy()
+  expect(el.querySelector('input[webkitdirectory]')).toBeTruthy()
+  await act(async () => {
+    Object.assign(input, { files })
+    input.dispatchEvent(new window.Event('change', { bubbles: true }))
+  })
+}
+
+test('reviews files locally, keeps selections across searches and never grants every agent implicitly', async () => {
+  await reviewFiles([packFile('Plan'), packFile('Build'), packFile('Other'), packFile('Plán'), packFile('Weekly'), new File(['bad'], 'other.md')])
+  expect(text()).toContain("There's already a skill called plan.")
+  expect(text()).toContain("There's already a skill called weekly.")
+  expect(text()).toContain(L('ui.skills.batch.invalid'))
+  expect(el.querySelectorAll('.skill-add__item input:disabled')).toHaveLength(3)
+  rows = [...rows, { ...skill, id: 'race', name: 'other' }]
+  await update(skill)
+  expect(text()).toContain("There's already a skill called other.")
+  rows = rows.filter(row => row.id !== 'race')
+  await update(skill)
+  expect(text()).not.toContain("There's already a skill called other.")
+  expect(call.mock.calls.every(([name]) => name === 'listSkills')).toBeTruthy()
+  call.mockClear()
+  const search = el.querySelector('.skill-add__step input')
+  if (!search) {
+    throw new Error('Missing search')
+  }
+  await type(search, 'plan')
+  await click('Tick all 1')
+  await type(search, 'Build')
+  await click('Tick all 1')
+  expect(button('Import and activate (2)')?.hasAttribute('disabled')).toBeTruthy()
+  await click('Selected agents')
+  expect(call).not.toHaveBeenCalled()
+  call.mockResolvedValueOnce(['imported', 'duplicate'])
+  await act(async () => {
+    await click('Import and activate (2)')
+    await vi.waitFor(() => { expect(call).toHaveBeenCalledOnce() })
+  })
+  expect(call).toHaveBeenCalledWith('importSkills', expect.objectContaining({
+    agents: ['desk'], check: false,
+    files: ['Plan', 'Build'].map(name => ({ name: 'SKILL.md', data: Buffer.from(`---\nname: ${name}\ndescription: After testing\n---\nRun.`).toString('base64') }))
+  }))
+  expect(text()).toContain('Imported')
+  expect(text()).toContain("There's already a skill called build.")
+  expect(el.querySelectorAll('.skill-add__item input:enabled')).toHaveLength(1)
+  await as('member')
+  expect(el.querySelector('[role=dialog]')).toBeNull()
+  await as('admin')
+  expect(text()).not.toContain('After testing')
+})
+
+test.each([Array.from({ length: 65 }, () => packFile('a')), [new File([new Uint8Array(4 * 1024 * 1024 + 1)], 'SKILL.md')]].map(files => ({ files })))('rejects an excessive selection before reading it ($files.length files)', async ({ files }) => {
+  await reviewFiles(files)
+  expect(text()).toContain(L('shared.skills.batchLimit'))
+  expect(call).not.toHaveBeenCalled()
+})
+
+test('waits for a receipt after a lost reply, checks again before retry and starts afresh only on refusal', async () => {
+  const { sendBatch } = await import('../src/renderer/src/skill-batch')
+  const pending = new Map<string, string>()
+  const send = async () => await sendBatch([{ name: 'SKILL.md', data: 'QQ==' }], [], pending, () => true)
+  const lost = new NoAnswer('no answer')
+  call.mockRejectedValueOnce(lost).mockRejectedValueOnce(lost)
+  await expect(send()).resolves.toStrictEqual({ error: L('ui.skills.batch.unknown') })
+  call.mockRejectedValueOnce(lost)
+  await expect(send()).resolves.toStrictEqual({ error: L('ui.skills.batch.unknown') })
+  call.mockResolvedValueOnce(null).mockRejectedValueOnce(new Refused('Denied', 'not-allowed'))
+  await expect(send()).resolves.toStrictEqual({ error: 'Denied' })
+  call.mockRejectedValueOnce(lost).mockResolvedValueOnce(['imported'])
+  await expect(send()).resolves.toStrictEqual({ results: ['imported'] })
+  const calls = call.mock.calls.flatMap(([m, p]) => m === 'importSkills' && isRecord(p) ? [p] : [])
+  expect(calls.map(p => p.check)).toStrictEqual([false, true, true, true, false, false, true])
+  expect(new Set(calls.slice(0, 5).map(p => p.clientId)).size).toBe(1)
+  expect(calls[0]?.clientId).not.toBe(calls[5]?.clientId)
+  expect(calls[5]?.clientId).toBe(calls[6]?.clientId)
+  expect(pending.size).toBe(0)
+})
+
+test('drops a late upload result after access ends and does not send a follow-up', async () => {
+  await reviewFiles([packFile('private-recipe')])
+  await click('Tick all 1')
+  await click('All agents')
+  let lose!: (error: Error) => void
+  call.mockReturnValueOnce(new Promise<never>((_resolve, reject) => { lose = reject }))
+  await click('Import and activate (1)')
+  await vi.waitFor(() => { expect(call).toHaveBeenCalledOnce() })
+  await as('member')
+  await as('admin')
+  await act(async () => { lose(new NoAnswer('lost')) })
+  expect(call.mock.calls.filter(([m]) => m === 'importSkills')).toHaveLength(1)
+  expect(text()).not.toContain('private-recipe')
+  expect(store.getState().skillImports.pending.size).toBe(0)
+})

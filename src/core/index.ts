@@ -3722,6 +3722,7 @@ const api: Handlers = {
   exportAgents: () => postgresOnly(),
   previewAgentFile: () => postgresOnly(),
   importAgentFile: () => postgresOnly(),
+  importSkills: () => postgresOnly(),
   updateAgent: () => postgresOnly(),
   cancelAgentReply: () => postgresOnly(),
   pauseAgents: () => postgresOnly(),
