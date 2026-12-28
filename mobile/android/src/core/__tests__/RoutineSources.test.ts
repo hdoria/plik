@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { describe, expect, test } from 'vitest'
 import catalog from '../../generated/strings.json'
 import { Conversation, type JSON as Json, Routine } from '../Models'
+import { RoutineForm, type RoutineFields } from '../RoutineForm'
 import { RoutineSources, SourcesShelf, listed, saySources } from '../RoutineSources'
 import { Event } from '../Wire'
 
@@ -225,6 +226,57 @@ describe('what a routine can look up, read from the server', () => {
     expect(shelf.shared).toBe(false)
     server.routines = []
     expect(shelf.shared).toBe(false)
+  })
+})
+
+describe('what a routine can look up, with something else picked in its form', () => {
+  const channels = new Set(['garden', 'shed'])
+  const isChannel = (id: string): boolean => channels.has(id)
+  const saved = (more: Record<string, Json> = {}): Routine => Routine.decode({ id: 'weekly', name: 'Calls', agentId: 'cedar', conversationId: 'garden', scope: 'channel', ...more })
+
+  /** Its form as it opens, and what its screen says with that and `picked`. */
+  async function opened(existing: Routine, answer: Json = wiki) {
+    const { server, shelf } = await shelfWith(answer)
+    server.routines = [existing]
+    const form = new RoutineForm(existing, 0)
+    const fields = form.opened('fern', isChannel, server.routines)
+    return { server, shelf, says: (picked: Partial<RoutineFields> = {}) => shelf.shown(form.chosen({ ...fields, ...picked }, isChannel)).kind }
+  }
+
+  test('another agent, or another place: only that it has to be saved, until they go back to the saved one', async () => {
+    const { server, says } = await opened(saved())
+    expect(says()).toBe('sources')
+    expect([says({ agentId: 'fern' }), says({ place: 'shed' }), says({ place: 'dm' })]).toEqual(['unsaved', 'unsaved', 'unsaved'])
+    // What was read is still there: nothing is asked again.
+    expect([says(), server.calls.length]).toEqual(['sources', 1])
+  })
+
+  test('the direct conversation with its agent is the saved one, and with another agent it isn\'t', async () => {
+    const { says } = await opened(saved({ conversationId: 'cedar-dm', scope: 'me' }))
+    expect([says(), says({ place: 'dm' }), says({ agentId: 'fern' }), says({ place: 'garden' })]).toEqual(['sources', 'sources', 'unsaved', 'unsaved'])
+  })
+
+  test('what changes nothing of its sources can be changed with them in view', async () => {
+    const { says } = await opened(saved())
+    expect(says({ name: 'Later', prompt: 'Sum up', enabled: false, once: true, time: 5, days: new Set([6]) })).toBe('sources')
+  })
+
+  test('neither a failure nor a wait is said of what isn\'t saved', async () => {
+    const { server, shelf, says } = await opened(saved(), {})
+    expect([says(), says({ agentId: 'fern' })]).toEqual(['failed', 'unsaved'])
+    shelf.heard(news({ type: 'people', people: [] }), null)
+    expect([says(), says({ agentId: 'fern' }), server.calls.length]).toEqual(['waiting', 'unsaved', 2])
+  })
+
+  test('someone else saves it with another agent: the form still has the one from before, until they pick the new one', async () => {
+    const { server, says } = await opened(saved())
+    server.routines = [saved({ agentId: 'fern' })]
+    expect([says(), says({ agentId: 'fern' })]).toEqual(['unsaved', 'sources'])
+  })
+
+  test('with nothing to pick, it is of the saved one', async () => {
+    const { shelf } = await shelfWith(wiki)
+    expect(shelf.shown(null)).toEqual({ kind: 'sources', sources: shelf.sources })
   })
 })
 

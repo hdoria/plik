@@ -13,20 +13,30 @@ extension Store {
 
 extension View {
     /// Reads them while the screen shows, and has VoiceOver say the answer. Goes on the screen: a row comes and goes.
-    func routineSources(_ shelf: Binding<SourcesShelf?>, of routine: Routine?) -> some View { modifier(SourcesReader(shelf: shelf, routine: routine)) }
+    /// `choice`: what is picked in the routine's form.
+    func routineSources(_ shelf: Binding<SourcesShelf?>, of routine: Routine?, choice: RoutineChoice? = nil) -> some View {
+        modifier(SourcesReader(shelf: shelf, routine: routine, choice: choice))
+    }
 }
+
+private var unsavedWords: String { String(localized: "Salve para ver o que a rotina pode consultar com essa escolha.") }
 
 private struct SourcesReader: ViewModifier {
     @Binding var shelf: SourcesShelf?
     let routine: Routine?
+    let choice: RoutineChoice?
     @Environment(Store.self) private var store
 
     private struct News: Equatable { let text: String; let failed: Bool }
     /// Nothing while it waits: only an answer is worth a word.
     private var news: News? {
-        guard let shelf else { return nil }
-        if shelf.failed { return News(text: String(localized: "Não consegui carregar esta parte."), failed: true) }
-        return shelf.sources.map { News(text: $0.said(shared: shelf.shared).whole, failed: false) }
+        guard let shelf, store.servesSources else { return nil }
+        return switch shelf.shown(choice) {
+        case .unsaved: News(text: unsavedWords, failed: false)
+        case .failed: News(text: String(localized: "Não consegui carregar esta parte."), failed: true)
+        case .sources(let sources): News(text: sources.said(shared: shelf.shared).whole, failed: false)
+        case .waiting: nil
+        }
     }
 
     func body(content: Content) -> some View {
@@ -42,26 +52,33 @@ private struct SourcesReader: ViewModifier {
 /// The part of a routine's screen that says them. Not there when the server doesn't answer for them.
 struct RoutineSourcesSection: View {
     let shelf: SourcesShelf?
+    var choice: RoutineChoice?
     @Environment(Store.self) private var store
 
     var body: some View {
         if let shelf, store.servesSources {
             Section("Fontes") {
-                if shelf.failed {
+                switch shelf.shown(choice) {
+                case .unsaved:
+                    Text(unsavedWords).foregroundStyle(Theme.text2)
+                case .failed:
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Não consegui carregar esta parte.").foregroundStyle(Theme.danger)
                         Button("Tentar de novo") { Task { await shelf.load() } }.buttonStyle(.bordered).controlSize(.small)
                     }
-                } else if let said = shelf.sources?.said(shared: shelf.shared) {
+                case .sources(let sources):
+                    let said = sources.said(shared: shelf.shared)
                     VStack(alignment: .leading, spacing: 4) {
                         Text(said.text)
                         if let note = said.note { Text(note).font(.footnote).foregroundStyle(Theme.text2) }
                     }
                     .accessibilityElement(children: .combine)
-                } else if store.phase == .offline {
-                    Text("Sem conexão: tentando de novo").foregroundStyle(Theme.text2)
-                } else {
-                    Text("Carregando…").foregroundStyle(Theme.text2)
+                case .waiting:
+                    if store.phase == .offline {
+                        Text("Sem conexão: tentando de novo").foregroundStyle(Theme.text2)
+                    } else {
+                        Text("Carregando…").foregroundStyle(Theme.text2)
+                    }
                 }
             }
         }

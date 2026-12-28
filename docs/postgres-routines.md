@@ -55,6 +55,8 @@ It is what holds when the page asks. Every run checks again.
 
 The phone apps say the same in a routine's screen, under **Sources**. A person who sees a routine and can't change it opens only that part. The apps read it again when the server says that a routine, the agent, its skills, a service, a folder or who has access changed, and when the connection comes back.
 
+The server answers only for a saved routine, and what it answers depends on the agent and on the conversation where the routine posts. While the form has another agent or another place picked, **Sources** says to save first instead of listing the saved ones.
+
 ### Connected services
 
 "Sum up the open calls every Monday" reads the calls where they are. In a [connected service](postgres-connectors.md) a run finds tools and calls the ones that only read. One that changes something never runs during the answer: it becomes [a request](#a-change-it-asks-for).

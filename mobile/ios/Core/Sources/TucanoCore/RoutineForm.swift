@@ -13,6 +13,12 @@ public struct RoutineFields: Hashable, Sendable {
     public init() {}
 }
 
+/// What is picked in the form, of all that the routine's sources depend on: who does it, and where it posts.
+public struct RoutineChoice: Equatable, Sendable {
+    public let agentId: String
+    public let conversationId: String? // nil: a direct conversation that isn't the saved one, known only when it is saved
+}
+
 /// In minutes from UTC. `savedID`: of the routine whose save told it, which the server has already.
 public struct ServerClock: Hashable, Sendable {
     public let offset: Int
@@ -65,6 +71,10 @@ public struct RoutineForm: Sendable {
         guard f.place == "dm" else { return f.place }
         guard let r = existing, r.agentId == f.agentId, !isChannel(r.conversationId) else { return nil }
         return r.conversationId
+    }
+
+    public func chosen(_ f: RoutineFields, isChannel: (String) -> Bool) -> RoutineChoice {
+        RoutineChoice(agentId: f.agentId, conversationId: conversation(f, isChannel: isChannel))
     }
 
     /// The server's clock, for a save to go by, taken before it goes. With no routine to say it, it is taken for the

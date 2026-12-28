@@ -263,6 +263,77 @@ struct RoutineSourcesTests {
     }
 }
 
+@MainActor
+@Suite("What a routine can look up, with something else picked in its form")
+struct RoutineSourcesChoiceTests {
+    private func saved(_ more: String = #""agentId":"cedar","conversationId":"garden","scope":"channel""#) throws -> Routine { try read(#"{"id":"weekly","name":"Calls",\#(more)}"#) }
+
+    @MainActor private struct Opened {
+        let server: FakeServer
+        let shelf: SourcesShelf
+        let form: RoutineForm
+        let fields: RoutineFields
+        /// What its screen says, with the form as it opened and what `pick` changes in it.
+        func says(_ pick: (inout RoutineFields) -> Void = { _ in }) -> SourcesShown {
+            var f = fields
+            pick(&f)
+            return shelf.shown(form.chosen(f, isChannel: Self.isChannel))
+        }
+        static func isChannel(_ id: String) -> Bool { ["garden", "shed"].contains(id) }
+    }
+    private func opened(_ routine: Routine, _ answer: String = #"{"kinds":["wiki"]}"#) async throws -> Opened {
+        let server = FakeServer(), form = RoutineForm(routine, phoneOffset: 0)
+        server.routines = [routine]
+        let shelf = SourcesShelf(server, routine)
+        Task { await shelf.load() }
+        try await server.answer(0, answer)
+        return Opened(server: server, shelf: shelf, form: form, fields: form.opened(firstAgent: "fern", isChannel: Opened.isChannel, routines: [routine]))
+    }
+
+    @Test("another agent, or another place: only that it has to be saved, until they go back to the saved one")
+    func another() async throws {
+        let open = try await opened(try saved())
+        let sources = SourcesShown.sources(try read(#"{"kinds":["wiki"]}"#))
+        #expect(open.says() == sources)
+        #expect(open.says { $0.agentId = "fern" } == .unsaved)
+        #expect(open.says { $0.place = "shed" } == .unsaved)
+        #expect(open.says { $0.place = "dm" } == .unsaved)
+        await settle()
+        #expect(open.says() == sources && open.server.calls.count == 1) // what was read is still there
+        #expect(open.shelf.shown(nil) == sources)
+    }
+
+    @Test("the direct conversation with its agent is the saved one, and with another agent it isn't")
+    func direct() async throws {
+        let open = try await opened(try saved(#""agentId":"cedar","conversationId":"cedar-dm","scope":"me""#))
+        #expect(open.says() != .unsaved && open.says { $0.place = "dm" } != .unsaved)
+        #expect(open.says { $0.agentId = "fern" } == .unsaved && open.says { $0.place = "garden" } == .unsaved)
+    }
+
+    @Test("what changes nothing of its sources can be changed with them in view")
+    func same() async throws {
+        let open = try await opened(try saved())
+        #expect(open.says { ($0.name, $0.prompt, $0.enabled, $0.once, $0.time, $0.days) = ("Later", "Sum up", false, true, 5, [6]) } == open.says())
+        #expect(open.says() != .unsaved)
+    }
+
+    @Test("neither a failure nor a wait is said of what isn't saved")
+    func failed() async throws {
+        let open = try await opened(try saved(), "{}")
+        #expect(open.says() == .failed && open.says { $0.agentId = "fern" } == .unsaved)
+        open.shelf.heard(.connections, before: nil)
+        open.shelf.heard(.conversationRemoved("garden"), before: nil)
+        #expect(open.says() == .waiting && open.says { $0.agentId = "fern" } == .unsaved)
+    }
+
+    @Test("someone else saves it with another agent: the form still has the one from before, until they pick the new one")
+    func elsewhere() async throws {
+        let open = try await opened(try saved())
+        open.server.routines = [try saved(#""agentId":"fern","conversationId":"garden","scope":"channel""#)]
+        #expect(open.says() == .unsaved && open.says { $0.agentId = "fern" } != .unsaved)
+    }
+}
+
 /// The app around it has no test of its own: these hold its source to what the shelf counts on.
 @Suite("What a routine can look up, in the app")
 struct RoutineSourcesAppTests {
@@ -294,12 +365,12 @@ struct RoutineSourcesAppTests {
     func screens() throws {
         let part = try source("RoutineSources.swift")
         #expect(part.contains("func opens(_ r: Routine) -> Bool { canEdit(r) || servesSources }"))
-        #expect(inOrder(part, "if let shelf, store.servesSources {", "if shelf.failed {", "Não consegui carregar esta parte.", "} else if let said"))
+        #expect(inOrder(part, "if let shelf, store.servesSources {", "switch shelf.shown(choice) {", "case .unsaved:", "Text(unsavedWords)", "case .failed:", "Não consegui carregar esta parte.", "case .sources(let sources):"))
         #expect(part.contains("if edits ?? store.canEdit(routine) { RoutineEditor(existing: routine) } else { RoutineSourcesSheet(routine: routine) }"))
         #expect(part.contains("shelf = store.sourcesShelf(routine)"))
         let lists = try source("Screens.swift")
         #expect(!lists.contains("RoutineEditor(existing: $0)"))
         #expect(lists.components(separatedBy: "OpenRoutine(routine: $0)").count == 3 && lists.components(separatedBy: "if store.opens(r) {").count == 3)
-        #expect(try source("RoutineEditor.swift").contains(".routineSources($sources, of: existing)"))
+        #expect(try source("RoutineEditor.swift").contains(".routineSources($sources, of: existing, choice: choice)"))
     }
 }

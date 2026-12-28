@@ -18,6 +18,7 @@ struct RoutineEditor: View {
     @State private var sources: SourcesShelf?
 
     private var form: RoutineForm { RoutineForm(existing) }
+    private var choice: RoutineChoice? { start == nil ? nil : form.chosen(fields, isChannel: isChannel) }
     /// The name it has now, not the one being typed.
     private var nameNow: String { store.routines.first { $0.id == existing?.id }?.name ?? existing?.name ?? "" }
     private let dayNames = Calendar.current.veryShortWeekdaySymbols // Sunday first, in the app's language
@@ -71,7 +72,7 @@ struct RoutineEditor: View {
                         }
                     }
                 }
-                RoutineSourcesSection(shelf: sources)
+                RoutineSourcesSection(shelf: sources, choice: choice)
                 Section { Toggle("Ligada", isOn: $fields.enabled) }
                 if let error { Section { Text(error).foregroundStyle(Theme.danger) } }
                 if existing != nil {
@@ -80,7 +81,7 @@ struct RoutineEditor: View {
             }
             .scrollContentBackground(.hidden).background(Theme.bg)
             .navigationTitle(existing == nil ? "Nova rotina" : "Rotina").navigationBarTitleDisplayMode(.inline)
-            .routineSources($sources, of: existing)
+            .routineSources($sources, of: existing, choice: choice)
             .discardGuard(dirty: start != nil && fields != start, busy: busy)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { SavingButton("Salvar", busy: busy, disabled: !form.canSave(fields)) { Task { await save() } } }

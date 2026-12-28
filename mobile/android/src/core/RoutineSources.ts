@@ -1,5 +1,6 @@
 import { type Conversation, Decodable, type JSON, type Routine, keyed, listOf } from './Models'
 import { Reread } from './Reread'
+import type { RoutineChoice } from './RoutineForm'
 import type { Event } from './Wire'
 
 /** What a routine can look up by itself (src/shared/types.ts RoutineSources): kinds, never which page or folder. */
@@ -73,6 +74,9 @@ export interface SourcesServer {
   request(method: string, params?: Record<string, JSON>): Promise<JSON | null>
 }
 
+/** What a routine's screen says of them. `unsaved`: the server answers only for the saved routine, and the form has another one now. */
+export type SourcesShown = { readonly kind: 'unsaved' | 'failed' | 'waiting' } | { readonly kind: 'sources'; readonly sources: RoutineSources }
+
 /**
  * What the routine on screen can look up: read when it opens, and again when the server says that something it depends
  * on changed. Kept only while the screen is open, never on the phone's disk.
@@ -110,6 +114,14 @@ export class SourcesShelf {
 
   /** The team's, and not one person's own: another one reviews it. */
   get shared(): boolean { return this.routine.isTeams }
+
+  /** What to say with this picked in the form, or null where there is nothing to pick. What was read stays, for when they go back to it. */
+  shown(choice: RoutineChoice | null): SourcesShown {
+    const { agentId, conversationId } = this.routine
+    if (choice !== null && (choice.agentId !== agentId || choice.conversationId !== conversationId)) return { kind: 'unsaved' }
+    if (this.failed) return { kind: 'failed' }
+    return this.sources !== null ? { kind: 'sources', sources: this.sources } : { kind: 'waiting' }
+  }
 
   /** Read from now on, without waiting for a read from before: it opened, the line came back, or someone tries again. */
   load(): Promise<void> {

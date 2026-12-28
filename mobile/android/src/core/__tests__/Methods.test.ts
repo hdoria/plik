@@ -515,6 +515,17 @@ it.each([
   expect(readFileSync(join(mobile, 'ios/Tucano', file), 'utf8')).toMatch(code)
 })
 
+// Android's are drawn (RoutineSources.test.ts and RoutineEditor.test.ts), and the rule itself is the Core's.
+it.each([
+  ['RoutineEditor.swift', 'the form says what is picked in it, once it is filled', /private var choice: RoutineChoice\? \{ start == nil \? nil : form\.chosen\(fields, isChannel: isChannel\) \}/],
+  ['RoutineEditor.swift', 'to the part', /RoutineSourcesSection\(shelf: sources, choice: choice\)/],
+  ['RoutineEditor.swift', 'and to VoiceOver', /\.routineSources\(\$sources, of: existing, choice: choice\)/],
+  ['RoutineSources.swift', 'with another one picked, the part stays, under its title, and says only to save', /Section\("Fontes"\) \{\s+switch shelf\.shown\(choice\) \{\s+case \.unsaved:\s+Text\(unsavedWords\)[^\n]*\n\s+case \.failed:/],
+  ['RoutineSources.swift', 'and so does VoiceOver', /return switch shelf\.shown\(choice\) \{\s+case \.unsaved: News\(text: unsavedWords, failed: false\)/],
+])('what a routine can look up, on the iPhone (%s): %s', (file, _what, code) => {
+  expect(readFileSync(join(mobile, 'ios/Tucano', file), 'utf8')).toMatch(code)
+})
+
 // The Android Store is run against a server that keeps what it is sent (Store.test.ts, and the root's
 // test/postgres-mobile-preferences.test.ts). The iPhone's isn't, so what it writes in the call is read here.
 const PREFERENCES = {

@@ -169,7 +169,7 @@ export function RoutineEditor({ existing, onDismiss }: { existing: Routine | nul
               ))}
             </View>}
           </FormSection>}
-          {existing != null ? <RoutineSources key={existing.id} routine={existing} /> : null}
+          {existing != null ? <RoutineSources key={existing.id} routine={existing} choice={start != null ? form.chosen(fields(), isChannel) : null} /> : null}
           <FormSection>
             <FormToggle title={t('Ligada')} checked={enabled} onChange={setEnabled} />
           </FormSection>

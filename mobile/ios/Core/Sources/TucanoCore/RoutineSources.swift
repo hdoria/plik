@@ -72,6 +72,10 @@ public protocol SourcesServer: AnyObject {
     func request(_ method: String, _ params: [String: JSON]) async throws -> JSON?
 }
 
+/// What a routine's screen says of them. `unsaved`: the server answers only for the saved routine, and the form has another
+/// one now.
+public enum SourcesShown: Equatable, Sendable { case unsaved, failed, waiting, sources(RoutineSources) }
+
 /// What the routine on screen can look up: read when it opens, and again when the server says that something it depends
 /// on changed. Kept only while the screen is open, never on the phone's disk.
 @MainActor @Observable
@@ -99,6 +103,15 @@ public final class SourcesShelf {
 
     /// The team's, and not one person's own: another one reviews it.
     public var shared: Bool { routine.isTeams }
+
+    /// What to say with this picked in the form, or nil where there is nothing to pick. What was read stays, for when they
+    /// go back to it.
+    public func shown(_ choice: RoutineChoice?) -> SourcesShown {
+        let saved = routine
+        if let choice, choice != RoutineChoice(agentId: saved.agentId, conversationId: saved.conversationId) { return .unsaved }
+        if failed { return .failed }
+        return sources.map(SourcesShown.sources) ?? .waiting
+    }
 
     /// Read from now on, without waiting for a read from before: it opened, the line came back, or someone tries again.
     /// A read is shared, so a screen that goes away doesn't stop it.
