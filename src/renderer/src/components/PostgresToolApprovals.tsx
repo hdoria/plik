@@ -17,6 +17,7 @@ import type { AgentReplyView } from '../../../shared/agents'
 import { describeSchedule } from '../../../shared/types'
 import type { Inbox } from '../../../shared/types'
 import { loadAgentReplies, useProposalsSaid } from '../postgres-agents'
+import { ownClick } from '../repeat-click'
 import { dropProposalDraft, keepProposalDraft, proposalDraft } from '../proposal-drafts'
 import type { ProposalDraft } from '../proposal-drafts'
 import { serves, serverTimeZone } from '../served'
@@ -337,7 +338,7 @@ function Decision({ asking, held, onDecide, onEdit, unconfirmed }: { asking: boo
   return (
     <div className="approval__actions">
       {!held && (
-        <button className="btn btn--primary approval__approve" disabled={asking} onClick={() => onDecide('approved')}>
+        <button className="btn btn--primary approval__approve" disabled={asking} onClick={ownClick(() => onDecide('approved'))}>
           {asking ? L('ui.conversation.submitting') : L('ui.conversation.approve')}
         </button>
       )}
@@ -346,7 +347,7 @@ function Decision({ asking, held, onDecide, onEdit, unconfirmed }: { asking: boo
           {L('ui.toolApprovals.edit')}
         </button>
       )}
-      <button className="btn approval__refuse-btn" disabled={asking} onClick={() => onDecide('refused')}>
+      <button className="btn approval__refuse-btn" disabled={asking} onClick={ownClick(() => onDecide('refused'))}>
         {L('ui.conversation.refuse')}
       </button>
       {unconfirmed && <span className="approval__unconfirmed">{L('ui.conversation.couldntConfirmTheDecision')}</span>}
@@ -648,7 +649,7 @@ function ClosableCard({ agentId, onClose, onDecide, proposal, unavailable }: { a
     <>
       <ToolProposalCard agentId={agentId} proposal={proposal} unavailable={unavailable} onDecide={onDecide} />
       {hasEnded({ proposal }) && (
-        <button type="button" className="icon-btn icon-btn--sm tool-proposals__close" aria-label={L('ui.postgresAgents.dismiss')} title={L('ui.postgresAgents.dismiss')} onClick={onClose}>
+        <button type="button" className="icon-btn icon-btn--sm tool-proposals__close" aria-label={L('ui.postgresAgents.dismiss')} title={L('ui.postgresAgents.dismiss')} onClick={ownClick(onClose)}>
           <Icon name="x" size={12} />
         </button>
       )}

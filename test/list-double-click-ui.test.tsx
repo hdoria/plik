@@ -6,12 +6,13 @@
 import { setImmediate as settled } from "node:timers/promises";
 
 import { parseHTML } from "linkedom";
-import { act } from "react";
+import { act, useEffect, useRef } from "react";
 import type { ReactNode } from "react";
 import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { postgresSnapshot } from "../src/server/postgres-chat";
+import type { AgentReplyView } from "../src/shared/agents";
 import type { Doc, InboxDoc, InboxDocDate } from "../src/shared/docs";
 import { INBOX_NOTICES } from "../src/shared/inbox-notices";
 import { L, setLang } from "../src/shared/lang";
@@ -282,6 +283,40 @@ const joiner = (id: string): Person => ({
   name: `Person ${id}`,
   role: "member",
 });
+const archived = (id: string): Agent => ({
+  ...LIA,
+  archived: true,
+  handle: id,
+  id,
+  name: `Agent ${id}`,
+});
+// What an agent answered in its conversation, as the server on PostgreSQL says it.
+const replyOf = (
+  id: string,
+  more: Partial<AgentReplyView> = {}
+): AgentReplyView => ({
+  agentId: id,
+  conversationId: "dm",
+  createdAt: age(id),
+  id: `r-${id}`,
+  requestId: "asked",
+  status: "failed",
+  ...more,
+});
+// One that ended by proposing a channel, which waits for the person. The first asked for is the first on the page.
+const proposing = (id: (typeof IDS)[number]): AgentReplyView => ({
+  ...replyOf(id, { agentId: "lia", requestId: `m-${id}`, status: "done" }),
+  createdAt: 1 + IDS.indexOf(id),
+  proposal: {
+    channelName: `room-${id}`,
+    createdAt: 1 + IDS.indexOf(id),
+    expiresAt: FAR,
+    id,
+    state: "pending",
+    status: "pending",
+    tool: "create_channel",
+  },
+});
 // A reply of the Tuca that changed two agents, each still to be undone.
 const applied = (): Message => ({
   at: 1,
@@ -326,6 +361,8 @@ const asked = (
 
 // What waits, on the server.
 interface Waiting {
+  // Whoever answers besides Lia, archived or not.
+  agents: Agent[];
   approvals: Approval[];
   changes: WikiChange[];
   delegations: Delegation[];
@@ -344,11 +381,14 @@ interface Waiting {
   noticesAtOnce: number;
   proposals: InboxProposal[];
   questions: Inbox["questions"];
+  // The latest first.
+  replies: AgentReplyView[];
   routines: Routine[];
   skills: Skill[];
   tasks: Task[];
 }
 const NOTHING: Waiting = {
+  agents: [],
   approvals: [],
   changes: [],
   delegations: [],
@@ -365,6 +405,7 @@ const NOTHING: Waiting = {
   noticesAtOnce: INBOX_NOTICES,
   proposals: [],
   questions: [],
+  replies: [],
   routines: [],
   skills: [],
   tasks: [],
@@ -374,6 +415,15 @@ let people: Person[];
 let lia: Agent;
 // What a server on PostgreSQL answers. None: the older installation, which answers all.
 let served: Method[] | undefined;
+// The page remembers the proposals it closed for as long as it is open, which here is the whole file: each test has its own.
+let turn = 0;
+const own = (id: string): string => `${id}-${turn}`;
+const repliesNow = (): AgentReplyView[] =>
+  waiting.replies.map((r) =>
+    r.proposal
+      ? { ...r, proposal: { ...r.proposal, id: own(r.proposal.id) } }
+      : r
+  );
 const inboxNow = (): Inbox => ({
   approvals: waiting.approvals,
   docDates: waiting.docDates,
@@ -384,6 +434,10 @@ const inboxNow = (): Inbox => ({
   notices: waiting.notices.slice(0, waiting.noticesAtOnce),
   proposals: waiting.proposals,
   questions: waiting.questions,
+  toolProposals: repliesNow().flatMap(
+    ({ agentId, conversationId, proposal: p }) =>
+      p?.status === "pending" ? [{ agentId, conversationId, proposal: p }] : []
+  ),
 });
 let emit: (e: CoreEvent) => void = noop;
 // What the server was told, in order.
@@ -430,6 +484,21 @@ const settleApproval = (id: string, state: Approval["state"]): void => {
   emit({ inbox: inboxNow(), type: "inbox" });
   goesOn(id);
 };
+// Approved, and the channel made.
+const settleProposal = (id: string): void => {
+  waiting = {
+    ...waiting,
+    replies: waiting.replies.map((r) =>
+      r.proposal && own(r.proposal.id) === id
+        ? {
+            ...r,
+            proposal: { ...r.proposal, state: "approved", status: "done" },
+          }
+        : r
+    ),
+  };
+  emit({ conversationId: "dm", replies: repliesNow(), type: "agent_replies" });
+};
 const forget = (id: string): void => {
   waiting = {
     ...waiting,
@@ -452,6 +521,7 @@ type Answers = {
   [M in Method]?: (params: Params<M>) => Result<M>;
 };
 const answers: Answers = {
+  agentReplies: () => repliesNow(),
   answerKeyRequest: ({ answer }) => {
     told("answerKeyRequest", answer.id, answer.existing);
     settleApproval(answer.id, "approved");
@@ -460,6 +530,19 @@ const answers: Answers = {
     told("applyProposal", messageId);
     leaves(messageId, "proposals");
     return { id: "made" };
+  },
+  archiveAgent: ({ archived: away, id }) => {
+    told("archiveAgent", id, away);
+    const was = waiting.agents.find((a) => a.id === id)!;
+    emit({ agent: { ...was, archived: away }, type: "agent" });
+  },
+  archiveSkill: ({ archived: away, id }) => {
+    told("archiveSkill", id, away);
+    const was = waiting.skills.find((k) => k.id === id)!;
+    emit({
+      skill: { ...was, state: away ? "archived" : "active" },
+      type: "skill",
+    });
   },
   cancelQuestion: ({ messageId }) => {
     told("cancelQuestion", messageId);
@@ -482,7 +565,11 @@ const answers: Answers = {
   decideApproval: ({ always, askEach, decision, id }) => {
     const how = always === true ? "always" : decision;
     told("decideApproval", id, askEach === true ? "each time" : how);
-    settleApproval(id, decision);
+    if (waiting.replies.length > 0) {
+      settleProposal(id);
+    } else {
+      settleApproval(id, decision);
+    }
   },
   decideMemory: ({ accept, id }) => {
     told("decideMemory", id, accept);
@@ -569,7 +656,7 @@ const answers: Answers = {
   snapshot: () => {
     const { postgres, ...snapshot } = postgresSnapshot(
       {
-        agents: [lia],
+        agents: [lia, ...waiting.agents],
         boardReplies: [],
         conversations: [
           {
@@ -588,7 +675,16 @@ const answers: Answers = {
         people,
         you: "ana",
       },
-      { installation: "Casa", methods: served ?? [], name: "Ana", prefs: {} }
+      {
+        // Without it, the page asks for no replies.
+        ...(served?.includes("agentReplies") === true && {
+          agents: { manage: false, service: "available" },
+        }),
+        installation: "Casa",
+        methods: served ?? [],
+        name: "Ana",
+        prefs: {},
+      }
     );
     return {
       ...snapshot,
@@ -702,14 +798,20 @@ const store = await import("../src/renderer/src/store");
 const { BoardPage } = await import("../src/renderer/src/components/Board");
 const { MemoryNotes, RoutineNotes } =
   await import("../src/renderer/src/components/Conversation");
+const { Dialogs } = await import("../src/renderer/src/components/Dialogs");
 const { JoinedNotice } =
   await import("../src/renderer/src/components/InviteFlow");
 const { MemoryPage } = await import("../src/renderer/src/components/Memory");
 const { TucaLeavesMenu } =
   await import("../src/renderer/src/components/Onboarding");
 const { InboxPage } = await import("../src/renderer/src/components/Pages");
+const { AgentReplyStatus } =
+  await import("../src/renderer/src/components/PostgresAgents");
 const { SkillsPage } = await import("../src/renderer/src/components/Skills");
 const { WikiView } = await import("../src/renderer/src/components/Wiki");
+const { Sending } = await import("../src/renderer/src/components/docs/doc-ui");
+const { useInboxUpload } =
+  await import("../src/renderer/src/components/docs/upload");
 const { Decide } = await import("../src/renderer/src/components/leve/Decide");
 const { Files } = await import("../src/renderer/src/components/leve/Files");
 const { Home } = await import("../src/renderer/src/components/leve/Home");
@@ -724,7 +826,9 @@ let root: Root;
 const button = (label: string): Element | undefined =>
   [...document.querySelectorAll("button")].find(
     // An icon says what it does only to who can't see it.
-    (b) => (b.textContent.trim() || b.getAttribute("aria-label")) === label
+    (b) =>
+      (b.textContent.trim() ||
+        (b.getAttribute("aria-label") ?? b.getAttribute("title"))) === label
   );
 // `count`: which click of the same burst it is, as the browser tells it.
 const click = async (el: Element | undefined, count: number): Promise<void> => {
@@ -754,12 +858,18 @@ interface List {
   answer: () => string;
   // What opens the list on that page.
   first?: () => string;
+  // What settles both, before: only what is over can be closed.
+  settles?: () => string;
+  // The window that has the list.
+  dialog?: Parameters<typeof store.openDialog>[0];
   // What the button also tells the server of the item, before that.
   before?: Method;
+  // Which of them are still on the page, where the server hears nothing.
+  left?: () => string[];
   page: ReactNode;
   // Whoever is there besides Ana.
   others?: Person[];
-  says: [method: Method, answer?: unknown];
+  says?: [method: Method, answer?: unknown];
   // On PostgreSQL, with what its server answers.
   serves?: Method[];
   view?: Parameters<typeof store.navigate>[0];
@@ -767,7 +877,18 @@ interface List {
   what: string;
 }
 const show = async (list: List): Promise<void> => {
-  const { agent, first, others = [], page, view, waits } = list;
+  const {
+    agent,
+    dialog,
+    first,
+    others = [],
+    page,
+    settles,
+    view,
+    waits,
+  } = list;
+  // Without either, nothing here would tell what the second click did.
+  expect(list.says ?? list.left).toBeDefined();
   served = list.serves;
   waiting = { ...NOTHING, ...waits };
   people = [{ about: "", id: "ana", name: "Ana", role: "owner" }, ...others];
@@ -779,21 +900,38 @@ const show = async (list: List): Promise<void> => {
     if (view) {
       store.navigate(view);
     }
+    if (dialog) {
+      store.openDialog(dialog);
+    }
     root.render(page);
     await settled();
   });
   if (first) {
     await click(button(first()), 1);
   }
+  if (settles) {
+    await click(button(settles()), 1);
+    await click(button(settles()), 1);
+    expect(list.left?.()).toStrictEqual([...IDS]);
+    told.mockClear();
+  }
 };
-const saidOf = (
-  { before, says: [method, ...answer] }: List,
-  ids: readonly string[]
-) =>
-  ids.flatMap((id) => [
-    ...(before ? [[before, id]] : []),
-    [method, id, ...answer],
-  ]);
+const saidOf = ({ before, says }: List, ids: readonly string[]) =>
+  says === undefined
+    ? []
+    : ids.flatMap((id) => [
+        ...(before ? [[before, id]] : []),
+        [says[0], id, ...says.slice(1)],
+      ]);
+// What was answered so far, and what it is once these were.
+const answered = ({ left }: List) => ({
+  left: left?.(),
+  told: told.mock.calls,
+});
+const once = (list: List, ids: readonly string[]) => ({
+  left: list.left && IDS.filter((id) => !ids.includes(id)),
+  told: saidOf(list, ids),
+});
 
 // What got arranged in a reply, with the reply as the page has it now.
 const Arranged = ({ run }: Pick<Message, "run">): ReactNode => {
@@ -967,6 +1105,45 @@ const joined: Omit<List, "answer" | "what"> = {
   serves: ["inbox", "joinedNoticeSeen", "openPair", "setPersonAccess"],
 };
 const toRead: Partial<List> = { serves: ["inbox", "readNotices"] };
+const dismiss = (): string => L("ui.postgresAgents.dismiss");
+// Both decided on the page, which goes on saying how each one ended.
+const decided: Pick<List, "answer" | "left" | "serves" | "settles" | "waits"> =
+  {
+    answer: dismiss,
+    left: () =>
+      IDS.filter((id) =>
+        document.querySelector(`[data-proposal="${own(id)}"]`)
+      ),
+    serves: ["agentReplies", "decideApproval", "inbox"],
+    settles: () => L("ui.conversation.approve"),
+    waits: { replies: IDS.map(proposing).toReversed() },
+  };
+// The lines over the field, of replies that didn't come.
+const lines: Pick<List, "answer" | "left" | "page" | "serves"> = {
+  answer: dismiss,
+  left: () => {
+    const said = [...document.querySelectorAll(".agent-status__line")];
+    return IDS.filter((id) =>
+      said.some((line) => line.textContent.includes(`Agent ${id}`))
+    );
+  },
+  page: <AgentReplyStatus conversationId="dm" />,
+  serves: ["agentReplies", "inbox", "retryAgentReply"],
+};
+const answering = IDS.map((id) => ({ ...archived(id), archived: false }));
+// Files the page itself refuses, as they are sent.
+const Refused = (): ReactNode => {
+  const upload = useInboxUpload();
+  const { send } = upload;
+  const sent = useRef(false);
+  useEffect(() => {
+    if (!sent.current) {
+      sent.current = true;
+      void send(IDS.map((id) => new File([], `${id}.pdf`)));
+    }
+  }, [send]);
+  return <Sending upload={upload} />;
+};
 const completo: List[] = [
   forYou(
     "Approving a call",
@@ -1361,9 +1538,68 @@ const completo: List[] = [
     { limits: IDS.map(limit) },
     { serves: ["dismissAiLimit", "inbox"] }
   ),
+  {
+    ...decided,
+    page: <InboxPage />,
+    what: "Closing a proposal that is over, in For you",
+  },
+  {
+    ...decided,
+    page: <AgentReplyStatus conversationId="dm" />,
+    what: "Closing a proposal that is over, over the field",
+  },
+  {
+    ...lines,
+    waits: {
+      agents: answering,
+      replies: IDS.map((id) => replyOf(id, { reason: "timeout" })),
+    },
+    what: "Closing a reply to try again",
+  },
+  {
+    ...lines,
+    waits: {
+      agents: answering,
+      // The last one can't be tried again: its line comes under the other's.
+      replies: [
+        replyOf("two", { attemptUnavailable: true, reason: "timeout" }),
+        replyOf("one", { reason: "timeout" }),
+      ],
+    },
+    what: "Closing a reply to try again, with how the last one ended under it",
+  },
+  {
+    answer: () => L("ui.dialogs.reactivate"),
+    dialog: { kind: "archived" },
+    page: <Dialogs />,
+    says: ["archiveAgent", false],
+    waits: { agents: IDS.map(archived) },
+    what: "Bringing back an archived agent",
+  },
+  {
+    answer: () => L("ui.skills.reactivate"),
+    first: () => `${L("ui.skills.archived")} (${IDS.length}) ▸`,
+    page: <SkillsPage />,
+    says: ["archiveSkill", false],
+    waits: { skills: IDS.map((id) => ({ ...skill(id), state: "archived" })) },
+    what: "Bringing back an archived skill",
+  },
+  {
+    answer: () => L("ui.docs.docUi.closeNotice"),
+    left: () => {
+      const said = [...document.querySelectorAll(".dc-refused")];
+      return IDS.filter((id) =>
+        said.some((line) => line.textContent.includes(`${id}.pdf`))
+      );
+    },
+    page: <Refused />,
+    waits: {},
+    what: "Closing why a file was refused, in Documents",
+  },
 ];
 
 beforeEach(() => {
+  turn += 1;
   setLang("pt");
   told.mockClear();
   root = createRoot(document.querySelector("#root")!);
@@ -1381,9 +1617,9 @@ describe.each([...leve, ...completo])("$what", (list) => {
   it("answers one with a double click, and leaves the one that came up", async () => {
     await show(list);
     await click(button(list.answer()), 1);
-    expect(told.mock.calls).toStrictEqual(saidOf(list, ["one"]));
+    expect(answered(list)).toStrictEqual(once(list, ["one"]));
     await click(button(list.answer()), 2);
-    expect(told.mock.calls).toStrictEqual(saidOf(list, ["one"]));
+    expect(answered(list)).toStrictEqual(once(list, ["one"]));
     expect(button(list.answer())).toBeDefined();
     // Nor does the click open the one that came up, on the board.
     expect(document.querySelector(".bd-side")).toBeNull();
@@ -1393,17 +1629,17 @@ describe.each([...leve, ...completo])("$what", (list) => {
     await show(list);
     await tap(button(list.answer()), LATER);
     await tap(button(list.answer()), AGAIN);
-    expect(told.mock.calls).toStrictEqual(saidOf(list, ["one"]));
+    expect(answered(list)).toStrictEqual(once(list, ["one"]));
     expect(document.querySelector(".bd-side")).toBeNull();
     await tap(button(list.answer()), LATER);
-    expect(told.mock.calls).toStrictEqual(saidOf(list, IDS));
+    expect(answered(list)).toStrictEqual(once(list, IDS));
   });
 
   it("answers both with a click of its own on each", async () => {
     await show(list);
     await click(button(list.answer()), 1);
     await click(button(list.answer()), 1);
-    expect(told.mock.calls).toStrictEqual(saidOf(list, IDS));
+    expect(answered(list)).toStrictEqual(once(list, IDS));
   });
 
   it.each(KEYS)("answers with the key %j", async (key) => {
@@ -1412,8 +1648,51 @@ describe.each([...leve, ...completo])("$what", (list) => {
     await press(key);
     await focus(button(list.answer()));
     await press(key);
-    expect(told.mock.calls).toStrictEqual(saidOf(list, IDS));
+    expect(answered(list)).toStrictEqual(once(list, IDS));
   });
+});
+
+describe("Bringing back an archived agent", () => {
+  it("asks once with a double click, before the server says it is back", async () => {
+    const list = completo.find(
+      ({ what }) => what === "Bringing back an archived agent"
+    )!;
+    await show(list);
+    emit = noop;
+    await click(button(list.answer()), 1);
+    await click(button(list.answer()), 2);
+    expect(told.mock.calls).toStrictEqual(saidOf(list, ["one"]));
+  });
+});
+
+// Over the field, a request that waits is above the replies that failed, and comes down as one of those closes: on a
+// phone its buttons are as wide as the card.
+describe("A request that comes to the place of a line just closed", () => {
+  it.each([
+    { decision: "approved", label: () => L("ui.conversation.approve") },
+    { decision: "refused", label: () => L("ui.conversation.refuse") },
+  ])(
+    "is not $decision by the second click, only by another",
+    async ({ decision, label }) => {
+      await show({
+        ...lines,
+        serves: [...lines.serves!, "decideApproval"],
+        waits: {
+          agents: answering,
+          replies: [replyOf("two", { reason: "timeout" }), proposing("one")],
+        },
+        what: "",
+      });
+      await click(button(dismiss()), 1);
+      expect(document.querySelector(".agent-status__line")).toBeNull();
+      await click(button(label()), 2);
+      expect(told).not.toHaveBeenCalled();
+      await click(button(label()), 1);
+      expect(told.mock.calls).toStrictEqual([
+        ["decideApproval", own("one"), decision],
+      ]);
+    }
+  );
 });
 
 describe("What opens with the access of who joined", () => {
@@ -1433,9 +1712,10 @@ describe("What opens with the access of who joined", () => {
 // The board's cards listen to the keyboard too: Space opens the one that has the
 // focus, and Enter the one the arrows are on.
 const onBoard = completo.filter(
-  ({ says: [method], what }) =>
+  ({ says, what }) =>
+    says !== undefined &&
     what.endsWith("on the board") &&
-    ["cancelQuestion", "decideApproval"].includes(method)
+    ["cancelQuestion", "decideApproval"].includes(says[0])
 );
 const cards = (): Element[] => [...document.querySelectorAll("[data-card]")];
 const opened = (): Element | null => document.querySelector(".bd-side");
