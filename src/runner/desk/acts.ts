@@ -2,6 +2,7 @@
 // (docs/adr/0021), and the same in xdotool's words. Only numbers and names from
 // here reach it: a text goes as the number of each of its characters.
 import { isRecord, isTurn } from "../protocol.ts";
+import { codeOf, isQuick } from "./letters.ts";
 import { SIZE } from "./picture.ts";
 
 const BUTTONS = { left: 1, middle: 2, right: 3 } as const;
@@ -9,7 +10,15 @@ type Button = keyof typeof BUTTONS;
 const UP = 4;
 const DOWN = 5;
 
-export const ACT_LIMITS = { clicks: 3, scroll: 30, text: 2000 } as const;
+export const ACT_LIMITS = {
+  clicks: 3,
+  scroll: 30,
+  // Of a text, those that take longer (isQuick). All of it has to fit in the time
+  // the server waits, also in a box with much to do: whoever is told that it
+  // failed, and tries again, would have it twice.
+  slow: 250,
+  text: 2000,
+} as const;
 
 const KEYS: ReadonlyMap<string, string> = new Map([
   ["arrowdown", "Down"],
@@ -63,21 +72,11 @@ const isWhole = (v: unknown, least: number, most: number): v is number =>
 const buttonOf = (v: unknown): Button | undefined =>
   (["left", "middle", "right"] as const).find((one) => one === v);
 
-const codeOf = (character: string): string =>
-  `U${(character.codePointAt(0) ?? 0).toString(16).padStart(4, "0")}`;
-
 // A character of a text, or undefined when no key makes it.
-const keyOf = (character: string): string | undefined => {
-  if (character === "\n") {
-    return "Return";
-  }
-  if (character === "\t") {
-    return "Tab";
-  }
-  return /[\p{Cc}\p{Cs}\p{Co}\p{Cn}]/u.test(character)
-    ? undefined
+const keyOf = (character: string): string | undefined =>
+  /[\p{Cc}\p{Cs}\p{Co}\p{Cn}]/u.test(character)
+    ? { "\n": "Return", "\t": "Tab" }[character]
     : codeOf(character);
-};
 
 const keyAct = (v: Record<string, unknown>): Act | undefined => {
   const { key, with: held = [] } = v;
@@ -95,6 +94,7 @@ const typeAct = ({ text }: Record<string, unknown>): Act | undefined =>
   typeof text === "string" &&
   text !== "" &&
   text.length <= ACT_LIMITS.text &&
+  Array.from(text, isQuick).filter((one) => !one).length <= ACT_LIMITS.slow &&
   !Array.from(text, keyOf).includes(undefined)
     ? { do: "type", text }
     : undefined;
@@ -152,6 +152,14 @@ const CLICK = "click --delay 60 --repeat";
 // Of a text at a time, so that whoever loses the turn stops soon.
 const PART = 25;
 
+// What is done next: something in the hands' words, the end of a line, or a
+// character that no key has, which is lent one first (spare.ts).
+export type Step = string | { ends: "line" } | { rare: string };
+
+export const END_LINE = `${KEY} Return`;
+// It stays down longer, so that the others don't need its key too soon.
+export const rareWord = (key: number): string => `key --delay 60 ${key}`;
+
 const wordOf = (act: Exclude<Act, { do: "type" }>): string => {
   if (act.do === "key") {
     const key = KEYS.get(act.key) ?? codeOf(act.key);
@@ -173,14 +181,32 @@ const wordOf = (act: Exclude<Act, { do: "type" }>): string => {
 };
 
 // One after the other.
-export function wordsOf(act: Act): string[] {
+export function stepsOf(act: Act): Step[] {
   if (act.do !== "type") {
     return [wordOf(act)];
   }
-  const keys = Array.from(act.text, keyOf).filter((key) => key !== undefined);
-  return Array.from({ length: Math.ceil(keys.length / PART) }, (_none, n) =>
-    [KEY, ...keys.slice(n * PART, (n + 1) * PART)].join(" ")
-  );
+  const steps: Step[] = [];
+  let quick: string[] = [];
+  const press = (): void => {
+    if (quick.length > 0) {
+      steps.push([KEY, ...quick].join(" "));
+      quick = [];
+    }
+  };
+  for (const character of act.text) {
+    const key = keyOf(character) ?? "";
+    if (isQuick(character)) {
+      quick.push(key);
+      if (quick.length === PART) {
+        press();
+      }
+    } else {
+      press();
+      steps.push(character === "\n" ? { ends: "line" } : { rare: key });
+    }
+  }
+  press();
+  return steps;
 }
 
 // The buttons, and what a key is pressed with, which stays down when the hands

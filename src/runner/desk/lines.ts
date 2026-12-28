@@ -4,7 +4,8 @@
 import type { Duplex } from "node:stream";
 
 import { firstLine, isRecord, isTurn, lineOf } from "../protocol.ts";
-import { askingOf, wordsOf } from "./acts.ts";
+import { askingOf, stepsOf } from "./acts.ts";
+import type { Step } from "./acts.ts";
 import type { Turns } from "./passing.ts";
 import type { Picture, Pictures } from "./picture.ts";
 
@@ -15,7 +16,7 @@ const REQUEST = 16_000;
 
 export interface Desktop {
   // Whether all of it was done. It stops as soon as `goes` says no.
-  do: (words: readonly string[], goes: () => boolean) => Promise<boolean>;
+  do: (steps: readonly Step[], goes: () => boolean) => Promise<boolean>;
   pictures: Pick<Pictures, "after">;
   release: (goes: () => boolean) => Promise<void>;
 }
@@ -109,7 +110,7 @@ const handsOf =
           holds.delete(act.button);
         }
         try {
-          const isDone = await desktop.do(wordsOf(act), goes);
+          const isDone = await desktop.do(stepsOf(act), goes);
           await say(link, isDone ? { ok: true } : OLD);
         } catch {
           await say(link, BROKEN);
