@@ -27422,7 +27422,7 @@
       "count": 3
     },
     "require-unicode-regexp": {
-      "count": 3
+      "count": 2
     },
     "typescript/dot-notation": {
       "count": 9
@@ -27440,7 +27440,7 @@
       "count": 4
     },
     "typescript/no-unsafe-type-assertion": {
-      "count": 4
+      "count": 3
     },
     "typescript/prefer-includes": {
       "count": 2
@@ -27893,7 +27893,7 @@
       "count": 1
     },
     "require-unicode-regexp": {
-      "count": 3
+      "count": 2
     },
     "typescript/consistent-return": {
       "count": 2
@@ -27908,7 +27908,7 @@
       "count": 1
     },
     "typescript/no-unsafe-type-assertion": {
-      "count": 8
+      "count": 7
     },
     "typescript/parameter-properties": {
       "count": 2
