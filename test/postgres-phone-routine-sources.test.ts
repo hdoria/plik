@@ -258,11 +258,13 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       };
       const { store } = await opened(member, own);
       const routine = app.Routine.decode(own);
-      const form = new app.RoutineForm(
-        routine,
-        -new Date().getTimezoneOffset()
+      const offset = -new Date().getTimezoneOffset();
+      const fields = new app.RoutineForm(routine, offset, null).opened(
+        agent.id,
+        () => false,
+        [routine]
       );
-      const fields = form.opened(agent.id, () => false, [routine]);
+      const form = new app.RoutineForm(routine, offset, fields);
       const sent = form.params(
         { ...fields, name: "Weekly" },
         dm,

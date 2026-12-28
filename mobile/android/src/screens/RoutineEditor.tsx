@@ -52,7 +52,7 @@ export function RoutineEditor({ existing, onDismiss }: { existing: Routine | nul
   // The channels the chosen agent is in: a routine posts only where its agent is.
   const channels = store.conversations.filter((c) => c.isChannel && c.members.includes(agentId)).sort((x, y) => (x.name < y.name ? -1 : x.name > y.name ? 1 : 0));
 
-  const form = new RoutineForm(existing, -new Date().getTimezoneOffset());
+  const form = new RoutineForm(existing, -new Date().getTimezoneOffset(), start);
   const isChannel = (id: string) => store.conversation(id)?.isChannel === true;
 
   // As it opens.
