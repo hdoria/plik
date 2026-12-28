@@ -88,7 +88,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   editAgentMemory: { id: 's', text: 's', was: 's?' },
   removeAgentMemory: { id: 's', was: 's?' },
   tasks: {},
-  saveTask: { task: 'o' },
+  saveTask: { task: 'o', clientId: 's?' },
   removeTask: { id: 's' },
   startTask: { id: 's' },
   ensureTuca: { modelId: 's?', fresh: 'b?' },
@@ -651,6 +651,7 @@ export const LIMITS: Partial<Record<Method, Record<string, number>>> = {
   importSkill: { name: 300, data: MAX_WIKI_FILE_B64 },
   saveSkill: { clientId: 100 },
   saveRoutine: { clientId: 100 },
+  saveTask: { clientId: 100 },
   wikiAddLink: { url: 4_000, clientId: 100 },
   docAddVersion: { name: 300, data: Math.ceil(MAX_SERVER_DOC_BYTES / 3) * 4 },
   docAdd: { name: 300, data: MAX_WIKI_FILE_B64, summary: 2_000, clientId: 100 }, // a document is up to the same 20 MB (shared/docs.ts MAX_DOC_BYTES)

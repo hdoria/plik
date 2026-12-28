@@ -16,7 +16,9 @@ export function serveTasks(pages: Pick<PostgresChatPages, 'register' | 'tell' | 
   pages.register('tasks', async ({ person }) => list.list(person.id))
   pages.register('saveTask', async ({ person, params, now }) => {
     checked('saveTask', params)
-    const saved = await list.save(person.id, (params as Params<'saveTask'>).task, now)
+    const { task, clientId } = params as Params<'saveTask'>
+    const saved = await list.save(person.id, task, now, clientId)
+    // Also when it was made before: the page may have missed that news with its answer.
     changed(person.id)
     return saved
   })
