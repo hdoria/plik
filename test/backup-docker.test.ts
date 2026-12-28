@@ -137,10 +137,11 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('a backup of an install
       writeFileSync(join(h.root, '_proxy', 'settings.env'), `POPOS_PROXY=${h.proxy}\nPOPOS_HTTP_PORT=127.0.0.1:${await freePort()}\nPOPOS_HTTPS_PORT=127.0.0.1:${h.port}\n${h === hosts.tunnel ? 'POPOS_TUNNEL=cloudflare\n' : ''}`)
     }
     const brand = join(base, 'brand')
-    mkdirSync(brand)
-    writeFileSync(join(brand, 'brand.json'), JSON.stringify({ name: 'Gama Works', shortName: 'Gama' }))
-    chmodSync(brand, 0o755)
-    chmodSync(join(brand, 'brand.json'), 0o644)
+    mkdirSync(join(brand, 'legal'), { recursive: true })
+    writeFileSync(join(brand, 'brand.json'), JSON.stringify({ name: 'Gama Works', shortName: 'Gama', legal: { terms: 'legal/_terms.txt' } }))
+    writeFileSync(join(brand, 'legal', '_terms.txt'), 'fictional terms')
+    for (const dir of [brand, join(brand, 'legal')]) { chmodSync(dir, 0o755) }
+    for (const file of ['brand.json', 'legal/_terms.txt']) { chmodSync(join(brand, file), 0o644) }
     // The page helper speaks plain HTTP to one address; this carries it to the proxy as the company's address, and
     // as `cloudflared` would on the host behind the tunnel.
     relay = createServer((req, res) => {
@@ -477,6 +478,8 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('a backup of an install
     expect(readFileSync(is.password, 'utf8')).toBe(readFileSync(was.password, 'utf8'))
     expect(statSync(is.identity).mode & 0o777).toBe(0o600)
     expect(secrets).toContain(await docker('exec', `popos-${slug}-server-1`, 'cat', '/state/server.key'))
+    const terms = await fetch(`${http}/brand/legal/terms`)
+    await expect(terms.text()).resolves.toBe('fictional terms')
 
     // No key from before opens anything, whoever's it was.
     for (const who of ['olga', 'ana', 'bia', 'caio', 'davi', 'fabi']) expect((await get('/session', who)).status, who).toBe(401)
