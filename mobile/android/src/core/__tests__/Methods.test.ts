@@ -1041,9 +1041,16 @@ it.each([
   ['the conversation has the one that asks', 'Chat.swift', /\n {16}if let c = store\.conversation\(conversationId\), !c\.isChannel, let a = store\.agent\(c\.name\), a\.shownInTest \{ AgentInTestOver\(agent: a\) \}\n/],
   ['which asks of a tap where it is and since when it is there', 'AgentTest.swift', /struct AgentInTestOver: View \{(?:(?!\n\}\n)[^])*\n {8}AgentInTest\(agent: agent\) \{ standing\.takes\(store, place: place\) \}\n {12}\.ends\(\$place\)\n {12}\.stands\(\$standing, among: agent\.id\)\n/],
   ['before it releases the agent', 'AgentTest.swift', /Button\("Liberar para a equipe"\) \{ if takes\(\) \{ Task \{ await release\(\) \} \} \}/],
-  ['but on the page of the agent, where nothing moves it, any tap does', 'AgentTest.swift', /struct AgentInTest: View \{(?:(?!\n\}\n)[^])*\n {4}var takes: \(\) -> Bool = \{ true \}\n/],
-  ['which has it so', 'Screens.swift', /\n {24}AgentInTest\(agent: a\)\n/],
+  ['and no screen has one that does not ask', 'AgentTest.swift', /\nprivate struct AgentInTest: View \{(?:(?!\n\}\n)[^])*\n {4}let takes: \(\) -> Bool\n/],
 ])('an agent in test over the field, on the iPhone: %s', (_, file, code) => {
+  expect(readFileSync(join(mobile, 'ios/Tucano', file), 'utf8')).toMatch(code)
+})
+
+// And on its page, where only since when it is there counts. Android's is run (AgentPage.test.ts).
+it.each([
+  ['the page has the one that asks, made anew when the notice comes back', 'Screens.swift', /struct AgentScreen: View \{(?:(?!\n\}\n)[^])*\n {24}if a\.shownInTest \{ AgentInTestOnPage\(agent: a\) \}\n/],
+  ['which asks of a tap since when the button is on screen, and not where', 'AgentTest.swift', /struct AgentInTestOnPage: View \{(?:(?!\n\}\n)[^])*\n {8}AgentInTest\(agent: agent\) \{ standing\.takes\(store\) \}\n {12}\.stands\(\$standing, among: "\\\(shown && tabShown\) \\\(store\.releases\(agent\)\)"\)\n {12}\.onAppear \{ shown = true \}\n {12}\.onDisappear \{ shown = false \}\n {4}\}\n/],
+])('an agent in test on its page, on the iPhone: %s', (_, file, code) => {
   expect(readFileSync(join(mobile, 'ios/Tucano', file), 'utf8')).toMatch(code)
 })
 

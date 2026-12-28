@@ -29,7 +29,7 @@ import { alpha, body, display, useTheme, type Color } from '../ui/Theme';
 import { When } from '../ui/When';
 import { AgentEditor } from './AgentEditor';
 import { AgentMemoriesOf } from './AgentMemories';
-import { AgentInTest, TestBadge } from './AgentTest';
+import { AgentInTestOnPage, TestBadge } from './AgentTest';
 import { AgentExport, AgentImport } from './AgentTransfer';
 import { computerWord } from './Computers';
 import { startsInvites } from './Invites';
@@ -263,7 +263,7 @@ export function AgentScreen({ agentId }: { agentId: string }) {
       <ScrollView style={{ flex: 1 }}>
         <AgentHero store={store} a={a} />
         <View style={{ paddingHorizontal: 20, paddingTop: 20, paddingBottom: 28, gap: 22 }}>
-          <AgentInTest agent={a} />
+          <AgentInTestOnPage agent={a} />
           {latest && <Pressable accessibilityRole="button" onPress={()=>store.openResult(latest)} style={{backgroundColor:T.panel,borderRadius:20,padding:16,gap:8}}>
             <Text style={[body(15,'semibold'),{color:T.actionText}]}>{t('Última entrega')} · {When.ago(latest.at)}</Text>
             <Text numberOfLines={3} style={[body(15),{color:T.text2}]}>{latest.text}</Text>
