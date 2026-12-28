@@ -85,7 +85,7 @@ vi.setConfig({ hookTimeout: 30_000, testTimeout: 30_000 });
 let view: View;
 beforeAll(async () => {
   if (browser) {
-    view = await browser.newPage({ viewport: { height: 700, width: 1280 } });
+    view = await browser.newPage();
   }
 });
 
@@ -119,8 +119,9 @@ const postgres = postgresSnapshot(
 );
 const show = async (
   says: Partial<UpdateState>,
-  { rows = false, width = SIDEBAR_DEFAULT } = {}
+  { page = 1280, rows = false, width = SIDEBAR_DEFAULT } = {}
 ): Promise<void> => {
+  await view.setViewportSize({ height: 700, width: page });
   setLang("pt");
   setServed(rows ? {} : postgres);
   state = { ...getState(), people: [ana], ready: true, you: "ana" };
@@ -160,6 +161,26 @@ describe.skipIf(!browser)("the note of a newer desktop app", () => {
     await show({ status: "off" }, { rows: true });
     await expect(footHeight()).resolves.toBeGreaterThan(40);
   });
+
+  // On a phone the bar is a drawer over the page. What hangs from it isn't the page's to scroll, so the bar is measured too.
+  it.each([1280, 390, 320])(
+    "leaves nothing to scroll with nothing to say, at %i px",
+    async (page) => {
+      await show({ status: "off" }, { page });
+      const spare = await view
+        .locator(".sidebar__foot")
+        .getByRole("status")
+        .evaluate((note) => {
+          const whole = document.scrollingElement!;
+          const [below, underBar] = [whole, note.closest(".sidebar")!].map(
+            (box) => box.scrollHeight - box.clientHeight
+          );
+          note.scrollIntoView();
+          return { below, moved: whole.scrollTop, underBar };
+        });
+      expect(spare).toStrictEqual({ below: 0, moved: 0, underBar: 0 });
+    }
+  );
 
   const failed = { errorKind: "other", status: "error" } as const;
 

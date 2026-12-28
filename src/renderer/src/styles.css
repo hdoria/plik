@@ -18105,6 +18105,11 @@ button.agent-card__now:hover {
   padding: 0;
   border: 0;
 }
+/* Empty, that place is still 1px tall, and a foot with no buttons is 0, at the window's bottom edge. Left where it falls,
+   it hangs past the edge, and the whole page gets 1px to scroll. The bottom is .app's, or the bar's while it floats. */
+.sidebar__foot > .sr-only {
+  bottom: 0;
+}
 .sidebar__foot-rows {
   display: flex;
   flex-direction: column;
