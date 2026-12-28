@@ -39,7 +39,7 @@ struct WikiScreen: View {
                         Text(searchError).font(.callout).foregroundStyle(Theme.text2)
                         Button("Tentar novamente") { attempt += 1 }
                     } else if hits.isEmpty {
-                        Text("Nada na wiki com isso.").font(.system(size: 15)).foregroundStyle(Theme.text3).frame(maxWidth: .infinity).padding(.top, 30)
+                        Text("Nada na wiki com isso.").textStyle(.body).foregroundStyle(Theme.text3).frame(maxWidth: .infinity).padding(.top, 30)
                     } else {
                         rows(hits.map { (title: $0.title, line: $0.snippet) }, markdown: true)
                     }
@@ -48,10 +48,10 @@ struct WikiScreen: View {
                         NavigationLink(value: Route.wikiChanges) {
                             HStack(spacing: 12) {
                                 IconTile(systemImage: "tray.full", size: 36)
-                                Text("\(index.pending) mudanças esperando sua aprovação").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.actionText)
+                                Text("\(index.pending) mudanças esperando sua aprovação").textStyle(.body, .semibold).foregroundStyle(Theme.actionText)
                                     .multilineTextAlignment(.leading)
                                 Spacer(minLength: 0)
-                                Image(systemName: "chevron.right").font(.system(size: 13, weight: .bold)).foregroundStyle(Theme.actionText)
+                                Image(systemName: "chevron.right").symbol(13, .bold).foregroundStyle(Theme.actionText)
                             }
                             .padding(14)
                             .background(Theme.accentSoft, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
@@ -102,14 +102,14 @@ struct WikiScreen: View {
 
     private var searchField: some View {
         HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text3)
+            Image(systemName: "magnifyingglass").symbol(15, .semibold).foregroundStyle(Theme.text3)
             TextField("Buscar na wiki", text: $query).submitLabel(.search).autocorrectionDisabled()
             if !query.isEmpty {
                 Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.text3).frame(width: 32, height: 32) }
                     .buttonStyle(.plain).accessibilityLabel("Limpar a busca")
             }
         }
-        .font(.system(size: 16))
+        .textStyle(.field)
         .padding(.leading, 14).padding(.trailing, 6)
         .frame(minHeight: 44)
         .background(Theme.sunk, in: Capsule())
@@ -122,14 +122,14 @@ struct WikiScreen: View {
                 NavigationLink(value: Route.wiki(p.title)) {
                     HStack(spacing: 10) {
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(p.title).font(.system(size: 16, weight: .semibold)).foregroundStyle(Theme.text).multilineTextAlignment(.leading)
+                            Text(p.title).textStyle(.message, .semibold).foregroundStyle(Theme.text).multilineTextAlignment(.leading)
                             if !p.line.isEmpty {
                                 Text(markdown ? ((try? AttributedString(markdown: p.line)) ?? AttributedString(p.line)) : AttributedString(p.line))
-                                    .font(.system(size: 14)).foregroundStyle(Theme.text2).lineLimit(2).multilineTextAlignment(.leading)
+                                    .textStyle(.detail).foregroundStyle(Theme.text2).lines(2, large: 4).multilineTextAlignment(.leading)
                             }
                         }
                         Spacer(minLength: 0)
-                        Image(systemName: "chevron.right").font(.system(size: 13, weight: .bold)).foregroundStyle(Theme.text3)
+                        Image(systemName: "chevron.right").symbol(13, .bold).foregroundStyle(Theme.text3)
                     }
                     .padding(.vertical, 12)
                     .frame(minHeight: 52)
@@ -212,7 +212,7 @@ struct WikiPageScreen: View {
                         Text(page.title).font(.largeTitle.bold())
                         Text("Atualizada \(When.ago(page.updatedAt))").font(.caption).foregroundStyle(Theme.text3)
                     }
-                    MarkdownView(text: page.body, size: 17)
+                    MarkdownView(text: page.body, style: .name)
                     if !page.backlinks.isEmpty {
                         VStack(alignment: .leading, spacing: 8) {
                             Text("Citada em").font(.headline)

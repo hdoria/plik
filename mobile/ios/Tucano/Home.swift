@@ -103,7 +103,7 @@ struct Home: View {
             Color.black.opacity(0.28).ignoresSafeArea()
             VStack(spacing: 14) {
                 ProgressView().controlSize(.large).tint(Theme.text2)
-                Text("Conectando ao seu Tucano…").font(.system(size: 16, weight: .semibold)).foregroundStyle(Theme.text)
+                Text("Conectando ao seu Tucano…").textStyle(.message, .semibold).foregroundStyle(Theme.text)
             }
             .padding(.horizontal, 28).padding(.vertical, 24)
             .background(Theme.panel, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
@@ -125,10 +125,10 @@ struct Home: View {
                                 Image("Toucan").resizable().scaledToFill().frame(width: 44, height: 44)
                                     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                                     .accessibilityHidden(true)
-                                Text(s.name).font(.system(size: 16, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
+                                Text(s.name).textStyle(.message, .semibold).foregroundStyle(Theme.text).lines(1)
                                 Spacer()
                                 if s.id == active?.id {
-                                    Image(systemName: "checkmark.circle.fill").font(.system(size: 20)).foregroundStyle(Theme.actionText)
+                                    Image(systemName: "checkmark.circle.fill").symbol(20).foregroundStyle(Theme.actionText)
                                         .accessibilityLabel(String(localized: "Aberto agora"))
                                 }
                             }
@@ -273,8 +273,8 @@ struct Welcome: View {
                     Spacer()
                     Button(action: scan) {
                         Label("Ler QR", systemImage: "qrcode.viewfinder")
-                            .font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text)
-                            .padding(.horizontal, 16).frame(height: 44)
+                            .textStyle(.body, .semibold).foregroundStyle(Theme.text)
+                            .padding(.horizontal, 16).frame(minHeight: 44)
                             .background(Theme.panel, in: Capsule())
                             .shadow(color: .black.opacity(0.06), radius: 9, y: 6)
                     }
@@ -283,6 +283,7 @@ struct Welcome: View {
                 }
 
                 WelcomeHero()
+                    .dynamicTypeSize(.large) // a drawing: its words are part of it
                     .frame(width: 342, height: 330)
                     .scaleEffect(scale)
                     .frame(maxWidth: .infinity)
@@ -290,11 +291,11 @@ struct Welcome: View {
                     .padding(.top, 6)
 
                 Text("Seu time de IA,\nno seu bolso.")
-                    .font(.display(38, .black)).tracking(-0.5)
+                    .titleStyle(.opening).tracking(-0.5)
                     .foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 8)
                 Text("Agentes que pesquisam, escrevem e organizam por você. Você só diz o que precisa.")
-                    .font(.system(size: 17)).lineSpacing(3).foregroundStyle(Theme.text2)
+                    .textStyle(.name).lineSpacing(3).foregroundStyle(Theme.text2)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 12)
 
@@ -311,6 +312,7 @@ struct Welcome: View {
             .padding(.horizontal, 24)
             .padding(.top, 10)
             .padding(.bottom, 8)
+            .fillsOrScrolls()
         }
         .background(Theme.bg.ignoresSafeArea())
         .animation(.spring(duration: 0.4), value: copiedLink)
@@ -327,11 +329,11 @@ struct Welcome: View {
             HStack(spacing: 12) {
                 IconTile(systemImage: "link", size: 36)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("Link do Tucano copiado").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text)
-                    Text("Toque pra conectar com ele").font(.system(size: 13)).foregroundStyle(Theme.text3)
+                    Text("Link do Tucano copiado").textStyle(.body, .semibold).foregroundStyle(Theme.text)
+                    Text("Toque pra conectar com ele").textStyle(.note).foregroundStyle(Theme.text3)
                 }
                 Spacer(minLength: 8)
-                Text("Conectar").font(.system(size: 15, weight: .bold)).foregroundStyle(Theme.actionText)
+                Text("Conectar").textStyle(.body, .bold).foregroundStyle(Theme.actionText)
             }
             .padding(.horizontal, 14).padding(.vertical, 12)
             .background(Theme.panel, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
@@ -367,9 +369,9 @@ private struct WelcomeHero: View {
         .overlay(alignment: .bottomLeading) {
             HStack(spacing: 5) {
                 Text("Pesquisei 12 fontes")
-                Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.good)
+                Image(systemName: "checkmark").symbol(11, .bold).foregroundStyle(Theme.good)
             }
-            .font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
+            .textStyle(.note, .semibold).foregroundStyle(Theme.text)
             .padding(.horizontal, 12).padding(.vertical, 8)
             .background(Theme.panel, in: UnevenRoundedRectangle(topLeadingRadius: 16, bottomLeadingRadius: 4, bottomTrailingRadius: 16, topTrailingRadius: 16, style: .continuous))
             .shadow(color: .black.opacity(0.10), radius: 9, y: 6)
@@ -400,13 +402,13 @@ private struct NoTucanoSheet: View {
             HStack {
                 Spacer()
                 Button { dismiss() } label: {
-                    Image(systemName: "xmark").font(.system(size: 15, weight: .bold)).foregroundStyle(Theme.text2)
+                    Image(systemName: "xmark").fixedSymbol(15, .bold).foregroundStyle(Theme.text2)
                         .frame(width: 44, height: 44).background(Theme.chip, in: Circle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(String(localized: "Fechar"))
             }
-            Headline(title: String(localized: "Ainda não tem um Tucano?"), subtitle: String(localized: "O app conecta num Tucano que já existe. Ele pode vir de dois lugares."), size: 30)
+            Headline(title: String(localized: "Ainda não tem um Tucano?"), subtitle: String(localized: "O app conecta num Tucano que já existe. Ele pode vir de dois lugares."), style: .page)
                 .padding(.top, 4)
             VStack(alignment: .leading, spacing: 18) {
                 row("envelope", tint: Theme.actionText, fill: Theme.accentSoft,
@@ -424,6 +426,7 @@ private struct NoTucanoSheet: View {
             .buttonStyle(.soft)
         }
         .padding(.horizontal, 24).padding(.top, 14).padding(.bottom, 20)
+        .fillsOrScrolls()
         .background(Theme.bg.ignoresSafeArea())
         .presentationDetents([.medium, .large])
         .presentationCornerRadius(34)
@@ -433,8 +436,8 @@ private struct NoTucanoSheet: View {
         HStack(alignment: .top, spacing: 14) {
             IconTile(systemImage: icon, tint: tint, fill: fill, size: 44)
             VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.system(size: 17, weight: .bold)).foregroundStyle(Theme.text)
-                Text(text).font(.system(size: 15)).lineSpacing(2).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
+                Text(title).textStyle(.name, .bold).foregroundStyle(Theme.text)
+                Text(text).textStyle(.body).lineSpacing(2).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
             }
         }
     }

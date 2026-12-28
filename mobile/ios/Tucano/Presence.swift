@@ -116,7 +116,7 @@ struct Flow: Layout {
         for row in arrange(bounds.width, subviews) {
             var x = bounds.minX
             for i in row.items {
-                let size = subviews[i].sizeThatFits(.unspecified)
+                let size = subviews[i].size(within: bounds.width)
                 subviews[i].place(at: CGPoint(x: x, y: y + (row.height - size.height) / 2), proposal: ProposedViewSize(size))
                 x += size.width + spacing
             }
@@ -129,7 +129,7 @@ struct Flow: Layout {
     private func arrange(_ maxWidth: CGFloat, _ subviews: Subviews) -> [Row] {
         var rows: [Row] = [Row()]
         for i in subviews.indices {
-            let size = subviews[i].sizeThatFits(.unspecified)
+            let size = subviews[i].size(within: maxWidth)
             let needed = rows[rows.count - 1].items.isEmpty ? size.width : rows[rows.count - 1].width + spacing + size.width
             if needed > maxWidth && !rows[rows.count - 1].items.isEmpty {
                 rows.append(Row(items: [i], width: size.width, height: size.height))

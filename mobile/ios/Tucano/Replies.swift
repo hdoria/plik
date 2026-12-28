@@ -15,7 +15,7 @@ private struct ReplyWords: View {
 
     var body: some View {
         if live.text.contains(where: { !$0.isWhitespace }) {
-            MarkdownView(text: live.text, size: 16).foregroundStyle(Theme.text)
+            MarkdownView(text: live.text).foregroundStyle(Theme.text)
                 .padding(.horizontal, 16).padding(.vertical, 13)
                 .background(Theme.panel, in: Bubble(mine: false))
         }
@@ -37,7 +37,7 @@ struct GoingReplies: View {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 8) {
                         WorkingDots()
-                        Text(text(reply)).font(.system(size: 15)).foregroundStyle(Theme.text2)
+                        Text(text(reply)).textStyle(.body).foregroundStyle(Theme.text2)
                     }
                     .frame(minHeight: 32)
                     // In a channel, an answer that goes to a thread is read there.
@@ -89,7 +89,7 @@ struct ReplyAttempts: View {
         VStack(spacing: 8) {
             ForEach(ended.filter { !away.contains($0.id) }) { reply in
                 HStack(spacing: 8) {
-                    Text(text(reply, over: reply.id == over?.id)).font(.system(size: 14)).foregroundStyle(Theme.text2).frame(maxWidth: .infinity, alignment: .leading)
+                    Text(text(reply, over: reply.id == over?.id)).textStyle(.detail).foregroundStyle(Theme.text2).frame(maxWidth: .infinity, alignment: .leading)
                     if reply.id == over?.id {
                         EmptyView()
                     } else if reply.attempt == .goOn {
@@ -98,7 +98,7 @@ struct ReplyAttempts: View {
                         ReplyPill(title: "Tentar de novo", icon: "arrow.clockwise", fill: Theme.accentSoft, text: Theme.actionText) { trying = reply }
                     }
                     Button { away.insert(reply.id) } label: {
-                        Image(systemName: "xmark").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text3).frame(width: 44, height: 44).contentShape(Rectangle())
+                        Image(systemName: "xmark").fixedSymbol(13, .semibold).foregroundStyle(Theme.text3).frame(width: 44, height: 44).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain).accessibilityLabel("Dispensar")
                 }
@@ -190,7 +190,7 @@ private struct ReplyPill: View {
 
     var body: some View {
         Button(action: action) {
-            Label(title, systemImage: icon).font(.system(size: 13, weight: .semibold)).foregroundStyle(text)
+            Label(title, systemImage: icon).textStyle(.note, .semibold).foregroundStyle(text)
                 .padding(.horizontal, 14).frame(minHeight: 34)
                 .background(fill, in: Capsule())
                 .contentShape(Capsule())

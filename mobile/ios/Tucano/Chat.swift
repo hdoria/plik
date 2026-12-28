@@ -107,9 +107,9 @@ struct ChatScreen: View {
             HStack(spacing: 10) {
                 GroupFace(agents: members(c), size: 40, working: !busy.isEmpty, ring: Theme.panel)
                 VStack(alignment: .leading, spacing: 0) {
-                    Text("# \(c.name)").font(.system(size: 17, weight: .bold)).foregroundStyle(Theme.text).lineLimit(1)
+                    Text("# \(c.name)").textStyle(.barName, .bold).foregroundStyle(Theme.text).lineLimit(1)
                     Text(busy.isEmpty ? (c.members.count == 1 ? String(localized: "1 agente") : String(localized: "\(c.members.count) agentes")) : busy.count == 1 ? "\(busy[0].name) está trabalhando…" : "\(busy.count) trabalhando…")
-                        .font(.system(size: 13)).foregroundStyle(busy.isEmpty ? Theme.text3 : Theme.actionText).lineLimit(1)
+                        .textStyle(.barNote).foregroundStyle(busy.isEmpty ? Theme.text3 : Theme.actionText).lineLimit(1)
                 }
                 Spacer(minLength: 0)
             }
@@ -125,8 +125,8 @@ struct ChatScreen: View {
             HStack(spacing: 10) {
                 AgentFace(agent: a, size: 40, working: working)
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(a.name).font(.system(size: 17, weight: .bold)).foregroundStyle(Theme.text).lineLimit(1)
-                    Text(work.map(Activity.word) ?? a.role).font(.system(size: 13, weight: working ? .semibold : .regular))
+                    Text(a.name).textStyle(.barName, .bold).foregroundStyle(Theme.text).lineLimit(1)
+                    Text(work.map(Activity.word) ?? a.role).textStyle(.barNote, working ? .semibold : .regular)
                         .foregroundStyle(working ? Theme.actionText : Theme.agentText(a.color, custom: a.customColor)).lineLimit(1)
                         .contentTransition(.opacity)
                 }
@@ -360,7 +360,7 @@ private struct MessageList: View {
 
     private func endButton(_ proxy: ScrollViewProxy) -> some View {
         Button { goToEnd(proxy, animated: true) } label: {
-            Image(systemName: "arrow.down").font(.system(size: 17, weight: .semibold)).foregroundStyle(Theme.actionText)
+            Image(systemName: "arrow.down").fixedSymbol(17, .semibold).foregroundStyle(Theme.actionText)
                 .frame(width: 44, height: 44)
                 .background(Theme.panel, in: Circle())
                 .overlay(Circle().stroke(Theme.border, lineWidth: 1))
@@ -469,10 +469,10 @@ struct Hello: View {
         let examples = agent.kind == "tuca" || store.offOver(conversationId, thread: nil) != nil ? [] : Suggestions.examples(for: agent)
         VStack(alignment: .leading, spacing: 10) {
             Text(Greeting.line(for: agent, you: store.me?.firstName))
-                .font(.system(size: 16)).lineSpacing(3).foregroundStyle(Theme.text)
+                .textStyle(.message).lineSpacing(3).foregroundStyle(Theme.text)
                 .padding(.horizontal, 16).padding(.vertical, 13)
                 .background(Theme.panel, in: Bubble(mine: false))
-                .frame(maxWidth: 300, alignment: .leading)
+                .widest(300)
             if !examples.isEmpty {
                 Flow(spacing: 8) {
                     ForEach(examples, id: \.self) { e in
@@ -482,7 +482,7 @@ struct Hello: View {
                             sending = e
                             Task { await store.send(e, to: conversationId, same: store.suggestedSends); sending = nil }
                         } label: {
-                            Text(e).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.agentText(agent.color, custom: agent.customColor))
+                            Text(e).textStyle(.detail, .semibold).foregroundStyle(Theme.agentText(agent.color, custom: agent.customColor))
                                 .multilineTextAlignment(.leading)
                                 .padding(.horizontal, 14).padding(.vertical, 9).frame(minHeight: 36)
                                 .background(Theme.agentSoft(agent.color, custom: agent.customColor), in: Capsule())
@@ -579,7 +579,7 @@ struct MessageRow: View, Equatable {
                 let made = store.artifacts(of: message.id)
                 if !made.isEmpty { ArtifactStrip(artifacts: made) }
                 if !text.isEmpty || made.isEmpty {
-                    MarkdownView(text: text, size: 16, links: .white)
+                    MarkdownView(text: text, links: .white)
                         .foregroundStyle(.white)
                         .padding(.horizontal, 16).padding(.vertical, 12)
                         .background(Theme.action, in: Bubble(mine: true, tail: tail))
@@ -634,7 +634,7 @@ struct MessageRow: View, Equatable {
         return HStack(alignment: .bottom, spacing: 8) {
             if named {
                 if !tail { Color.clear.frame(width: 34, height: 1) } else if routine != nil {
-                    Image(systemName: "clock.arrow.circlepath").font(.system(size: 16, weight: .semibold)).foregroundStyle(Theme.actionText).frame(width: 34, height: 34).background(Theme.accentSoft, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    Image(systemName: "clock.arrow.circlepath").fixedSymbol(16, .semibold).foregroundStyle(Theme.actionText).frame(width: 34, height: 34).background(Theme.accentSoft, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 } else {
                     AgentFace(agent: agent, size: 34)
                 }
@@ -649,7 +649,7 @@ struct MessageRow: View, Equatable {
                 }
                 if !text.isEmpty {
                     VStack(alignment: .leading, spacing: 12) {
-                        MarkdownView(text: text, size: 16).foregroundStyle(Theme.text)
+                        MarkdownView(text: text).foregroundStyle(Theme.text)
                         sources
                     }
                     .padding(.horizontal, 16).padding(.vertical, 13)
@@ -676,7 +676,7 @@ struct MessageRow: View, Equatable {
                     Button { openURL(url) } label: {
                         HStack(spacing: 6) {
                             Circle().fill(Sources.color(url)).frame(width: 14, height: 14)
-                            Text(Sources.site(url)).lineLimit(1)
+                            Text(Sources.site(url)).lines(1)
                         }
                         .modifier(SourceChip())
                     }
@@ -714,13 +714,13 @@ struct MessageRow: View, Equatable {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(n == 1 ? "1 resposta · \(When.ago(last.at))" : "\(n) respostas · \(When.ago(last.at))").font(.caption2.weight(.semibold)).foregroundStyle(Theme.actionText)
                         Text(work != nil ? "\(store.agent(work?.agentId)?.name ?? String(localized: "Agente")) está respondendo…" : "\(last.author.isHuman ? store.name(ofPerson: last.author.personId ?? store.you) : who?.name ?? String(localized: "Agente")): \(last.text.replacingOccurrences(of: #"[*_`#>]"#, with: "", options: .regularExpression))")
-                            .font(.caption).foregroundStyle(Theme.text2).lineLimit(1)
+                            .font(.caption).foregroundStyle(Theme.text2).lines(1, large: 2)
                     }
                     Image(systemName: "chevron.right").font(.caption2.weight(.bold)).foregroundStyle(Theme.text3)
                 }
                 .padding(.horizontal, 12).padding(.vertical, 8)
                 .background(Theme.panel, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .frame(maxWidth: 300, alignment: .leading)
+                .widest(300)
             }
             .buttonStyle(.plain)
         } else if !inThread, inChannel, message.author.agentId != nil || (message.author.personId != nil && !store.isMine(message.author)) {
@@ -737,7 +737,7 @@ extension EnvironmentValues {
 /// A source's chip: small, round, on the paper.
 private struct SourceChip: ViewModifier {
     func body(content: Content) -> some View {
-        content.font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.text2)
+        content.textStyle(.label, .semibold).foregroundStyle(Theme.text2)
             .padding(.horizontal, 10).frame(minHeight: 28)
             .background(Theme.bg, in: Capsule())
             .contentShape(Capsule())
@@ -775,14 +775,14 @@ struct Composer: View {
                     HStack(spacing: 8) {
                         ForEach(Array(options)) { a in
                             Button { mention(a.handle) } label: {
-                                HStack(spacing: 6) { AgentFace(agent: a, size: 24); Text(a.name).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text) }
+                                HStack(spacing: 6) { AgentFace(agent: a, size: 24); Text(a.name).textStyle(.detail, .semibold).foregroundStyle(Theme.text) }
                                     .padding(.leading, 6).padding(.trailing, 12).frame(minHeight: 36).background(Theme.panel, in: Capsule())
                             }
                             .buttonStyle(.plain)
                         }
                         ForEach(Array(people)) { p in
                             Button { mention(p.handle) } label: {
-                                HStack(spacing: 6) { PersonFace(person: p, size: 24); Text(p.name).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text) }
+                                HStack(spacing: 6) { PersonFace(person: p, size: 24); Text(p.name).textStyle(.detail, .semibold).foregroundStyle(Theme.text) }
                                     .padding(.leading, 6).padding(.trailing, 12).frame(minHeight: 36).background(Theme.panel, in: Capsule())
                             }
                             .buttonStyle(.plain)
@@ -831,12 +831,12 @@ struct Composer: View {
                     HStack(spacing: 8) {
                         ForEach(Array(draft.docs.enumerated()), id: \.offset) { i, doc in
                             HStack(spacing: 6) {
-                                Image(systemName: "doc.fill").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text3)
-                                Text(doc.name).font(.footnote.weight(.semibold)).foregroundStyle(Theme.text).lineLimit(1).frame(maxWidth: 180, alignment: .leading)
+                                Image(systemName: "doc.fill").symbol(13, .semibold).foregroundStyle(Theme.text3)
+                                Text(doc.name).font(.footnote.weight(.semibold)).foregroundStyle(Theme.text).lines(1, large: 2).widest(180)
                                 Button { draft.docs.remove(at: i) } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.text3) }
                                     .accessibilityLabel("Tirar o arquivo")
                             }
-                            .padding(.leading, 11).padding(.trailing, 8).frame(height: 36)
+                            .padding(.leading, 11).padding(.trailing, 8).frame(minHeight: 36)
                             .background(Theme.panel, in: Capsule())
                         }
                     }
@@ -871,7 +871,7 @@ struct Composer: View {
                     .disabled(draft.images.count >= Attach.maxPhotos)
                 Button("Arquivo", systemImage: "doc") { pickFiles = true }
             } label: {
-                Image(systemName: draft.sending == nil ? "plus" : "arrow.up").font(.system(size: 19, weight: .bold)).foregroundStyle(Theme.text)
+                Image(systemName: draft.sending == nil ? "plus" : "arrow.up").fixedSymbol(19, .bold).foregroundStyle(Theme.text)
                     .frame(width: 44, height: 44).background(Theme.panel, in: Circle())
                     .symbolEffect(.pulse, isActive: draft.sending != nil)
             }
@@ -888,14 +888,14 @@ struct Composer: View {
             .onChange(of: photos) { load() }
             HStack(alignment: .bottom, spacing: 6) {
                 TextField(dictation.listening ? String(localized: "Ouvindo…") : placeholder, text: $draft.text, axis: .vertical)
-                    .font(.system(size: 16))
+                    .textStyle(.field)
                     .lineLimit(1...6)
                     .focused($focused)
                     .accessibilityIdentifier("composer")
                     .padding(.leading, 16).padding(.vertical, 13)
                 if dictation.listening || (draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && draft.images.isEmpty && draft.docs.isEmpty) {
                     Button { ReplyReader.shared.stop(); dictation.toggle { draft.text = $0 } } label: {
-                        Image(systemName: dictation.listening ? "stop.fill" : "mic.fill").font(.system(size: 16, weight: .semibold)).foregroundStyle(.white)
+                        Image(systemName: dictation.listening ? "stop.fill" : "mic.fill").fixedSymbol(16, .semibold).foregroundStyle(.white)
                             .frame(width: 38, height: 38).background(dictation.listening ? Theme.danger : Theme.action, in: Circle())
                             .symbolEffect(.pulse, isActive: dictation.listening)
                     }
@@ -906,7 +906,7 @@ struct Composer: View {
                 if canSend {
                     Button(action: send) {
                         Group {
-                            if draft.busy { ProgressView().tint(.white) } else { Image(systemName: "arrow.up").font(.system(size: 16, weight: .bold)) }
+                            if draft.busy { ProgressView().tint(.white) } else { Image(systemName: "arrow.up").fixedSymbol(16, .bold) }
                         }
                         .foregroundStyle(.white)
                         .frame(width: 38, height: 38).background(Theme.action, in: Circle())
@@ -930,7 +930,7 @@ struct Composer: View {
         let written = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
         return VStack(alignment: .leading, spacing: 6) {
             if !written.isEmpty {
-                Text(written).foregroundStyle(Theme.text).lineLimit(6).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                Text(written).foregroundStyle(Theme.text).lines(6, large: 12).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             }
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 14) { unsentActions(written) }
@@ -1074,7 +1074,7 @@ private struct SendFiles: View {
     private var option: some View {
         Button { draft.leave = on ? nil : offer.leave } label: {
             HStack(spacing: 10) {
-                Image(systemName: on ? "checkmark.circle.fill" : "circle").font(.system(size: 20)).foregroundStyle(on ? Theme.accent : Theme.text3)
+                Image(systemName: on ? "checkmark.circle.fill" : "circle").symbol(20).foregroundStyle(on ? Theme.accent : Theme.text3)
                 VStack(alignment: .leading, spacing: 2) {
                     title.font(.subheadline.weight(.medium)).foregroundStyle(Theme.text)
                     if on { Text(hint).font(.caption) }
@@ -1179,7 +1179,7 @@ private struct FavoritesPanel: View {
                             }
                         } label: {
                             if let m = store.messageById(item.id), m.conversationId == chat, !m.text.isEmpty {
-                                Text(verbatim: m.text).lineLimit(3)
+                                Text(verbatim: m.text).lines(3, large: 6)
                             } else { Text("Abrir mensagem") }
                         }
                         Spacer()
