@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import { BackHandler, Linking, Platform, TurboModuleRegistry, type StyleProp, type TurboModule, type ViewStyle } from 'react-native';
+import { useEffect, useRef, useState, type ComponentRef } from 'react';
+import { BackHandler, Linking, Platform, TurboModuleRegistry, View, type StyleProp, type TurboModule, type ViewStyle } from 'react-native';
 import WebView, { type WebViewNavigation } from 'react-native-webview';
 import type { FileDownloadEvent, ShouldStartLoadRequest, WebViewErrorEvent, WebViewNavigationEvent, WebViewOpenWindowEvent, WebViewSource } from 'react-native-webview/lib/WebViewTypes';
 import { File } from 'expo-file-system';
@@ -42,6 +42,7 @@ export function ServerWebView({
   style?: StyleProp<ViewStyle>;
 }) {
   const web = useRef<WebView<object>>(null);
+  const box = useRef<ComponentRef<typeof View>>(null);
   const latest = useRef({ onOpenWindow, onShown, onDownloaded });
   latest.current = { onOpenWindow, onShown, onDownloaded };
   const hasPage = useRef(false);
@@ -64,7 +65,7 @@ export function ServerWebView({
       // Downloads come here (Android), not to the phone's Downloads folder: fetched signed in, then shared.
       if (Platform.OS === 'android') {
         for (let i = 0; i < 10 && live && stopDownloads == null; i++) {
-          stopDownloads = await takeDownloads(web.current, (url, disposition, mime) => void take(url, disposition, mime));
+          stopDownloads = await takeDownloads(box.current, (url, disposition, mime) => void take(url, disposition, mime));
           if (stopDownloads == null) await delay(32);
         }
         if (!live) stopDownloads?.();
@@ -72,7 +73,7 @@ export function ServerWebView({
       if (server.pin != null) {
         // The native view may come a frame after the commit: a few tries.
         for (let i = 0; i < 10 && live; i++) {
-          if (await pinWebView(web.current)) break;
+          if (await pinWebView(box.current)) break;
           await delay(32);
         }
       }
@@ -138,35 +139,38 @@ export function ServerWebView({
   };
 
   return (
-    <WebView<object>
-      ref={web}
-      // The page's 100% is the view's height.
-      style={[{ flex: 1 }, style]}
-      source={source ?? undefined}
-      originWhitelist={['*']}
-      javaScriptEnabled
-      domStorageEnabled
-      mediaPlaybackRequiresUserAction={false}
-      allowsInlineMediaPlayback
-      setSupportMultipleWindows
-      javaScriptCanOpenWindowsAutomatically
-      allowFileAccess={false}
-      allowFileAccessFromFileURLs={false}
-      allowUniversalAccessFromFileURLs={false}
-      thirdPartyCookiesEnabled={false}
-      sharedCookiesEnabled={false}
-      // The page's own errors, in a debug build's inspector (chrome://inspect, Safari's Develop).
-      webviewDebuggingEnabled={__DEV__}
-      // The microphone, for dictation: the system asks the person the first time (iOS asks per page).
-      mediaCapturePermissionGrantType="prompt"
-      onShouldStartLoadWithRequest={shouldStart}
-      onOpenWindow={openWindow}
-      onFileDownload={(e: FileDownloadEvent) => void take(e.nativeEvent.downloadUrl, null, null)}
-      onLoadStart={shows}
-      onNavigationStateChange={(n: WebViewNavigation) => setCanGoBack(n.canGoBack)}
-      // The WebView's own error page stays, as the Kotlin's (no overlay of the library's).
-      onError={(e: WebViewErrorEvent) => e.preventDefault()}
-    />
+    // The view around it is what the native side finds: the ref of a WebView only has its commands.
+    <View ref={box} collapsable={false} style={{ flex: 1 }}>
+      <WebView<object>
+        ref={web}
+        // The page's 100% is the view's height.
+        style={[{ flex: 1 }, style]}
+        source={source ?? undefined}
+        originWhitelist={['*']}
+        javaScriptEnabled
+        domStorageEnabled
+        mediaPlaybackRequiresUserAction={false}
+        allowsInlineMediaPlayback
+        setSupportMultipleWindows
+        javaScriptCanOpenWindowsAutomatically
+        allowFileAccess={false}
+        allowFileAccessFromFileURLs={false}
+        allowUniversalAccessFromFileURLs={false}
+        thirdPartyCookiesEnabled={false}
+        sharedCookiesEnabled={false}
+        // The page's own errors, in a debug build's inspector (chrome://inspect, Safari's Develop).
+        webviewDebuggingEnabled={__DEV__}
+        // The microphone, for dictation: the system asks the person the first time (iOS asks per page).
+        mediaCapturePermissionGrantType="prompt"
+        onShouldStartLoadWithRequest={shouldStart}
+        onOpenWindow={openWindow}
+        onFileDownload={(e: FileDownloadEvent) => void take(e.nativeEvent.downloadUrl, null, null)}
+        onLoadStart={shows}
+        onNavigationStateChange={(n: WebViewNavigation) => setCanGoBack(n.canGoBack)}
+        // The WebView's own error page stays, as the Kotlin's (no overlay of the library's).
+        onError={(e: WebViewErrorEvent) => e.preventDefault()}
+      />
+    </View>
   );
 }
 
