@@ -322,12 +322,13 @@ describe("the company's own app, of a service by its address", () => {
     await pick("token");
     await type(document.querySelector("form input[type=password]"), "a-key");
     await press();
-    expect(sent.at(-1)).toStrictEqual({
+    expect(sent.at(-1)).toMatchObject({
       auth: "token",
       name: "",
       token: "a-key",
       url: "https://a.example/mcp",
     });
+    expect(sent.at(-1)).not.toHaveProperty("app");
   });
 
   it("isn't missed when the answer comes after another way to sign in was picked", async () => {

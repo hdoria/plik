@@ -31,6 +31,8 @@ import type {
   OwnAppGuide,
 } from "../../../shared/connector-catalog";
 import { L } from "../../../shared/lang";
+import type { Params } from "../../../shared/rpc";
+import { connectServiceOnce } from "../made-once";
 import { call } from "../rpc";
 import { toast } from "../store";
 import { CatalogLogo } from "./ConnectorStore";
@@ -77,12 +79,18 @@ const atItsPage = (target: Target, values: Values): boolean => {
 
 async function send(target: Target, values: Values): Promise<ConnectOutcome> {
   // The company's own app goes only with the service's page.
-  const app = atItsPage(target, values) ? appOf(values) : undefined;
+  const itsPage = atItsPage(target, values);
+  const app = itsPage ? appOf(values) : undefined;
   const own = app === undefined ? {} : { app };
+  const connect = async (
+    asked: Omit<Params<"connectService">, "app" | "clientId">
+  ): Promise<ConnectOutcome> =>
+    await (itsPage
+      ? call("connectService", { ...own, ...asked })
+      : connectServiceOnce(asked));
   if (target === "address") {
     const auth = values.auth ?? "oauth";
-    return await call("connectService", {
-      ...own,
+    return await connect({
       auth: isConnectionAuth(auth) ? auth : "oauth",
       name: values.name ?? "",
       url: values.url ?? "",
@@ -98,8 +106,7 @@ async function send(target: Target, values: Values): Promise<ConnectOutcome> {
     });
   }
   const fields = target.entry.fields ?? [];
-  return await call("connectService", {
-    ...own,
+  return await connect({
     catalog: target.entry.id,
     values: Object.fromEntries(fields.map((f) => [f.id, values[f.id] ?? ""])),
   });
