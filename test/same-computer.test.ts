@@ -273,7 +273,7 @@ describe('what the agent hears when the computer isn’t connected', () => {
   const lia = (grants: Agent['grants']) => ({ name: 'Lia', grants })
   it('that it isn’t connected, never that it is off', () => {
     const text = awayText({ id: 'old', name: 'MacBook', connectors: [c('old', 'MacBook', 'disconnected')], agent: lia({}), me: 'Edu' })
-    expect(text).toContain('não está conectado ao PopOS agora')
+    expect(text).toContain('não está conectado ao Plik agora')
     expect(text.replace('Não diga que ele está desligado', '')).not.toContain('desligado')
   })
   it('that another computer of the same person is connected, and how to get to it', () => {

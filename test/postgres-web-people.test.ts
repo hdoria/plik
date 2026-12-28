@@ -41,7 +41,7 @@ describe.skipIf(!ready)('people, roles, invites and themes on the web server on 
 
   const env = (): NodeJS.ProcessEnv => {
     const c = connection(db, 'admin')
-    const kept = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('TUCANO_') && !/OPENAI|GEMINI/.test(name)))
+    const kept = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('TUCANO_') && name !== 'BRAND_DIR' && !/OPENAI|GEMINI/.test(name)))
     return {
       ...kept,
       TUCANO_DATA: data,
@@ -536,6 +536,7 @@ describe.skipIf(!ready)('people, roles, invites and themes on the web server on 
 
   it('keeps theme, language and sidebar folds on the same person’s pages across a restart', async () => {
     const julia = await enroll('Julia Ficticia', 'member', 'en')
+    const savedPrefs = async () => (await admin.query<{ prefs: Record<string, unknown> }>('SELECT prefs FROM people WHERE id = $1', [julia.id])).rows[0]!.prefs
     // As someone from an earlier version of the server: whoever comes in starts with this one's.
     await admin.query(`UPDATE people SET prefs = prefs || '{"seenVersion":"0.0.1"}' WHERE id = $1`, [julia.id])
     const one = await open(julia.key)
@@ -546,15 +547,18 @@ describe.skipIf(!ready)('people, roles, invites and themes on the web server on 
     const ownerSettings = await settings(owner)
     const tabs = [one, two]
     const keys = ['section:channels', 'section:people-talks', 'section:agents', '+sector:archived']
-    expect(await settings(one)).not.toHaveProperty('folded')
+    const initial = await settings(one)
+    expect(initial).not.toHaveProperty('folded')
+    expect(initial.skin).toBe('plik')
     const heard = two.events().length
     await one.call('setMyTheme', { theme: 'dark' })
     // Their other page follows at once.
     await waitFor('the other page to hear', () => two.events().slice(heard).some((e) => e.type === 'settings' && e.settings.theme === 'dark'))
     expect(owner.events().some((e) => e.type === 'settings')).toBe(false)
     await expect(one.call('setMyTheme', { theme: 'sepia' })).rejects.toThrow()
-    // Nobody starts with a look saved: the page falls back to the plain one.
-    expect(await settings(one)).not.toHaveProperty('skin')
+    // Picking a theme keeps the installation's look without saving it as a personal choice.
+    expect(latest(two)?.skin).toBe('plik')
+    expect(await savedPrefs()).not.toHaveProperty('skin')
     await one.call('setMySkin', { skin: 'praia' })
     await waitFor('the other page to hear the look', () => latest(two)?.skin === 'praia')
     await expect(one.call('setMySkin', { skin: 'neon' })).rejects.toThrow()
@@ -582,7 +586,7 @@ describe.skipIf(!ready)('people, roles, invites and themes on the web server on 
     await waitFor('the other page to hear the version', () => latest(two)?.seenVersion === '0.1.0')
     expect(await settings(owner)).toEqual(ownerSettings)
     expect(latest(owner)).toBeUndefined()
-    const prefs = (await admin.query<{ prefs: Record<string, unknown> }>('SELECT prefs FROM people WHERE id = $1', [julia.id])).rows[0]!.prefs
+    const prefs = await savedPrefs()
     expect(prefs).toMatchObject({ theme: 'dark', skin: 'praia', language: 'pt', onboarding: { done: true } })
     expect(prefs['folded']).toHaveLength(keys.length)
     expect(prefs).not.toHaveProperty('paused')

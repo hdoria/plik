@@ -123,7 +123,7 @@ enum Keychain {
 /// A computer at home that didn't answer the pairing, even after the local network question.
 struct HomeUnreachable: LocalizedError {
     var errorDescription: String? {
-        String(localized: "Não achei seu computador. Deixe o iPhone no mesmo Wi-Fi, com o aplicativo aberto no computador. Se o iPhone perguntou sobre a rede local e você não permitiu, ligue em Ajustes › Tucano › Rede local e leia o QR de novo.")
+        String(localized: "Não achei seu computador. Deixe o iPhone no mesmo Wi-Fi, com o aplicativo aberto no computador. Se o iPhone perguntou sobre a rede local e você não permitiu, ligue em Ajustes › Plik › Rede local e leia o QR de novo.")
     }
 }
 

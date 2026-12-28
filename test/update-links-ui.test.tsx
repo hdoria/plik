@@ -171,7 +171,7 @@ describe("when the app only failed to look", () => {
 
 // An app from before it said whose it is was always PopOS.
 describe.each([
-  ["PopOS", { onReleases: true }],
+  ["Plik", { onReleases: true }],
   ["an app that doesn't say", {}],
 ])("in %s", (_, popos) => {
   it("gets by hand the version that it couldn't put in", async () => {
@@ -212,7 +212,7 @@ describe.each([
     { appName: "Acme Works", onReleases: false },
     "Acme Works",
   ],
-  ["an app that doesn't say its name", {}, "PopOS"],
+  ["an app that doesn't say its name", {}, "Plik"],
 ])("what it is called, in %s", (_, says_, name) => {
   it.each([
     ["is ready", READY, `${name} 2.0.0 is ready.`],
@@ -270,8 +270,8 @@ describe("the name an app says", () => {
     ["null", null],
   ])("isn't shown when it is %s", async (_, appName) => {
     await says({ ...READY, appName, onReleases: false });
-    expect(heard()?.textContent).toBe("PopOS 2.0.0 is ready");
-    expect(text()).toContain("PopOS 2.0.0 is ready.");
+    expect(heard()?.textContent).toBe("Plik 2.0.0 is ready");
+    expect(text()).toContain("Plik 2.0.0 is ready.");
   });
 
   it("is shown up to 40 letters", async () => {
@@ -298,6 +298,6 @@ describe("the note, to who hears the page", () => {
     // It went in after all.
     await says({ ...READY, onReleases: true });
     expect(heard()).toBe(place);
-    expect(place?.textContent).toBe("PopOS 2.0.0 is ready");
+    expect(place?.textContent).toBe("Plik 2.0.0 is ready");
   });
 });
