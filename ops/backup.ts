@@ -178,6 +178,9 @@ function orNothing<T>(read: () => T): T | undefined {
   }
 }
 
+// A folder full of pictures must not cost the copy of the database. What brand.json can name is under 2 MB.
+const BRAND_LIMIT = 32 * 1024 * 1024
+
 // The files the server may read from a brand folder (src/server/brand.ts), and no other the folder happens to have. One
 // that can't be read, or that is really somewhere else, is left out, and so is all of a folder that isn't there: the
 // database is copied whatever the brand is like, and `readCopied` says what the copy lacks.
@@ -185,14 +188,22 @@ export function brandFiles(folder: string): Record<string, string> {
   const dir = isAbsolute(folder) ? orNothing(() => realpathSync(folder)) : undefined
   if (dir === undefined) { return {} }
   const names = ['', 'art', 'legal'].flatMap((sub) => (orNothing(() => readdirSync(join(dir, sub))) ?? []).map((name) => (sub ? `${sub}/${name}` : name)))
-  return Object.fromEntries(names.filter(isBrandFile).sort().flatMap((name) => {
+  let room = BRAND_LIMIT
+  const take = (name: string): [string, Buffer][] => {
     const body = orNothing(() => {
       const path = join(dir, name)
       const stat = lstatSync(path)
-      return stat.isFile() && stat.size <= 256 * 1024 && inside(realpathSync(path), dir) ? readFileSync(path) : undefined
+      return stat.isFile() && stat.size <= Math.min(256 * 1024, room) && inside(realpathSync(path), dir) ? readFileSync(path) : undefined
     })
-    return body ? [[name, body.toString('base64')]] : []
-  }))
+    room -= body?.length ?? 0
+    return body ? [[name, body]] : []
+  }
+  const json = take('brand.json')
+  const text = json.map(([, body]) => body.toString()).join('')
+  const others = names.filter((name) => isBrandFile(name) && name !== 'brand.json')
+  // The ones that brand.json names come first, so the others can't take their room.
+  const files = [...json, ...others.filter((name) => text.includes(name)).flatMap(take), ...others.filter((name) => !text.includes(name)).flatMap(take)]
+  return Object.fromEntries(files.sort(([a], [b]) => (a < b ? -1 : 1)).map(([name, body]) => [name, body.toString('base64')]))
 }
 
 // The files of a brand, by their path in its folder.

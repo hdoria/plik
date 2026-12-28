@@ -291,7 +291,8 @@ const emptyDocker: Docker = async ([what, how]) => {
 const everythingInHome = (): string[] => readdirSync(home, { recursive: true }).map(String).toSorted()
 // As much of a picture as the server reads: a PNG's first lines, 256 px on each side.
 const ICON = Buffer.from('89504e470d0a1a0a0000000d494844520000010000000100', 'hex')
-const EARLIER = " If the server that was copied ran with that brand, a checkout of its version restores it as it was: correct the installation's brand before you update it."
+const EARLIER = " If the server that was copied started with that brand, a checkout of its version restores it as it was: correct the installation's brand before you update it."
+const REFUSED_TOO = ' The version that made the copy refused it too. Only a server of another version can have started with it: docs/backup.md says what to do then.'
 const SMALLEST = '{"name":"Your company"}'
 const WITH_TERMS = { name: 'Acme', icon: 'art/_icon.png', support: { email: 'help@acme.example' }, legal: { terms: 'legal/terms.txt', privacy: 'legal/-privacy.md' } }
 
@@ -398,7 +399,7 @@ describe.skipIf(WINDOWS)('the brand in a copy', () => {
 
   it('does not send anyone to the checkout that made it when that one refused the brand too', async () => {
     const copy = await copyWith({ 'brand.json': '{"name":' }, { brandRefused: true })
-    await expect(said(true)).resolves.toStrictEqual([refusal(copy, 'brand.json is not valid JSON', '')])
+    await expect(said(true)).resolves.toStrictEqual([refusal(copy, 'brand.json is not valid JSON', REFUSED_TOO)])
   })
 
   it('is refused and not a crash when brand.json lacks a file and is too deep to write again', async () => {
@@ -445,6 +446,15 @@ describe.skipIf(WINDOWS)('the brand in a copy', () => {
     await expect(said(true, { brand })).resolves.toStrictEqual(refused)
     await expect(said(false, { brand })).resolves.toStrictEqual(refused)
     expect(everythingInHome()).toStrictEqual(before)
+  })
+
+  it('refuses what it read of --brand when the folder was only good a moment later', async () => {
+    onTestFinished(() => { vi.mocked(loadServerBrand).mockReset() })
+    await copyWith({ 'brand.json': '{"name":"Acme"}' })
+    const good = loadServerBrand({ files: new Map([['brand.json', Buffer.from('{"name":"Acme"}')]]), pageDir: home })
+    vi.mocked(loadServerBrand).mockReturnValueOnce(good)
+    const brand = folderWith({ 'brand.json': '{"name":' })
+    await expect(said(true, { brand })).resolves.toStrictEqual([`REFUSED: The brand in ${brand}, given with --brand, was refused. Nothing was restored. Its problems: brand.json is not valid JSON`])
   })
 
   it('passes the dry run when the server would take it, with nothing written', async () => {
@@ -570,6 +580,7 @@ describe.skipIf(WINDOWS)('the brand in a copy', () => {
       // The database comes back with another brand, and only so.
       const refused = await said(true, { from: copies })
       expect(refused.join('\n')).toMatch(/^REFUSED: This checkout refuses the brand inside .*add --brand <folder>/u)
+      expect(refused.join('\n')).toContain(REFUSED_TOO)
       expect(refused.join('\n')).not.toContain(EARLIER)
       const other = folderWith({ 'brand.json': '{"name":"Acme"}' })
       const dry = await said(true, { from: copies, brand: other })
@@ -727,6 +738,18 @@ describe('keys and folders', () => {
     symlinkSync('/etc/hosts', join(home, 'legal', 'privacy.md'))
     writeFileSync(join(home, 'legal', 'privacy.txt'), Buffer.alloc(256 * 1024 + 1))
     expect(Object.keys(brandFiles(home))).toEqual(taken)
+  })
+
+  it.skipIf(WINDOWS)('copies what brand.json names, and up to 32 MB in all, from a folder full of pictures', () => {
+    mkdirSync(join(home, 'art'))
+    const pictures = [...Array.from({ length: 130 }, (_, n) => `art/a${String(n).padStart(3, '0')}.png`), 'art/z.png']
+    for (const name of pictures) {
+      writeFileSync(join(home, name), '')
+      truncateSync(join(home, name), 256 * 1024)
+    }
+    writeFileSync(join(home, 'brand.json'), '{"name":"Acme","icon":"art/z.png"}')
+    const taken = brandFiles(home)
+    expect(Object.keys(taken)).toStrictEqual([...pictures.slice(0, 126), 'art/z.png', 'brand.json'])
   })
 
   it.skipIf(WINDOWS || process.getuid?.() === 0)('copies the rest of a brand folder when part of it cannot be read or is really somewhere else', () => {

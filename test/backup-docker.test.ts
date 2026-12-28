@@ -601,7 +601,8 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('a backup of an install
     await pair('olga')
     const olga = await page('olga')
     const { messages } = await olga.call<Snapshot>('snapshot', {})
-    expect(messages.map((m) => m.text)).toContain('the launch plan')
+    // Only the copy with the broken brand has it.
+    expect(messages.map((m) => m.text)).toContain('written after the backup')
     olga.close()
   }, 300_000)
 

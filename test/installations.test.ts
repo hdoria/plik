@@ -440,6 +440,17 @@ describe.skipIf(process.platform === "win32")(
       expect(more).toStrictEqual([]);
     });
 
+    it("a brand the server would refuse, with nothing of it that commands the terminal", async () => {
+      writeFileSync(
+        path.join(base, "brand", "brand.json"),
+        JSON.stringify({ name: "Acme Works", "\u001B[2Jgone": 1 })
+      );
+      const [problem = "", ...more] = problemsOf(await status(), "acme") ?? [];
+      expect(more).toStrictEqual([]);
+      expect(problem).toMatch(/^site: .*was refused: .*\[2Jgone/u);
+      expect(problem).not.toMatch(/\p{Cc}/u);
+    });
+
     it("a newest backup made without a file of the brand", async () => {
       await copy("acme", "backups", NOW - 2 * HOUR);
       const kinds = path.join(base, "copies", "acme", "backups");

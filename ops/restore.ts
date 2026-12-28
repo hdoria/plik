@@ -140,8 +140,10 @@ function checkManifest(text: string, copy: GoodCopy, slug: string): Manifest {
 function brandIn(copy: GoodCopy, brand: Manifest['brand']): CopiedBrand {
   const copied = readCopied(brand)
   if (copied.problems.length > 0) {
-    // The version that made it says so in the index, and then its checkout is no way out. Older ones never said.
-    const earlier = copy.index.brandRefused ? '' : " If the server that was copied ran with that brand, a checkout of its version restores it as it was: correct the installation's brand before you update it."
+    // The version that made it says in the index when it refused it too. Older ones never said.
+    const earlier = copy.index.brandRefused
+      ? ' The version that made the copy refused it too. Only a server of another version can have started with it: docs/backup.md says what to do then.'
+      : " If the server that was copied started with that brand, a checkout of its version restores it as it was: correct the installation's brand before you update it."
     throw new Error(`This checkout refuses the brand inside ${copy.dir}, and nothing inside a copy can be corrected. Nothing was restored. The data in it can still be restored with another brand: add --brand <folder>. A folder with only a file brand.json that says {"name":"Your company"} is enough.${earlier} The brand's problems: ${copied.problems.join('; ')}`)
   }
   return copied

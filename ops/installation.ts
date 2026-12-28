@@ -63,6 +63,8 @@ export function brandProblems(brand: { brandDir: string } | { files: ReadonlyMap
 // The brand as the server will read it, checked by the server's own loader. The server runs as a user of its
 // own in the container, so each file must be readable by anyone too. All of it is public (docs/branding.md).
 export function checkBrand(path: string, repo: string): CheckedBrand {
+  const problems = brandProblems({ brandDir: resolve(path) }, repo)
+  if (problems.length > 0) { throw new BrandError(problems) }
   const brand = loadServerBrand({ brandDir: resolve(path), pageDir: join(repo, 'src', 'renderer', 'public') })
   const dir = realpathSync(path)
   const closed = filesOf(dir).filter((file) => {

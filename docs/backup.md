@@ -59,7 +59,7 @@ The copy leaves out:
 - the keys of linked WhatsApp numbers (the `wa_*` schemas), so they are linked again after a restore;
 - `owner.key` and `pair-codes.json`, which would let someone in;
 - the proxy's certificates, which a new host gets for itself;
-- `backup.env`, and files in the brand folder that `brand.json` can't name. It can name `.png` files in `art/`, and `.md` and `.txt` files in `legal/`.
+- `backup.env`, and files in the brand folder that `brand.json` can't name. It can name `.png` files in `art/`, and `.md` and `.txt` files in `legal/`. After 32 MB of those, the ones `brand.json` doesn't name are left out too.
 
 The files are in the [age](https://age-encryption.org) format. The commands download age 1.4.0 from its release, check it against a digest fixed in `ops/age.ts`, and keep it in `~/.cache/popos`. You can open a copy without this repository:
 
@@ -104,7 +104,7 @@ To restore a copy like this, [bring another brand](#when-the-brand-is-refused).
 
 ### How long they stay
 
-After a new good backup, the ones older than 30 days are deleted (`--keep-days`). The newest 7 always stay, and so do one not yet sent while `--send` is set and the newest one with its brand whole: it lacks [no file](#a-file-missing-from-the-brand) and isn't [refused](#a-brand-that-is-refused). A damaged copy is reported and kept.
+After a new good backup, the ones older than 30 days are deleted (`--keep-days`). The newest 7 always stay, and so do one not yet sent while `--send` is set and the newest one with its brand whole: it lacks [no file](#a-file-missing-from-the-brand) and isn't [refused](#a-brand-that-is-refused). A copy made by a version before this rule says neither, so it counts as whole. A damaged copy is reported and kept.
 
 ## The registry copy
 
@@ -173,7 +173,7 @@ mkdir -p brand/art brand/legal
 age -d -i ~/popos-backup.key $copy/installation.json.age | jq -r '.brand["brand.json"]' | base64 -d > brand/brand.json
 ```
 
-If the server that was copied ran with that brand, and only this checkout refuses it, a checkout of the server's version restores the copy as it was. Correct the installation's brand before you update it.
+If the server that was copied started with that brand, its version accepts it, even when the version that made the copy didn't. A checkout of the server's version restores the copy as it was. Then correct the installation's brand before you update it.
 
 ### Who gets in afterwards
 
