@@ -19,6 +19,8 @@ private final class Server: RoutineServer {
     var meanwhile: (() -> Void)?
     /// The next call never gets there.
     var unreached = false
+    /// The next call is refused, with nothing done.
+    var refusing = false
     /// What asking for the list ends in, when it isn't the list.
     var unread: No?
     private let knowsIds: Bool
@@ -37,6 +39,10 @@ private final class Server: RoutineServer {
         if unreached {
             unreached = false
             throw No(offline: true)
+        }
+        if refusing {
+            refusing = false
+            throw No(offline: false)
         }
         let answer = try keep(routine(calls.count - 1), params["clientId"])
         meanwhile?()
@@ -364,6 +370,16 @@ struct RoutineDeskTests {
         server.unread = nil
         try await save()
         #expect(try only()["name"] == .string("Theirs") && time() == "12:00")
+    }
+
+    @Test func refusedWithTheRoutineStillThereItIsTheSameOneInTheNextSave() async throws {
+        try await half(landed: false)
+        server.refusing = true
+        let f = fields { $0.name = "Evening" }
+        await #expect(throws: No.self) { try await save(f) }
+        #expect(!server.refusing && desk.saved)
+        try await save(f)
+        #expect(try only()["id"] == .string("made-1") && only()["name"] == .string("Evening") && time() == "12:00")
     }
 
     @Test func deletedSinceItIsSaidToBeGoneByTheServerAndOnlyTheNextSaveMakesAnother() async throws {

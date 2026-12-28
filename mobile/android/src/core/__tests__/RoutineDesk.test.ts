@@ -29,6 +29,8 @@ class Server implements RoutineServer {
   readonly next: (() => void)[] = []
   /** The next call never gets there. */
   unreached = false
+  /** The next call is refused, with nothing done. */
+  refusing = false
   /** What asking for the list ends in, when it isn't the list. */
   unread: Error | null = null
   private readonly receipts = new Map<Json, { said: string; id: string }>()
@@ -43,6 +45,10 @@ class Server implements RoutineServer {
     if (this.unreached) {
       this.unreached = false
       throw new No(true)
+    }
+    if (this.refusing) {
+      this.refusing = false
+      throw new No(false)
     }
     const answer = this.save(call)
     this.next.shift()?.()
@@ -336,6 +342,15 @@ describe('a routine whose time is still to be put right', () => {
     server.unread = null
     await save()
     expect(only()).toMatchObject({ name: 'Theirs', schedule: there('12:00') })
+  })
+
+  test('refused with the routine still there, is the same one in the next save', async () => {
+    await half(undefined, false)
+    server.refusing = true
+    await expect(save(fields({ name: 'Evening' }))).rejects.toMatchObject({ offline: false })
+    expect(desk.saved).toBe(true)
+    await save(fields({ name: 'Evening' }))
+    expect(only()).toMatchObject({ id: 'made-1', name: 'Evening', schedule: there('12:00') })
   })
 
   test('deleted since, is said to be gone by the server, and only the next save makes another', async () => {
