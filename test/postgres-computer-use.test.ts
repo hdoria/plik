@@ -53,7 +53,7 @@ import {
   FILES_OTHER_AGENTS,
 } from "../src/shared/agent-files";
 import { READ_TOOLS } from "../src/shared/agent-knowledge-tools";
-import { FILE_SPEC } from "../src/shared/agent-made-files";
+import { FILE_SPEC, NO_FILE_RULE } from "../src/shared/agent-made-files";
 import { SERVICE_TOOLS } from "../src/shared/agent-service-tools";
 import { WEB_SPEC } from "../src/shared/agent-web-tools";
 import { failureNote } from "../src/shared/agents";
@@ -112,6 +112,10 @@ const say =
 
 const offers = (sent: string | undefined, tool: { description: string }) =>
   sent?.includes(JSON.stringify(tool.description));
+
+// Whether a round hears that no file goes with its answer.
+const noFile = (sent: string | undefined) =>
+  sent?.includes(JSON.stringify(NO_FILE_RULE).slice(1, -1));
 
 // Whether a round offers to propose a to-do, and a page of the wiki. The day
 // comes after the description each is sent with.
@@ -932,6 +936,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       // Nor does it write another file in the same answer.
       expect(offers(s.sent[0], FILE_SPEC)).toBeTruthy();
       expect(offers(told, FILE_SPEC)).toBeFalsy();
+      expect(noFile(told)).toBeFalsy();
       await expect(sentFiles(d.dm.id)).resolves.toStrictEqual([
         ["sums.csv", "city,total\n"],
         ["chart.png", PNG.toString("latin1")],
@@ -980,6 +985,33 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         { text: `${L("core.postgresMadeFiles.notKept")}\n\nThe sums are` },
       ]);
     }, 60_000);
+
+    it.each([
+      { attach: [], what: "no file went" },
+      { attach: ["sums.csv"], what: "unless one went" },
+    ])(
+      "tells the rest of a cut answer that no file goes: $what with its first part",
+      async ({ attach }) => {
+        const [box] = await connected();
+        box?.makes.set("/work/sums.csv", Buffer.from("city,total\n"));
+        const s = await server();
+        const d = await desk(s);
+        const cut = await d.ask([
+          runs("make", ...attach),
+          () => ({ end: "cut", text: "The sums are" }),
+        ]);
+        await expect(sentFiles(d.dm.id)).resolves.toHaveLength(attach.length);
+        await s.replies.continue(d.person.id, cut?.id ?? "");
+        await s.settle();
+        await expect(d.reply()).resolves.toMatchObject({ status: "done" });
+        expect(s.sent.map(noFile)).toStrictEqual([
+          false,
+          false,
+          attach.length === 0,
+        ]);
+      },
+      60_000
+    );
 
     it("sends none when the answer never goes out", async () => {
       const [box] = await connected();
@@ -1817,6 +1849,12 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(s.sent[0]).not.toContain("allergic to pears");
       // Its file is there again.
       expect(s.sent[1]).toContain("Fictional;1234");
+      // It writes no file of its own, but a script may still attach one.
+      expect(s.sent.map((body) => offers(body, FILE_SPEC))).toStrictEqual([
+        false,
+        false,
+      ]);
+      expect(s.sent.map(noFile)).toStrictEqual([false, false]);
       await ended(box);
 
       // The next message has none.
@@ -2443,6 +2481,34 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(d.reply()).resolves.toMatchObject({ status: "refused" });
     }, 60_000);
 
+    it.each([
+      { attach: [], what: "none was attached" },
+      { attach: ["sums.csv"], what: "unless one was attached" },
+    ])(
+      "tells the answer with the internet, once it runs nothing more, that no file goes: $what",
+      async ({ attach }) => {
+        await withNetwork();
+        const [box] = await connected();
+        box?.makes.set("/work/sums.csv", Buffer.from("city,total\n"));
+        const s = await server({ limits: { steps: 1 } });
+        const d = await desk(s);
+        const asked = await d.ask([asksNetwork], withSheet);
+        s.sent.length = 0;
+        s.steps.push(runs("make", ...attach), say("Added up"));
+        await s.tools.decide(d.person.id, cardOf(asked).id, "approved");
+        await s.settle();
+        await expect(d.reply()).resolves.toMatchObject({ status: "done" });
+        expect(s.sent.map((b) => offers(b, RUN_ONLINE_SPEC))).toStrictEqual([
+          true,
+          false,
+        ]);
+        expect(s.sent.map(noFile)).toStrictEqual([false, attach.length === 0]);
+        await expect(sentFiles(d.dm.id)).resolves.toHaveLength(attach.length);
+        await ended(box);
+      },
+      60_000
+    );
+
     it("has no internet and runs nothing in another attempt at that answer", async () => {
       await withNetwork();
       const [box] = await connected();
@@ -2461,6 +2527,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(s.sent).toHaveLength(1);
       expect(offers(s.sent[0], RUN_SPEC)).toBeFalsy();
       expect(offers(s.sent[0], RUN_ONLINE_SPEC)).toBeFalsy();
+      expect(noFile(s.sent[0])).toBeTruthy();
       expect(box?.opened).toHaveLength(checked ?? -1);
     }, 60_000);
 

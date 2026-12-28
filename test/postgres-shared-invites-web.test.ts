@@ -17,6 +17,7 @@ import { fakeSmtp } from "./helpers/fake-smtp";
 import type { FakeSmtp } from "./helpers/fake-smtp";
 import { firstNavigation } from "./helpers/first-navigation";
 import { withoutFirstSetup } from "./helpers/first-setup";
+import { pastTheEdge } from "./helpers/past-the-edge";
 import { openPage, waitFor } from "./helpers/postgres-page";
 
 const LATE = 120_000;
@@ -44,10 +45,8 @@ async function newPage(width: number, dark = false): Promise<Page> {
 }
 
 async function shoot(page: Page, name: string): Promise<void> {
-  const fits = await page.evaluate(
-    () => document.documentElement.scrollWidth <= window.innerWidth + 1
-  );
-  expect({ fits, name }).toStrictEqual({ fits: true, name });
+  const past = await pastTheEdge(page);
+  expect({ name, past }).toStrictEqual({ name, past: [] });
   if (SHOTS !== "") {
     await page.screenshot({ path: path.join(SHOTS, `${name}.png`) });
   }

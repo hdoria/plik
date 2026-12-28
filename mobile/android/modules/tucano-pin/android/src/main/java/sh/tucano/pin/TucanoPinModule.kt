@@ -2,6 +2,8 @@ package sh.tucano.pin
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.net.ConnectivityManager
+import android.net.Network
 import android.os.Build
 import android.os.PersistableBundle
 import android.os.SystemClock
@@ -30,13 +32,19 @@ private data class Moment(val at: Long, val boot: Int) {
     fun toMap() = mapOf("at" to at.toDouble(), "boot" to boot)
 }
 
-/** What JS asks of the pins: which places have one, and a WebView that takes them; and of a link on the clipboard. */
+/** What JS asks of the pins: which places have one, and a WebView that takes them; of a link on the clipboard; and of the network. */
 class TucanoPinModule : Module() {
     override fun definition() = ModuleDefinition {
         Name("TucanoPin")
 
-        /** A download a WebView handed over (see takeDownloads): its view's tag, address, disposition, type. */
-        Events("onDownload")
+        /**
+         * onDownload: a download a WebView handed over (see takeDownloads): its view's tag, address, disposition, type.
+         * onNetwork: the network the phone is on, as it changes; null: none. The system is asked only while someone listens.
+         */
+        Events("onDownload", "onNetwork")
+        OnStartObserving("onNetwork") { watchNetwork() }
+        OnStopObserving("onNetwork") { leaveNetwork() }
+        OnDestroy { leaveNetwork() }
 
         /** Every place with a pin, "host:port" → fingerprint (base64url sha256 of the certificate). Replaces the ones before. */
         Function("setPins") { pins: Map<String, String> ->
@@ -109,6 +117,27 @@ class TucanoPinModule : Module() {
                 else clipboard.setPrimaryClip(ClipData.newPlainText(null, ""))
             }
         }
+    }
+
+    private var watching: ConnectivityManager.NetworkCallback? = null
+
+    private val connectivity: ConnectivityManager
+        get() = requireNotNull(appContext.reactContext).getSystemService(ConnectivityManager::class.java)
+
+    /** Each connection has a number of its own, so Wi-Fi off and on again is another network. */
+    private fun watchNetwork() {
+        if (watching != null) return
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) = sendEvent("onNetwork", mapOf("network" to network.networkHandle.toString()))
+            override fun onLost(network: Network) = sendEvent("onNetwork", mapOf("network" to null))
+        }
+        // A system that refuses leaves the app as it is without this: it waits for the next try.
+        if (runCatching { connectivity.registerDefaultNetworkCallback(callback) }.isSuccess) watching = callback
+    }
+
+    private fun leaveNetwork() {
+        watching?.let { runCatching { connectivity.unregisterNetworkCallback(it) } }
+        watching = null
     }
 
     private val clipboard: ClipboardManager

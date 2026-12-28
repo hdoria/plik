@@ -231,8 +231,8 @@ const snapshot = (): Snapshot => ({
 });
 
 const { port1, port2 } = new MessageChannel();
-// What waits for the test to let a start be answered, while it holds them.
-let held: (() => void)[] | undefined;
+// What waits for the test to let it be answered, while it holds one kind of request.
+let held: { method: Method; waiting: (() => void)[] } | undefined;
 const tell = (event: CoreEvent): void => {
   port2.postMessage({ event });
 };
@@ -255,7 +255,13 @@ const answered = (id: string): void => {
 
 // What the core was told, in order.
 const told: string[] = [];
-let refusal: string | undefined;
+// Why what is asked of a to-do is refused. With `only`, just that is.
+let refusal: { only: Method | undefined; why: string } | undefined;
+const mayRefuse = (method: Method): void => {
+  if (refusal && (refusal.only ?? method) === method) {
+    throw new Error(refusal.why);
+  }
+};
 const answers: { [M in Method]?: (params: Params<M>) => Result<M> } = {
   answerDecision: ({ answer, messageId }) => {
     told.push(`choose ${messageId} ${JSON.stringify(answer)}`);
@@ -276,10 +282,8 @@ const answers: { [M in Method]?: (params: Params<M>) => Result<M> } = {
     if (!before) {
       throw new Error("There is no such to-do");
     }
-    if (refusal !== undefined) {
-      throw new Error(refusal);
-    }
-    const after: Task = { ...before, title: task.title };
+    mayRefuse("saveTask");
+    const after: Task = { ...before, ...task, id: before.id };
     told.push(`save ${after.title}`);
     tasks = tasks.map((t) => (t === before ? after : t));
     tell({ for: "raven", type: "tasks" });
@@ -288,9 +292,7 @@ const answers: { [M in Method]?: (params: Params<M>) => Result<M> } = {
   snapshot,
   startTask: ({ id }) => {
     told.push(`start ${id}`);
-    if (refusal !== undefined) {
-      throw new Error(refusal);
-    }
+    mayRefuse("startTask");
     dropTask(id);
     return { conversationId: "dm" };
   },
@@ -314,8 +316,8 @@ const reply = (data: Request): void => {
   }
 };
 port2.addEventListener("message", ({ data }: MessageEvent<Request>) => {
-  if (held && data.method === "startTask") {
-    held.push(() => {
+  if (held?.method === data.method) {
+    held.waiting.push(() => {
       reply(data);
     });
   } else {
@@ -334,25 +336,27 @@ const board = {
     approvals = [...approvals, approvalOf(id)];
     goesOn(id, { approvalId: id, status: "waiting_approval" });
   },
-  // The to-do has nobody on it.
-  free: (id: string): void => {
-    tasks = tasks.map((t) => (t.id === id ? { ...t, agentId: "" } : t));
+  // The to-do has nobody on it. In a channel that is gone, nobody can take it.
+  free: (id: string, conversationId = ""): void => {
+    tasks = tasks.map((t) =>
+      t.id === id ? { ...t, agentId: "", conversationId } : t
+    );
     tell({ for: "raven", type: "tasks" });
   },
-  // From now on a start waits for its answer, until they are let go.
-  hold: (): void => {
-    held = [];
+  // From now on a start waits for its answer, or what else is said, until they are let go.
+  hold: (method: Method = "startTask"): void => {
+    held = { method, waiting: [] };
   },
   letGo: (): void => {
-    const waiting = held ?? [];
+    const waiting = held?.waiting ?? [];
     held = undefined;
     for (const go of waiting) {
       go();
     }
   },
-  // From now on what is asked of a to-do is refused, or no longer.
-  refuse: (why?: string): void => {
-    refusal = why;
+  // From now on what is asked of a to-do is refused, all of it or only this, or no longer.
+  refuse: (why?: string, only?: Method): void => {
+    refusal = why === undefined ? undefined : { only, why };
   },
   // What the page told the person at its foot.
   said: (): string[] => getState().toasts.map(({ text }) => text),

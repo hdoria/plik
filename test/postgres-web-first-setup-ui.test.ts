@@ -25,6 +25,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PostgresPeople } from "../src/core/postgres/people";
 import { firstNavigation } from "./helpers/first-navigation";
 import { pageErrors } from "./helpers/page-errors";
+import { pastTheEdge } from "./helpers/past-the-edge";
 import {
   cleanProof,
   connection,
@@ -91,8 +92,15 @@ const OPENING_TRIES = "tucano:opening-tries";
 const JOB = "Oi, Ana. O que o primeiro agente vai fazer?";
 const AI = "Quem vai falar com Nina?";
 
-// Nothing goes past the side of the window, and no button touches it.
-const fits = async (page: Page): Promise<void> => {
+// Nothing goes past the side of the window, and no button touches it. `lostStyles`:
+// the ones that the test loses.
+const fits = async (
+  page: Page,
+  name: string,
+  lostStyles?: RegExp
+): Promise<void> => {
+  const past = await pastTheEdge(page, { lost: lostStyles });
+  expect({ name, past }).toStrictEqual({ name, past: [] });
   await expect(
     page.evaluate(() =>
       [
@@ -104,20 +112,19 @@ const fits = async (page: Page): Promise<void> => {
         .filter((r) => r.left < 8 || r.right > window.innerWidth - 8)
     )
   ).resolves.toStrictEqual([]);
-  await expect(
-    page.evaluate(
-      () => document.documentElement.scrollWidth <= window.innerWidth + 1
-    )
-  ).resolves.toBeTruthy();
 };
 // The same screen in both themes and both sizes.
-const shots = async (page: Page, name: string): Promise<void> => {
+const shots = async (
+  page: Page,
+  name: string,
+  lostStyles?: RegExp
+): Promise<void> => {
   const size = page.viewportSize() ?? DESKTOP;
   for (const viewport of [DESKTOP, PHONE]) {
     for (const colorScheme of ["light", "dark"] as const) {
       await page.setViewportSize(viewport);
       await page.emulateMedia({ colorScheme });
-      await fits(page);
+      await fits(page, `${name} ${colorScheme}`, lostStyles);
       if (SHOTS !== "") {
         await page.screenshot({
           animations: "disabled",
@@ -564,7 +571,7 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
           { message: `the composer at ${String(width)} by ${String(height)}` }
         )
         .toBeTruthy();
-      await fits(crowded);
+      await fits(crowded, "12-full");
       await full.getByRole("button", { name: "Fechar" }).click({ trial: true });
       if (SHOTS !== "") {
         await crowded.screenshot({
@@ -676,7 +683,7 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
       const bringBack = await lose(page, file);
       await people.click();
       await lost(page).waitFor();
-      await shots(page, `13-lost-${kind}`);
+      await shots(page, `13-lost-${kind}`, file);
       // The rest still works, and the way back to the page is the same.
       const channel = page
         .locator(".sidebar")
@@ -691,7 +698,7 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
       await lost(page).getByRole("button", { name: "Recarregar" }).click();
       const waiting = page.getByText("Esperando o servidor responder.");
       await waiting.waitFor();
-      await shots(page, `14-waiting-${kind}`);
+      await shots(page, `14-waiting-${kind}`, file);
       await channel.click();
       await page.locator(FIELD).waitFor();
       await expect(waiting.count()).resolves.toBe(1);

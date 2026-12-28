@@ -15,6 +15,7 @@ import { PostgresPeople } from '../src/core/postgres/people'
 import { firstNavigation } from './helpers/first-navigation'
 import { skipFirstSetup } from './helpers/first-setup'
 import { pageErrors } from './helpers/page-errors'
+import { pastTheEdge } from './helpers/past-the-edge'
 import { cleanProof, connection, discardRevocations, ensureRoot, ensureServer, freePort, proofInstallation, type ProofInstallation } from './helpers/postgres-proof'
 
 const PROOF = process.env['POSTGRES_PROOF'] === '1'
@@ -100,9 +101,11 @@ describe.skipIf(!ready)('suspending an account in the browser on PostgreSQL', ()
     await page.locator(FIELD).waitFor()
   }
   const card = (page: Page, title: string) => page.locator('.card').filter({ has: page.getByRole('heading', { name: title, exact: true }) })
-  const fits = async (page: Page, what: string): Promise<void> =>
-    expect(await page.evaluate(() => [document.documentElement, ...document.querySelectorAll('.modal__card, [role=dialog]')].every((el) => el.scrollWidth <= el.clientWidth + 1) &&
-      [...document.querySelectorAll('.people-roles .table__row, [role=dialog]')].every((el) => el.getBoundingClientRect().right <= innerWidth + 1)), what).toBe(true)
+  const fits = async (page: Page, what: string): Promise<void> => {
+    const past = await pastTheEdge(page, { parts: '.people-roles .table__row, [role=dialog]' })
+    expect({ past, what }).toStrictEqual({ past: [], what })
+    expect(await page.evaluate(() => [document.documentElement, ...document.querySelectorAll('.modal__card, [role=dialog]')].every((el) => el.scrollWidth <= el.clientWidth + 1)), what).toBe(true)
+  }
   const focus = (page: Page): Promise<string> => page.evaluate(() => {
     const at = document.activeElement as HTMLElement
     return at.dataset['suspended'] ? `suspended ${at.dataset['suspended']}` : at.dataset['person'] ? `person ${at.dataset['person']}` : at.getAttribute('aria-label') ?? at.innerText.trim()

@@ -286,6 +286,20 @@ it("on Android, a copied link carries when it was copied by the clock that no on
   expect(pin).not.toMatch(/\.timestamp|currentTimeMillis/)
 })
 
+// What a network that comes back does is the Core's to say (LineWait.test.ts), and when it is listened to, the Store's (ComingBack.test.ts).
+it('on Android, the app hears each network the phone gets, and that it has none, only while someone listens', () => {
+  const said = (path: string): string => readFileSync(join(mobile, 'android', path), 'utf8')
+  const native = said('modules/tucano-pin/android/src/main/java/sh/tucano/pin/TucanoPinModule.kt')
+  expect(native).toMatch(/OnStartObserving\("onNetwork"\) \{ watchNetwork\(\) \}\s+OnStopObserving\("onNetwork"\) \{ leaveNetwork\(\) \}\s+OnDestroy \{ leaveNetwork\(\) \}/)
+  expect(native).toMatch(/fun onAvailable\(network: Network\) = sendEvent\("onNetwork", mapOf\("network" to network\.networkHandle\.toString\(\)\)\)/)
+  expect(native).toMatch(/fun onLost\(network: Network\) = sendEvent\("onNetwork", mapOf\("network" to null\)\)/)
+  expect(native).toMatch(/registerDefaultNetworkCallback\(callback\) \}\.isSuccess\) watching = callback/)
+  expect(native).toMatch(/watching\?\.let \{ runCatching \{ connectivity\.unregisterNetworkCallback\(it\) \} \}\s+watching = null/)
+  expect(said('modules/tucano-pin/index.ts')).toMatch(/addListener\('onNetwork', \(e\) => heard\(e\.network \?\? null\)\);\s+return \(\) => sub\.remove\(\);/)
+  expect(said('src/app/Platform.ts')).toMatch(/\n {2}Network\.watch = TucanoPin\.watchNetwork;\n/)
+  expect(JSON.parse(said('app.json')).expo.android.permissions).toContain('android.permission.ACCESS_NETWORK_STATE')
+})
+
 // Whoever is invited has the phone they have.
 it('both apps ask for the camera of any phone, in every language', () => {
   const said = (path: string): string => readFileSync(join(mobile, path), 'utf8')
@@ -573,8 +587,16 @@ const KEPT: Record<string, [string, RegExp][]> = {
   // What the way back opens, and when, is the Core's to say (LineWaitTests.swift); the Store of Android has these in ComingBack.test.ts.
   'back in the app, the Core is told for how long it was out of sight, and says whether there is a line to ask on': [
     ['Root.swift', /\n {12}case \.active:\n {16}PushCenter\.shared\.start\(\)\n {16}store\.registerPush\(\)\n {16}store\.resume\(\)\n {12}case \.background: store\.pause\(\)\n {12}default: break\n/],
-    ['Store.swift', /func resume\(\) \{\n {8}let away = pausedAt\.map \{ Date\(\)\.timeIntervalSince\(\$0\) \}\n {8}pausedAt = nil\n {8}if phase != \.live \|\| Link\.stale\(away: away \?\? 0, quiet: 0\) \{ return comeBack\(away\) \}\n {8}Task \{\n {12}if Link\.stale\(away: away \?\? 0, quiet: await link\.quiet\(\)\) \{ return comeBack\(away\) \}\n/],
+    ['Store.swift', /func resume\(\) \{\n {8}let away = pausedAt\.map \{ Date\(\)\.timeIntervalSince\(\$0\) \}\n {8}pausedAt = nil\n {8}watchNetwork\(\)\n {8}if phase != \.live \|\| Link\.stale\(away: away \?\? 0, quiet: 0\) \{ return comeBack\(away\) \}\n {8}Task \{\n {12}if Link\.stale\(away: away \?\? 0, quiet: await link\.quiet\(\)\) \{ return comeBack\(away\) \}\n/],
     ['Store.swift', /func comeBack\(_ away: TimeInterval\?\) \{\n {8}if phase == \.live \{ phase = \.connecting \}\n {8}Task \{ if await link\.comeBack\(away: away\) \{ await catchUp\(\) \} \}\n {4}\}\n/],
+  ],
+  // What a network that comes back does is the Core's to say (LineWaitTests.swift); the Store of Android has these in ComingBack.test.ts.
+  'the Core hears which network the phone is on, only with the app in sight and the store at work': [
+    ['Store.swift', /func watchNetwork\(\) \{\n {8}guard network == nil, task != nil, pausedAt == nil else \{ return \}\n {8}network = Task \{ \[link\] in\n {12}for await path in NWPathMonitor\(\) \{\n {16}await link\.network\(path\.status == \.satisfied \? path\.availableInterfaces\.first\?\.name \?\? "" : nil\)\n/],
+    ['Store.swift', /func leaveNetwork\(\) \{\n {8}network\?\.cancel\(\)\n {8}network = nil\n {4}\}\n/],
+    ['Store.swift', /await link\.incoming\(\) \{ await self\.handle\(incoming\) \}\n {8}\}\n {8}watchNetwork\(\)\n {4}\}\n/],
+    ['Store.swift', /func pause\(\) \{\n {8}pausedAt = Date\(\)\n {8}copying\.now\(\)\n {8}leaveNetwork\(\)\n/],
+    ['Store.swift', /func stop\(\) \{(?:(?!\n {4}\}\n)[\s\S])*\n {8}task = nil\n {8}leaveNetwork\(\)\n {8}Task \{ await link\.stop\(\) \}\n {4}\}\n/],
   ],
   'a pause, told or accepted, reaches the replies, and what is told the computers too': [
     ['Store.swift', /case \.agentsPaused\(let paused\):\s+preferences\.heard\(paused: paused\)\s+pauseReplies\(\)\s+computers\.doubt\(\)/],

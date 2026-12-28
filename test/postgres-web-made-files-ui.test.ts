@@ -18,6 +18,7 @@ import { firstNavigation } from "./helpers/first-navigation";
 import { withoutFirstSetup } from "./helpers/first-setup";
 import { makeAgent } from "./helpers/make-agent";
 import { pageErrors } from "./helpers/page-errors";
+import { pastTheEdge } from "./helpers/past-the-edge";
 
 const LATE = 120_000;
 const SHOTS = process.env.MADE_FILES_SHOTS ?? "";
@@ -34,14 +35,8 @@ async function shoot(page: Page, name: string): Promise<void> {
     // oxlint-disable-next-line eslint/no-await-in-loop -- one width, then the other
     await page.setViewportSize({ height: 860, width });
     // oxlint-disable-next-line eslint/no-await-in-loop -- one width, then the other
-    const fits = await page.evaluate(
-      () =>
-        document.documentElement.scrollWidth <= window.innerWidth + 1 &&
-        [...document.querySelectorAll(".artifact-card *")].every(
-          (e) => e.getBoundingClientRect().right <= window.innerWidth + 1
-        )
-    );
-    expect({ fits, name, width }).toStrictEqual({ fits: true, name, width });
+    const past = await pastTheEdge(page, { parts: ".artifact-card *" });
+    expect({ name, past }).toStrictEqual({ name, past: [] });
     if (SHOTS !== "") {
       // oxlint-disable-next-line eslint/no-await-in-loop -- one width, then the other
       await page.screenshot({

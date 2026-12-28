@@ -24,6 +24,8 @@ JDK 17 (`JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Hom
 Testes contra um servidor de verdade: `TUCANO_TEST_LINK=<link> npm test`, mais `TUCANO_TEST_SEND`,
 `TUCANO_TEST_MANAGE=1`, `TUCANO_TEST_MORE=1`.
 
+O desenho da lista de convites é comparado com uma imagem, num emulador: [`../screens/`](../screens/README.md).
+
 Em desenvolvimento, `tucano://debug?pair=<link>&problem=…&notify=…` (ou `EXPO_PUBLIC_TUCANO_PAIR`)
 pareia, mostra um erro ou toca numa notificação.
 
@@ -36,7 +38,7 @@ pareia, mostra um erro ou toca numa notificação.
 | `src/ui/` | Tema, peças do redesign, molduras (`Screen`, `Sheet`, `Confirm`), componentes, textos (`t`, `tp`) |
 | `src/screens/` | As telas |
 | `strings/` | Os textos que só o Android tem (`android-strings.json` e um arquivo por parte do app em `parts/`); o resto vem do catálogo do iPhone |
-| `modules/tucano-pin/` | Módulo nativo (Kotlin): o certificado fixado do computador de casa no OkHttp do RN, o cookie da página do servidor, o WebView que aceita o certificado fixado |
+| `modules/tucano-pin/` | Módulo nativo (Kotlin): o certificado fixado do computador de casa no OkHttp do RN, o cookie da página do servidor, o WebView que aceita o certificado fixado, a rede em que o aparelho está |
 | `plugins/` | O manifesto: rede, backup, permissões, consultas |
 
 `android/` e `ios/` aqui dentro são gerados pelo `npx expo prebuild` e ficam fora do Git.

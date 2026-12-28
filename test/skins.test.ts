@@ -61,9 +61,10 @@ describe('the looks', () => {
     for (const skin of SKINS) expect(Object.keys(colors(skin, 'dark')).filter((k) => !k.startsWith('art-')).sort(), skin).toEqual(names)
   })
 
-  it('keeps the Delta server indicator visible on the dark sidebar even in light mode', () => {
+  it.each(['delta', 'popcode'] as const)('keeps the %s workspace and server indicator visible in both modes', (skin) => {
     for (const side of ['light', 'dark'] as const) {
-      const c = colors('delta', side)
+      const c = colors(skin, side)
+      expect(contrast(c['art-logo']!, c['art-sky']!)).toBeGreaterThanOrEqual(4.5)
       expect(contrast(c.notice!, c.bar!)).toBeGreaterThanOrEqual(3)
       expect(contrast(c.notice!, c['bar-on']!)).toBeGreaterThanOrEqual(3)
     }

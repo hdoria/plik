@@ -14,6 +14,7 @@ import { amAdmin, answerDecision, cancelQuestion, isLeve, personById, submitDeci
 import { Icon } from './ui'
 import { RecordingClock, useDictation, VoiceButton } from './Dictation'
 import { canRecord } from '../voice'
+import { serves } from '../served'
 import { isRepeat, ownClick } from '../repeat-click'
 import { stopHeldKey } from '../held-key'
 import { beganElsewhere } from '../repeat-press'
@@ -360,7 +361,7 @@ function DecisionStep({ draftId, question, answer, last, takeFocus, onAnswer, re
   const keys = (e: KeyboardEvent): void => {
     // The keyboard's own key: it may only end a character, choose another or give up on it.
     const composing = e.nativeEvent.isComposing
-    if (!composing && speaks && e.code === 'Space' && (platform === 'mac' ? e.altKey : e.ctrlKey) && canRecord()) {
+    if (!composing && speaks && e.code === 'Space' && (platform === 'mac' ? e.altKey : e.ctrlKey) && canRecord() && serves('voiceStatus', 'transcribe')) {
       e.preventDefault()
       if (!e.repeat) voiceControls.press()
       return

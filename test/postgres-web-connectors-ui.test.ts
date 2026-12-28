@@ -27,6 +27,7 @@ import { firstNavigation } from "./helpers/first-navigation";
 import { skipFirstSetup } from "./helpers/first-setup";
 import { makeAgent } from "./helpers/make-agent";
 import { pageErrors } from "./helpers/page-errors";
+import { pastTheEdge } from "./helpers/past-the-edge";
 import {
   cleanProof,
   connection,
@@ -80,14 +81,11 @@ const shot = async (page: Page, name: string): Promise<void> => {
     });
   }
 };
-const fits = async (page: Page): Promise<boolean> =>
-  await page.evaluate(
-    () =>
-      document.documentElement.scrollWidth <= window.innerWidth + 1 &&
-      ![...document.querySelectorAll("[role=dialog], [role=dialog] *")].some(
-        (e) => e.getBoundingClientRect().right > window.innerWidth + 1
-      )
-  );
+const fits = async (page: Page): Promise<void> => {
+  await expect(
+    pastTheEdge(page, { parts: "[role=dialog], [role=dialog] *" })
+  ).resolves.toStrictEqual([]);
+};
 const card = (page: Page): Locator =>
   page.locator(".card").filter({
     has: page.getByRole("heading", { exact: true, name: "Conectores" }),
@@ -304,7 +302,7 @@ describe.skipIf(!ready)("connectors in the browser on PostgreSQL", () => {
     await expect(
       dialog.locator('[data-service="figma"]').count()
     ).resolves.toBe(1);
-    await expect(fits(owner)).resolves.toBeTruthy();
+    await fits(owner);
     await shot(owner, "catalog-1280");
     await dialog.locator('[data-service="figma"]').scrollIntoViewIfNeeded();
     await shot(owner, "catalog-design-1280");
@@ -319,10 +317,10 @@ describe.skipIf(!ready)("connectors in the browser on PostgreSQL", () => {
     await dialog.getByText("Você entra na página do serviço").waitFor();
     await dialog.getByText("Erros, logs, traces").waitFor();
     await dialog.getByText("espera a aprovação").waitFor();
-    await expect(fits(owner)).resolves.toBeTruthy();
+    await fits(owner);
     await shot(owner, "sentry-1280");
     await owner.setViewportSize({ height: 860, width: 390 });
-    await expect(fits(owner)).resolves.toBeTruthy();
+    await fits(owner);
     await shot(owner, "sentry-390");
     await owner.setViewportSize({ height: 860, width: 1280 });
     await dialog.getByRole("button", { name: "Voltar" }).click();
@@ -431,7 +429,7 @@ describe.skipIf(!ready)("connectors in the browser on PostgreSQL", () => {
     await owner.locator(".toast--ok").waitFor({ state: "detached" });
     for (const width of [1280, 390]) {
       await owner.setViewportSize({ height: 860, width });
-      await expect(fits(owner)).resolves.toBeTruthy();
+      await fits(owner);
       await shot(owner, `connector-${width}`);
     }
     await owner.setViewportSize({ height: 860, width: 1280 });
@@ -451,7 +449,7 @@ describe.skipIf(!ready)("connectors in the browser on PostgreSQL", () => {
     for (const width of [1280, 390]) {
       await owner.setViewportSize({ height: 860, width });
       await card(owner).scrollIntoViewIfNeeded();
-      await expect(fits(owner)).resolves.toBeTruthy();
+      await fits(owner);
       await shot(owner, `connectors-${width}`);
     }
     await owner.setViewportSize({ height: 860, width: 1280 });
@@ -541,7 +539,7 @@ describe.skipIf(!ready)("connectors in the browser on PostgreSQL", () => {
     for (const width of [1280, 390]) {
       await owner.setViewportSize({ height: 860, width });
       await reaching.scrollIntoViewIfNeeded();
-      await expect(fits(owner)).resolves.toBeTruthy();
+      await fits(owner);
       await shot(owner, `destinations-${width}`);
       await card(owner).scrollIntoViewIfNeeded();
       await shot(owner, `destinations-blocked-${width}`);
@@ -575,12 +573,12 @@ describe.skipIf(!ready)("connectors in the browser on PostgreSQL", () => {
     await card(member)
       .getByRole("button", { name: "Conectar serviço" })
       .click();
-    await expect(fits(member)).resolves.toBeTruthy();
+    await fits(member);
     await shot(member, "catalog-390");
     await member
       .getByRole("button", { name: "Conectar pelo endereço" })
       .click();
-    await expect(fits(member)).resolves.toBeTruthy();
+    await fits(member);
     await shot(member, "by-address-390");
     await role.selectOption("member");
     await member.getByRole("dialog").waitFor({ state: "detached" });
@@ -614,7 +612,7 @@ describe.skipIf(!ready)("connectors in the browser on PostgreSQL", () => {
       await list.scrollIntoViewIfNeeded();
       await shot(owner, `connectors-${language}-1280`);
       await list.getByRole("button").click();
-      await expect(fits(owner)).resolves.toBeTruthy();
+      await fits(owner);
       await shot(owner, `connector-${language}-1280`);
       await owner.keyboard.press("Escape");
       await dialog.waitFor({ state: "detached" });

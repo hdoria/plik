@@ -17,7 +17,8 @@ const NAMES = (): Record<Skin, string> => ({
   cidade: L('ui.skins.cidade'),
   olinda: L('ui.skins.olinda'),
   papel: L('ui.skins.papel'),
-  delta: L('ui.skins.delta')
+  delta: L('ui.skins.delta'),
+  popcode: L('ui.skins.popcode')
 })
 
 export const skinName = (skin: Skin): string => NAMES()[skin]

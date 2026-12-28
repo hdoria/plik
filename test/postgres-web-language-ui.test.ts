@@ -19,6 +19,7 @@ import { firstNavigation } from "./helpers/first-navigation";
 import { withoutFirstSetup } from "./helpers/first-setup";
 import { Gate } from "./helpers/gate";
 import { pageErrors } from "./helpers/page-errors";
+import { pastTheEdge } from "./helpers/past-the-edge";
 
 const LATE = 60_000;
 const SHOTS = process.env.LANGUAGE_SHOTS ?? "";
@@ -118,11 +119,8 @@ async function device(width = 1280): Promise<{
 }
 
 const shot = async (page: Page, name: string): Promise<void> => {
-  await expect(
-    page.evaluate(
-      () => document.documentElement.scrollWidth <= window.innerWidth + 1
-    )
-  ).resolves.toBeTruthy();
+  const past = await pastTheEdge(page);
+  expect({ name, past }).toStrictEqual({ name, past: [] });
   if (SHOTS !== "") {
     await page.screenshot({
       animations: "disabled",
