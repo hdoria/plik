@@ -1,11 +1,13 @@
 // The phone apps carry the services that can be connected, because the server doesn't send them: the page has this
-// list in it too. After a change to src/shared/connector-catalog.ts or to its texts:
+// list in it too. After a change to src/shared/connector-catalog.ts, to connector-abilities.ts or to their texts:
 // `npx vitest run test/mobile-connector-catalog.test.ts -u`, then `npm run strings` in mobile/android, which copies the
-// file to that app.
+// file to that app: until then, the test of the two files fails.
+import { readFileSync } from "node:fs";
 import path from "node:path";
 
 import { expect, test } from "vitest";
 
+import { abilitiesOf } from "../src/shared/connector-abilities";
 import {
   CATALOG,
   CATEGORIES,
@@ -18,6 +20,10 @@ import type { Lang } from "../src/shared/lang";
 const FILE = path.join(
   import.meta.dirname,
   "../mobile/ios/Tucano/Resources/connector-catalog.json"
+);
+const ANDROID = path.join(
+  import.meta.dirname,
+  "../mobile/android/src/generated/connector-catalog.json"
 );
 
 // Where the apps put the server's own return address, in a text and, encoded, in a link. Only letters: it reads the
@@ -43,7 +49,10 @@ const services = () =>
     id: entry.id,
     name: entry.name,
     note: entry.note?.(),
+    // What agents can do there, said before connecting it.
+    reads: abilitiesOf(entry.id)?.reads,
     warning: entry.warning?.(),
+    writes: abilitiesOf(entry.id)?.writes,
   }));
 
 const catalog = (lang: Lang) =>
@@ -61,6 +70,10 @@ const catalog = (lang: Lang) =>
 test("gives the phone apps the services that the page offers", async () => {
   const both = { en: catalog("en"), pt: catalog("pt") };
   await expect(`${JSON.stringify(both, null, 1)}\n`).toMatchFileSnapshot(FILE);
+});
+
+test("gives the Android app the same file as the iPhone's", () => {
+  expect(readFileSync(ANDROID, "utf-8")).toBe(readFileSync(FILE, "utf-8"));
 });
 
 test("leaves a place for the server's return address wherever a guide says it", () => {
