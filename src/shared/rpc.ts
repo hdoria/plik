@@ -345,7 +345,10 @@ export interface Api {
   // `before`, each routine's last ones come too, however old.
   routineRuns: (p: { from: number; before?: number }) => RoutineRuns
   listSkills(): Skill[]
-  saveRoutine(p: { routine: RoutineInput }): Routine // throws a message for the form
+  // clientId: on PostgreSQL, the page's own id for a new routine, as in sendMessage. Asked again with the same id and the
+  // same routine, it answers with the one the first made, as it is now, and makes nothing (src/core/postgres/made-once.ts).
+  // Deleted since, it is refused with the code 'not-found'. A change to a routine takes none.
+  saveRoutine(p: { routine: RoutineInput; clientId?: string }): Routine // throws a message for the form
   setJevKey(p: { key: string | null }): Promise<void> // checks the key with TypeSafe; throws why it's refused
   probeEndpoint(p: { baseUrl: string; key?: string }): Promise<{ models: string[]; error?: string }> // an OpenAI-format address tried: what it lists, or why not
   setEndpoint(p: { baseUrl: string; models: string[]; key?: string | null }): Promise<void> // saved; key undefined keeps the saved one, null removes it

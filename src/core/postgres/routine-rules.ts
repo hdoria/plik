@@ -59,8 +59,9 @@ function cleanShown({ wasEnabled, wasSchedule }: RoutineInput): Pick<RoutineInpu
   return { ...(wasEnabled === undefined ? {} : { wasEnabled }), ...times }
 }
 
-// A page may send the whole saved routine when turning it off. Keep only fields a person can set.
-export function cleanRoutine(input: RoutineInput, now: number): RoutineInput {
+// A page may send the whole saved routine when turning it off. Keep only fields a person can set. `cleanRoutine` also
+// refuses a date that passed: here it may be one made in time, asked for again since (made-once.ts).
+export function routineAsked(input: RoutineInput): RoutineInput {
   if (!input || typeof input.enabled !== 'boolean') return invalid()
   const { id, agentId, conversationId, enabled, scope } = input
   if ((id !== undefined && !validId(id)) || !validId(agentId) || !validId(conversationId)) return invalid()
@@ -69,11 +70,17 @@ export function cleanRoutine(input: RoutineInput, now: number): RoutineInput {
   const name = text(input.name, 80, 'core.routines.giveTheRoutineAName')
   const prompt = text(input.prompt, AGENT_LIMITS.input, 'core.routines.writeWhatTheAgentShouldDo')
   const schedule = cleanSchedule(input.schedule)
+  return { ...(id ? { id } : {}), name, agentId, conversationId, prompt, schedule, enabled, ...(scope ? { scope } : {}), ...cleanShown(input) }
+}
+
+export function cleanRoutine(input: RoutineInput, now: number): RoutineInput {
+  const routine = routineAsked(input)
+  const { enabled, id, schedule } = routine
   // A date that ran can still be edited with the routine off. One already saved is checked against its row (nextTime).
   if (enabled && id === undefined && schedule.date && nextRun(schedule, now) === undefined) {
     throw datePassed(schedule)
   }
-  return { ...(id ? { id } : {}), name, agentId, conversationId, prompt, schedule, enabled, ...(scope ? { scope } : {}), ...cleanShown(input) }
+  return routine
 }
 
 // Called for a routine already due. One week or the previous calendar month covers every repeating schedule,
