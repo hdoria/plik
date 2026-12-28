@@ -376,7 +376,7 @@ describe("a newer version of the app", () => {
     expect(fake.told).toStrictEqual([["server:update", fake.update]]);
     expect(reads(ownPage())).toStrictEqual({
       progress: "40%",
-      text: "Downloading PopOS 2.0.0…",
+      text: "Downloading Plik 2.0.0…",
     });
   });
 
@@ -399,7 +399,7 @@ describe("a newer version of the app", () => {
     "goes in only after the person says so, asked by %s",
     async (_, channel, who) => {
       asks(who(), channel);
-      expect(fake.asked).toStrictEqual(["Restart to install PopOS 2.0.0?"]);
+      expect(fake.asked).toStrictEqual(["Restart to install Plik 2.0.0?"]);
       expect(fake.installed).not.toHaveBeenCalled();
       await answers(LATER);
       expect(fake.installed).not.toHaveBeenCalled();
