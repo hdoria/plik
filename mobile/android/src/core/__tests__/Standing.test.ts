@@ -61,7 +61,7 @@ test.each([
 
 test('a quick tap on each stops both while both are where they were, and one that did not stop is asked again', () => {
   const stops = new Stops()
-  const taps = [['r1', 'r1,r2', 1000], ['r2', 'r1,r2', 1200], ['r2', 'r1,r2,r3', 1300]] as const
+  const taps: [string, string, number][] = [['r1', 'r1,r2', 1000], ['r2', 'r1,r2', 1200], ['r2', 'r1,r2,r3', 1300]]
   expect(taps.map((tap) => stops.takes(...tap))).toEqual([true, true, true])
 })
 
