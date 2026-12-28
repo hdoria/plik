@@ -324,6 +324,15 @@ describe('a server with BRAND_DIR', () => {
     expect(() => loadServerBrand({ brandDir: 'relative/brand', pageDir: pageDir() })).toThrow(BrandError)
   })
 
+  it('says which hidden character stops the server, since the name looks right', () => {
+    const refused = brandDir({ name: 'Acme\u3164', shortName: 'Ac\u034Fme' })
+    const typedAgain = brandDir({ name: 'Acme', shortName: 'Acme' })
+    expect(() => loadServerBrand({ brandDir: refused, pageDir: pageDir() })).toThrow(
+      'the brand in BRAND_DIR was refused: name has hidden characters (U+3164): write it again without them; shortName has hidden characters (U+034F): write it again without them'
+    )
+    expect(loadServerBrand({ brandDir: typedAgain, pageDir: pageDir() }).public).toMatchObject({ name: 'Acme', shortName: 'Acme' })
+  })
+
   it('refuses a file that is a link, even one to another brand', () => {
     const other = acmeDir()
     const dir = brandDir({ name: 'Globex Lab', icon: 'art/icon.png', legal: { terms: 'legal/terms.md' } })

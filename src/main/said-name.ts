@@ -11,8 +11,6 @@ const LIMIT = 1000;
 // The public brand (docs/branding.md) is some 500 bytes.
 const MOST = 16 * 1024;
 const JSON_TYPE = /^application\/json\s*(?:;|$)/iu;
-// Nothing shows where these are, so they would hide what is written around them.
-const UNSEEN = /\p{Default_Ignorable_Code_Point}/u;
 // It would pass for the address that the question is about. \uA4F8 is a letter
 // drawn as a dot, and a loose accent after a dot hides neither.
 const LIKE_AN_ADDRESS = /[.,·\uA4F8]\p{L}{2,}|\d(?:\.\d+){3}/u;
@@ -47,7 +45,6 @@ function nameIn(brand: unknown): string | undefined {
   const { name } = brand;
   return typeof name === "string" &&
     displayNameProblem(name, "name", 40) === undefined &&
-    !UNSEEN.test(name) &&
     !LIKE_AN_ADDRESS.test(name.replaceAll(/\p{M}/gu, ""))
     ? name
     : undefined;
