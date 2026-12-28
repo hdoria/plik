@@ -731,6 +731,10 @@ const KEPT: Record<string, [string, RegExp][]> = {
     ['RoutineEditor.swift', /^(?:(?!\.saveRoutine\()[\s\S])*$/],
     ['RoutineEditor.swift', /self\.error = desk\?\.saved != true \? error\.localizedDescription : String\(localized: "Rotina salva\. Falta ajustar o horário\./],
   ],
+  // Android's is drawn in Store.test.ts.
+  'how the routines are by now is asked of a server that only says they changed, and is here already with one that sends each change': [
+    ['Store.swift', /func routinesNow\(\) async throws -> \[Routine\] \{ onPostgres \? try await request\(\.listRoutines, as: \[Routine\]\.self\) : routines \}/],
+  ],
   // What is kept and which message opens are the Core's to say (ReadingPlacesTests.swift, ReturnPlaceTests.swift); on Android the
   // Store has these in Leaving.test.ts, the notice in Notices.test.ts and the list in ReadingPlace.test.ts.
   'where the person stopped reading goes with who signed out, and with a conversation they lost': [

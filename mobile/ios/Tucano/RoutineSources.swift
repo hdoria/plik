@@ -5,6 +5,7 @@ import UIKit
 // What a routine can look up by itself (RoutineSources.tsx), read while it's on screen.
 
 extension Store: SourcesServer {}
+extension Store: RoutineServer {}
 
 extension Store {
     /// A routine opens to be changed, or, for whoever can't, to say what it can look up.

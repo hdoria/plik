@@ -1608,6 +1608,8 @@ final class Store: PreferenceKeeper {
     }
 
     // routines
+    /// As they are by now: asked for, where the server only says that they changed, and here already where it sends each change.
+    func routinesNow() async throws -> [Routine] { onPostgres ? try await request(.listRoutines, as: [Routine].self) : routines }
     func removeRoutine(_ id: String) async throws { try await request(.removeRoutine(id)) }
 
     // the connected services

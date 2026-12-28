@@ -16,7 +16,7 @@ import { ImportDesk } from '../../core/AgentTransfer'
 import { endingWords } from '../../ui/ProposalEnding'
 import { Notifications } from '../Notifications'
 import type { Server } from '../Servers'
-import { Store } from '../Store'
+import { Refusal, Store } from '../Store'
 
 /**
  * The replies, the proposals, the inbox and the invites between the Store and the server: what goes up (each call and its
@@ -661,6 +661,21 @@ describe('the routines', () => {
     expect(listed()).toEqual(['r2'])
     await news({ type: 'agent_access', access: { service: 'available', manage: false } })
     expect(listed()).toEqual([])
+  })
+
+  test('as they are by now are asked for, and said not to have come when no answer does', async () => {
+    const now = async (): Promise<string[]> => (await store.routinesNow()).map((r) => r.id)
+    expect(await now()).toEqual(['r3'])
+    refusing('listRoutines')
+    await expect(now()).rejects.toBeInstanceOf(Refusal)
+  })
+
+  test('as they are by now are the ones here where the server sends each change, and does not list them', async () => {
+    server.snapshot = { ...server.snapshot, postgres: null }
+    await store.reload()
+    server.calls = []
+    expect((await store.routinesNow()).map((r) => r.id).sort()).toEqual(['r1', 'r2'])
+    expect(server.calls).toEqual([])
   })
 
   test('are not read for a message that was read or an agent that only changed its words', async () => {

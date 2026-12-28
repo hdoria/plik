@@ -1,8 +1,7 @@
 import { beforeEach, describe, expect, test } from 'vitest'
-import type { InviteLine } from '../InviteDesk'
-import { type JSON as Json, Routine } from '../Models'
+import { type JSON as Json, Routine, deepEqual } from '../Models'
 import { RoutineClock } from '../RoutineClock'
-import { RoutineDesk } from '../RoutineDesk'
+import { RoutineDesk, type RoutineServer } from '../RoutineDesk'
 import { RoutineForm, type RoutineFields, newRoutine } from '../RoutineForm'
 
 const PHONE = -180 // three hours behind UTC, where the server is: 9:00 here is 12:00 there
@@ -19,12 +18,19 @@ const LOST: [string, () => Error][] = [
   ['a server that failed', () => new No(false, 'failed')],
 ]
 
-/** A server on UTC, with the receipts of saveRoutine (src/core/postgres/made-once.ts), and what the phone's list then has. */
-class Server implements InviteLine {
+/**
+ * A server on UTC, with the receipts of saveRoutine (src/core/postgres/made-once.ts), whom it leaves off (saveRoutine in
+ * src/core/postgres/routines.ts), and what the phone's list then has.
+ */
+class Server implements RoutineServer {
   readonly kept = new Map<string, Kept>()
   readonly calls: Call[] = []
   /** Of the next calls, in order: what happens to the answer, or instead of it. */
   readonly next: (() => void)[] = []
+  /** The next call never gets there. */
+  unreached = false
+  /** What asking for the list ends in, when it isn't the list. */
+  unread: Error | null = null
   private readonly receipts = new Map<Json, { said: string; id: string }>()
   constructor(private readonly knowsIds = true) {}
 
@@ -34,13 +40,29 @@ class Server implements InviteLine {
     expect(method).toBe('saveRoutine')
     const call = structuredClone(params) as unknown as Call
     this.calls.push(call)
+    if (this.unreached) {
+      this.unreached = false
+      throw new No(true)
+    }
     const answer = this.save(call)
     this.next.shift()?.()
     return structuredClone(answer)
   }
 
+  async routinesNow(): Promise<Routine[]> {
+    if (this.unread !== null) throw this.unread
+    return this.list
+  }
+
+  private change({ wasEnabled, wasSchedule, ...routine }: Kept): Kept {
+    const prev = this.kept.get(String(routine.id))
+    if (prev === undefined) throw new No(false)
+    const again = routine.enabled === true && (prev.schedule as Kept).once === true && !deepEqual(wasSchedule ?? prev.schedule!, routine.schedule!)
+    return this.put(String(routine.id), { ...routine, enabled: wasEnabled === routine.enabled && !again ? prev.enabled! : routine.enabled! })
+  }
+
   private save({ routine, clientId }: Call): Kept {
-    if (routine.id !== undefined) return this.put(String(routine.id), routine)
+    if (routine.id !== undefined) return this.change(routine)
     const [said, id] = [JSON.stringify(routine), `made-${this.kept.size + 1}`]
     const before = clientId !== undefined && this.knowsIds ? this.receipts.get(clientId) : undefined
     if (before !== undefined) {
@@ -88,7 +110,7 @@ test("a new routine goes with an id of its own, and once more, with none, by the
   await save()
   expect(server.calls).toEqual([
     { routine: { name: 'Morning', agentId: 'a', conversationId: 'dm', prompt: 'Sum up', enabled: true, schedule: there('09:00') }, clientId: expect.stringMatching(/^[\x21-\x7e]{1,100}$/) },
-    { routine: { id: 'made-1', name: 'Morning', agentId: 'a', conversationId: 'dm', prompt: 'Sum up', enabled: true, schedule: there('12:00') } },
+    { routine: { id: 'made-1', name: 'Morning', agentId: 'a', conversationId: 'dm', prompt: 'Sum up', enabled: true, schedule: there('12:00'), wasEnabled: true, wasSchedule: there('12:00') } },
   ])
   desk = new RoutineDesk(server)
   await save()
@@ -240,6 +262,105 @@ test('when only the change of its time is lost, the next save is that change, wi
   await save(fields({ name: 'Evening' }))
   expect(server.calls[2]).toEqual({ routine: { ...server.calls[1]!.routine, name: 'Evening' } })
   only()
+})
+
+describe('a routine whose time is still to be put right', () => {
+  /** It is there at nine on the server, or at noon with only the answer lost, which is nine here. */
+  const half = async (f = fields(), landed = true): Promise<void> => {
+    server.next.push(() => { server.unreached = !landed }, () => { throw new No(true) })
+    await expect(save(f)).rejects.toThrow('No')
+    server.next.length = 0
+    expect(only().schedule).toMatchObject(there(landed ? '12:00' : '09:00'))
+    expect(desk.saved).toBe(true)
+  }
+  const theirs: Kept = { name: 'Theirs', prompt: 'Another', agentId: 'b', conversationId: 'c' }
+
+  test.each([[true], [false]])('and that someone turned off, or that ran (once: %s), before that went, stays off', async (once) => {
+    server.next.push(() => { server.put('made-1', { enabled: false }) })
+    await save(fields({ once }))
+    expect(only()).toMatchObject({ enabled: false, schedule: there('12:00') })
+  })
+
+  test.each([[true], [false]])('keeps what someone changed since the answer was lost (it had got there: %s)', async (landed) => {
+    await half(undefined, landed)
+    server.put('made-1', { ...theirs, enabled: false })
+    await save()
+    expect(only()).toMatchObject({ ...theirs, enabled: false, schedule: there('12:00') })
+  })
+
+  test.each<[string, Kept]>([['another time', there('17:00')], ['a day of the month', { ...there('12:00'), monthDay: 5 }]])('given %s since, stays with it', async (_, schedule) => {
+    await half()
+    server.put('made-1', { schedule })
+    await save(fields({ name: 'Evening' }))
+    expect(only()).toMatchObject({ name: 'Evening' })
+    expect(only().schedule).toEqual(schedule)
+  })
+
+  test.each([[true], [false]])('that ran its only time since stays off with another name, and is on again with another time (it had got there: %s)', async (landed) => {
+    const once = fields({ once: true })
+    await half(once, landed)
+    server.put('made-1', { enabled: false, lastAt: 5 })
+    await save({ ...once, name: 'Evening' })
+    expect(only()).toMatchObject({ name: 'Evening', enabled: false, schedule: { time: '12:00', once: true } })
+    await save({ ...once, name: 'Evening', time: 10 * 60 })
+    expect(only()).toMatchObject({ enabled: true, schedule: { time: '13:00', once: true } })
+  })
+
+  test('that ran at the time picked since, with that answer lost too, does not run again', async () => {
+    const once = fields({ once: true })
+    await half(once)
+    server.next.push(() => { throw new No(true) })
+    await expect(save({ ...once, time: 10 * 60 })).rejects.toThrow('No')
+    server.put('made-1', { enabled: false, lastAt: 5 })
+    await save({ ...once, time: 10 * 60 })
+    expect(only()).toMatchObject({ enabled: false, schedule: { time: '13:00' } })
+  })
+
+  test('takes what this person wrote since, also what they put back as it was once it may have got there', async () => {
+    await half()
+    server.next.push(() => { throw new No(true) })
+    await expect(save(fields({ name: 'Evening', enabled: false, time: 10 * 60 }))).rejects.toThrow('No')
+    expect(only()).toMatchObject({ name: 'Evening', enabled: false, schedule: there('13:00') })
+    await save()
+    expect(only()).toMatchObject({ name: 'Morning', enabled: true, schedule: there('12:00') })
+  })
+
+  test('is not saved over what cannot be read, and is once it can', async () => {
+    await half()
+    server.put('made-1', { name: 'Theirs' })
+    server.unread = new No(true)
+    const before = server.calls.length
+    await expect(save()).rejects.toThrow('No')
+    expect(server.calls).toHaveLength(before)
+    expect(desk.saved).toBe(true)
+    server.unread = null
+    await save()
+    expect(only()).toMatchObject({ name: 'Theirs', schedule: there('12:00') })
+  })
+
+  test('deleted since, is said to be gone by the server, and only the next save makes another', async () => {
+    await lose()
+    await half()
+    server.kept.clear()
+    server.unreached = true
+    await expect(save()).rejects.toMatchObject({ offline: true })
+    expect(desk.saved).toBe(true) // no one said that it is gone
+    await expect(save()).rejects.toMatchObject({ offline: false })
+    expect(server.kept.size).toBe(0)
+    expect(desk.saved).toBe(false)
+    await save()
+    expect(only()).toMatchObject({ name: 'Morning', schedule: there('12:00') })
+  })
+
+  test('is one there was too, turned on where nothing told the clock and with another time picked', async () => {
+    const existing = Routine.decode(server.put('r', { name: 'Morning', agentId: 'a', conversationId: 'dm', prompt: 'Sum up', enabled: false, schedule: { ...there('12:00'), once: true } }))
+    const f = { ...opened(existing), enabled: true, time: 9 * 60 }
+    server.next.push(() => {}, () => { throw new No(true) })
+    await expect(save(f, existing)).rejects.toThrow('No')
+    server.put('r', { name: 'Theirs', enabled: false, lastAt: 5 })
+    await save(f, existing)
+    expect(only()).toMatchObject({ name: 'Theirs', enabled: false, schedule: { time: '12:00', once: true } })
+  })
 })
 
 test('a change to a routine has no id, lost or not', async () => {

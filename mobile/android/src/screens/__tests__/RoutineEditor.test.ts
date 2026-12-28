@@ -40,6 +40,7 @@ beforeEach(() => {
     team: [{ id: 'a', name: 'Ana' }], conversations: [{ id: 'c', name: 'sales', isChannel: true, members: ['a'] }], routines: [] as Routine[],
     conversation: () => ({ isChannel: true }), agent: () => ({ id: 'a' }), dm: async () => 'dm', serves: () => false,
     launch: (work: () => Promise<unknown>) => void work(),
+    routinesNow: async () => store.routines,
     request: async (_: string, { routine }: { routine: Record<string, Json> }) => {
       sent.push(routine)
       const [hour, minute] = (routine.schedule as { time: string }).time.split(':').map(Number)
@@ -91,7 +92,7 @@ test('a first routine whose answer is lost stays open, and saved again is that s
   expect(draw().find((p) => p.type === 'FormError')!.props).toEqual({ text: 'No connection' })
   await press()
   expect(sent[1]).toEqual(sent[0])
-  expect(sent[2]).toEqual({ ...sent[0], id: 'new', schedule: { days: [1, 2, 3, 4, 5], time: '15:00' } })
+  expect(sent[2]).toEqual({ ...sent[0], id: 'new', schedule: { days: [1, 2, 3, 4, 5], time: '15:00' }, wasEnabled: true, wasSchedule: { days: [1, 2, 3, 4, 5], time: '15:00' } })
   expect(ids).toEqual([expect.any(String), ids[0], undefined])
   expect(done).toHaveBeenCalledTimes(1)
 })

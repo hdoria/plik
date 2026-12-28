@@ -7,13 +7,20 @@ private typealias Kept = [String: JSON]
 private func there(_ time: String, _ days: [Double] = [1, 2, 3, 4, 5]) -> Kept { ["days": .array(days.map(JSON.number)), "time": .string(time)] }
 private func plus(_ one: Kept, _ other: Kept) -> Kept { one.merging(other) { $1 } }
 
-/// A server on UTC, with the receipts of saveRoutine (src/core/postgres/made-once.ts), and what the phone's list then has.
+/// A server on UTC, with the receipts of saveRoutine (src/core/postgres/made-once.ts), whom it leaves off (saveRoutine in
+/// src/core/postgres/routines.ts), and what the phone's list then has.
 @MainActor
-private final class Server: InviteLine {
+private final class Server: RoutineServer {
     private(set) var kept: [String: Kept] = [:]
     private(set) var calls: [Kept] = []
     /// Of the next calls, in order: what comes in place of the answer.
     var next: [No?] = []
+    /// What happens once the next call is done there, before its answer.
+    var meanwhile: (() -> Void)?
+    /// The next call never gets there.
+    var unreached = false
+    /// What asking for the list ends in, when it isn't the list.
+    var unread: No?
     private let knowsIds: Bool
     private var receipts: [JSON: (said: JSON, id: String)] = [:]
     init(knowsIds: Bool = true) { self.knowsIds = knowsIds }
@@ -27,13 +34,33 @@ private final class Server: InviteLine {
     func request(_ method: String, _ params: [String: JSON]) async throws -> JSON? {
         #expect(method == "saveRoutine")
         calls.append(params)
+        if unreached {
+            unreached = false
+            throw No(offline: true)
+        }
         let answer = try keep(routine(calls.count - 1), params["clientId"])
+        meanwhile?()
+        meanwhile = nil
         if !next.isEmpty, let no = next.removeFirst() { throw no }
         return .object(answer)
     }
 
+    func routinesNow() async throws -> [Routine] {
+        if let unread { throw unread }
+        return try list
+    }
+
+    private func change(_ id: String, _ routine: Kept) throws -> Kept {
+        guard let prev = kept[id], case .object(let was)? = prev["schedule"] else { throw No(offline: false) }
+        var r = routine
+        let (wasEnabled, wasSchedule) = (r.removeValue(forKey: "wasEnabled"), r.removeValue(forKey: "wasSchedule"))
+        let again = r["enabled"] == .bool(true) && was["once"] == .bool(true) && (wasSchedule ?? .object(was)) != r["schedule"]
+        if wasEnabled == r["enabled"], !again { r["enabled"] = prev["enabled"] }
+        return put(id, r)
+    }
+
     private func keep(_ routine: Kept, _ clientId: JSON?) throws -> Kept {
-        if let id = routine["id"]?.plain { return put(id, routine) }
+        if let id = routine["id"]?.plain { return try change(id, routine) }
         if knowsIds, let clientId, let before = receipts[clientId] {
             if before.said != .object(routine) { throw No(offline: false) }
             guard let now = kept[before.id] else { throw No(offline: false, code: "not-found") }
@@ -94,7 +121,7 @@ struct RoutineDeskTests {
         let sent: Kept = ["name": .string("Morning"), "agentId": .string("a"), "conversationId": .string("dm"), "prompt": .string("Sum up"), "enabled": .bool(true)]
         #expect(server.calls.count == 2)
         #expect(server.routine(0) == plus(sent, ["schedule": .object(there("09:00"))]))
-        #expect(server.routine(1) == plus(sent, ["id": .string("made-1"), "schedule": .object(there("12:00"))]))
+        #expect(server.routine(1) == plus(sent, ["id": .string("made-1"), "schedule": .object(there("12:00")), "wasEnabled": .bool(true), "wasSchedule": .object(there("12:00"))]))
         let id = try #require(server.ids[0]?.plain)
         #expect((1...100).contains(id.count) && id.utf8.allSatisfy { (0x21...0x7E).contains($0) })
         #expect(server.ids[1] == nil)
@@ -255,6 +282,115 @@ struct RoutineDeskTests {
         try await save(fields { $0.name = "Evening" })
         #expect(server.calls[2] == ["routine": .object(plus(server.routine(1), ["name": .string("Evening")]))])
         _ = try only()
+    }
+
+    // A routine whose time is still to be put right.
+
+    /// It is there at nine on the server, or at noon with only the answer lost, which is nine here.
+    private func half(_ f: RoutineFields? = nil, landed: Bool = true) async throws {
+        server.meanwhile = { [server] in server.unreached = !landed }
+        server.next = landed ? [nil, No(offline: true)] : []
+        await #expect(throws: No.self) { try await save(f) }
+        #expect(try time() == (landed ? "12:00" : "09:00"))
+        #expect(desk.saved)
+    }
+    private func time() throws -> String? { if case .object(let s)? = try only()["schedule"] { s["time"]?.plain } else { nil } }
+    private let theirs: Kept = ["name": .string("Theirs"), "prompt": .string("Another"), "agentId": .string("b"), "conversationId": .string("c")]
+    private let ran: Kept = ["enabled": .bool(false), "lastAt": .number(5)]
+
+    @Test(arguments: [true, false])
+    func turnedOffOrRunBeforeItsTimeIsPutRightItStaysOff(_ once: Bool) async throws {
+        server.meanwhile = { [server] in server.put("made-1", ["enabled": .bool(false)]) }
+        try await save(fields { $0.once = once })
+        #expect(try only()["enabled"] == .bool(false) && time() == "12:00")
+    }
+
+    @Test(arguments: [true, false])
+    func itKeepsWhatSomeoneChangedSinceTheAnswerWasLost(_ landed: Bool) async throws {
+        try await half(landed: landed)
+        server.put("made-1", plus(theirs, ["enabled": .bool(false)]))
+        try await save()
+        let now = try only()
+        #expect(theirs.allSatisfy { now[$0.key] == $0.value })
+        #expect(try now["enabled"] == .bool(false) && time() == "12:00")
+    }
+
+    @Test(arguments: [there("17:00"), plus(there("12:00"), ["monthDay": .number(5)])])
+    func givenAnotherTimeSinceItStaysWithIt(_ schedule: [String: JSON]) async throws {
+        try await half()
+        server.put("made-1", ["schedule": .object(schedule)])
+        try await save(fields { $0.name = "Evening" })
+        #expect(try only()["name"] == .string("Evening") && only()["schedule"] == .object(schedule))
+    }
+
+    @Test(arguments: [true, false])
+    func oneThatRanItsOnlyTimeSinceStaysOffWithAnotherNameAndIsOnAgainWithAnotherTime(_ landed: Bool) async throws {
+        var f = fields { $0.once = true }
+        try await half(f, landed: landed)
+        server.put("made-1", ran)
+        f.name = "Evening"
+        try await save(f)
+        #expect(try only()["name"] == .string("Evening") && only()["enabled"] == .bool(false) && time() == "12:00")
+        f.time = 10 * 60
+        try await save(f)
+        #expect(try only()["enabled"] == .bool(true) && time() == "13:00")
+    }
+
+    @Test func oneThatRanAtTheTimePickedSinceWithThatAnswerLostTooDoesNotRunAgain() async throws {
+        var f = fields { $0.once = true }
+        try await half(f)
+        f.time = 10 * 60
+        await lose(No(offline: true), f)
+        server.put("made-1", ran)
+        try await save(f)
+        #expect(try only()["enabled"] == .bool(false) && time() == "13:00")
+    }
+
+    @Test func itTakesWhatThisPersonWroteSinceAlsoWhatTheyPutBackOnceItMayHaveGotThere() async throws {
+        try await half()
+        await lose(No(offline: true), fields { ($0.name, $0.enabled, $0.time) = ("Evening", false, 10 * 60) })
+        #expect(try only()["name"] == .string("Evening") && only()["enabled"] == .bool(false) && time() == "13:00")
+        try await save()
+        #expect(try only()["name"] == .string("Morning") && only()["enabled"] == .bool(true) && time() == "12:00")
+    }
+
+    @Test func itIsNotSavedOverWhatCannotBeReadAndIsOnceItCan() async throws {
+        try await half()
+        server.put("made-1", ["name": .string("Theirs")])
+        server.unread = No(offline: true)
+        let before = server.calls.count
+        await #expect(throws: No.self) { try await save() }
+        #expect(server.calls.count == before && desk.saved)
+        server.unread = nil
+        try await save()
+        #expect(try only()["name"] == .string("Theirs") && time() == "12:00")
+    }
+
+    @Test func deletedSinceItIsSaidToBeGoneByTheServerAndOnlyTheNextSaveMakesAnother() async throws {
+        await lose()
+        try await half()
+        server.empty()
+        server.unreached = true
+        await #expect(throws: No.self) { try await save() }
+        #expect(desk.saved) // no one said that it is gone
+        await #expect(throws: No.self) { try await save() }
+        #expect(server.kept.isEmpty && !desk.saved)
+        try await save()
+        #expect(try only()["name"] == .string("Morning") && time() == "12:00")
+    }
+
+    @Test func oneThereWasTooTurnedOnWhereNothingToldTheClockAndWithAnotherTimePicked() async throws {
+        server.put("r", [
+            "name": .string("Morning"), "agentId": .string("a"), "conversationId": .string("dm"), "prompt": .string("Sum up"), "enabled": .bool(false),
+            "schedule": .object(plus(there("12:00"), ["once": .bool(true)])),
+        ])
+        let existing = try #require(try server.list.first)
+        let f = fields { $0.once = true }
+        server.next = [nil, No(offline: true)]
+        await #expect(throws: No.self) { try await save(f, existing) }
+        server.put("r", plus(ran, ["name": .string("Theirs")]))
+        try await save(f, existing)
+        #expect(try only()["name"] == .string("Theirs") && only()["enabled"] == .bool(false) && time() == "12:00")
     }
 
     @Test func aChangeToARoutineHasNoIdLostOrNot() async throws {
