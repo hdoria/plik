@@ -12,8 +12,8 @@ import { AgentVoice } from "../core/postgres/agent-voice";
 import type { AiServices } from "../core/postgres/ai-services";
 import type { Caller } from "../core/postgres/call-store";
 import type { PostgresCalls } from "../core/postgres/calls";
-import { codeOf } from "../core/postgres/installation";
 import { asksWhy, CallDoor } from "./call-door";
+import { failureCode } from "./failure-code";
 import { MediaError } from "./media-error";
 import { serveCalls } from "./postgres-calls";
 import type { PostgresChatPages } from "./postgres-chat";
@@ -43,8 +43,8 @@ function worded(error: unknown): string {
     return typeof error;
   }
   // `fetch` fails with the same TypeError whatever happened to the connection,
-  // and the network's code is in its cause.
-  const code = codeOf(error) ?? codeOf(error.cause);
+  // and the code of the network, or of the certificate, is in its cause.
+  const code = failureCode(error) ?? failureCode(error.cause);
   return code === undefined ? error.name : `${error.name} ${code}`;
 }
 

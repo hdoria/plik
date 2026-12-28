@@ -203,7 +203,7 @@ With `TUCANO_VOICE_BRIDGE_TOKEN`, a person can also call an agent in their priva
 - LiveKit 1.14.1 is the oldest version this server is tested with. Don't use an older one.
 - Set `room.auto_create: false` in LiveKit. Otherwise a credential reopens a room that was closed. Don't give it Redis: after a crash, it would bring back whoever was in a call. `calls-host` does both.
 - A reverse proxy in front of this server must pass WebSocket connections under `/calls/`. Caddy, which [`new-client`](new-client.md) sets up, closes them when it loads another configuration: the calls connect again by themselves, and the audio and video, which don't go through it, don't stop.
-- When something goes wrong with the media, the log has the status the service gave, never its words, the token or a credential. The same line comes at most once a minute.
+- When something goes wrong with the media, the log has the status the service gave, or the code of why it wasn't reached, such as `ECONNREFUSED` when it is stopped or `DEPTH_ZERO_SELF_SIGNED_CERT` when its certificate isn't accepted. It never has the service's words, the token or a credential. The same line comes at most once a minute.
 
 ## Signing in with the company's account
 
