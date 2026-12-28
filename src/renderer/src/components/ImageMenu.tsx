@@ -93,7 +93,8 @@ export function ImageMenu(): ReactNode {
     }
     const onKey = (e: KeyboardEvent): void => {
       if (e.key === 'Escape') {
-        e.stopPropagation()
+        // Not for the search under it either, which hears the key right after.
+        e.stopImmediatePropagation()
         closeImageMenu()
       }
     }

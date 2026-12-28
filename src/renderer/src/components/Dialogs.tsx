@@ -9,7 +9,7 @@ import { followEnter, isHeldOrComposing } from '../held-enter'
 import { searchClosed, used } from '../usage'
 import { WorkspaceManager } from './WorkspaceManager'
 import { WorkspacePage } from './WorkspacePage'
-import { Modal } from './Modal'
+import { Modal, takeEsc } from './Modal'
 import { CallPreview } from './CallPreview'
 import { NewAgentDialog } from './NewAgent'
 import { AgentArchiveDialog } from './AgentArchive'
@@ -794,7 +794,19 @@ function Search({ onClose, conversationId }: { onClose: () => void; conversation
   const near = (query ? [...quick, ...all].filter((h) => fold(`${h.label} ${h.detail}`).includes(query)).sort((a, b) => Number(!fold(a.label).replace(/^#/, '').startsWith(query)) - Number(!fold(b.label).replace(/^#/, '').startsWith(query))) : [...recent.slice(0, 5), ...quick.map((h) => ({ ...h, group: L('ui.desktop.actions') })), ...all.filter((h) => !recent.some((r) => r.key === 'recent-' + h.key)).map((h) => ({ ...h, group: h.group ?? L('ui.dialogs.goTo') }))]).slice(0, query && found.length ? 8 : 12)
   const list = scopeId ? found : query ? [...near, ...found] : near
   const input = useRef<HTMLInputElement>(null)
+  const close = useRef(onClose)
+  useLayoutEffect(() => {
+    close.current = onClose
+  }, [onClose])
   useLayoutEffect(followEnter, [])
+  // On the page, not in the field: a click on the list or beside the field takes the keyboard out of it.
+  useLayoutEffect(
+    () =>
+      takeEsc(() => {
+        close.current()
+      }),
+    []
+  )
   useLayoutEffect(() => {
     const previous = document.activeElement as HTMLElement | null
     input.current?.focus()
@@ -846,7 +858,6 @@ function Search({ onClose, conversationId }: { onClose: () => void; conversation
               else if (e.key === 'ArrowDown') setAt(Math.max(0, Math.min(at + 1, list.length - 1)))
               else if (e.key === 'ArrowUp') setAt(Math.max(at - 1, 0))
               else if (e.key === 'Enter') pick(list[at])
-              else if (e.key === 'Escape') onClose()
               else return
               e.preventDefault()
             }}

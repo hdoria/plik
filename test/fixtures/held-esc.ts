@@ -5,7 +5,12 @@
 import { getState } from "../../src/renderer/src/store";
 import { toAgent } from "../../src/shared/agents";
 import type { Method, Request, Result, Snapshot } from "../../src/shared/rpc";
-import type { Agent, Conversation, WikiPage } from "../../src/shared/types";
+import type {
+  Agent,
+  Conversation,
+  Routine,
+  WikiPage,
+} from "../../src/shared/types";
 
 const agentOf = (id: string, name: string, reportsTo?: string): Agent => ({
   ...toAgent(
@@ -43,9 +48,24 @@ const sales: Conversation = {
   members: [],
   name: "sales",
 };
+// Started by something other than the clock: it is over the week, whatever the day.
+const quiet: Routine = {
+  agentId: "cedar",
+  conversationId: "sales",
+  createdAt: 1,
+  enabled: true,
+  id: "quiet",
+  name: "Look again",
+  prompt: "See what is left to do.",
+  schedule: { days: [], time: "09:00" },
+  trigger: { kind: "quiet", minutes: 60 },
+};
 const METHODS: Method[] = [
   "createChannel",
   "deleteConversation",
+  "docHistory",
+  "docText",
+  "docs",
   "removeTask",
   "renameChannel",
   "saveTask",
@@ -61,6 +81,8 @@ const METHODS: Method[] = [
   "wikiSave",
   "wikiSearch",
 ];
+// What the search comes up over, and a question that comes up over the search.
+const { ask, docs, messages, task } = await import("./behind-search");
 const snapshot = (): Snapshot => ({
   agents: [agentOf("cedar", "Cedar"), agentOf("fern", "Fern", "cedar")],
   approvals: [],
@@ -73,11 +95,11 @@ const snapshot = (): Snapshot => ({
   inbox: { approvals: [], questions: [] },
   isolatedComputers: false,
   memories: [],
-  messages: [],
+  messages,
   packaged: false,
   people: [{ about: "", id: "raven", name: "Raven", role: "owner" }],
   platform: navigator.platform.startsWith("Mac") ? "mac" : "linux",
-  routines: [],
+  routines: new URLSearchParams(location.search).has("routine") ? [quiet] : [],
   settings: {
     ...getState().settings,
     language: "en",
@@ -114,10 +136,14 @@ const wiki = (): Result<"wiki"> => ({
   sources: 0,
 });
 const answers: Partial<Record<Method, () => unknown>> = {
+  docHistory: () => ({ events: [], versions: [] }),
+  docText: () => ({ text: "Signed." }),
+  docs: () => docs,
   listInvites: () => [],
   searchMessages: () => [],
   snapshot,
-  tasks: () => [],
+  tasks: () => [task],
+  threadMessages: () => messages,
   vaultLogins: () => [],
   wiki,
   wikiChanges: () => [],
@@ -137,7 +163,7 @@ const ignore = (): void => {
 };
 // `heard`: how many times what is behind everything on the page heard Esc. `copies`: the next key is the one before, said
 // again, as a Mac says the Esc that gives up on an accent.
-const heldEsc = { copies: false, heard: 0 };
+const heldEsc = { ask, copies: false, heard: 0 };
 export type HeldEsc = typeof heldEsc;
 Object.assign(window, {
   // The page of a server: the address says which screen opens.
