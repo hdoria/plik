@@ -15,6 +15,7 @@ import { safeUrl } from '../links'
 import remarkGfm from 'remark-gfm'
 import { call } from '../rpc'
 import { isHeldOrComposing } from '../held-enter'
+import { dropRepeats } from '../held-key'
 import { ownClick } from '../repeat-click'
 import { agentById, amAdmin, navigate, openExternal, personName, setTab, toast, updateSettings, useStore, type State, type View, type WikiChange, type WikiFinding, type WikiGitStatus, type WikiGitTest, type WikiHit, type WikiImport, type WikiPage, type WikiPageInfo, type WikiReview, type WikiSource, type WikiVersion } from '../store'
 import { Sheet, Toggle } from './Pages'
@@ -939,13 +940,17 @@ function WikiShell({ view }: { view: WikiViewState }): ReactNode {
   }, [])
 
   // / searches too, N writes a new page, E edits the open one, Esc closes the panel. A window over the wiki leaves the
-  // letters to the page, and so does the bell's list, which has the keyboard: behind either, they do nothing.
+  // letters to the page, and so do the bell's list and a menu: behind any of them, they do nothing.
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       const typing = (e.target as HTMLElement | null)?.closest('input, textarea, select, [contenteditable]')
       if (typing || e.metaKey || e.ctrlKey || e.altKey || searching || settings) return
       if (e.key !== 'Escape' && isPageBehind()) {
         return
+      }
+      // Both go to a field, which the key still held down would write in.
+      if (e.key === '/' || e.key.toLowerCase() === 'n') {
+        dropRepeats(e)
       }
       if (e.key === '/') setSearching(true)
       else if (e.key.toLowerCase() === 'n') navigate({ kind: 'wiki', edit: true, title: '' })

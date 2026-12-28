@@ -50,6 +50,7 @@ import {
   windowless
 } from '../store'
 import { useAgentsOff } from '../agents-off'
+import { dropRepeats } from '../held-key'
 import { Refused } from '../rpc-errors'
 import { useAgentAccess, useBoardReplies } from '../postgres-agents'
 import { onPostgres, serves, serverTimeZone } from '../served'
@@ -301,7 +302,7 @@ export function RoutinesPage({ agent }: { agent?: string }): ReactNode {
   }
 
   // ← → change the week, T comes back to this one (in the week), N creates, Esc closes.
-  // With a window over the page, or a list that has the keyboard, only Esc is heard (window-over.ts). A key that something
+  // With a window, a list or a menu over the page, only Esc is heard (window-over.ts). A key that something
   // else took isn't the page's: a letter on the filter of agents opens it, an arrow on the edge of the sidebar moves it.
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
@@ -314,7 +315,10 @@ export function RoutinesPage({ agent }: { agent?: string }): ReactNode {
       if (inWeek && e.key === 'ArrowLeft') setWeek((w) => shiftWeek(w, -1))
       else if (inWeek && e.key === 'ArrowRight') setWeek((w) => shiftWeek(w, 1))
       else if (inWeek && e.key.toLowerCase() === 't') setWeek(startOfWeek(calendarNow()))
-      else if (e.key.toLowerCase() === 'n') create()
+      else if (e.key.toLowerCase() === 'n') {
+        dropRepeats(e)
+        create()
+      }
       else if (e.key === 'Escape') setOpen(null)
       else return
       e.preventDefault()

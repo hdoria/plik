@@ -13,6 +13,7 @@ import { headsOf, sectorName, sectorOf } from '../../../shared/org'
 import { canContinue } from '../../../shared/run-progress'
 import { boardCards, costOf, dayStart, liveStep, stepsOf, storyOf, tasksOf, type BoardCard, type BoardTask, type CrewMember } from '../board'
 import { call } from '../rpc'
+import { dropRepeats } from '../held-key'
 import { isRepeat, ownClick } from '../repeat-click'
 import { cardAt, useBoardFocus } from '../use-board-focus'
 import { useRequestFocus } from '../use-request-focus'
@@ -502,7 +503,11 @@ export function BoardPage(): ReactNode {
       }
       const el = e.target as HTMLElement | null
       if (el?.closest?.('input,textarea,select,[contenteditable="true"]') || e.metaKey || e.ctrlKey || e.altKey) return
-      if (document.querySelector('.modal, .dialog, [role="dialog"]:not(.bd-side)')) return
+      if (document.querySelector('.modal, .dialog, [role="menu"], [role="dialog"]:not(.bd-side)')) return
+      // Both go to a field, which the key still held down would write in.
+      if (e.key === '/' || e.key.toLowerCase() === 'n') {
+        dropRepeats(e)
+      }
       if (e.key === '/') return void (e.preventDefault(), searchRef.current?.focus())
       if (e.key.toLowerCase() === 'n' && canSave) return void (e.preventDefault(), addRef.current?.focus())
       if (e.key === '?') {

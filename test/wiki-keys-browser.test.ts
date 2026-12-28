@@ -1,5 +1,6 @@
-// The keys of the wiki's screen, N, E and /, with a window over it and with none, in the app itself and in a real browser:
-// a window takes only some keys for itself, and the others go on to what is behind it. The page is the whole app
+// The keys of the wiki's screen, N, E and /, with something over it and with nothing, in the app itself and in a real
+// browser: a window or a menu takes only some keys for itself, and the others go on to what is behind it. The page is the
+// whole app
 // (test/fixtures/held-esc.ts). Playwright's Chromium when this machine has it, otherwise the Chrome installed; with
 // neither, skipped.
 import { existsSync } from "node:fs";
@@ -39,6 +40,7 @@ const PAGE = ".wk-page";
 const QUESTION = '[role="dialog"][aria-modal="true"]';
 const SETTINGS = ".wk-settings:not(.wk-import)";
 const IMPORT = ".wk-import";
+const MENU = '[role="menu"]';
 
 let serve: Awaited<ReturnType<typeof fixturePage>>;
 let page: Page;
@@ -125,7 +127,13 @@ const PLACES = [
   },
 ];
 
-// What opens over a page of the wiki. Only the first two are `aria-modal`, and the last is no window but has the keyboard.
+// By a click on the page: Esc would close the page too.
+const closeMenu = async (): Promise<void> => {
+  await page.locator(PAGE).getByText("Seeds go up in March.").first().click();
+  await gone(MENU);
+};
+// What opens over a page of the wiki. Only the first two are `aria-modal`, and the bell's list and the menus are no
+// windows. The last menu leaves the keyboard on the page.
 const WINDOWS = [
   {
     close: async (): Promise<void> => {
@@ -216,7 +224,43 @@ const WINDOWS = [
     there: ".notices",
     what: "the list of the bell",
   },
+  {
+    close: closeMenu,
+    show: async (): Promise<void> => {
+      await page.locator(".rail__me").click();
+      await page.locator(`${MENU} :focus`).waitFor();
+    },
+    there: MENU,
+    what: "the menu of the account",
+  },
+  {
+    close: closeMenu,
+    show: async (): Promise<void> => {
+      await page.locator(".workspace-picker__button").click();
+      await page.locator(`${MENU} :focus`).waitFor();
+    },
+    there: MENU,
+    what: "the menu of the workspace",
+  },
+  {
+    close: closeMenu,
+    show: async (): Promise<void> => {
+      await page.locator(".channel-row").click({ button: "right" });
+      await page.locator(MENU).waitFor();
+    },
+    there: MENU,
+    what: "the menu of a right click",
+  },
 ];
+// Down as long as it takes to say itself again four times.
+const hold = async (key: string): Promise<void> => {
+  for (let said = 0; said < 5; said += 1) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+    await page.keyboard.down(key);
+    // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+    await page.waitForTimeout(50);
+  }
+};
 
 describe.skipIf(!browser)("the keys of the wiki", () => {
   beforeAll(async () => {
@@ -247,6 +291,42 @@ describe.skipIf(!browser)("the keys of the wiki", () => {
         await expect.poll(opened).toStrictEqual(what);
       }
     );
+  });
+
+  describe.each(PLACES.slice(0, 2))("held down $where", ({ go }) => {
+    it.each([
+      { field: ".wiki-editor__title", key: "n", what: NEW_PAGE },
+      { field: ".wk-palette input", key: "/", what: SEARCH },
+    ])(
+      "$key opens a field, and writes in it only once pressed again",
+      async ({ field, key, what }) => {
+        await go();
+        await hold(key);
+        await page.locator(`${field}:focus`).waitFor();
+        await expect(opened()).resolves.toStrictEqual(what);
+        await expect(page.locator(field).inputValue()).resolves.toBe("");
+        await page.keyboard.up(key);
+        await page.keyboard.press(key);
+        await expect(page.locator(field).inputValue()).resolves.toBe(key);
+      }
+    );
+  });
+
+  it("e held down opens the page as it is", async () => {
+    await open("wiki/page/Prices", PAGE);
+    await hold("e");
+    await expect.poll(opened).toStrictEqual(THIS_PAGE);
+    await expect(
+      page.locator(".wiki-editor textarea").inputValue()
+    ).resolves.toBe("Seeds go up in March.");
+  });
+
+  it("esc closes the page together with a menu over it", async () => {
+    await open("wiki/page/Prices", PAGE);
+    await page.locator(".rail__me").click();
+    await page.locator(`${MENU} :focus`).waitFor();
+    await expect(press("Escape")).resolves.toBeTruthy();
+    await expect(page.locator(`${MENU}, ${PAGE}`).count()).resolves.toBe(0);
   });
 
   describe.each(WINDOWS)("under $what", ({ close, show, there }) => {
