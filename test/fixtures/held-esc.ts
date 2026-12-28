@@ -1,7 +1,7 @@
 // The app itself, from its entry (src/renderer/src/main.tsx), over a core that answers from a list, for a browser to
 // hold Esc down in it (test/held-esc-browser.test.ts) and to press the shortcuts of its searches
 // (test/search-shortcuts-browser.test.ts). An installation whose data is in PostgreSQL, or with `?sqlite` one where it is
-// in SQLite, which shows the org chart to who runs it.
+// in SQLite, which shows the org chart to who runs it. That one opens in Leve with `leve` too.
 import { getState } from "../../src/renderer/src/store";
 import { toAgent } from "../../src/shared/agents";
 import type { Method, Request, Result, Snapshot } from "../../src/shared/rpc";
@@ -84,7 +84,9 @@ const snapshot = (): Snapshot => ({
     // No window comes up on its own over what is being closed.
     looksSeen: true,
     telemetryInvited: true,
-    viewMode: "completo",
+    viewMode: new URLSearchParams(location.search).has("leve")
+      ? "leve"
+      : "completo",
   },
   skills: [],
   you: "raven",
@@ -116,6 +118,7 @@ const answers: Partial<Record<Method, () => unknown>> = {
   searchMessages: () => [],
   snapshot,
   tasks: () => [],
+  vaultLogins: () => [],
   wiki,
   wikiChanges: () => [],
   wikiHistory: () => [],

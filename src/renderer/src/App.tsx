@@ -6,6 +6,7 @@ import { FirstSetup, FirstSetupNotice, useFirstSetupNews } from './components/Fi
 import { useArrivalNews } from './components/ArrivalCard'
 import { MyEmailNotice } from './components/MyEmail'
 import { completoStart, getState, goBack, goForward, isLeve, LEVE_KINDS, navigate, openDialog, peoplePageServed, setNav, useStore } from './store'
+import type { Dialog } from './store'
 import { LeveApp } from './components/leve/Leve'
 import { navButton, navKey, navSwipe, type NavStep } from './nav-keys'
 import { DesktopCornerControls, DesktopLayoutProvider, useLayout } from './components/DesktopBar'
@@ -66,6 +67,11 @@ const PostgresAgentPage = lazy(async () => {
   return { default: page.PostgresAgentPage }
 })
 const PeopleRolesPage = lazy(() => import('./components/PeopleRoles').then((m) => ({ default: m.PeopleRolesPage })))
+
+// The search takes the place of the app's own window (`dialog`). Any other would stay, such as a question, and be the one
+// that hears Esc and Tab. Leve's sheets leave Esc to the search (use-sheet-focus.ts).
+const staysOverSearch = (dialog: Dialog | null): boolean =>
+  document.querySelectorAll('[aria-modal="true"]:not(.lv-sheet__box)').length > (dialog ? 1 : 0)
 
 export function App(): ReactNode {
   const view = useStore((s) => s.view)
@@ -157,7 +163,17 @@ export function App(): ReactNode {
           openDialog({ kind: 'search', conversationId: s.view.id })
         }
       }
-      else if (e.key === 'k') openDialog(s.dialog?.kind === 'search' ? null : { kind: 'search' })
+      else if (e.key.toLowerCase() === 'k' && !e.shiftKey) {
+        // Held down, it would open and close again and again. It is taken also where it does nothing: the browser would go
+        // to its address bar.
+        if (!e.repeat) {
+          if (s.dialog?.kind === 'search') {
+            openDialog(null)
+          } else if (!staysOverSearch(s.dialog)) {
+            openDialog({ kind: 'search' })
+          }
+        }
+      }
       else if (e.key === 'n' && !e.shiftKey && !isLeve(s) && serves('createChannel')) openDialog({ kind: 'new-channel' })
       else if (e.key === ',' && serves('updateSettings')) navigate({ kind: 'settings' })
       else if (e.key === '[') goBack()
