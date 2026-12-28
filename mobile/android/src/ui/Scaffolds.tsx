@@ -205,7 +205,7 @@ export function Sheet({
   const T = useTheme();
   const Overlay = useContext(SheetOverlay);
   const insets = useSafeAreaInsets();
-  const { height, width } = useWindowDimensions();
+  const { height, width, fontScale } = useWindowDimensions();
   const keyboard = useKeyboardHeight();
   const cancelWord = cancel === undefined ? t('Cancelar') : cancel;
   const cancelNow = onCancel ?? onDismiss;
@@ -217,6 +217,9 @@ export function Sheet({
   const [confirmRoom, setConfirmRoom] = useState({ width: 0, height: 0 });
   const spins = busy || working != null;
   const twoLines = cancelWidth + TITLE_ROOM + confirmRoom.width > width - 8;
+  // With the normal size of text the sheet is as it was: only larger letters ask for the title in the form too.
+  const larger = fontScale > 1;
+  const [cut, setCut] = useState(false);
 
   // The latest callbacks, for the gesture made once.
   const latest = useRef({ dismissable, onDismiss, onClosing, cancelNow, height });
@@ -307,6 +310,17 @@ export function Sheet({
                 {title}
               </Text>
               <View style={{ flexShrink: 1, width: Math.max(0, cancelWidth - confirmRoom.width) }} />
+              {/* Never seen nor read: the same words in the same room, which take a second line when the title is cut. */}
+              {larger ? (
+                <Text
+                  aria-hidden
+                  importantForAccessibility="no-hide-descendants"
+                  onTextLayout={(e) => setCut(e.nativeEvent.lines.length > 1)}
+                  style={[body(17, 'bold'), { position: 'absolute', left: 0, right: twoLines ? 12 : 0, opacity: 0 }]}
+                >
+                  {title}
+                </Text>
+              ) : null}
             </View>
             {/* The spinner keeps the room of the word it replaces: nothing moves while it runs. */}
             <View
@@ -317,10 +331,30 @@ export function Sheet({
             </View>
           </View>
         </View>
-        <View style={{ flex: 1 }}>{children}</View>
+        <CutTitle.Provider value={larger && cut ? title : null}>
+          <View style={{ flex: 1 }}>{children}</View>
+        </CutTitle.Provider>
       </Animated.View>
       {Overlay ? <Overlay /> : null}
     </Modal>
+  );
+}
+
+/** The sheet's title, while its bar shows only the start of it. */
+const CutTitle = createContext<string | null>(null);
+
+/**
+ * The title of the sheet it is the first thing in, whole, when the bar has no room for it. TalkBack already reads it whole
+ * there, so it doesn't stop here to read it again.
+ */
+export function WholeTitle({ style }: { style?: StyleProp<ViewStyle> }) {
+  const T = useTheme();
+  const title = useContext(CutTitle);
+  if (title === null) return null;
+  return (
+    <View aria-hidden importantForAccessibility="no-hide-descendants" style={[{ alignSelf: 'stretch', paddingHorizontal: 20 }, style]}>
+      <Text style={[body(17, 'bold'), { color: T.text }]}>{title}</Text>
+    </View>
   );
 }
 
