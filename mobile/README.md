@@ -23,8 +23,8 @@ and checks their types; for the iPhone's screens, with
 
 ## A connection link from outside
 
-Any web page or message can have the phone open a `tucano://connect` link, so the app asks before it uses one. `LinkDesk`, in
-each app's core, holds what comes after the first yes:
+Any web page or message can have the phone open a `popos://connect` or `tucano://connect` link, so the app asks before it uses
+one. `LinkDesk`, in each app's core, holds what comes after the first yes:
 
 1. The question has the server's address. Nothing goes to that address before the yes, not even to find out if it is there.
 2. After it, the app reads the name that the server gives itself, from its public `/brand.json` (`SaidName`). The request has
