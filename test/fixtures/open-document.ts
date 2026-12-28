@@ -2,10 +2,13 @@
 // open, or the folder it is in: for a browser to lay out the bar over the one and the head of the other
 // (test/document-bar-browser.test.ts). `?lang=` says in which language, `?folder=` how the folder is called, `?inside=`
 // what folder it is in, `?only=` who else sees it, instead of the whole team, `?private=` that it is personal and
-// `?can=view` that it can only be read. Made-up people and files.
+// `?can=view` that it can only be read. The address may also open the board, one's own or a team's, which `?team=`
+// names (test/board-focus-browser.test.ts). Made-up people, files and to-dos.
 import { getState } from "../../src/renderer/src/store";
 import type { DocFolder, DocsTree } from "../../src/shared/docs";
 import type { Method, Request, Snapshot } from "../../src/shared/rpc";
+import type { TeamBoard } from "../../src/shared/team-board";
+import type { Task } from "../../src/shared/types";
 
 const query = new URLSearchParams(location.search);
 const AT = Date.UTC(2026, 0, 5, 12, 40);
@@ -65,6 +68,20 @@ const docs: DocsTree = {
   ],
   forAll: ["folder"],
 };
+const tasks: Task[] = [
+  { createdAt: AT, id: "task", owner: "ana", position: 0, title: "Medir" },
+];
+const team: TeamBoard = {
+  cards: [{ columnId: "todo", createdAt: AT, id: "card", title: "Medir" }],
+  columns: [
+    { id: "todo", starting: "todo" },
+    { id: "done", starting: "done" },
+  ],
+  id: "team",
+  name: query.get("team") ?? "Loja",
+  people: ["ana"],
+  right: "columns",
+};
 const METHODS: Method[] = [
   "docHistory",
   "docMove",
@@ -72,7 +89,12 @@ const METHODS: Method[] = [
   "docText",
   "docTrash",
   "docs",
+  "removeTask",
+  "saveTask",
   "snapshot",
+  "tasks",
+  "teamBoard",
+  "teamBoards",
 ];
 const snapshot = (): Snapshot => ({
   agents: [],
@@ -124,6 +146,9 @@ const answers: Partial<Record<Method, () => unknown>> = {
   docs: () => docs,
   listInvites: () => [],
   snapshot,
+  tasks: () => tasks,
+  teamBoard: () => team,
+  teamBoards: () => [{ id: team.id, name: team.name }],
 };
 
 const { port1, port2 } = new MessageChannel();

@@ -1,0 +1,192 @@
+// The title of a board, one's own or a team's, laid out in a real browser and in the app itself
+// (test/fixtures/open-document.ts): in focus it is whole, clear of the buttons in the corner and, on a Mac, of the
+// window's own, and out of focus and on a phone it stays where it was. Playwright's Chromium when this machine has it,
+// otherwise the Chrome installed; with neither, skipped.
+import { existsSync } from "node:fs";
+
+import { chromium } from "playwright";
+import type { Browser, Page } from "playwright";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+
+import { L, setLang } from "../src/shared/lang";
+import { FIXTURE_PAGE, fixturePage, untilReady } from "./helpers/fixture-page";
+
+const LONG = "Relacionamento com os clientes de atendimento e suporte loja";
+const BOARDS = [
+  ["one's own board", "board", ""],
+  ["a team's", "board/team/team", "Loja"],
+  ["the one of a team with a long name", "board/team/team", LONG],
+  [
+    "the one of a team with one long word",
+    "board/team/team",
+    "loja".repeat(15),
+  ],
+] as const;
+// Focus has its corner from 761 on.
+const WIDTHS = [761, 900, 1280];
+const PHONES = [320, 390, 760];
+const launch = async (): Promise<Browser | undefined> => {
+  try {
+    return await chromium.launch(
+      existsSync(chromium.executablePath()) ? {} : { channel: "chrome" }
+    );
+  } catch {
+    return undefined;
+  }
+};
+const browser = await launch();
+vi.setConfig({ hookTimeout: 120_000, testTimeout: 120_000 });
+
+let serve: Awaited<ReturnType<typeof fixturePage>>;
+
+const visit = async (
+  at: string,
+  team: string,
+  check: (page: Page) => Promise<void>
+): Promise<void> => {
+  const page = await browser!.newPage({
+    reducedMotion: "reduce",
+    viewport: { height: 800, width: 1280 },
+  });
+  page.setDefaultTimeout(60_000);
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  try {
+    await serve(page.context());
+    await untilReady(page, "board open", async () => {
+      const query = new URLSearchParams({ team });
+      await page.goto(`${FIXTURE_PAGE}?${query.toString()}#/${at}`);
+      await page.locator(".bd").getByText("Medir").waitFor();
+    });
+    await check(page);
+    expect(errors).toStrictEqual([]);
+  } finally {
+    await page.close();
+  }
+};
+// Focus, with its two buttons already where they stay in the corner.
+const focusOn = async (page: Page): Promise<void> => {
+  await page.keyboard.press("ControlOrMeta+Shift+F");
+  const corner = page.locator(".desk-corner");
+  await corner.waitFor();
+  await corner.evaluate(async (held) => {
+    await Promise.all(
+      held.getAnimations().map(async ({ finished }) => await finished)
+    );
+  });
+};
+// A Mac's window, with its own buttons where the app puts them over a page (buttonsInPage, src/main/servers.ts).
+const onMac = async (page: Page): Promise<void> => {
+  await page.evaluate(() => {
+    document.documentElement.dataset.os = "mac";
+    const buttons = document.createElement("div");
+    buttons.className = "window-buttons";
+    buttons.style.cssText =
+      "position: fixed; left: 16px; top: 23px; width: 60px; height: 14px; z-index: 99";
+    document.body.append(buttons);
+  });
+};
+// What takes a part of the title away at each width: something over it, looked for all over it, or no room for it.
+const hidden = async (page: Page): Promise<string[]> => {
+  const found: string[] = [];
+  for (const width of WIDTHS) {
+    // oxlint-disable-next-line no-await-in-loop -- one width at a time
+    await page.setViewportSize({ height: 800, width });
+    found.push(
+      // oxlint-disable-next-line no-await-in-loop -- one width at a time
+      ...(await page.locator(".bd-head h1").evaluate((title) => {
+        const { bottom, left, right, top } = title.getBoundingClientRect();
+        const names = new Set<string>();
+        if (right === left || title.scrollWidth > title.clientWidth + 1) {
+          names.add("no room");
+        }
+        for (let y = top + 0.5; y < bottom; y += 1) {
+          for (let x = left + 0.5; x < right; x += 4) {
+            const met = document.elementFromPoint(x, y);
+            if (met !== title) {
+              names.add(
+                met?.closest(".desk-corner, .window-buttons")?.className ??
+                  "something else"
+              );
+            }
+          }
+        }
+        return [...names];
+      }))
+    );
+  }
+  return found;
+};
+// How far the head of the board is from the top of the page at each width.
+const tops = async (page: Page, widths: number[]): Promise<number[]> => {
+  const found: number[] = [];
+  for (const width of widths) {
+    // oxlint-disable-next-line no-await-in-loop -- one width at a time
+    await page.setViewportSize({ height: 800, width });
+    // oxlint-disable-next-line no-await-in-loop -- one width at a time
+    const box = await page.locator(".bd-head").boundingBox();
+    found.push(box!.y);
+  }
+  return found;
+};
+
+describe.skipIf(!browser)("the title of a board in focus", () => {
+  beforeAll(async () => {
+    setLang("en");
+    serve = await fixturePage(
+      "test/fixtures/open-document.ts",
+      (code) =>
+        `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><div id="root"></div>${code}</body></html>`
+    );
+  });
+
+  afterAll(async () => {
+    await browser?.close();
+  });
+
+  it.each(BOARDS)("is whole, on %s", async (_, at, team) => {
+    await visit(at, team, async (page) => {
+      await focusOn(page);
+      await expect(hidden(page)).resolves.toStrictEqual([]);
+    });
+  });
+
+  it.each(BOARDS)("is whole on a Mac, on %s", async (_, at, team) => {
+    await visit(at, team, async (page) => {
+      await onMac(page);
+      await focusOn(page);
+      await expect(hidden(page)).resolves.toStrictEqual([]);
+    });
+  });
+
+  it("is whole again after a look at the sidebar", async () => {
+    await visit("board", "", async (page) => {
+      await focusOn(page);
+      await page
+        .locator(".desk-corner")
+        .getByRole("button", { name: L("ui.desktop.expand") })
+        .click();
+      await page.locator(".app.is-peeking").waitFor();
+      await page.keyboard.press("Escape");
+      await page.locator(".app:not(.is-peeking)").waitFor();
+      await expect(hidden(page)).resolves.toStrictEqual([]);
+    });
+  });
+
+  it.each(BOARDS)(
+    "is where it was out of focus, and on a phone also in it, on %s",
+    async (_, at, team) => {
+      await visit(at, team, async (page) => {
+        await expect(tops(page, WIDTHS)).resolves.toStrictEqual([22, 22, 22]);
+        await expect(tops(page, PHONES)).resolves.toStrictEqual([56, 56, 56]);
+        await page.setViewportSize({ height: 800, width: 1280 });
+        await focusOn(page);
+        await expect(tops(page, PHONES)).resolves.toStrictEqual([56, 56, 56]);
+        await page.setViewportSize({ height: 800, width: 1280 });
+        await page.keyboard.press("ControlOrMeta+Shift+F");
+        await page.locator(".desk-corner").waitFor({ state: "detached" });
+        await expect(tops(page, WIDTHS)).resolves.toStrictEqual([22, 22, 22]);
+      });
+    }
+  );
+});
