@@ -170,6 +170,25 @@ describe("text sizes in the iPhone app", () => {
     ]);
   });
 
+  it("an address is drawn with its places to break, and VoiceOver reads it without them", () => {
+    const drawn = screens.flatMap(({ file, source }) =>
+      source
+        .split("\n")
+        .filter((line) => line.includes("AddressBreaks."))
+        .map((line) => `${file}: ${line.trim()}`)
+    );
+
+    // The only one, in a view of its own that can't be selected to copy.
+    expect(drawn).toStrictEqual([
+      "Invites.swift: var body: some View { Text(verbatim: AddressBreaks.drawn(text)).accessibilityLabel(Text(verbatim: text)) }",
+    ]);
+    expect(
+      screens.filter(({ source }) =>
+        /AddressText\(.*\.textSelection\(/u.test(source)
+      )
+    ).toStrictEqual([]);
+  });
+
   it("a part that stops at a height scrolls there", () => {
     const stopped = screens.flatMap(({ file, source }) =>
       [
