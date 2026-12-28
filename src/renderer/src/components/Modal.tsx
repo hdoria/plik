@@ -78,16 +78,17 @@ export function takeKeyboard(field: HTMLElement | null, close: () => void): () =
   }
 }
 
-const windowsOpen = (): Element[] => [...document.querySelectorAll('.modal, [aria-modal="true"]')]
+// What has Esc for itself where it opens over a menu: a window, the bell's list, an agent's card.
+const layersOpen = (): Element[] => [...document.querySelectorAll('.modal, [aria-modal="true"], .notices, .agent-card')]
 
 // For an open menu: Esc closes just the menu, wherever the keyboard is, and what is behind it doesn't hear the key.
 // Captured, as the page's own keys are heard in the order they were set, and they are set again each time it is drawn.
-// Not with a window that opened over the menu since: Esc is that one's. Nor the Esc that only gives up on a character being
+// Not with one of the above that opened over the menu since: Esc is that one's. Nor the Esc that only gives up on a character being
 // composed: a menu may leave the keyboard in a field, and it is the field's. Returns what to call as the menu closes.
 export function takeEsc(close: () => void): () => void {
-  const before = new Set(windowsOpen())
+  const before = new Set(layersOpen())
   const onKey = (e: KeyboardEvent): void => {
-    if (e.key === 'Escape' && !e.isComposing && windowsOpen().every((one) => before.has(one))) {
+    if (e.key === 'Escape' && !e.isComposing && layersOpen().every((one) => before.has(one))) {
       hearEsc(e, close)
     }
   }

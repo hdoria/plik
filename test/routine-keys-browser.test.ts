@@ -380,6 +380,10 @@ describe.skipIf(!browser)("the keys of the routines and of the report", () => {
       await expect(shown()).resolves.toStrictEqual(NEXT_WEEK);
       await page.keyboard.press("Escape");
       await gone(MENU);
+      // The keyboard is not taken back to the button.
+      await expect(
+        page.locator(`${menu!.opener!}:focus`).count()
+      ).resolves.toBe(0);
       await press("ArrowRight");
       await expect.poll(shown).toStrictEqual(AFTER_IT);
     });
@@ -588,6 +592,20 @@ describe.skipIf(!browser)("the keys of the routines and of the report", () => {
         await expect(page.locator(ROUTINE).count()).resolves.toBe(1);
         await page.keyboard.press("Escape");
         await gone(ROUTINE);
+      });
+
+      it("closes the list of the bell that opened over the menu before it", async () => {
+        await open();
+        await menu.show();
+        await page.keyboard.press("Control+k");
+        await page.locator(`${SEARCH} input`).fill("notifications");
+        await page.keyboard.press("Enter");
+        await page.locator(LIST).waitFor();
+        await page.keyboard.press("Escape");
+        await gone(LIST);
+        await expect(page.locator(MENU).count()).resolves.toBe(1);
+        await page.keyboard.press("Escape");
+        await gone(MENU);
       });
     });
 

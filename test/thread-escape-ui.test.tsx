@@ -183,6 +183,8 @@ const store = await import("../src/renderer/src/store");
 const { ConversationView } =
   await import("../src/renderer/src/components/Conversation");
 const { ContextMenu } = await import("../src/renderer/src/components/Dialogs");
+const { AgentCardLayer, closeAgentCard, openAgentCard } =
+  await import("../src/renderer/src/components/AgentCard");
 const { Lightbox } = await import("../src/renderer/src/components/Lightbox");
 const { Modal } = await import("../src/renderer/src/components/Modal");
 const { GroupTalk } =
@@ -212,6 +214,7 @@ function Page({ id = "seeds" }: { id?: string }): ReactNode {
         }}
       />
       <Lightbox />
+      <AgentCardLayer />
     </>
   );
 }
@@ -252,7 +255,9 @@ function Covered(): ReactNode {
 }
 
 const stillOpen = (): string[] =>
-  [".modal", ".menu"].filter((one) => document.querySelector(one) !== null);
+  [".modal", ".lightbox", ".agent-card", ".menu"].filter(
+    (one) => document.querySelector(one) !== null
+  );
 
 let root: Root;
 const doing = async (act_: () => void): Promise<void> => {
@@ -339,6 +344,7 @@ afterEach(async () => {
   await focus(undefined);
   await doing(() => {
     store.closeLightbox();
+    closeAgentCard();
     store.widenPanel(false);
     store.openPanel(null);
   });
@@ -470,8 +476,58 @@ describe("the Esc that closes something over a thread", () => {
   );
 });
 
-describe("a window that opened over a menu", () => {
-  it("closes before the menu", async () => {
+const openMenu = async (): Promise<void> => {
+  await doing(() => {
+    document.querySelector<HTMLElement>("#opens-menu")!.click();
+  });
+};
+const openCard = async (): Promise<void> => {
+  await doing(() => {
+    openAgentCard(CEDAR.id, composer());
+  });
+};
+const openPicture = async (): Promise<void> => {
+  await doing(() => {
+    store.openLightbox([{ title: "Seeds", url: "data:," }], 0);
+  });
+};
+
+describe("esc with a menu and something else open", () => {
+  it.each([
+    { opens: [openMenu, openPicture], over: ".lightbox", what: "a picture" },
+    { opens: [openMenu, openCard], over: ".agent-card", what: "a card" },
+    {
+      opens: [openCard, openMenu],
+      over: ".agent-card",
+      what: "a card that was there before the menu",
+    },
+  ])("closes $what, and then the menu", async ({ opens, over }) => {
+    const [first, second] = opens;
+    await first!();
+    await second!();
+    expect(stillOpen()).toStrictEqual([over, ".menu"]);
+    await esc();
+    expect(stillOpen()).toStrictEqual([".menu"]);
+    await esc();
+    expect(stillOpen()).toStrictEqual([]);
+    expect(thread()).toBe("open");
+  });
+
+  it("closes the menu first when it opened over a window", async () => {
+    await doing(() => {
+      root.render(
+        <>
+          <div className="modal" />
+          <Covered />
+        </>
+      );
+    });
+    expect(stillOpen()).toStrictEqual([".modal", ".menu"]);
+    await esc();
+    expect(stillOpen()).toStrictEqual([".modal"]);
+  });
+
+  it("closes a window that opened over the menu, and then the menu", async () => {
     await doing(() => {
       root.render(<Covered />);
     });
