@@ -16611,7 +16611,7 @@
       "count": 7
     },
     "curly": {
-      "count": 75
+      "count": 72
     },
     "eqeqeq": {
       "count": 3
@@ -16671,7 +16671,7 @@
       "count": 2
     },
     "react/immutability": {
-      "count": 3
+      "count": 2
     },
     "react/jsx-no-useless-fragment": {
       "count": 1
@@ -16707,10 +16707,10 @@
       "count": 3
     },
     "typescript/no-misused-promises": {
-      "count": 3
+      "count": 2
     },
     "typescript/no-non-null-assertion": {
-      "count": 31
+      "count": 30
     },
     "typescript/no-unsafe-type-assertion": {
       "count": 8
@@ -16725,7 +16725,7 @@
       "count": 70
     },
     "typescript/strict-void-return": {
-      "count": 6
+      "count": 5
     },
     "unicorn/catch-error-name": {
       "count": 4
@@ -44880,9 +44880,6 @@
     },
     "unicorn/prefer-query-selector": {
       "count": 2
-    },
-    "vitest/padding-around-test-blocks": {
-      "count": 1
     },
     "vitest/prefer-import-in-mock": {
       "count": 7

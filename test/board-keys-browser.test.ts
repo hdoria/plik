@@ -206,6 +206,48 @@ const scrolled = async (page: Page): Promise<number[]> =>
   await page.evaluate(() =>
     [...document.querySelectorAll("*")].map((el) => el.scrollTop)
   );
+const TITLE = ".bd-side .title-in";
+// Opens the to-do and writes this title in it, which nobody has saved yet.
+const write = async (page: Page, id: string, words: string): Promise<void> => {
+  await page.locator(`[data-card="t:${id}"] .bd-c-title`).click();
+  await expect.poll(async () => await panel(page)).toBe(`To do: ${id}`);
+  await page.locator(TITLE).fill(words);
+};
+const dragToDoing = async (page: Page): Promise<void> => {
+  const card = await page.locator(`${WATER} .bd-c-title`).boundingBox();
+  const doing = await page.locator('[data-col="doing"]').boundingBox();
+  if (!card || !doing) {
+    throw new Error("Nothing to drag, or nowhere to drop it");
+  }
+  await page.mouse.move(card.x + 20, card.y + 8);
+  await page.mouse.down();
+  await page.mouse.move(doing.x + 60, doing.y + 60, { steps: 8 });
+  await page.locator(".bd-clone").waitFor();
+  await page.mouse.up();
+};
+// The ways to start a to-do from the board with one open beside it. S is none of them.
+const STARTS_BESIDE = [
+  ...STARTS.filter(({ how }) => !how.startsWith("S ")),
+  { go: dragToDoing, how: "a drag to Doing" },
+].flatMap((start) =>
+  start.how === "a click"
+    ? [
+        { ...start, search: "pg" },
+        { ...start, how: "a click, on SQLite", search: "" },
+      ]
+    : [{ ...start, search: "pg" }]
+);
+const saysNotSaved = async (page: Page): Promise<void> => {
+  await expect
+    .poll(async () => await page.evaluate(() => window.board?.said()))
+    .toContain("Not now");
+  await settle(page);
+};
+const isInConversation = async (page: Page): Promise<void> => {
+  await expect
+    .poll(async () => await page.evaluate(() => window.board?.view()))
+    .toBe("conversation");
+};
 const noOneOn = async (page: Page): Promise<void> => {
   await page.evaluate(() => {
     window.board?.free("water");
@@ -856,6 +898,240 @@ describe.skipIf(!browser)("the keys of the board", () => {
         await isNowhere(page);
         await doNothing(page);
         await expect(told(page)).resolves.toStrictEqual(["start water"]);
+      });
+    });
+  });
+
+  describe("a start with a to-do open beside the board", () => {
+    const WORDS = "Water it all";
+    const isWritten = async (page: Page, id: string): Promise<void> => {
+      await expect(panel(page)).resolves.toBe(`To do: ${id}`);
+      await expect(page.locator(TITLE).inputValue()).resolves.toBe(WORDS);
+      await expect(page.evaluate(() => window.board?.view())).resolves.toBe(
+        "board"
+      );
+    };
+    describe.each(STARTS_BESIDE)("with $how", ({ go, search }) => {
+      it.each([
+        { alone: false, open: "water", what: "itself" },
+        { alone: false, open: "buy", what: "another" },
+        { alone: true, open: "buy", what: "one that nobody can take" },
+      ])(
+        "keeps the words that could not be saved, starting $what",
+        async ({ alone, open }) => {
+          await visit(search, async (page) => {
+            if (alone) {
+              await page.evaluate(() => {
+                window.board?.free("water", "gone");
+              });
+              await page
+                .locator(`${WATER} .nm`)
+                .getByText("No agent")
+                .waitFor();
+            }
+            await page.evaluate(() => {
+              window.board?.refuse("Not now", "saveTask");
+            });
+            await write(page, open, WORDS);
+            await go(page);
+            await saysNotSaved(page);
+            await isWritten(page, open);
+            await startIs(page, "on");
+            await expect(told(page)).resolves.toStrictEqual([]);
+          });
+        }
+      );
+
+      it("gives the agent the new words", async () => {
+        await visit(search, async (page) => {
+          await page.evaluate(() => {
+            window.board?.hold("saveTask");
+          });
+          await write(page, "water", WORDS);
+          await go(page);
+          await settle(page);
+          // Nothing starts before they are saved.
+          await expect(told(page)).resolves.toStrictEqual([]);
+          await startIs(page, "off");
+          await page.evaluate(() => {
+            window.board?.letGo();
+          });
+          await expect
+            .poll(async () => await told(page))
+            .toStrictEqual([`save ${WORDS}`, "start water"]);
+          await expect.poll(async () => await panel(page)).toBeNull();
+        });
+      });
+    });
+
+    it.each([".bd-go", ".bd-c-title"])(
+      "says once that the words could not be saved, with a click as slow as a person's on %s",
+      async (part) => {
+        await visit("pg", async (page) => {
+          await page.evaluate(() => {
+            window.board?.refuse("Not now", "saveTask");
+          });
+          await write(page, "buy", WORDS);
+          await page.locator(`${WATER} ${part}`).click({ delay: 100 });
+          await saysNotSaved(page);
+          await isWritten(page, "buy");
+          await expect(
+            page.evaluate(() => window.board?.said())
+          ).resolves.toStrictEqual(["Not now"]);
+        });
+      }
+    );
+
+    it("is none with S, and the words stay", async () => {
+      await visit("pg", async (page) => {
+        await page.evaluate(() => {
+          window.board?.refuse("Not now", "saveTask");
+        });
+        await write(page, "buy", WORDS);
+        for (const card of ["t:buy", "t:water"]) {
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one card after the other
+          await tabTo(page, card);
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one card after the other
+          await press(page, "s");
+        }
+        await settle(page);
+        await isWritten(page, "buy");
+        await expect(told(page)).resolves.toStrictEqual([]);
+      });
+    });
+
+    it("leaves the keyboard on Start when the words could not be saved, to try again", async () => {
+      await visit("pg", async (page) => {
+        await page.evaluate(() => {
+          window.board?.refuse("Not now", "saveTask");
+        });
+        await write(page, "buy", WORDS);
+        await tabTo(page, "t:water");
+        await press(page, "Tab", "Enter");
+        await saysNotSaved(page);
+        await isWritten(page, "buy");
+        await startIs(page, "on");
+        await isOnStart(page);
+        await page.evaluate(() => {
+          window.board?.refuse();
+        });
+        await press(page, "Enter");
+        await isInConversation(page);
+        await expect(told(page)).resolves.toStrictEqual([
+          `save ${WORDS}`,
+          "start water",
+        ]);
+      });
+    });
+
+    it("takes no more words in the to-do that is starting, until it is refused", async () => {
+      await visit("pg", async (page) => {
+        await page.evaluate(() => {
+          window.board?.hold();
+          window.board?.refuse("Not now");
+        });
+        await page.locator(`${WATER} .bd-c-title`).click();
+        await expect.poll(async () => await panel(page)).toBe("To do: water");
+        await page.locator(`${WATER} .bd-go`).click();
+        await startIs(page, "off");
+        await page.locator(TITLE).click();
+        await page.keyboard.type("more");
+        await expect(page.locator(TITLE).inputValue()).resolves.toBe(
+          "To do: water"
+        );
+        await page.evaluate(() => {
+          window.board?.letGo();
+        });
+        await saysWhy(page);
+        await startIs(page, "on");
+        await page.locator(TITLE).fill(WORDS);
+        await isWritten(page, "water");
+      });
+    });
+
+    it("saves what is written in another while the answer is on the way", async () => {
+      await visit("pg", async (page) => {
+        await page.evaluate(() => {
+          window.board?.hold();
+        });
+        await page.locator('[data-card="t:buy"] .bd-c-title').click();
+        await expect.poll(async () => await panel(page)).toBe("To do: buy");
+        await page.locator(`${WATER} .bd-go`).click();
+        await startIs(page, "off");
+        await page.locator(TITLE).fill(WORDS);
+        await page.evaluate(() => {
+          window.board?.letGo();
+        });
+        await isInConversation(page);
+        await expect(told(page)).resolves.toStrictEqual([
+          "start water",
+          `save ${WORDS}`,
+        ]);
+      });
+    });
+
+    it("stays with what is written meanwhile when it could not be saved", async () => {
+      await visit("pg", async (page) => {
+        await page.evaluate(() => {
+          window.board?.hold();
+          window.board?.refuse("Not now", "saveTask");
+        });
+        await page.locator(`${WATER} .bd-go`).click();
+        await startIs(page, "off");
+        // Opened only now, with the start on its way.
+        await write(page, "buy", WORDS);
+        await page.evaluate(() => {
+          window.board?.letGo();
+        });
+        await expect
+          .poll(async () => await column(page, "t:water"))
+          .toBeUndefined();
+        await expect
+          .poll(async () => await page.evaluate(() => window.board?.said()))
+          .toContain("Not now");
+        await settle(page);
+        await isWritten(page, "buy");
+        await expect(told(page)).resolves.toStrictEqual(["start water"]);
+      });
+    });
+
+    it("leaves the keyboard on the Start of the to-do itself when it asks who does it", async () => {
+      await visit("pg", async (page) => {
+        await noOneOn(page);
+        await write(page, "water", WORDS);
+        const start = page.locator(".bd-side-foot .ink");
+        await start.press("Enter");
+        await page.locator(".bd-pop").getByText("Who does it?").waitFor();
+        await settle(page);
+        await expect(
+          start.evaluate((button) => button === document.activeElement)
+        ).resolves.toBeTruthy();
+        await expect(told(page)).resolves.toStrictEqual([`save ${WORDS}`]);
+      });
+    });
+
+    it("gives who is picked the title as it was last written", async () => {
+      await visit("pg", async (page) => {
+        await noOneOn(page);
+        await write(page, "water", WORDS);
+        await page.locator(`${WATER} .bd-go`).click();
+        await page.locator(".bd-pop").getByText("Who does it?").waitFor();
+        await expect.poll(async () => await panel(page)).toBe(WORDS);
+        // From now on the board goes on with the title it had.
+        await page.evaluate(() => {
+          window.board?.hold("tasks");
+        });
+        await page.locator(TITLE).focus();
+        await press(page, "End");
+        await page.keyboard.type(", twice");
+        await page.locator(".bd-pop button").click();
+        await isInConversation(page);
+        await expect(told(page)).resolves.toStrictEqual([
+          `save ${WORDS}`,
+          `save ${WORDS}, twice`,
+          `save ${WORDS}, twice`,
+          "start water",
+        ]);
       });
     });
   });
