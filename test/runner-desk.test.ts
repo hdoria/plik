@@ -27,6 +27,7 @@ import {
 } from "../src/runner/desk/acts.ts";
 import type { Step } from "../src/runner/desk/acts.ts";
 import { empty, keepFiles, remove } from "../src/runner/desk/files.ts";
+import { ranBy } from "../src/runner/desk/kernel.ts";
 import { isQuick, keyboard, LETTERS } from "../src/runner/desk/letters.ts";
 import { LineEnds } from "../src/runner/desk/line-ends.ts";
 import { linesOf } from "../src/runner/desk/lines.ts";
@@ -447,10 +448,13 @@ describe("the keys lent to what has none", () => {
 // waits.
 const typing = (
   says: (withinMs: number) => { pid: string; tookMs: number },
-  worksMs: number
+  worksMs: number,
+  // Asleep for one look, before it has done any of it.
+  napsAtMs = -1
 ) => {
   let clock = 0;
   let idleAt = 0;
+  let napAt = -1;
   const asked: number[] = [];
   const ends = new LineEnds({
     inFront: async (withinMs) => {
@@ -459,7 +463,11 @@ const typing = (
       clock += tookMs;
       return await Promise.resolve(pid);
     },
-    isAwake: (pid) => pid === "7" && clock < idleAt,
+    ranBy: (pid) => {
+      const ran = String(Math.min(clock, idleAt));
+      const naps = clock === napAt;
+      return pid === "7" && clock < idleAt && !naps ? undefined : ran;
+    },
     now: () => clock,
     wait: async (ms) => {
       clock += ms;
@@ -469,6 +477,7 @@ const typing = (
   const line = async (): Promise<number> => {
     const from = clock;
     idleAt = clock + worksMs;
+    napAt = clock + napsAtMs;
     await ends.rest();
     return clock - from;
   };
@@ -481,6 +490,41 @@ describe("the ends of a text's lines", () => {
     await expect(line()).resolves.toBeGreaterThanOrEqual(300);
     await expect(line()).resolves.toBeGreaterThanOrEqual(300);
     expect(asked).toHaveLength(1);
+  });
+
+  it("wait for one that only seemed to rest, with all still to do", async () => {
+    const { line } = typing(() => ({ pid: "7", tookMs: 0 }), 300, 10);
+    await expect(line()).resolves.toBeGreaterThanOrEqual(300);
+  });
+
+  it("wait for one that worked between two looks that found it asleep", async () => {
+    let clock = 0;
+    const ends = new LineEnds({
+      inFront: async () => await Promise.resolve("7"),
+      now: () => clock,
+      ranBy: () => String(Math.min(clock, 300)),
+      wait: async (ms) => {
+        clock += ms;
+        await Promise.resolve();
+      },
+    });
+    await ends.rest();
+    expect(clock).toBeGreaterThanOrEqual(300);
+  });
+
+  it("take no longer than they may with one that sleeps but works on", async () => {
+    let clock = 0;
+    const ends = new LineEnds({
+      inFront: async () => await Promise.resolve("7"),
+      now: () => clock,
+      ranBy: () => String(clock),
+      wait: async (ms) => {
+        clock += ms;
+        await Promise.resolve();
+      },
+    });
+    await ends.rest();
+    expect(clock).toBe(PASSING.lineMs);
   });
 
   it("wait again after a time it couldn't be told which program it is", async () => {
@@ -519,6 +563,48 @@ describe("the ends of a text's lines", () => {
     expect(asked.length).toBeLessThanOrEqual(
       PASSING.linesMs / PASSING.lineMs + 1
     );
+  });
+});
+
+// The kernel's files, by process: how it is, and how long it ran when counted.
+const kernel =
+  (all: Record<string, { ran?: string; state: string }>) =>
+  (at: string): string => {
+    const [pid = "", file] = at.replace("/proc/", "").split("/");
+    const one = all[pid];
+    const said =
+      file === "schedstat" ? one?.ran : one && `${pid} (a) R (b) ${one.state}`;
+    if (said === undefined) {
+      throw new Error("ENOENT");
+    }
+    return `${said} 20 3\n`;
+  };
+
+describe("how long the desktop's processes have run", () => {
+  it("is told when all of them are asleep", () => {
+    const read = kernel({
+      7: { ran: "100", state: "S" },
+      8: { ran: "50", state: "S" },
+    });
+    expect(ranBy(["7", "8"], read)).toBe("100 50");
+  });
+
+  it.each(["R", "D", "T"])("isn't while one of them is in %s", (state) => {
+    const asleep = { ran: "100", state: "S" };
+    const awake = { ran: "50", state };
+    expect(ranBy(["7", "8"], kernel({ 7: asleep, 8: awake }))).toBeUndefined();
+    expect(ranBy(["7", "8"], kernel({ 7: awake, 8: asleep }))).toBeUndefined();
+  });
+
+  it("goes by whether they are asleep on a kernel that doesn't count it", () => {
+    expect(ranBy(["7"], kernel({ 7: { state: "S" } }))).toBe("");
+    expect(ranBy(["7"], kernel({ 7: { state: "R" } }))).toBeUndefined();
+  });
+
+  it("takes one that ended, or that isn't one, for asleep", () => {
+    const read = kernel({ 7: { ran: "100", state: "S" } });
+    expect(ranBy(["7", "8"], read)).toBe("100 ");
+    expect(ranBy(["../7", "7"], read)).toBe("100");
   });
 });
 

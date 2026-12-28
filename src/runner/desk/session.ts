@@ -10,6 +10,7 @@ import { END_LINE, LET_GO, rareWord } from "./acts.ts";
 import type { Step } from "./acts.ts";
 import { did } from "./did.ts";
 import { Hands } from "./hands.ts";
+import { ranBy, statOf } from "./kernel.ts";
 import { LineEnds } from "./line-ends.ts";
 import { PASSING } from "./passing.ts";
 import type { Steps } from "./passing.ts";
@@ -60,13 +61,6 @@ const uidOf = (pid: string): number | undefined => {
   }
 };
 
-// The state and then the numbers of one of the kernel's lines about a process.
-// The name before them is in parentheses, and may have anything in it.
-const statOf = (at: string): string[] => {
-  const said = readFileSync(`/proc/${at}/stat`, "utf-8");
-  return said.slice(said.lastIndexOf(")") + 2).split(" ");
-};
-
 // Whether any of its threads runs or would, and how long it has, its own time
 // and the kernel's for it, which are counted in hundredths of a second.
 const workOf = (pid: string): { runs: boolean; worked: number } => {
@@ -81,17 +75,6 @@ const workOf = (pid: string): { runs: boolean; worked: number } => {
   } catch {
     // It ended meanwhile, which is something it did.
     return { runs: true, worked: 0 };
-  }
-};
-
-// Whether a program still has something to do: its first thread, which is the one
-// that takes the keys, doesn't sleep.
-const isAwake = (pid: string): boolean => {
-  try {
-    return /^\d+$/u.test(pid) && statOf(pid)[0] !== "S";
-  } catch {
-    // It ended meanwhile.
-    return false;
   }
 };
 
@@ -233,7 +216,13 @@ export class Session implements Steps {
     const before = this.act;
     const own = (async (): Promise<boolean> => {
       await before;
-      const ends = new LineEnds({ inFront, isAwake, now, wait });
+      const ends = new LineEnds({
+        inFront,
+        now,
+        // With the screen, which may owe the program an answer.
+        ranBy: (pid) => ranBy([pid, String(this.always[0]?.pid)]),
+        wait,
+      });
       for (const step of steps) {
         if (!goes() || this.hands === undefined) {
           return false;
