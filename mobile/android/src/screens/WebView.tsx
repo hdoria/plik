@@ -1,16 +1,43 @@
 import { useEffect, useRef, useState, type ComponentRef } from 'react';
-import { BackHandler, Linking, Platform, TurboModuleRegistry, View, type StyleProp, type TurboModule, type ViewStyle } from 'react-native';
+import { AppState, BackHandler, Linking, Platform, TurboModuleRegistry, View, type StyleProp, type TurboModule, type ViewStyle } from 'react-native';
 import WebView, { type WebViewNavigation } from 'react-native-webview';
 import type { FileDownloadEvent, ShouldStartLoadRequest, WebViewErrorEvent, WebViewNavigationEvent, WebViewOpenWindowEvent, WebViewSource } from 'react-native-webview/lib/WebViewTypes';
 import { File } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 import TucanoPin, { pinWebView, takeDownloads } from '../../modules/tucano-pin';
+import { PAGES, SOON } from '../core/EndedPages';
 import { Http } from '../core/Http';
 import { delay } from '../core/L';
 import { Navigation } from '../core/Navigation';
 import { parseURI } from '../core/URI';
 import { sharedFolder } from '../app/ExportFile';
+import { Secrets } from '../app/Secrets';
 import { Servers, type Server } from '../app/Servers';
+import { Icons } from '../ui/Design';
+import { t } from '../ui/L10n';
+import { YouUnavailable } from './YouForms';
+
+interface ServerWebViewProps {
+  server: Server;
+  token: string;
+  start?: string | null;
+  onOpenWindow?: (url: string) => void;
+  onShown?: (url: string | null) => void;
+  onDownloaded?: (file: File) => void;
+  style?: StyleProp<ViewStyle>;
+}
+
+/** The page that is there, or what is in its place. */
+interface Now {
+  /** One that ended can't be used or loaded again: another takes its place, with a number of its own. */
+  readonly number: number;
+  /** Where it opens. */
+  readonly start: string | null;
+  /** How many in a row ended soon after they showed. */
+  readonly early: number;
+  /** `away`: the next one waits for the person to come back to the app. `stopped`: it waits for them to ask. */
+  readonly is: 'open' | 'away' | 'stopped';
+}
 
 /**
  * The server's own page, which brings its own bridge to its core over HTTP. This app gives it
@@ -19,45 +46,106 @@ import { Servers, type Server } from '../app/Servers';
  * its `tucano` cookie, held to that server; the web and mail leave for the browser. A computer at
  * home is trusted by its pinned certificate only (modules/tucano-pin). (WebView.swift)
  *
+ * The system ends the page to free memory, and it comes back by itself, where it was.
+ *
  * `onShown`: the address of what is on it now. A file it downloads in place of a first page counts, once that ended.
+ * Null: the system ended the page.
  * `onDownloaded`: a file the page downloaded, fetched signed in, for the caller to share or keep.
  * (On Android the native module takes the WebView's downloads from react-native-webview, which
  * would put them in the phone's Downloads by itself: modules/tucano-pin takeDownloads.)
  */
-export function ServerWebView({
+export function ServerWebView(props: ServerWebViewProps) {
+  const { server, start = null, onShown = () => {}, style } = props;
+  const [now, draw] = useState<Now>({ number: 0, start, early: 0, is: 'open' });
+  // What an old page still says is told apart from the one there is, also before the next drawing.
+  const latest = useRef(now);
+  const put = (next: Now) => {
+    latest.current = next;
+    draw(next);
+  };
+  const another = (early: number, at = latest.current.start) => put({ number: latest.current.number + 1, start: at, early, is: 'open' });
+
+  const ended = (number: number, at: string, soon: boolean) => {
+    const was = latest.current;
+    if (was.number !== number || was.is !== 'open') return;
+    onShown(null);
+    // Another one in the background would only be ended too, and none of those is the page's doing.
+    if (AppState.currentState === 'background') return put({ ...was, start: at, is: 'away' });
+    const early = soon ? was.early + 1 : 0;
+    if (early < PAGES) another(early, at);
+    else put({ ...was, start: at, is: 'stopped' });
+  };
+
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active' && latest.current.is === 'away') another(latest.current.early);
+    });
+    return () => sub.remove();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  if (now.is === 'away') return <View style={[{ flex: 1 }, style]} />;
+  if (now.is === 'stopped') {
+    return (
+      <View accessibilityLiveRegion="polite" style={[{ flex: 1, justifyContent: 'center' }, style]}>
+        <YouUnavailable title={t('Esta página fechou e não voltou sozinha.')} icon={Icons.Refresh} action={t('Tentar de novo')} onAction={() => another(0)} />
+      </View>
+    );
+  }
+  return (
+    <Page
+      key={now.number}
+      {...props}
+      start={now.start}
+      again={now.number > 0}
+      onEnded={(at, soon) => ended(now.number, at, soon)}
+      onSignedOut={() => {
+        if (latest.current.number === now.number) put({ ...latest.current, is: 'stopped' });
+      }}
+    />
+  );
+}
+
+/**
+ * One page, from its sign-in until it ends. `again`: another one was there before it.
+ * `onEnded`: where it was, and whether it ended soon after it showed.
+ */
+function Page({
   server,
   token,
   start = null,
+  again,
   onOpenWindow = () => {},
   onShown = () => {},
   onDownloaded = () => {},
+  onEnded,
+  onSignedOut,
   style,
-}: {
-  server: Server;
-  token: string;
-  start?: string | null;
-  onOpenWindow?: (url: string) => void;
-  onShown?: (url: string) => void;
-  onDownloaded?: (file: File) => void;
-  style?: StyleProp<ViewStyle>;
-}) {
+}: ServerWebViewProps & { again: boolean; onEnded: (at: string, soon: boolean) => void; onSignedOut: () => void }) {
   const web = useRef<WebView<object>>(null);
   const box = useRef<ComponentRef<typeof View>>(null);
   const latest = useRef({ onOpenWindow, onShown, onDownloaded });
   latest.current = { onOpenWindow, onShown, onDownloaded };
   const hasPage = useRef(false);
+  // Where another page opens when this one ends. Null: a download took its place, and isn't asked for again by itself.
+  const at = useRef<string | null>(start ?? home(server));
+  const since = useRef<number | null>(null); // when it first showed something
+  const door = useRef<string | null>(null); // the address of a page of this app's own that signs in: never where it was
+  const key = useRef(token);
   const [canGoBack, setCanGoBack] = useState(false);
   // Nothing until it's held to its certificate (a computer at home), then the sign-in and the page.
   const [source, setSource] = useState<WebViewSource | null>(null);
 
   // Downloads: a file an agent made, fetched signed in, then offered to share or save.
   const take = async (url: string, disposition: string | null, mime: string | null) => {
-    const file = await download(server, token, url, disposition, mime);
+    if (!hasPage.current) at.current = null;
+    const file = await download(server, key.current, url, disposition, mime);
     if (file != null) latest.current.onDownloaded(file);
     if (!hasPage.current) latest.current.onShown(url);
   };
 
-  // Made once, as the Kotlin's factory: a new page is a new ServerWebView (a key on the caller's side).
+  // Made once, as the Kotlin's factory: a new page is a new Page (a key), so one that takes the place of another is
+  // given its downloads, its certificate and its sign-in as the first was, in this order.
   useEffect(() => {
     let live = true;
     let stopDownloads: (() => void) | null = null;
@@ -77,8 +165,15 @@ export function ServerWebView({
           await delay(32);
         }
       }
-      const signed = await signIn(server, token, start);
-      if (live) setSource(signed);
+      if (!live) return;
+      // The person may have signed out since the first page: the cookie would go back in after them.
+      const kept = again ? Secrets.get(server.id) : token;
+      if (kept == null) return onSignedOut();
+      key.current = kept;
+      const signed = await signIn(server, kept, start);
+      if (!live) return;
+      if ('html' in signed) door.current = signed.baseUrl ?? null;
+      setSource(signed);
     })();
     return () => {
       live = false;
@@ -135,7 +230,17 @@ export function ServerWebView({
     const url = e.nativeEvent.url;
     if (url === 'about:blank') return;
     hasPage.current = true;
+    since.current ??= performance.now();
+    if (url !== door.current && Navigation.decide(url, server.origin) === 'stay') {
+      door.current = null;
+      at.current = url;
+    }
     latest.current.onShown(url);
+  };
+
+  // One that never showed anything ended soon, however long that took.
+  const gone = () => {
+    if (at.current !== null) onEnded(at.current, since.current === null || performance.now() - since.current < SOON);
   };
 
   return (
@@ -169,9 +274,15 @@ export function ServerWebView({
         onNavigationStateChange={(n: WebViewNavigation) => setCanGoBack(n.canGoBack)}
         // The WebView's own error page stays, as the Kotlin's (no overlay of the library's).
         onError={(e: WebViewErrorEvent) => e.preventDefault()}
+        onRenderProcessGone={gone}
       />
     </View>
   );
+}
+
+/** The server's first page. */
+function home(server: Server): string {
+  return server.origin.replace(/\/+$/, '') + '/';
 }
 
 /** Out of the app, to the browser (or mail). (YouForms' youOpenOutside) */
@@ -189,7 +300,7 @@ function openOutside(url: string): void {
  * (The server's own `?token=` link only takes the owner's token: a phone's key there counts as a wrong guess.)
  */
 async function signIn(server: Server, token: string, start: string | null): Promise<WebViewSource> {
-  const base = server.origin.replace(/\/+$/, '') + '/';
+  const base = home(server);
   const https = parseURI(base)?.scheme?.toLowerCase() === 'https';
   if (TucanoPin.hasNativeCookies) {
     let cookie = `tucano=${token}; Path=/; Max-Age=${365 * 86400}; HttpOnly`;
@@ -216,7 +327,7 @@ type NetworkingCookies = TurboModule & { readonly clearCookies: (callback: (resu
  * cookie API (iOS), RN's networking clears them all; a new sign-in overwrites it anyway.
  */
 export function forgetServerPage(server: Server): void {
-  const base = server.origin.replace(/\/+$/, '') + '/';
+  const base = home(server);
   if (TucanoPin.hasNativeCookies) {
     void TucanoPin.setCookie(base, 'tucano=; Path=/; Max-Age=0');
     return;

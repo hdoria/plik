@@ -24,7 +24,7 @@ vi.mock('../WebView', () => ({ ...named('ServerWebView'), shareFiles: (files: { 
 const SERVER = 'https://ana.example.com'
 const CSV = `${SERVER}/artifact/a1/plan.csv`
 type Sheet = Piece['props'] & { working?: string | null; onClosing?: () => void }
-type Web = { onShown: (url: string) => void; onOpenWindow: (url: string) => void; onDownloaded: (file: unknown) => void }
+type Web = { onShown: (url: string | null) => void; onOpenWindow: (url: string) => void; onDownloaded: (file: unknown) => void }
 
 /** What the page asked for, to be brought or refused when the test says. */
 let asked: { file: OpenFile; signal: AbortSignal; brings: (bytes: Uint8Array) => void; fails: (e: unknown) => void }[]
@@ -136,6 +136,20 @@ describe('the button of an open file', () => {
       web().onShown(other)
       expect(sheet().confirm).toBeNull()
     }
+  })
+
+  test('goes with a page the system ended, and is back with the one that takes its place', async () => {
+    web().onShown(CSV)
+    web().onShown(null)
+    expect(sheet().confirm).toBeNull()
+    web().onShown(CSV)
+    expect(sheet().confirm).toBe('Compartilhar')
+    // What the person had already asked for still comes.
+    sheet().onConfirm!()
+    web().onShown(null)
+    asked[0]!.brings(new Uint8Array())
+    await settled()
+    expect(names()).toStrictEqual(['plan.csv'])
   })
 
   test('waits for the page opened in place of the first', () => {
