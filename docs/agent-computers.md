@@ -408,7 +408,7 @@ The link keeps the files of each agent on the runner's own disk, in the volume `
 
 - **A new copy takes the place of the one before all at once,** only when it is whole, is what the box said and is on the disk. Whatever fails until then, the one before is still there.
 - **Each copy has a number and an id, both chosen by the server.** A desktop opens with the copy the server names. If another one is there, or none, it doesn't open: the link answers `another` and says which one it has. It never opens empty in the place of files.
-- **It asks when the copy isn't one the server knows,** because the runner was installed again, went back to an older disk, or the [database was restored](postgres-restore.md#connecting-the-agents-computer-again). Whoever may use the desktop chooses that copy, or to begin empty, which erases it.
+- **It asks when the copy isn't one the server knows,** because the runner was installed again, went back to an older disk or was removed, or the [database was restored](postgres-restore.md#connecting-the-agents-computer-again). Whoever may use the desktop chooses that copy, or to begin empty, which erases it. When no runner here has one, it says that the machine that had it may be away.
 - **When the server doesn't ask for the last copy, the link makes it by itself:** the server stopped answering, refused the key or ended the environment, or the link is being stopped. It has the number and the id of that one beforehand. A desktop that nobody used is left as it was.
 - **Only one desktop has an agent's files at a time.** The next one waits until those of the one before are kept.
 - **1 GB of the disk stays free,** since the chat and the database may be on it too. With less than that, no new copy is made.

@@ -48,6 +48,5 @@ export const deskErasures = pgTable(
       columns: [t.runnerId, t.agentId],
       name: "desk_erasures_pkey",
     }),
-    check("desk_erasures_ids_check", sql.raw("(cardinality(ids) >= 1)")),
   ]
 );

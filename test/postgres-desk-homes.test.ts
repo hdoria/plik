@@ -26,6 +26,7 @@ import {
   deskHome,
   eraseDesk,
   erasedOn,
+  erasuresOf,
   erasuresOn,
   settleDesk,
 } from "../src/core/postgres/desk-homes";
@@ -145,6 +146,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         agentId,
         askedAt: 5,
         ids: ["copy-4", "copy-3", "copy-9"],
+        isForGood: false,
         runnerId: "one",
       });
       // Its runner isn't here any more, and may be back as any other.
@@ -180,18 +182,38 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         const two = { ...NEW, last: 2, valid: mark(2) };
         await settleDesk(c, agentId, { known: two, runnerId: "one" });
         await eraseDesk(c, agentId, { at: 1 });
-        await erasedOn(c, first);
+        await erasedOn(c, first, true);
       });
       const [both] = await inside(async (c) => await erasuresOn(c, "one"));
-      expect(both?.ids).toStrictEqual(["copy-1", "copy-2"]);
+      expect(both?.ids).toStrictEqual(["copy-2"]);
       await inside(async (c) => {
         if (both !== undefined) {
-          await erasedOn(c, both);
+          await erasedOn(c, both, true);
         }
       });
       await expect(
         inside(async (c) => await erasuresOn(c, "one"))
       ).resolves.toStrictEqual([]);
+    });
+
+    it("are waited for nowhere else once one was erased, and only then", async () => {
+      const order = { agentId, askedAt: 1, ids: ["copy-1"], runnerId: "two" };
+      await inside(async (c) => {
+        const known = { ...NEW, given: [mark(2)], last: 2, valid: mark(1) };
+        await settleDesk(c, agentId, { known, runnerId: "one" });
+        const found = { copy: { ...mark(1), at: 1, size: 1 }, runnerId: "two" };
+        await eraseDesk(c, agentId, { at: 1, found });
+        await erasedOn(c, order, false);
+      });
+      const left = async (): Promise<string[][]> => {
+        const all = await inside(async (c) => await erasuresOf(c, agentId));
+        return all.map(({ ids }) => ids);
+      };
+      await expect(left()).resolves.toStrictEqual([["copy-2", "copy-1"]]);
+      await inside(async (c) => {
+        await erasedOn(c, order, true);
+      });
+      await expect(left()).resolves.toStrictEqual([["copy-2"]]);
     });
 
     it("go with their agent, whose files are erased", async () => {
@@ -203,7 +225,13 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(
         inside(async (c) => await erasuresOn(c, "one"))
       ).resolves.toStrictEqual([
-        { agentId, askedAt: 7, ids: ["copy-1"], runnerId: "one" },
+        {
+          agentId,
+          askedAt: 7,
+          ids: ["copy-1"],
+          isForGood: true,
+          runnerId: "one",
+        },
       ]);
     });
 

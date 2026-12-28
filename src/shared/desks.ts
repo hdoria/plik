@@ -50,11 +50,14 @@ export interface DeskAway {
 }
 
 // It opens only once somebody chooses, in `openDesk`, since its files aren't the
-// last ones known. kept: the copy there is, when it was made by that machine's
-// clock. Unset, there is none, and it can only begin empty.
+// last ones known. gone: the machine that had them has none. other: this copy,
+// which that machine's clock dates, may not be the last. spoiled: they are damaged.
+// unseen: no machine here now has them, and the one that did may be away. But for
+// other, it can only begin empty.
 export interface DeskAsking {
   kept?: { at: number; id: string };
   state: "asks";
+  why: "gone" | "other" | "spoiled" | "unseen";
 }
 
 export type DeskView = DeskAsking | DeskAway | DeskState;

@@ -23,11 +23,11 @@ CREATE TABLE desk_marks (
 );
 
 -- The copies somebody had erased, until their runner says they are gone. ids: only these, so one that nobody asked to
--- erase is never lost. No reference to the agent, who may be gone by then.
+-- erase is never lost. None: one so damaged that it doesn't say which it is. No reference to the agent, who may be gone by then.
 CREATE TABLE desk_erasures (
   agent_id text NOT NULL,
   runner_id text NOT NULL,
-  ids text[] NOT NULL CHECK (cardinality(ids) >= 1),
+  ids text[] NOT NULL,
   asked_at bigint NOT NULL,
   PRIMARY KEY (runner_id, agent_id)
 );

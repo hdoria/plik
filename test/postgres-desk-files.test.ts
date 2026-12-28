@@ -2,9 +2,18 @@
 // pasta guardada" and "Em qual executor ela mora"): on PostgreSQL, with the real
 // link, door and store, and a desktop that is only an object
 // (helpers/fake-desk.ts). Only with POSTGRES_PROOF=1.
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { once } from "node:events";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { setTimeout } from "node:timers/promises";
 
 import { Pool } from "pg";
@@ -24,6 +33,7 @@ import { agentChat } from "../src/core/postgres/agent-chat";
 import { PostgresAiConnections } from "../src/core/postgres/ai-connections";
 import { aiKeys } from "../src/core/postgres/ai-keys";
 import { PostgresComputers } from "../src/core/postgres/computers";
+import { DeskKeeping } from "../src/core/postgres/desk-keeping";
 import { PostgresDesks } from "../src/core/postgres/desks";
 import type { DeskTimes, TurnAsk } from "../src/core/postgres/desks";
 import { PostgresPeople } from "../src/core/postgres/people";
@@ -33,11 +43,12 @@ import { Runners } from "../src/core/runners/runners.ts";
 import { BOX_LIMITS } from "../src/runner/protocol.ts";
 import { Store } from "../src/runner/store.ts";
 import { JobError } from "../src/runner/wire.ts";
-import type { Copy } from "../src/runner/wire.ts";
+import type { Copy, Owner } from "../src/runner/wire.ts";
 import { AdministrationRefusal } from "../src/shared/administration";
 import { BEGIN_EMPTY } from "../src/shared/desks";
 import type { DeskStep, DeskView } from "../src/shared/desks";
 import { L } from "../src/shared/lang";
+import { packageOf } from "./helpers/fake-box";
 import { noPrograms } from "./helpers/fake-claude";
 import { FakeDesk } from "./helpers/fake-desk";
 import {
@@ -83,6 +94,15 @@ const free = async ({ box }: Machine): Promise<void> => {
   await vi.waitFor(() => {
     expect(box.env).toBeUndefined();
   }, SOON);
+};
+
+// Until what this returns is called, no files are kept there.
+const keepsWait = ({ box }: Machine): (() => void) => {
+  const gate = new EventTarget();
+  box.keepsAfter = once(gate, "go");
+  return () => {
+    gate.dispatchEvent(new Event("go"));
+  };
 };
 
 describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
@@ -145,6 +165,38 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await computers.setAccess(owner, { agentId: id, allowed: true });
       return id;
     };
+    const administrator = async (): Promise<string> => {
+      const { code } = await admin.createInvite(owner, { role: "admin" });
+      const name = `Fictional ${(made += 1)}`;
+      const joined = await new PostgresPeople(pool).join(code, name);
+      if ("error" in joined) {
+        throw new Error(joined.error);
+      }
+      return joined.person.id;
+    };
+    const storeOf = ({ disk }: Machine): Store =>
+      new Store(path.join(disks(), disk), 0);
+    const ownerOf = (agentId: string): Owner => ({
+      agent: agentId,
+      installation: alpha.identity.id,
+    });
+    // A copy this server knows nothing of, as from another day of that machine.
+    const puts = async (
+      one: Machine,
+      agentId: string,
+      desktop: string
+    ): Promise<Copy> => {
+      const all = packageOf(desktop);
+      const mark = { id: `unknown-${(made += 1)}`, n: 50 };
+      return await storeOf(one).save(ownerOf(agentId), mark, async (to) => {
+        await pipeline(Readable.from([all]), to);
+        return all.length;
+      });
+    };
+    const rekeyed = async (one: Machine): Promise<void> => {
+      await gone(one);
+      await computers.remove(owner, one.id);
+    };
     const kept = async (
       { disk }: Machine,
       agentId: string
@@ -192,6 +244,12 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await change(agentId, "close");
       await free(one);
       return desktop;
+    };
+    const isEmptied = async (one: Machine, agentId: string): Promise<void> => {
+      await vi.waitFor(async () => {
+        await expect(kept(one, agentId)).resolves.toBeUndefined();
+        await expect(view(agentId)).resolves.toStrictEqual({ state: "closed" });
+      }, SOON);
     };
     const asks = async (agentId: string): Promise<DeskView> => {
       await desks.open(owner, agentId);
@@ -423,7 +481,13 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await works(one, agentId, "a letter");
       await computers.setAccess(owner, { agentId, allowed: false });
       desks.recheck();
-      await free(one);
+      // Sooner than the box's own check, every five seconds, would.
+      await vi.waitFor(
+        () => {
+          expect(one.box.env).toBeUndefined();
+        },
+        { timeout: 2000 }
+      );
       await expect(view(agentId)).resolves.toStrictEqual({
         files: "kept",
         state: "none",
@@ -472,12 +536,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     it("are erased by administrators alone, open or not", async () => {
       const one = await machine();
       const agentId = await agent();
-      const { code } = await admin.createInvite(owner, { role: "admin" });
-      const joined = await new PostgresPeople(pool).join(code, "Fictional");
-      if ("error" in joined) {
-        throw new Error(joined.error);
-      }
-      const boss = joined.person.id;
+      const boss = await administrator();
       await works(one, agentId, "a letter");
       await change(agentId, "take");
       await expect(outcome(desks.erase(member, agentId))).resolves.toBe(
@@ -489,10 +548,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       );
       await desks.erase(owner, agentId);
       await free(one);
-      await vi.waitFor(async () => {
-        await expect(kept(one, agentId)).resolves.toBeUndefined();
-        await expect(view(agentId)).resolves.toStrictEqual({ state: "closed" });
-      }, SOON);
+      await isEmptied(one, agentId);
       const { rows } = await sql.query(
         "SELECT person_id FROM activity WHERE kind = 'desk.erased' AND target = $1",
         [agentId]
@@ -550,9 +606,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await leaves(one, agentId, "a letter");
       rmSync(path.join(disks(), one.disk), { recursive: true });
       mkdirSync(path.join(disks(), one.disk));
-      await expect(asks(agentId)).resolves.toStrictEqual({ state: "asks" });
+      const none = { state: "asks", why: "gone" };
+      await expect(asks(agentId)).resolves.toStrictEqual(none);
       // Asking again changes nothing, and nobody makes up a copy.
-      await expect(asks(agentId)).resolves.toStrictEqual({ state: "asks" });
+      await expect(asks(agentId)).resolves.toStrictEqual(none);
       await expect(outcome(desks.open(owner, agentId, "a copy"))).resolves.toBe(
         L("core.desks.changed")
       );
@@ -628,6 +685,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(asks(agentId)).resolves.toStrictEqual({
         kept: { at: copy?.at, id: copy?.id },
         state: "asks",
+        why: "other",
       });
       await desks.open(owner, agentId, copy?.id);
       expect(again.box.desktop).toBe("a letter");
@@ -648,6 +706,197 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         kept: { id: copy?.id },
       });
       expect(other.box.opened).toHaveLength(1);
+    }, 60_000);
+
+    it("may be on a machine that isn't here, and nobody says that there are none", async () => {
+      const one = await machine();
+      const agentId = await agent();
+      await leaves(one, agentId, "a letter");
+      await rekeyed(one);
+      const other = await machine();
+      await expect(asks(agentId)).resolves.toStrictEqual({
+        state: "asks",
+        why: "unseen",
+      });
+      // Nobody chose, and it comes back.
+      const again = await machine(one.disk);
+      const copy = await kept(again, agentId);
+      await expect(asks(agentId)).resolves.toMatchObject({
+        kept: { id: copy?.id },
+        why: "other",
+      });
+      expect(other.box.opened).toHaveLength(1);
+    }, 60_000);
+
+    it("are erased while it asks, unknown as they are", async () => {
+      const one = await machine();
+      const agentId = await agent();
+      await leaves(one, agentId, "a letter");
+      const copy = await puts(one, agentId, "from another day");
+      await expect(asks(agentId)).resolves.toMatchObject({
+        kept: { id: copy.id },
+      });
+      await desks.erase(owner, agentId);
+      await isEmptied(one, agentId);
+      await expect(finds(one, agentId)).resolves.toBe("");
+    }, 60_000);
+
+    it("are erased before anybody knew of them", async () => {
+      const one = await machine();
+      const agentId = await agent();
+      await leaves(one, agentId, "a letter");
+      await puts(one, agentId, "from another day");
+      await desks.erase(owner, agentId);
+      await isEmptied(one, agentId);
+      await expect(finds(one, agentId)).resolves.toBe("");
+    }, 60_000);
+
+    it("of a deleted agent are erased, unknown and on a machine with another key", async () => {
+      const one = await machine();
+      const [deleted, stays] = [await agent(), await agent()];
+      await leaves(one, deleted, "a letter");
+      await leaves(one, stays, "a sheet");
+      await puts(one, deleted, "from another day");
+      await puts(one, stays, "from another day");
+      await rekeyed(one);
+      await desks.erase(owner, stays);
+      await agents.archive(owner, deleted, true);
+      await agents.delete(owner, deleted);
+      const again = await machine(one.disk);
+      desks.sweep();
+      await vi.waitFor(async () => {
+        await expect(kept(again, deleted)).resolves.toBeUndefined();
+      }, SOON);
+      // Nobody asked for this copy to be erased, and it asks.
+      await expect(asks(stays)).resolves.toMatchObject({ why: "other" });
+    }, 60_000);
+
+    it("aren't said to be leaving a machine that was removed", async () => {
+      const one = await machine();
+      const agentId = await agent();
+      await leaves(one, agentId, "a letter");
+      await rekeyed(one);
+      await puts(one, agentId, "a newer one");
+      const again = await machine(one.disk);
+      await asks(agentId);
+      await desks.open(owner, agentId, BEGIN_EMPTY);
+      await change(agentId, "close");
+      await free(again);
+      await desks.erase(owner, agentId);
+      await vi.waitFor(async () => {
+        await expect(view(agentId)).resolves.toStrictEqual({ state: "closed" });
+      }, SOON);
+    }, 60_000);
+
+    it("are nowhere after a first opening that failed", async () => {
+      const one = await machine();
+      const agentId = await agent();
+      one.box.away = true;
+      await expect(outcome(desks.open(owner, agentId))).resolves.not.toBe("ok");
+      await expect(view(agentId)).resolves.toStrictEqual({ state: "closed" });
+      await gone(one);
+      const other = await machine();
+      await expect(finds(other, agentId)).resolves.toBe("");
+    }, 60_000);
+
+    it("ask, when they are damaged, and are erased to begin empty", async () => {
+      const one = await machine();
+      const agentId = await agent();
+      await puts(one, agentId, "a letter");
+      const folder = path.join(disks(), one.disk);
+      const [name] = readdirSync(folder);
+      writeFileSync(path.join(folder, name ?? ""), "nothing it would write");
+      await expect(asks(agentId)).resolves.toStrictEqual({
+        state: "asks",
+        why: "spoiled",
+      });
+      await desks.open(owner, agentId, BEGIN_EMPTY);
+      one.box.desktop = "a sheet";
+      await change(agentId, "close");
+      await free(one);
+      await expect(finds(one, agentId)).resolves.toBe("a sheet");
+    }, 60_000);
+
+    it.each(["closed", "closed for another agent's"])(
+      "don't take a desktop from whoever takes it while it is being %s",
+      async (how) => {
+        const one = await machine();
+        const [agentId, other] = [await agent(), await agent()];
+        const boss = await administrator();
+        await works(one, agentId, "a letter");
+        const go = keepsWait(one);
+        const closing = outcome(
+          how === "closed" ? change(agentId, "close") : desks.open(owner, other)
+        );
+        await setTimeout(200);
+        const taking = desks.change(boss, {
+          ...(await now(agentId)),
+          step: "take",
+        });
+        await setTimeout(200);
+        go();
+        await taking;
+        await expect(closing).resolves.toBe(
+          how === "closed" ? L("core.desks.changed") : L("core.computers.taken")
+        );
+        await expect(view(agentId)).resolves.toMatchObject({
+          personId: boss,
+          state: "held",
+        });
+        expect(one.box.desktop).toBe("a letter");
+      },
+      60_000
+    );
+
+    it("are lost for nobody who may no longer close it without them", async () => {
+      const one = await machine();
+      const agentId = await agent();
+      const boss = await administrator();
+      await works(one, agentId, "a letter");
+      const go = keepsWait(one);
+      one.box.unkept = "too-big";
+      const asked = { ...(await now(agentId)), step: "close-anyway" } as const;
+      const closing = outcome(desks.change(boss, asked));
+      await setTimeout(200);
+      await sql.query("UPDATE people SET role = 'member' WHERE id = $1", [
+        boss,
+      ]);
+      go();
+      await expect(closing).resolves.toBe("not-allowed");
+      await expect(view(agentId)).resolves.toMatchObject({ unkept: true });
+    }, 60_000);
+
+    it("get no mark from a copy that waited while they were erased", async () => {
+      const one = await machine();
+      const agentId = await agent();
+      await works(one, agentId, "a letter");
+      const go = keepsWait(one);
+      await change(agentId, "take");
+      await change(agentId, "return");
+      const closing = outcome(change(agentId, "close"));
+      await setTimeout(200);
+      // The next one is slow to be given, and would come after.
+      const keeping = new DeskKeeping(pool, {
+        installation: alpha.identity.id,
+        runners,
+      });
+      vi.spyOn(DeskKeeping.prototype, "marks").mockImplementation(
+        async (id) => {
+          await setTimeout(300);
+          vi.restoreAllMocks();
+          return await keeping.marks(id);
+        }
+      );
+      await desks.erase(owner, agentId);
+      go();
+      await closing;
+      await setTimeout(500);
+      const { rows } = await sql.query(
+        "SELECT * FROM desk_marks WHERE agent_id = $1",
+        [agentId]
+      );
+      expect(rows).toStrictEqual([]);
+      await isEmptied(one, agentId);
     }, 60_000);
 
     it("need a runner that can keep them", async () => {

@@ -193,6 +193,20 @@ const because = (error: unknown, still: () => void): unknown => {
   return said(error);
 };
 
+// Why none of these has room: only what is in use may be free soon.
+const whyFull = (places: readonly Place[]): JobProblem => {
+  const all = new Set(
+    places
+      .flatMap(({ line }) => line.boxes)
+      .filter(({ kind }) => kind === DESK)
+      .map(({ standing }) => standing)
+  );
+  if (all.has("closed")) {
+    return "taken";
+  }
+  return all.has("open") ? "unsafe" : "away";
+};
+
 const refusalOf = (why: "busy" | "changed"): SaidRefusal =>
   why === "busy"
     ? new SaidRefusal(() => L("core.desks.busy"))
@@ -205,6 +219,9 @@ const isParked = ({ control, isLeaving }: Desk): boolean =>
 
 const isDesk = (one: One | undefined): one is Desk =>
   typeof one === "object" && "computer" in one;
+
+const isAsking = (one: One | undefined): one is Asking =>
+  typeof one === "object" && "asks" in one;
 
 function stateOf({ control, here, id, unkept }: Desk): DeskState {
   const { standing, to, turn } = control;
@@ -273,10 +290,11 @@ export class PostgresDesks {
     if (!this.runners.has(DESK)) {
       return { ...files, state: "none" };
     }
-    if (there !== undefined && "asks" in there) {
+    if (isAsking(there)) {
       const copy = there.found?.copy;
       return {
         state: "asks",
+        why: there.asks,
         ...(copy && { kept: { at: copy.at, id: copy.id } }),
       };
     }
@@ -362,15 +380,17 @@ export class PostgresDesks {
     if (isDesk(there)) {
       this.drop(there);
     }
+    const found = isAsking(there) ? there.found : undefined;
     this.desks.set(agentId, "closing");
     this.tell();
     try {
+      await (isDesk(there) ? there.keeping : undefined);
       await transaction(this.pool, async (c) => {
         await shareAdministration(c);
         if (!(await isAdministrator(c, personId))) {
           refuse("not-allowed");
         }
-        await erase(c, { agentId, personId });
+        await erase(c, { agentId, found, personId });
       });
     } finally {
       this.desks.delete(agentId);
@@ -572,6 +592,13 @@ export class PostgresDesks {
     }
     const left = await this.leave(desk, () => why() === undefined);
     if (left === "unkept" && o.step === "close-anyway") {
+      // That may have taken long.
+      if (!(await this.may(o.personId, desk.agentId))) {
+        refuse("not-allowed");
+      }
+      if (why() !== undefined) {
+        throw refusalOf("changed");
+      }
       this.drop(desk);
     } else if (left === "unkept") {
       throw new SaidRefusal(() => L("core.desks.unkept"));
@@ -621,6 +648,10 @@ export class PostgresDesks {
     desk.keptAt = Date.now();
     const kept = async (): Promise<boolean> => {
       await before;
+      // It takes no mark that nothing can come of.
+      if (!desk.computer.isOpen) {
+        return false;
+      }
       try {
         const marks = await this.keeping.marks(desk.agentId);
         const copy = await desk.computer.save({ ...marks, ends });
@@ -834,9 +865,9 @@ export class PostgresDesks {
     asking: One | undefined,
     files: string
   ): Promise<void> {
-    const isAsking = typeof asking === "object" && "asks" in asking;
-    const found = isAsking ? asking.found : undefined;
-    if (!isAsking || (files !== BEGIN_EMPTY && files !== found?.copy.id)) {
+    const found = isAsking(asking) ? asking.found : undefined;
+    const isOffered = files === BEGIN_EMPTY || files === found?.copy?.id;
+    if (!isAsking(asking) || !isOffered) {
       throw new DeskChangedError();
     }
     await transaction(this.pool, async (c) => {
@@ -860,15 +891,16 @@ export class PostgresDesks {
     personId: string,
     agentId: string
   ): Promise<Asking | Desk> {
-    const places = await this.keeping.where(agentId);
-    if (!Array.isArray(places)) {
-      return places;
+    const where = await this.keeping.where(agentId);
+    if ("asks" in where) {
+      return where;
     }
-    let last = new JobError(this.runners.without(DESK));
+    const { isFirst, places } = where;
+    let last = new JobError(whyFull(places));
     for (const place of await this.withRoom(places)) {
       try {
         // oxlint-disable-next-line no-await-in-loop -- the next one only if this one had no room
-        return await this.openAt(personId, agentId, place);
+        return await this.openAt({ agentId, isFirst, personId }, place);
       } catch (error) {
         if (!(error instanceof JobError)) {
           throw error;
@@ -907,11 +939,12 @@ export class PostgresDesks {
     return [];
   }
 
+  // Throws a JobError only when nobody had it there, so that another may do.
   private async openAt(
-    personId: string,
-    agentId: string,
+    o: { agentId: string; isFirst: boolean; personId: string },
     { line, runnerId }: Place
   ): Promise<Asking | Desk> {
+    const { agentId, isFirst, personId } = o;
     let files = await this.keeping.ready(agentId, runnerId);
     for (let isAgain = false; !("asks" in files); isAgain = true) {
       const computer = new Computer({
@@ -925,6 +958,24 @@ export class PostgresDesks {
       try {
         // oxlint-disable-next-line no-await-in-loop -- again only for a newer copy
         await computer.start(BOX_LIMITS.deskMs, files);
+      } catch (error) {
+        computer.close();
+        const isOther = error instanceof JobError && error.code === "another";
+        if (!isOther || isAgain) {
+          if (isFirst) {
+            // oxlint-disable-next-line no-await-in-loop -- as above
+            await this.keeping.withdraw(agentId, files);
+          }
+          throw error;
+        }
+        // Its runner may have kept it once more after this last heard of it.
+        // oxlint-disable-next-line no-await-in-loop -- as above
+        files = await this.keeping.ready(agentId, runnerId, {
+          kept: error.kept,
+        });
+        continue;
+      }
+      try {
         // oxlint-disable-next-line no-await-in-loop -- as above
         await computer.pass(FIRST.turn, true);
         // oxlint-disable-next-line no-await-in-loop -- as above
@@ -934,15 +985,7 @@ export class PostgresDesks {
         return this.opened(agentId, runnerId, computer);
       } catch (error) {
         computer.close();
-        const isOther = error instanceof JobError && error.code === "another";
-        if (!isOther || isAgain) {
-          throw error;
-        }
-        // Its runner may have kept it once more after this last heard of it.
-        // oxlint-disable-next-line no-await-in-loop -- as above
-        files = await this.keeping.ready(agentId, runnerId, {
-          kept: error.kept,
-        });
+        throw said(error);
       }
     }
     return files;

@@ -238,7 +238,7 @@ describe("an agent's desktop on its page", () => {
     ["while its files are kept", { state: "closing" }, "ui.desk.closing"],
     [
       "until someone chooses its files",
-      { kept: { at: 1, id: "c1" }, state: "asks" },
+      { kept: { at: 1, id: "c1" }, state: "asks", why: "other" },
       "ui.desk.asks",
     ],
   ] as const)("lets nothing be done %s", async (_when, is, says) => {
