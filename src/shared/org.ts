@@ -106,6 +106,8 @@ export function sectorOf<T extends Node>(agents: T[], id: string): T | undefined
 
 // A sector's name as people read it: the one given on its head, or "Setor de <head>".
 export const sectorName = (head: Pick<Agent, 'name'> & Partial<Pick<Agent, 'sectorName'>>, of = 'Setor de'): string => head.sectorName?.trim() || `${of} ${head.name}`
+// Whether that name has the head's own in it, for want of one given: beside it, their face needs no name.
+export const namedAfterHead = (head: Partial<Pick<Agent, 'sectorName'>>): boolean => (head.sectorName ?? '').trim() === ''
 
 // Everyone `id` may hand work to: those below it, its colleagues, its own boss, its sector's head (however
 // far above), and, when it heads a sector or is an entry point, the sectors' heads. Nearest first, each once.

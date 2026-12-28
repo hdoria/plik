@@ -117,7 +117,7 @@ export const ChangedMeanwhile = ({
           <li key={one.field}>
             <strong>{L(FIELD_NAMES[one.field])}</strong>
             {one.field === "look" ? (
-              <AgentAvatar agent={agent} size={32} still />
+              <AgentAvatar agent={agent} alone size={32} still />
             ) : (
               // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- long instructions scroll here, by the keyboard too
               <blockquote tabIndex={0}>{wordsOf(one)}</blockquote>

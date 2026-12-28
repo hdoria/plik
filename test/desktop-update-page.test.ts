@@ -238,6 +238,46 @@ describe.skipIf(!browser)("the app's own page with a newer version", () => {
     await expect(asked(page)).resolves.toBe(0);
   });
 
+  // Whoever types fast may let go of the keys that came to it with Enter already down.
+  it.each([
+    ["Tab", "#update-text", "+Tab +Enter -Tab"],
+    ["Tab, and held down", "#update-text", "+Tab +Enter +Enter -Tab +Enter"],
+    ["Shift+Tab", "#email", "+Shift +Tab +Enter -Tab -Shift"],
+  ])(
+    "asks once for an Enter pressed before letting go of %s",
+    async (_, from, keys) => {
+      const page = await open(READY);
+      await page.locator(from).click();
+      for (const key of keys.split(" ")) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- keys go down and up in order
+        await page.keyboard[key.startsWith("+") ? "down" : "up"](key.slice(1));
+      }
+      await expect(page.locator("#restart:focus").count()).resolves.toBe(1);
+      await expect(asked(page)).resolves.toBe(0);
+      await page.keyboard.up("Enter");
+      await expect(asked(page)).resolves.toBe(1);
+    }
+  );
+
+  it("asks nothing more for the Enter that answered the question", async () => {
+    const page = await open(READY);
+    await page.locator("#restart").press("Enter");
+    await expect(asked(page)).resolves.toBe(1);
+    // It went down on the question, which closed: only its end comes to the page.
+    await page.keyboard.up("Enter");
+    await expect(asked(page)).resolves.toBe(1);
+  });
+
+  it("asks nothing for an Enter that the keyboard left before it was let go", async () => {
+    const page = await open(READY);
+    await page.locator("#restart").focus();
+    await page.keyboard.down("Enter");
+    await page.locator("#email").focus();
+    await page.locator("#restart").focus();
+    await page.keyboard.up("Enter");
+    await expect(asked(page)).resolves.toBe(0);
+  });
+
   it("asks to restart with Space", async () => {
     const page = await open(READY);
     await page.locator("#restart").press("Space");

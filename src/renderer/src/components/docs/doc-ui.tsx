@@ -7,6 +7,7 @@ import { sectorOf } from '../../../../shared/org'
 import { call } from '../../rpc'
 import { initials, type State } from '../../store'
 import { radioKeys } from '../../radio-keys'
+import { ownClick } from '../../repeat-click'
 import { message } from '../Invite'
 import type { MenuItem, MenuState } from '../Dialogs'
 import { Modal } from '../Modal'
@@ -50,15 +51,16 @@ export function Snippet({ text }: { text: string }): ReactNode {
   )
 }
 
-export function WhoAvatar({ who, size = 20 }: { who: Who; size?: number }): ReactNode {
-  if (who.agent) return <AgentAvatar agent={who.agent} size={size} still />
+// `alone`: nothing beside it says who (AgentAvatar).
+export function WhoAvatar({ who, size = 20, alone }: { who: Who; size?: number; alone?: boolean }): ReactNode {
+  if (who.agent) return <AgentAvatar agent={who.agent} size={size} still alone={alone} />
   if (who.outside)
     return (
       <span className="dc-outside" style={{ width: size, height: size }}>
         <Icon name="folder" size={Math.round(size * 0.6)} />
       </span>
     )
-  return <PersonAvatar id={who.person} initials={initials(who.name)} size={size} />
+  return <PersonAvatar id={who.person} initials={initials(who.name)} size={size} alone={alone === true ? who.name : undefined} />
 }
 
 // Where a menu of a button opens: under it, its right edge on the button's.
@@ -110,7 +112,7 @@ export function Sending({ upload, folderId }: { upload: Pick<ReturnType<typeof u
         <div key={r.key} className="dc-refused" role="alert">
           <Icon name="hand" size={14} />
           <span>{r.text}</span>
-          <button className="icon-btn icon-btn--sm" title={L('ui.docs.docUi.closeNotice')} onClick={() => upload.dismiss(r.key)}>
+          <button className="icon-btn icon-btn--sm" title={L('ui.docs.docUi.closeNotice')} onClick={ownClick(() => upload.dismiss(r.key))}>
             <Icon name="x" size={12} />
           </button>
         </div>
@@ -134,7 +136,7 @@ export function DocRow({ doc, folderPath, snippet, onOpen, onMenu, trailing }: {
         </span>
         <StatusChip doc={doc} />
         <span className="dc-row__who" title={who.name}>
-          <WhoAvatar who={who} />
+          <WhoAvatar who={who} alone />
         </span>
         <span className="dc-row__when">{ago(doc.updatedAt)}</span>
       </button>

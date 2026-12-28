@@ -1464,7 +1464,7 @@
   font-size: 11.5px;
   color: color-mix(in srgb, var(--c) 70%, var(--lv-shade));
 }
-.lv-block__top span[aria-hidden] {
+.lv-block__top span[aria-hidden]:not(.avatar) {
   margin-left: auto;
   font-weight: 700;
 }

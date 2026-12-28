@@ -1,15 +1,35 @@
 // The app itself, from its entry (src/renderer/src/main.tsx), over a core that answers from a list, with a document
-// open: for a browser to lay out the bar over it (test/document-bar-browser.test.ts). `?lang=` says in which language
-// and `?folder=` how the folder it is in is called. Made-up people and files.
+// open, or the folder it is in: for a browser to lay out the bar over the one and the head of the other
+// (test/document-bar-browser.test.ts). `?lang=` says in which language, `?folder=` how the folder is called, `?inside=`
+// what folder it is in, `?only=` who else sees it, instead of the whole team, `?private=` that it is personal and
+// `?can=view` that it can only be read. Made-up people and files.
 import { getState } from "../../src/renderer/src/store";
-import type { DocsTree } from "../../src/shared/docs";
+import type { DocFolder, DocsTree } from "../../src/shared/docs";
 import type { Method, Request, Snapshot } from "../../src/shared/rpc";
 
 const query = new URLSearchParams(location.search);
 const AT = Date.UTC(2026, 0, 5, 12, 40);
 const ME = "person:ana";
+const only = query.get("only");
+const inside = query.get("inside");
+const folder: DocFolder = {
+  access: {
+    agents: {},
+    everyone: only === null ? "edit" : undefined,
+    people: only === null ? {} : { rui: "edit" },
+    sectors: {},
+  },
+  createdAt: AT,
+  createdBy: ME,
+  id: "folder",
+  name: query.get("folder") ?? "Contratos",
+  needsApproval: false,
+  parentId: inside === null ? null : "above",
+  privateTo: query.has("private") ? "ana" : null,
+  rule: "",
+};
 const docs: DocsTree = {
-  can: { folder: "edit" },
+  can: { above: "edit", folder: query.get("can") === "view" ? "view" : "edit" },
   dates: [],
   docs: [
     {
@@ -38,17 +58,10 @@ const docs: DocsTree = {
     },
   ],
   folders: [
-    {
-      access: { agents: {}, everyone: "edit", people: {}, sectors: {} },
-      createdAt: AT,
-      createdBy: ME,
-      id: "folder",
-      name: query.get("folder") ?? "Contratos",
-      needsApproval: false,
-      parentId: null,
-      privateTo: null,
-      rule: "",
-    },
+    ...(inside === null
+      ? []
+      : [{ ...folder, id: "above", name: inside, parentId: null }]),
+    folder,
   ],
   forAll: ["folder"],
 };
@@ -75,7 +88,12 @@ const snapshot = (): Snapshot => ({
   memories: [],
   messages: [],
   packaged: false,
-  people: [{ about: "", id: "ana", name: "Ana Fictícia", role: "owner" }],
+  people: [
+    { about: "", id: "ana", name: "Ana Fictícia", role: "owner" },
+    ...(only === null
+      ? []
+      : [{ about: "", id: "rui", name: only, role: "member" as const }]),
+  ],
   platform: "linux",
   postgres: {
     boardReplies: [],

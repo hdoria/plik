@@ -227,7 +227,7 @@ function Balloon({ mark, box, missions }: { mark: TourMark; box: Box; missions: 
       <div className="coach__hole" style={{ top: box.top - 6, left: box.left - 6, width: box.width + 12, height: box.height + 12 }} />
       <div ref={card} className={`coach__card coach__card--${mark}`} style={style} role="dialog" aria-modal="false" aria-labelledby={title}>
         <span className="coach__kicker">
-          {mark === 'first' && <TucaMark size={34} />}
+          {mark === 'first' && <TucaMark size={34} alone />}
           {kicker}
         </span>
         <b id={title} className="coach__title">

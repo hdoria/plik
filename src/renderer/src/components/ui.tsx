@@ -244,12 +244,17 @@ export function Icon({ name, size = 16 }: { name: IconName; size?: number }): Re
 export const SNOW_EVENT = 'tucano:snow'
 const letItSnow = (): void => void window.dispatchEvent(new Event(SNOW_EVENT))
 
+// What an avatar is to a screen reader. Whose it is, is nearly always written beside it, and a name said by both is said
+// twice: so an avatar is only a drawing, and one with nothing beside it to say who it is asks for the name (`alone`).
+const spoken = (name: string, alone?: boolean): { 'aria-hidden': true } | { 'aria-label': string; role: 'img' } => (alone === true && name !== '' ? { 'aria-label': name, role: 'img' } : { 'aria-hidden': true })
+
 // The Tuca wears the app's own toucan: he belongs to the app, not to the team.
 // busy: his lower beak goes while he works; happy: one squint when he's done.
 // The hat shows only at Christmas (styles.css, :root[data-holiday]).
-export function TucaMark({ size = 32, busy, happy }: { size?: number; busy?: boolean; happy?: boolean }): ReactNode {
+// alone: nothing beside it says it is the Tuca (`spoken`).
+export function TucaMark({ size = 32, busy, happy, alone }: { size?: number; busy?: boolean; happy?: boolean; alone?: boolean | undefined }): ReactNode {
   return (
-    <svg className={`avatar avatar--tuca ${busy ? 'is-busy' : ''} ${happy ? 'is-happy' : ''}`} width={size} height={size} viewBox="0 0 100 100" aria-label="Tuca">
+    <svg className={`avatar avatar--tuca ${busy ? 'is-busy' : ''} ${happy ? 'is-happy' : ''}`} width={size} height={size} viewBox="0 0 100 100" {...spoken('Tuca', alone)}>
       <defs>
         <clipPath id="tuca-clip">
           <rect width="100" height="100" rx="28" />
@@ -371,14 +376,15 @@ function DrawnAvatar({ definition, color, finish, size, busy, happy, still }: { 
 // busy: the face's eyes read, left to right, while the agent works, and a drawn avatar takes its working state.
 // Otherwise they blink now and then. Right after the work ends, a happy look. A picture wins over a drawn
 // avatar, and both over the face. asks: it is waiting on the person (only the plush shows it).
-export function AgentAvatar({ agent, size = 32, busy, still, asks }: { agent: Pick<Agent, 'name' | 'color'> & Partial<Pick<Agent, 'kind' | 'customColor' | 'picture' | 'avatar' | 'avatarFinish'>>; size?: number; busy?: boolean; still?: boolean; asks?: boolean }): ReactNode {
+// alone: nothing beside it says the agent's name, so it does (`spoken`).
+export function AgentAvatar({ agent, size = 32, busy, still, asks, alone }: { agent: Pick<Agent, 'name' | 'color'> & Partial<Pick<Agent, 'kind' | 'customColor' | 'picture' | 'avatar' | 'avatarFinish'>>; size?: number; busy?: boolean; still?: boolean; asks?: boolean; alone?: boolean | undefined }): ReactNode {
   const inFelt = !agent.picture && agent.avatarFinish === 'felt' && !!agent.avatar && hasFelt(agent.avatar.id)
   const happy = useJustEnded(!!busy, inFelt ? CHEER_MS : 600)
-  if (agent.kind === 'tuca') return <TucaMark size={size} busy={busy} happy={happy} />
+  if (agent.kind === 'tuca') return <TucaMark size={size} busy={busy} happy={happy} alone={alone} />
   // The default face without a finish is the plain square below, as it always was.
   if (!agent.picture && agent.avatar && (agent.avatarFinish || agent.avatar.id !== FACE.id))
     return (
-      <span className="avatar avatar--drawn" style={{ width: size, height: size }}>
+      <span className="avatar avatar--drawn" style={{ width: size, height: size }} {...spoken(agent.name, alone)}>
         {inFelt ? (
           <FeltAvatar name={agent.name} definition={agent.avatar} color={agentHex(agent)} size={size} busy={busy} happy={happy} asks={asks} still={still} />
         ) : (
@@ -387,11 +393,10 @@ export function AgentAvatar({ agent, size = 32, busy, still, asks }: { agent: Pi
             <AgentHat id={agent.avatar.id} />
           </>
         )}
-        <span className="sr-only">{agent.name}</span>
       </span>
     )
   return (
-    <span className={`avatar avatar--agent c-${agent.color} ${busy ? 'is-busy' : ''} ${happy ? 'is-happy' : ''} ${still && !busy && !happy ? 'is-still' : ''}`} style={{ width: size, height: size, fontSize: size * 0.42, ...ownColor(agent) }}>
+    <span className={`avatar avatar--agent c-${agent.color} ${busy ? 'is-busy' : ''} ${happy ? 'is-happy' : ''} ${still && !busy && !happy ? 'is-still' : ''}`} style={{ width: size, height: size, fontSize: size * 0.42, ...ownColor(agent) }} {...spoken(agent.name, alone)}>
       {agent.picture ? (
         <img className="avatar__photo" src={agent.picture} alt="" />
       ) : (
@@ -400,15 +405,15 @@ export function AgentAvatar({ agent, size = 32, busy, still, asks }: { agent: Pi
           <i />
         </span>
       )}
-      <span className="sr-only">{agent.name}</span>
     </span>
   )
 }
 
 // A person: their picture when they chose one, else their initials. A circle, where an agent is a square with eyes.
-export function MeAvatar({ initials, size = 32, picture }: { initials: string; size?: number; picture?: string | undefined }): ReactNode {
+// alone: the name it says where nothing beside it does (`spoken`). The initials are only for the eyes.
+export function MeAvatar({ initials, size = 32, picture, alone }: { initials: string; size?: number; picture?: string | undefined; alone?: string | undefined }): ReactNode {
   return (
-    <span className={`avatar avatar--me ${picture ? 'has-photo' : ''}`} style={{ width: size, height: size, fontSize: size * 0.36 }}>
+    <span className={`avatar avatar--me ${picture ? 'has-photo' : ''}`} style={{ width: size, height: size, fontSize: size * 0.36 }} {...spoken(alone ?? '', true)}>
       {picture ? <img className="avatar__photo" src={picture} alt="" /> : initials}
     </span>
   )

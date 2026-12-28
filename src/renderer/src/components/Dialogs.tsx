@@ -564,7 +564,7 @@ function Archived({ onClose }: { onClose: () => void }): ReactNode {
               >
                 {L('ui.dialogs.see')}
               </button>
-              <button className="btn btn--sm" onClick={() => void archiveAgent(a.id, false)}>
+              <button className="btn btn--sm" onClick={ownClick(() => void archiveAgent(a.id, false))}>
                 {L('ui.dialogs.reactivate')}
               </button>
               {admin && a.kind !== 'tuca' && (
