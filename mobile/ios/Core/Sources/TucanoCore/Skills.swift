@@ -243,9 +243,13 @@ public final class SkillBook {
 
     /// Throws what the server refused, for the form. The skill comes back as it was kept, and is here at once:
     /// the next change goes over its revision, and no one waits for the list. Nil: the answer can't be read.
-    func save(_ form: SkillForm) async throws -> Skill? {
+    /// `clientId`: a new one's own. Asked again with it, the server answers with the skill it made then, as it is now;
+    /// one from before that takes the id and doesn't look at it.
+    func save(_ form: SkillForm, clientId: String? = nil) async throws -> Skill? {
         let asked = view
-        let answer = try await request("saveSkill", form.params)
+        var params = form.params
+        if let clientId { params["clientId"] = .string(clientId) }
+        let answer = try await request("saveSkill", params)
         // Without a skill in the answer, the list that follows has it.
         let saved = try? answer?.decode(Skill.self)
         if view == asked, known, let saved { keep(saved) }
@@ -318,7 +322,7 @@ public final class SkillDesk {
     public let new: Bool
 
     /// What was sent and never answered: it may be there, or still land.
-    @ObservationIgnored private var unanswered: [SkillForm] = []
+    @ObservationIgnored private var unanswered: [Sent] = []
     /// The skills from before a new one was first sent: none of them is it.
     @ObservationIgnored private var before: Set<String>?
     @ObservationIgnored private let book: SkillBook
@@ -350,6 +354,12 @@ public final class SkillDesk {
         return await save()
     }
 
+    /// A form sent. `clientId`: of a new skill, the same each time the same one is sent.
+    private struct Sent {
+        let form: SkillForm
+        let clientId: String?
+    }
+
     private func send() async -> SkillNotice? {
         if form.opened == nil, before == nil {
             // From an older list, or none, someone else's equal one would pass for this one: nothing is sent before it is known.
@@ -363,19 +373,33 @@ public final class SkillDesk {
         }
         var again = false
         while true {
-            let sent = form
+            let earlier = sentBefore(form)
+            let sent = Sent(form: form, clientId: form.opened == nil ? earlier?.clientId ?? UUID().uuidString : nil)
             do {
-                let saved = try await book.save(sent)
-                if form.same(as: sent) { return nil }
+                let saved = try await book.save(sent.form, clientId: sent.clientId)
+                if form.same(as: sent.form) { return nil }
                 guard let saved else {
                     unanswered.append(sent)
                     return .unsure
                 }
                 unanswered = []
+                if earlier != nil, !sent.form.isIn(saved) {
+                    // The one made then, which someone else changed since. What is written goes over theirs only if this
+                    // person says so: until then it goes over a revision the server no longer has.
+                    var old = saved
+                    old.updatedAt = 0
+                    form = form.over(old)
+                    return .changed(saved)
+                }
                 form = form.over(saved)
             } catch {
                 let no = refused(error)
-                if !no { unanswered.append(sent) }
+                if !no {
+                    unanswered.append(sent)
+                } else if sent.clientId != nil, refusedAs(error, "not-found") {
+                    // Made then, and deleted since: the server has said so, and the next save is of another skill.
+                    unanswered = []
+                }
                 guard await look() else { return no ? .refused(error) : .unsure }
                 let end = landed()
                 if end == .this { return nil }
@@ -383,6 +407,12 @@ public final class SkillDesk {
                 again = true
             }
         }
+    }
+
+    /// The same new skill, sent and never answered. With other words it is another one.
+    private func sentBefore(_ form: SkillForm) -> Sent? {
+        guard form.opened == nil else { return nil }
+        return unanswered.first { $0.form.opened == nil && $0.form.same(as: form) }
     }
 
     /// What the server has is here, unless it takes longer than a form waits.
@@ -404,7 +434,9 @@ public final class SkillDesk {
     /// the same person, over which what is written since goes.
     private func landed() -> Landed? {
         let there = book.skills.first { s in
-            unanswered.contains { sent in (sent.opened.map { $0.id == s.id } ?? (before?.contains(s.id) != true)) && sent.isIn(s) }
+            unanswered.contains { sent in
+                (sent.form.opened.map { $0.id == s.id } ?? (before?.contains(s.id) != true)) && sent.form.isIn(s)
+            }
         }
         guard let there else { return nil }
         unanswered = []
