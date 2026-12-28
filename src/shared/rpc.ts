@@ -148,6 +148,7 @@ export interface Api {
   typing(p: { conversationId: string; threadId?: string; opened?: boolean }): void // the person is writing there (or just opened it): what will answer gets ready; on PostgreSQL, the others who read it see so
   stopRun(p: { messageId: string }): void
   // On PostgreSQL both change my message where it is, for everyone: new words, or none and no files (src/server/postgres-message-edits.ts).
+  stopBackground(p: { messageId: string; id: string }): Promise<void> // a command a reply left running, from its line
   editMessage(p: { messageId: string; text: string }): void // my own message, sent again with other words: whoever it calls answers them, and what followed the old ones stays in the version they were
   showVersion(p: { messageId: string; n: number }): void // which version of my edited message the conversation goes on from, with what followed it there
   deleteMessage(p: { messageId: string }): void // a message for good, with its whole thread and its files (src/shared/message-rights.ts says who may)
@@ -413,7 +414,7 @@ export interface Api {
   importHermes(p: { path: string; profiles: string[] }): string // the chosen profiles (by key) as agents; what was added
   report(p: { week?: number }): Report // the calendar week starting at `week` (a Monday); this one by default
   usage(): UsageReport
-  executions(p: { days: number; agentId?: string; status?: ExecutionFilter; beforeAt?: number; beforeId?: string }): ExecutionPage // finished replies the viewer may read, a page at a time
+  executions(p: { days: number; rows?: number; agentId?: string; status?: ExecutionFilter; beforeAt?: number; beforeId?: string }): ExecutionPage // finished replies the viewer may read, a page at a time
   executionSteps(p: { messageId: string }): ExecutionStep[]
   traces(): TracesView // Settings › Connections › Traces
   setTraces(p: { on: boolean; endpoint: string; text?: boolean; headers?: string | null }): Promise<TracesView> // headers: one per line, "Name: value"; left out, the saved ones stay; null removes them

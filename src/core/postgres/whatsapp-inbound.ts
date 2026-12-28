@@ -5,7 +5,7 @@ import { CHAT_ID_MAX } from '../../shared/whatsapp'
 import { cut } from '../clip'
 import type { LinkChange, LinkContent, LinkEvent, LinkMessage } from '../whatsapp/link'
 import { REACTION_PREFIX } from '../whatsapp/store-types'
-import { contactPatchOf, describe, keep } from '../whatsapp/wire'
+import { contactPatchOf, describe, keepPerson } from '../whatsapp/wire'
 import { shareAdministration } from './administration'
 import { transaction } from './transaction'
 import { WHATSAPP_RETENTION_MS, WhatsAppStore } from './whatsapp-store'
@@ -56,7 +56,7 @@ export class WhatsAppInbound {
   // True when the caller can refresh the number, including contact-only arrivals.
   async receive(numberId: string, event: LinkEvent): Promise<boolean> {
     if (event.event !== 'contact' && event.event !== 'message' && event.event !== 'change') return false
-    if (typeof event.chat !== 'string' || event.chat.length > CHAT_ID_MAX || event.chat.includes('\0') || !keep(event.chat)) return false
+    if (typeof event.chat !== 'string' || event.chat.length > CHAT_ID_MAX || event.chat.includes('\0') || !keepPerson(event.chat)) return false
     if (event.event === 'message' && (event.ours || !validId(event.id) || !validTime(event.at))) return false
     if (event.event === 'change' && (!validId(event.target) || (event.kind !== 'edit' && event.kind !== 'delete'))) return false
 

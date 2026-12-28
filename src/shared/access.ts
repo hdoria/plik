@@ -33,8 +33,9 @@ export function visibleAgentIds(p: Who | undefined, agents: AgentNode[]): Set<st
   const ids = new Set<string>(Array.isArray(a.agents) ? a.agents : [])
   // A sector reaches below its head only while that agent heads one (headsOf, as the tree is now):
   // one made an entry point since, or moved under another, is that agent alone, never the whole tree under it.
-  const heads = new Set(headsOf(agents).map((h) => h.id))
-  for (const head of Array.isArray(a.sectors) ? a.sectors : []) {
+  const sectors = Array.isArray(a.sectors) ? a.sectors : []
+  const heads = new Set(sectors.length ? headsOf(agents).map((h) => h.id) : [])
+  for (const head of sectors) {
     if (!agents.some((x) => x.id === head && !x.archived)) continue
     ids.add(head)
     if (heads.has(head)) for (const r of reportsOf(agents, head)) ids.add(r.id)

@@ -40,7 +40,7 @@ export const roundArgs = (round: PlanRound, system: string): string[] => [
       system: { file: system },
     },
     undefined,
-    { name: GATE, search: false }
+    { helpers: false, name: GATE, search: false }
   ),
   "--disable-slash-commands",
 ];

@@ -1013,6 +1013,7 @@ function Popover({ access, runs, occ, rect, onClose, onEdit, onDuplicate }: { ac
   const counted = history.length === 1 ? L('ui.routines.ranOnce') : L('ui.routines.ranHistorycountTimes', { historyCount: history.length })
   const ran = access.pg ? L('ui.routines.lastRuns', { shown: last.length }) : counted
   const connector = useStore((s) => (r?.trigger?.kind === 'poll' ? s.connectors.find((c) => c.id === (r.trigger as { connectorId: string }).connectorId) : undefined))
+  const now = useNow()
   const [confirm, setConfirm] = useState(false)
   const mayChange = !!r && access.mayChange(r)
   const mayRemove = mayChange && serves('removeRoutine')
@@ -1046,7 +1047,6 @@ function Popover({ access, runs, occ, rect, onClose, onEdit, onDuplicate }: { ac
   const status = occ.status ? LAST()[occ.status] : undefined
   const went = wentWords(occ)
   const happened = !occ.upcoming && occ.at > 0
-  const now = calendarNow()
   const go = (o: Occ): void => (onClose(), openRun(o))
   const seeRun = occ.noNews === true ? L('ui.routines.openTheConversation') : L('ui.routines.seeTheReply')
   const seeWords = happened ? seeRun : L('ui.routines.seeTheLastOne')

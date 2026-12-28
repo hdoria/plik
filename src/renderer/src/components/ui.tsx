@@ -167,6 +167,7 @@ const PATHS: Record<string, ReactNode> = {
       <path d="M8 20h8M12 16v4M12 13V7.5M9.5 9.5 12 7l2.5 2.5" />
     </>
   ),
+  out: <path d="M7 17 17 7M8.5 7H17v8.5" />,
   expand: <path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7" />,
   shrink: <path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7" />,
   panel: (
@@ -436,7 +437,10 @@ export const tokens = (n: number): string =>
 export const monthlyLimitText = (limit: number): string => (hasMonthlyLimit(limit) ? tokens(limit) : L('ui.ui.noLimit'))
 
 // The same without the seconds, for a line that only gives the size of it.
-export const roughly = (ms: number): string => (ms >= 60_000 ? `${Math.round(ms / 60_000)} min` : duration(ms))
+export const roughly = (ms: number): string => {
+  const min = Math.round(ms / 60_000)
+  return ms < 60_000 ? duration(ms) : min < 60 ? `${min} min` : `${Math.floor(min / 60)} h${min % 60 ? ` ${min % 60} min` : ''}`
+}
 
 export function duration(ms: number): string {
   if (ms < 1000) return `${ms} ms`

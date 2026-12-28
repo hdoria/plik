@@ -137,15 +137,15 @@ describe('a prompt that arrives while a reply is running', () => {
     expect(agentMessages().map(answered)).toStrictEqual(mine().map((m) => ['a1', m.id]))
   })
 
-  it('only one of the two holds the kept session, the other reads the whole conversation', async () => {
+  it('each of the two goes on in a session of its own', async () => {
     db.saveAgent(agent())
     db.createConversation({ id: 'd1', kind: 'dm', name: 'a1', members: ['a1'] })
-    const seen: { session: string; prompt: string }[] = []
+    const seen: { session: string | undefined; prompt: string }[] = []
     const base = fakeEngine('claude', { delayMs: 1, sessions: true })
     const engine: Engine = {
       ...base,
       async *run(turn) {
-        seen.push({ session: turn.session ? 'kept' : 'none', prompt: turn.prompt })
+        seen.push({ session: turn.session?.id, prompt: turn.prompt })
         yield* base.run(turn)
       }
     }
@@ -153,9 +153,9 @@ describe('a prompt that arrives while a reply is running', () => {
     await r.send('d1', 'comece, demore 1 s')
     await r.send('d1', 'e isto também')
     await r.idle()
-    // A session can only go on in one reply: the one already there keeps it, and the second reads the whole
-    // conversation, what came before its own message too.
-    expect(seen.map((s) => s.session)).toStrictEqual(['kept', 'none'])
+    // A session can only go on in one reply: the one already there keeps it, and the second has another.
+    expect(seen.map((s) => s.session)).toStrictEqual([expect.any(String), expect.any(String)])
+    expect(seen[1]?.session).not.toBe(seen[0]?.session)
     expect(seen[1]?.prompt).toContain('comece, demore 1 s')
     expect(seen[1]?.prompt).toContain('e isto também')
   })
@@ -457,6 +457,35 @@ describe('a steer reaches the agent between two tool calls', () => {
     const row = reply.run?.steps.find((s) => s.kind === 'steer')
     expect(row?.input).toBe('mude de plano: só as abertas')
     expect(row?.status).toBe('done')
+  })
+  it('waits for a call of the agent itself, not of a helper its harness opened', async () => {
+    const results: unknown[] = []
+    const engine: Engine = {
+      id: 'claude',
+      async *run(turn: Turn) {
+        if (turn.mcpUrl) {
+          const client = new Client({ name: 'scripted', version: '0' })
+          await client.connect(new StreamableHTTPClientTransport(new URL(turn.mcpUrl)))
+          const list = (await client.listTools()).tools.map((t) => t.name).find((n) => n.endsWith('__list_tasks'))!
+          const call = async (id: string): Promise<unknown> => client.callTool({ name: list, arguments: {}, _meta: { 'claudecode/toolUseId': id } })
+          results.push(await call('own-1'))
+          await new Promise((res) => setTimeout(res, 400))
+          yield { type: 'helper', call: 'helper-1' }
+          results.push(await call('helper-1'))
+          results.push(await call('own-2'))
+          await client.close()
+        }
+        yield { type: 'done', text: 'ok', usage: { inputTokens: 10, cacheReadTokens: 0, outputTokens: 2 } }
+      }
+    }
+    db.saveAgent(agent('read_write'))
+    db.createConversation({ id: 'd1', kind: 'dm', name: 'a1', members: ['a1'] })
+    const r = runnerWith(engine)
+    await r.send('d1', 'quais tarefas?')
+    await expect.poll(() => results.length, { timeout: 20_000 }).toBe(1)
+    await r.send('d1', 'mude de plano', [], undefined, undefined, { mode: 'steer' })
+    await r.idle()
+    expect(results.map((x) => allText(x).includes('mude de plano'))).toEqual([false, false, true])
   })
 })
 

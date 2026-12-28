@@ -127,13 +127,18 @@ describe('settings and access', () => {
       { agentId: 'a1', chat: '', level: 'reply', send: 'auto' },
       { agentId: 'a1', chat: 'c2', level: 'read', send: 'auto' },
       { agentId: 'a1', chat: 'c3', level: 'weird', send: 'weird' },
-      { agentId: 'a1', chat: '120363000000000001@g.us', level: 'reply', send: 'auto' }, // a group is never a conversation here
+      { agentId: 'a1', chat: '120363000000000001@g.us', level: 'reply', send: 'auto' }, // a group: the agent answers when called unless told otherwise
+      { agentId: 'a1', chat: '120363000000000002@g.us', level: 'reply', send: 'ask', wake: 'every' },
+      { agentId: 'a1', chat: 'c4', level: 'reply', send: 'ask', wake: 'every' }, // "wake" only means something in a group
       null
     ] as unknown as WhatsAppAccess[]
     expect(cleanAccess(rows, new Set(['a1']))).toEqual([
       { agentId: 'a1', chat: 'c1', level: 'reply', send: 'auto' },
       { agentId: 'a1', chat: 'c2', level: 'read', send: 'ask' }, // "send" only means something when answering
-      { agentId: 'a1', chat: 'c3', level: 'read', send: 'ask' }
+      { agentId: 'a1', chat: 'c3', level: 'read', send: 'ask' },
+      { agentId: 'a1', chat: '120363000000000001@g.us', level: 'reply', send: 'auto', wake: 'called' },
+      { agentId: 'a1', chat: '120363000000000002@g.us', level: 'reply', send: 'ask', wake: 'every' },
+      { agentId: 'a1', chat: 'c4', level: 'reply', send: 'ask' }
     ])
   })
 
