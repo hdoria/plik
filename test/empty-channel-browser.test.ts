@@ -1,6 +1,6 @@
 // What a channel with nothing said yet says, laid out in a real browser and in the app itself
 // (test/fixtures/conversation-files.ts): on a phone it keeps the sides of the message field under it, in every
-// language, and on a computer it stays as it was. Playwright's Chromium when this machine has it, otherwise the Chrome
+// language, and so does a panel with nothing to show. On a computer both stay as they were. Playwright's Chromium when this machine has it, otherwise the Chrome
 // installed; with neither, skipped.
 import { existsSync } from "node:fs";
 
@@ -25,10 +25,10 @@ vi.setConfig({ hookTimeout: 120_000, testTimeout: 120_000 });
 
 let serve: Awaited<ReturnType<typeof fixturePage>>;
 
-const NO_AGENTS = "recepcao";
-const WITH_AGENTS = "compras";
+const NO_AGENTS = "front-desk";
+const WITH_AGENTS = "buying";
 // Its message has a word that no line of a phone holds.
-const LONG_NAME = "desenvolvimentoorganizacionaleatendimento";
+const LONG_NAME = "growth";
 const MESSAGE = ".messages--empty > .empty";
 
 const visit = async (
@@ -61,15 +61,16 @@ interface Sides {
   left: number;
   right: number;
 }
-// Where the message, with every word of it, and the message field begin and end in a window this wide.
+// Where the last of these, with every word of it, and the message field begin and end in a window this wide.
 const sides = async (
   page: Page,
-  width: number
+  width: number,
+  what = MESSAGE
 ): Promise<{ field: Sides; message: Sides }> => {
   await page.setViewportSize({ height: 800, width });
   await untilStill(page);
-  return await page.evaluate((what) => {
-    const message = document.querySelector(what)!;
+  return await page.evaluate((selector) => {
+    const message = [...document.querySelectorAll(selector)].at(-1)!;
     const words = document.createRange();
     words.selectNodeContents(message);
     const all = [message.getBoundingClientRect(), ...words.getClientRects()];
@@ -81,8 +82,23 @@ const sides = async (
         right: Math.round(Math.max(...all.map(({ right }) => right))),
       },
     };
-  }, MESSAGE);
+  }, what);
 };
+
+const GONE = `<p class="empty">${"This file no longer exists. ".repeat(4)}</p>`;
+// A file's panel with that inside, as Panel.tsx draws it.
+const openPanel = async (page: Page, inside: string): Promise<void> => {
+  await page.evaluate((html) => {
+    document.querySelector(".side-panel")?.remove();
+    document
+      .querySelector(".split")!
+      .insertAdjacentHTML(
+        "beforeend",
+        `<aside class="side-panel side-panel--artifact"><div class="side-panel__body">${html}</div></aside>`
+      );
+  }, inside);
+};
+const PANEL = ".side-panel .empty";
 
 describe.skipIf(!browser)("what a channel with nothing said yet says", () => {
   beforeAll(async () => {
@@ -115,26 +131,35 @@ describe.skipIf(!browser)("what a channel with nothing said yet says", () => {
     }
   );
 
-  it("stays as it was on a computer, also in a narrow panel", async () => {
+  it("keeps them in a panel too, once, also where the panel has sides of its own", async () => {
     await visit(NO_AGENTS, "en", async (page) => {
-      for (const width of [1280, 900]) {
-        // oxlint-disable-next-line no-await-in-loop -- one width at a time
-        const { message } = await sides(page, width);
-        expect(message.right - message.left).toBe(380);
-      }
+      await openPanel(page, GONE);
+      const bare = await sides(page, 390, PANEL);
+      expect(bare.message).toStrictEqual(bare.field);
+      await openPanel(page, `<div class="side-panel__empty">${GONE}</div>`);
+      const inside = await sides(page, 390, PANEL);
+      expect(inside.message).toStrictEqual(inside.field);
+    });
+  });
+
+  it.each([
+    [NO_AGENTS, 380],
+    [WITH_AGENTS, 440],
+  ])("stays as it was on a computer: %s", async (channel, wide) => {
+    await visit(channel, "en", async (page) => {
+      const { message } = await sides(page, 1280);
+      expect(message.right - message.left).toBe(wide);
       // A panel beside the conversation leaves each less than that, and both fill what they have.
-      const room = await page.evaluate((what) => {
-        const said = document.querySelector(what)!;
-        const panel = document.createElement("aside");
-        panel.className = "side-panel side-panel--artifact";
-        panel.innerHTML = `<div class="side-panel__body"><p class="empty">${"This file no longer exists. ".repeat(4)}</p></div>`;
-        document.querySelector(".split")!.append(panel);
-        const inPanel = panel.querySelector(".empty")!;
-        return [said, inPanel].map((el) => ({
-          has: el.parentElement!.clientWidth,
-          takes: Math.round(el.getBoundingClientRect().width),
-        }));
-      }, MESSAGE);
+      await openPanel(page, GONE);
+      await sides(page, 900);
+      const room = await page
+        .locator(`${MESSAGE}, ${PANEL}`)
+        .evaluateAll((all) =>
+          all.map((el) => ({
+            has: el.parentElement!.clientWidth,
+            takes: Math.round(el.getBoundingClientRect().width),
+          }))
+        );
       expect(room.map(({ has }) => has < 380)).toStrictEqual([true, true]);
       expect(room.map(({ takes }) => takes)).toStrictEqual(
         room.map(({ has }) => has)

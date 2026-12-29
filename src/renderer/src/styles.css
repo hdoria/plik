@@ -1707,11 +1707,8 @@ a.btn {
 .empty {
   text-align: center;
   color: var(--text-2);
-  /* On a phone, the sides that the message field keeps (.composer-wrap). Of the window, and not of what holds it: a
-     panel with sides of its own doesn't get these too, and a computer's window is never that narrow. */
-  max-width: min(380px, 100vw - 56px);
+  max-width: 380px;
   margin: 0 auto;
-  overflow-wrap: anywhere;
 }
 .empty p {
   margin: 6px 0 0;
@@ -1751,7 +1748,7 @@ a.btn {
   }
 }
 .group-start {
-  max-width: min(440px, 100vw - 56px);
+  max-width: 440px;
 }
 .group-start__at {
   width: 44px;
@@ -1773,6 +1770,21 @@ p.group-start__title {
 }
 .group-start p.muted {
   line-height: 1.5;
+}
+/* On a phone, these keep the sides that the message field keeps (.composer-wrap). Of the window, and not of what holds
+   them: a panel with sides of its own doesn't get these too. */
+@media (max-width: 760px) {
+  .empty {
+    max-width: min(380px, 100vw - 56px);
+    overflow-wrap: anywhere;
+  }
+  .group-start {
+    max-width: min(440px, 100vw - 56px);
+  }
+  /* No room for a scrollbar, which would take what is said out of the field's middle. */
+  .conversation .messages.messages--empty {
+    scrollbar-gutter: auto;
+  }
 }
 .empty--card {
   border: 1px dashed var(--border-strong);
