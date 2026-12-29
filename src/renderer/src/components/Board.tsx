@@ -341,10 +341,32 @@ export function BoardPage(): ReactNode {
   })
 
   // ---------- to-dos ----------
+  // What is on its way to the server for each to-do. One goes at a time: every save takes the title along, and two sent
+  // together may get there in any order, with the older one staying.
+  const sending = useRef(new Map<string, Promise<Task>>())
+  const send = async (task: Partial<Task> & { title: string }): Promise<Task> => {
+    const { id } = task
+    if (id === undefined) {
+      return await saveTaskOnce(task)
+    }
+    const before = sending.current.get(id)
+    const turn = (async () => {
+      if (before) {
+        await Promise.allSettled([before])
+      }
+      return await saveTaskOnce(task)
+    })()
+    sending.current.set(id, turn)
+    await Promise.allSettled([turn])
+    if (sending.current.get(id) === turn) {
+      sending.current.delete(id)
+    }
+    return await turn
+  }
   const save = async (task: Partial<Task> & { title: string }): Promise<Task | undefined> => {
     if (!canSave) return undefined
     try {
-      const kept = await saveTaskOnce(task)
+      const kept = await send(task)
       saved(kept)
       return kept
     } catch (e) {
@@ -364,8 +386,7 @@ export function BoardPage(): ReactNode {
   // What is being changed in each to-do, with a drop or in the open one: `went` once all of it was saved.
   const changes = useRef(new Map<string, Promise<{ kept: Task | undefined; went: boolean }>>())
   // A change is saved with the to-do's title. In the open one it waits for the words written there, and changes nothing
-  // when they couldn't be saved. The changes of a to-do go one at a time, so the last is the one that stays: two sent
-  // together may get to the server in any order.
+  // when they couldn't be saved. The changes of a to-do go one at a time, so the last is the one that stays.
   const change = async (t: Task, to: (now: Task) => Partial<Task> & { title: string }): Promise<Task | undefined> => {
     const before = changes.current.get(t.id)
     const turn = (async () => {
@@ -1364,6 +1385,8 @@ interface Leave {
 function TaskPanel({ t, team, conversations, leave, canSave, canStart, agentsOff, starting, onClose, save, change, onStart, onRemove }: { t: Task; team: Agent[]; conversations: Conversation[]; leave: RefObject<Leave | null>; canSave: boolean; canStart: boolean; agentsOff?: string; starting: boolean; onClose: () => void; save: (t: Partial<Task> & { title: string }) => Promise<Task | undefined>; change: (to: (now: Task) => Partial<Task> & { title: string }) => void; onStart: (t: Task) => void; onRemove?: (t: Task) => void }): ReactNode {
   const [title, setTitle] = useState(t.title)
   const [notes, setNotes] = useState(t.notes ?? '')
+  // As it is, while it starts or when nothing can be saved.
+  const fixed = !canSave || starting
   const a = t.agentId ? team.find((x) => x.id === t.agentId) : undefined
   const places = conversations.filter((c) => takesTask(c, t.agentId))
   // A destination the person no longer reads, set aside or without the agent: said so, never shown as the DM it isn't.
@@ -1413,16 +1436,16 @@ function TaskPanel({ t, team, conversations, leave, canSave, canStart, agentsOff
           <button className="bd-icon-btn" onClick={close} aria-label={L('ui.board.close')}>✕</button>
         </div>
         <div className="bd-form">
-          <input className="title-in" value={title} maxLength={MAX_TASK_TITLE} readOnly={!canSave || starting} onChange={(e) => setTitle(e.target.value)} onBlur={() => void words()} aria-label={L('ui.board.title')} />
+          <input className="title-in" value={title} maxLength={MAX_TASK_TITLE} readOnly={fixed} onChange={(e) => setTitle(e.target.value)} onBlur={() => void words()} aria-label={L('ui.board.title')} />
           <label>
             {L('ui.board.detailsForTheAgent')}
-            <textarea value={notes} maxLength={MAX_TASK_NOTES} readOnly={!canSave || starting} onChange={(e) => setNotes(e.target.value)} onBlur={() => void words()} placeholder={L('ui.board.includeContextCompletion')} />
+            <textarea value={notes} maxLength={MAX_TASK_NOTES} readOnly={fixed} onChange={(e) => setNotes(e.target.value)} onBlur={() => void words()} placeholder={L('ui.board.includeContextCompletion')} />
           </label>
           <label>
             {L('ui.board.whoDoesIt2')}
             <span className="bd-pick">
               {team.map((x) => (
-                <button key={x.id} type="button" aria-pressed={t.agentId === x.id} disabled={!canSave} onClick={() => { change((now) => assignTask(now, x.id, conversations.find((c) => c.id === now.conversationId))) }}>
+                <button key={x.id} type="button" aria-pressed={t.agentId === x.id} disabled={fixed} onClick={() => { change((now) => assignTask(now, x.id, conversations.find((c) => c.id === now.conversationId))) }}>
                   <AgentAvatar agent={x} size={22} />{x.name}
                 </button>
               ))}
@@ -1432,7 +1455,7 @@ function TaskPanel({ t, team, conversations, leave, canSave, canStart, agentsOff
             {/* Where it goes: a channel the agent is in, or its DM. */}
             <label>
               {L('ui.board.where')}
-              <select value={t.conversationId ?? ''} disabled={!canSave} onChange={(e) => {
+              <select value={t.conversationId ?? ''} disabled={fixed} onChange={(e) => {
                 const conversationId = e.target.value
                 change((now) => ({ id: now.id, title: now.title, conversationId }))
               }}>
@@ -1443,7 +1466,7 @@ function TaskPanel({ t, team, conversations, leave, canSave, canStart, agentsOff
             </label>
             <label>
               {L('ui.board.due')}
-              <input type="date" value={dueValue} disabled={!canSave} onChange={(e) => {
+              <input type="date" value={dueValue} disabled={fixed} onChange={(e) => {
                 const [y, m, d] = e.target.value.split('-').map(Number)
                 change((now) => ({ id: now.id, title: now.title, dueAt: y && m && d ? new Date(y, m - 1, d, 12).getTime() : 0 }))
               }} />

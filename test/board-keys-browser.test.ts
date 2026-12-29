@@ -472,12 +472,40 @@ const isUnder = async (
     )
     .toBe(card);
 };
-const noOneOn = async (page: Page): Promise<void> => {
-  await page.evaluate(() => {
-    window.board?.free("water");
-  });
+const noOneOn = async (page: Page, conversationId = ""): Promise<void> => {
+  await page.evaluate((id) => {
+    window.board?.free("water", id);
+  }, conversationId);
   await page.locator(`${WATER} .nm`).getByText("No agent").waitFor();
 };
+
+// What the open to-do lets be picked, and who is on it then.
+const PICKS = [
+  {
+    agentId: "rowan",
+    pick: async (page: Page): Promise<void> => {
+      await page
+        .locator(".bd-side .bd-pick")
+        .getByRole("button", { exact: true, name: "Rowan" })
+        .click();
+    },
+    what: "who does it",
+  },
+  {
+    agentId: "",
+    pick: async (page: Page): Promise<void> => {
+      await page.locator(".bd-side select").selectOption("");
+    },
+    what: "where it goes",
+  },
+  {
+    agentId: "",
+    pick: async (page: Page): Promise<void> => {
+      await page.locator('.bd-side input[type="date"]').fill("2027-01-08");
+    },
+    what: "when it is due",
+  },
+];
 
 describe.skipIf(!browser)("the keys of the board", () => {
   beforeAll(async () => {
@@ -1757,7 +1785,8 @@ describe.skipIf(!browser)("the keys of the board", () => {
         await page.locator(TITLE).fill(WORDS);
         await dragTo(page, CEDAR);
         await dragTo(page, '[data-card="r:seeds"]');
-        await isWaiting(page, 2);
+        await settle(page);
+        await isWaiting(page, 1);
         await letOneGo(page);
         // The last title goes, and then each drop, one at a time.
         for (let left = 4; left > 0; left -= 1) {
@@ -1902,6 +1931,91 @@ describe.skipIf(!browser)("the keys of the board", () => {
         await expect(told(page)).resolves.toStrictEqual(
           Array.from({ length: 3 }, () => `save ${WORDS}`)
         );
+      });
+    });
+
+    describe.each(PICKS)(
+      "with $what picked in it next",
+      ({ agentId, pick }) => {
+        it("takes the title just written in it", async () => {
+          await visit("pg", async (page) => {
+            await noOneOn(page, "gone");
+            await hold(page, "saveTask");
+            await write(page, "water", WORDS);
+            await dragTo(page, BUY);
+            await pick(page);
+            await letOneGo(page);
+            await isWaiting(page, 1);
+            await letGo(page);
+            await isKept(page, { agentId, position: -1, title: WORDS });
+            await expect
+              .poll(async () => await told(page))
+              .toStrictEqual(Array.from({ length: 3 }, () => `save ${WORDS}`));
+          });
+        });
+
+        it("takes the newer title it got on another device", async () => {
+          await visit("pg", async (page) => {
+            await noOneOn(page, "gone");
+            await write(page, "water", WAS);
+            await hold(page, "saveTask");
+            await page.evaluate(() => {
+              window.board?.rename("water", "From the phone");
+            });
+            await isCalled(page, "From the phone");
+            await dragTo(page, BUY);
+            await pick(page);
+            await settle(page);
+            await isWaiting(page, 1);
+            await letGo(page);
+            await expect
+              .poll(async () => await told(page))
+              .toStrictEqual(["save From the phone", "save From the phone"]);
+            await isKept(page, {
+              agentId,
+              position: -1,
+              title: "From the phone",
+            });
+          });
+        });
+      }
+    );
+
+    it("keeps the title written in it while its new place is on its way", async () => {
+      await visit("pg", async (page) => {
+        await noOneOn(page);
+        await hold(page, "saveTask");
+        await dragTo(page, BUY);
+        await write(page, "water", WORDS);
+        await page.keyboard.press("Escape");
+        await settle(page);
+        await isWaiting(page, 1);
+        await letOneGo(page);
+        await isWaiting(page, 1);
+        await letGo(page);
+        await isKept(page, { agentId: "", position: -1, title: WORDS });
+        await expect(told(page)).resolves.toStrictEqual([
+          `save ${WAS}`,
+          `save ${WORDS}`,
+        ]);
+      });
+    });
+
+    it("lets nothing be picked in it while it starts", async () => {
+      await visit("pg", async (page) => {
+        const open = page.locator(
+          ["button", "select", "input"]
+            .map((field) => `.bd-side label ${field}:not(:disabled)`)
+            .join(", ")
+        );
+        await hold(page, "saveTask");
+        await write(page, "water", WORDS);
+        await expect(open.count()).resolves.toBeGreaterThan(3);
+        await dragToDoing(page);
+        await startIs(page, "off");
+        await expect(open.count()).resolves.toBe(0);
+        await letGo(page);
+        await isInConversation(page);
       });
     });
 
