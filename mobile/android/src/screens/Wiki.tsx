@@ -27,7 +27,6 @@ import {
   type WikiPage,
   type WikiPageInfo,
 } from '../core/Models';
-import { refused } from '../core/InviteDesk';
 import type { PageChanged, WikiHistory } from '../core/WikiDesk';
 import { inline, MarkdownView } from '../ui/Components';
 import { card, GroupLabel, Icon, IconTile, Icons, Pill, PillButton, type IconName } from '../ui/Design';
@@ -1130,10 +1129,9 @@ export function WikiChangesScreen({ decided = false }: { decided?: boolean }) {
       if (!(e instanceof Refusal)) return;
       if (asked !== stateNow.current) return;
       setFailed(e.why);
-      if (refused(e)) setChanges(null); // they aren't this person's to see any more
     }
   };
-  useEffect(() => { void load(); }, [state, store.wikiRevision, store.isAdmin]);
+  useEffect(() => { void load(); }, [state, store.wikiRevision, store.phase === 'live']);
 
   const without = (c: WikiChange) => setChanges((cs) => cs?.filter((x) => x.id !== c.id) ?? null);
   const apply = (c: WikiChange) => {
@@ -1141,7 +1139,11 @@ export function WikiChangesScreen({ decided = false }: { decided?: boolean }) {
       try {
         const done = await store.applyWikiChange(c.id);
         if (done.state === 'conflict') store.problem = t('A página mudou desde que o curador escreveu essa mudança. Abra pra ver.');
-        else { success(); without(c); }
+        else {
+          if (done.state === 'applied') success();
+          else store.problem = t('Essa mudança já foi decidida.');
+          without(c);
+        }
       } catch (e) {
         store.problem = youWords(e);
       }
@@ -1149,7 +1151,13 @@ export function WikiChangesScreen({ decided = false }: { decided?: boolean }) {
   };
   const refuse = (c: WikiChange) => {
     store.launch(async () => {
-      try { await store.refuseWikiChange(c.id); without(c); } catch (e) { store.problem = youWords(e); }
+      try {
+        const done = await store.refuseWikiChange(c.id);
+        if (done?.state !== 'refused') store.problem = t('Essa mudança já foi decidida.');
+        without(c);
+      } catch (e) {
+        store.problem = youWords(e);
+      }
     });
   };
 
@@ -1317,19 +1325,18 @@ export function WikiChangeScreen({ id, waiting = false }: { id: string; waiting?
       const c = await store.wikiChange(id);
       if (alive() && !deciding.current) show(c);
     } catch (e) {
-      if (!alive() || !(e instanceof Refusal)) return;
-      setFailed(e.why);
-      if (refused(e)) setChange(null); // it isn't this person's to see any more
+      if (alive() && e instanceof Refusal) setFailed(e.why);
     }
   };
-  // Someone else may decide it while it is open here, and this person may stop being who decides.
+  // Someone else may decide it while it is open here.
   useEffect(() => {
     if (over) return;
     let alive = true;
-    setError(null);
+    // Until the line is back, a decision that got no answer still has none.
+    if (live) setError(null);
     void read(() => alive);
     return () => { alive = false; };
-  }, [id, store.wikiRevision, live, store.isAdmin]);
+  }, [id, store.wikiRevision, live]);
 
   const decide = (apply: boolean) => {
     if (!takes()) return;
@@ -1338,17 +1345,14 @@ export function WikiChangeScreen({ id, waiting = false }: { id: string; waiting?
     deciding.current = true;
     store.launch(async () => {
       try {
-        if (apply) {
-          const done = await store.applyWikiChange(id);
-          if (done.state !== 'applied') { // in conflict, or somebody decided it first
-            deciding.current = false;
-            setBusy(false);
-            return show(done);
-          }
-          success();
-        } else {
-          await store.refuseWikiChange(id);
+        const done = await (apply ? store.applyWikiChange(id) : store.refuseWikiChange(id));
+        if (done?.state !== (apply ? 'applied' : 'refused')) { // in conflict, or somebody decided it first
+          deciding.current = false;
+          setBusy(false);
+          if (done?.state !== 'conflict') setError(t('Essa mudança já foi decidida.'));
+          return show(done);
         }
+        if (apply) success();
         // Still `deciding`: while this screen goes away, what the wiki says of its own decision isn't news here.
         store.wikiRevision++;
         nav.close(Route.WikiChange(id, waiting));
@@ -1362,6 +1366,17 @@ export function WikiChangeScreen({ id, waiting = false }: { id: string; waiting?
     });
   };
 
+  // It was brought to who decides it: not to who no longer does.
+  const out = store.phase === 'signedOut' ? t('O acesso a este servidor não vale mais') : !store.isAdmin ? t('Só quem administra decide as mudanças da wiki.') : null;
+  if (waiting && out !== null) {
+    return (
+      <Screen title={t('Mudança')} onBack={() => nav.back()}>
+        <View style={{ paddingTop: 40 }}>
+          <YouUnavailable title={out} icon={Icons.Lock} />
+        </View>
+      </Screen>
+    );
+  }
   if (over) return <WikiChangesScreen decided />;
   const c = change;
   let shown: ReactNode;

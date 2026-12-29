@@ -33,13 +33,14 @@ vi.mock('../../ui/Scaffolds', () => names('BarAction', 'Confirm', 'Screen', 'She
 vi.mock('../YouForms', () => ({
   ...names('YouHalfButton', 'YouList', 'YouSection', 'YouSegmented', 'YouSpinner', 'YouSwipeRow', 'YouUnavailable'),
   YouRows: ({ items, row }: { items: unknown[]; row: (item: unknown) => unknown }) => items.map(row),
-  YouSwipe: class { constructor(readonly title: string) {} },
+  YouSwipe: class { constructor(readonly title: string, readonly icon: unknown, readonly color: unknown, readonly action: () => void) {} },
   rememberYouSuccess: () => () => {},
   youWords: (e: { why: string }) => e.why,
 }))
 
 const change = (id: string, state = 'pending', at = 1): WikiChange => WikiChange.decode({ id, state, at, ops: [{ op: 'append', page: `Page ${id}`, text: 'x' }] })
 const texts = (all: Piece[]): string[] => all.filter((p) => p.type === 'Text').map((p) => [p.props.children].flat().join(''))
+type Swipe = { title: string; action: () => void }
 const settled = (): Promise<void> => new Promise((done) => setTimeout(done))
 const DECIDED = 'Essa mudança já foi decidida.'
 const listed = (all: Piece[]): string[] => texts(all).filter((x) => x.startsWith('Page') || x === DECIDED)
@@ -79,7 +80,7 @@ beforeEach(() => {
     wikiChanges: (state: string) => answer(() => inState(state)),
     waitingWikiChanges: () => answer(() => WikiChange.waiting(inState('pending'), inState('conflict'))),
     applyWikiChange: (id: string) => { sent.push(`apply ${id}`); return answer(() => decide(id, 'applied')) },
-    refuseWikiChange: (id: string) => { sent.push(`refuse ${id}`); return answer(() => void decide(id, 'refused')) },
+    refuseWikiChange: (id: string) => { sent.push(`refuse ${id}`); return answer(() => decide(id, 'refused')) },
   }
 })
 /** Decided somewhere else: the server says that the wiki changed. */
@@ -129,6 +130,31 @@ test('the ones that wait are all in the wiki, those in conflict too, which can�
   expect(swipes.map((s) => [s.start?.title, s.end?.title])).toEqual([['Aplicar', 'Descartar'], [undefined, 'Descartar']])
 })
 
+test.each([['start', 'refused'], ['end', 'applied']] as const)('one of them decided somewhere else before it was swiped to the %s leaves the list, and is not taken for done here', async (side, state) => {
+  const list = (): Piece[] => onScreen(h(WikiChangesScreen))
+  list()
+  await settled()
+  const [first] = list().filter((p) => p.type === 'YouSwipeRow').map((p) => p.props as { start?: Swipe | null; end?: Swipe })
+  server = server.map((c) => (c.id === 'a' ? change('a', state, 3) : c))
+  first![side]!.action()
+  await settled()
+  expect([phone.store.problem, listed(list())]).toEqual([DECIDED, ['Page b']])
+})
+
+test('they are read again when the line is back', async () => {
+  const list = (): Piece[] => onScreen(h(WikiChangesScreen))
+  list()
+  await settled()
+  phone.store.phase = 'offline'
+  list()
+  await settled()
+  server = [change('b', 'conflict', 2)]
+  phone.store.phase = 'live'
+  list()
+  await settled()
+  expect(listed(list())).toEqual(['Page b'])
+})
+
 describe('a change opened from what needs this person', () => {
   const screen = (id: string, waiting = true): ReactElement => h(WikiChangeScreen, { id, waiting })
   /** What is there once all it asked for came. */
@@ -163,13 +189,17 @@ describe('a change opened from what needs this person', () => {
     expect(listed(await shown(screen('a')))).toEqual([DECIDED, 'Page b'])
   })
 
-  test('decided somewhere else and tapped before the news came, isn’t taken for applied here', async () => {
-    const before = await shown(screen('a'))
-    server = [change('a', 'refused')]
-    now += 600
-    press(before, 'Aplicar')
-    expect(texts(await shown(screen('a')))).toContain(DECIDED)
-    expect(closed).not.toHaveBeenCalled()
+  test.each([['Aplicar', 'refused'], ['Descartar', 'applied']])('decided somewhere else and tapped before the news came, isn’t taken for done here: %s', async (what, state) => {
+    for (const waiting of [true, false]) {
+      clearScreen()
+      server = [change('a')]
+      const before = await shown(screen('a', waiting))
+      server = [change('a', state)]
+      now += 600
+      press(before, what)
+      expect(texts(await shown(screen('a', waiting)))).toContain(DECIDED)
+      expect(closed).not.toHaveBeenCalled()
+    }
   })
 
   test('without a line is an error, not a decision, and opens when the line is back', async () => {
@@ -191,8 +221,13 @@ describe('a change opened from what needs this person', () => {
     press(before, 'Aplicar')
     const lost = await shown(screen('a'))
     expect([title(lost), texts(lost).includes('Sem conexão'), buttons(lost).map((b) => b.enabled)]).toEqual(['Page a', true, [true, true]])
-    // It had arrived.
+    // The app hears that the line is gone only then: the reason stays until it is back.
+    phone.store.phase = 'offline'
+    expect(texts(await shown(screen('a')))).toContain('Sem conexão')
     refusal = null
+    phone.store.phase = 'live'
+    expect(texts(await shown(screen('a')))).not.toContain('Sem conexão')
+    // It had arrived.
     elsewhere(change('a', 'applied'))
     expect(texts(await shown(screen('a')))).toContain(DECIDED)
   })
@@ -217,16 +252,18 @@ describe('a change opened from what needs this person', () => {
     expect([title(going), buttons(going).some((b) => b.enabled)]).toEqual(['Page a', false])
   })
 
-  test.each([['', (): ReactElement => screen('a')], [' among all that wait', (): ReactElement => h(WikiChangesScreen)]])('open%s, isn’t shown any more to who may no longer decide it', async (_where, place) => {
-    expect(texts(await shown(place())).join()).toContain('Page a')
-    // While the server doesn't answer, nothing says that it is so.
-    refusal = new Refusal('Sem conexão', true)
-    elsewhere(...server)
-    expect(texts(await shown(place())).join()).toContain('Page a')
-    refusal = new Refusal('Only an administrator')
-    phone.store.isAdmin = false
-    const all = await shown(place())
-    expect([texts(all).join().includes('Page a'), title(all) === 'Page a', all.find((p) => p.type === 'YouUnavailable')!.props.detail]).toEqual([false, false, 'Only an administrator'])
+  test.each([
+    ['is no longer an administrator', { isAdmin: false }, 'Só quem administra decide as mudanças da wiki.'],
+    ['is out of this server', { phase: 'signedOut' }, 'O acesso a este servidor não vale mais'],
+  ])('brought to someone who %s, isn’t shown any more, nor are the others, though the server still answers', async (_who, now, why) => {
+    for (const id of ['a', 'c']) {
+      clearScreen()
+      Object.assign(phone.store, { isAdmin: true, phase: 'live' })
+      expect(texts(await shown(screen(id))).join()).toContain('Page a')
+      Object.assign(phone.store, now)
+      const all = await shown(screen(id))
+      expect([title(all), texts(all), buttons(all), all.find((p) => p.type === 'YouUnavailable')!.props.title]).toEqual(['Mudança', [], [], why])
+    }
   })
 
   test('takes no decision from the second tap of a double one on its line', async () => {
@@ -258,7 +295,10 @@ test('the iPhone asks the same of its core', () => {
   expect(review).toContain('if waiting, WikiChange.stillWaiting(c) == nil { over = true }')
   expect(review).toContain('if over { WikiChangesScreen(decided: true) } else { one }')
   expect(review).toContain('asked == "pending" ? try await store.waitingWikiChanges()')
-  // Who may no longer decide them sees none, in the list or open.
-  for (const kept of ['changes', 'change']) expect(review).toContain(`if refused(error) { ${kept} = nil }`)
-  expect(review.match(/\.task\(id: "[^"]*\\\(store\.isAdmin\)"\)/g)).toHaveLength(2)
+  expect(review).toContain('if waiting, let out {')
+  expect(review).toContain('store.phase == .signedOut ? "O acesso a este servidor não vale mais" : !store.isAdmin ? "Só quem administra decide as mudanças da wiki." : nil')
+  expect(review).toContain('if done?.state != (apply ? "applied" : "refused") {')
+  expect(review).toContain('if store.phase == .live { error = nil }')
+  // Both read again when the wiki changes and when the line is back.
+  expect(review.split('.task(id: "\\(store.wikiRevision)\\(store.phase == .live)")')).toHaveLength(3)
 })

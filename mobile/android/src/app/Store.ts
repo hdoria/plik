@@ -1899,7 +1899,11 @@ export class Store {
     }
   }
   applyWikiChange(id: string): Promise<WikiChange> { return this.request('wikiApplyChange', { id }, WikiChange) }
-  async refuseWikiChange(id: string): Promise<void> { await this.request('wikiRefuseChange', { id }) }
+  /** What it is then, since the server says nothing when somebody had decided it first. null: it is gone. */
+  async refuseWikiChange(id: string): Promise<WikiChange | null> {
+    await this.request('wikiRefuseChange', { id })
+    return this.wikiChange(id)
+  }
   saveWikiPage(title: string, body: string, kind: string | null, expectedHash: string | null): Promise<WikiPage> {
     const p: Record<string, JSON> = { title, body }
     if (kind) p.kind = kind

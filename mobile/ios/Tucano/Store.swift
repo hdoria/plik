@@ -1489,7 +1489,11 @@ final class Store: PreferenceKeeper {
         do { return try json.decode(WikiChange.self) } catch is DecodingError { throw Refusal(String(localized: "Resposta inesperada do servidor."), code: "failed") }
     }
     func applyWikiChange(_ id: String) async throws -> WikiChange { try await request(.wikiApplyChange(id), as: WikiChange.self) }
-    func refuseWikiChange(_ id: String) async throws { try await request(.wikiRefuseChange(id)) }
+    /// What it is then, since the server says nothing when somebody had decided it first. nil: it is gone.
+    func refuseWikiChange(_ id: String) async throws -> WikiChange? {
+        try await request(.wikiRefuseChange(id))
+        return try await wikiChange(id)
+    }
     func saveWikiPage(title: String, body: String, kind: String?, expectedHash: String?) async throws -> WikiPage {
         try await request(.wikiSave(title, body: body, kind: kind, expectedHash: expectedHash), as: WikiPage.self)
     }

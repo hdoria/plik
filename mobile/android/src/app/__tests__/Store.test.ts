@@ -1547,15 +1547,18 @@ describe('what goes up', () => {
     server.calls = []
     server.answers.wikiSave = { title: 'Prices', body: '' }
     server.answers.wikiApplyChange = { id: 'w1' }
+    server.answers.wikiChange = { id: 'w2', state: 'applied' }
     await store.saveWikiPage('Prices', 'New', 'fact', 'h1')
     await store.saveWikiPage('Prices', 'New', null, null)
     await store.applyWikiChange('w1')
-    await store.refuseWikiChange('w2')
+    // Refusing says nothing of one that somebody had applied, so what it is now is read.
+    expect((await store.refuseWikiChange('w2'))?.state).toBe('applied')
     expect(sent()).toEqual([
       ['wikiSave', { title: 'Prices', body: 'New', kind: 'fact', expectedHash: 'h1' }],
       ['wikiSave', { title: 'Prices', body: 'New' }],
       ['wikiApplyChange', { id: 'w1' }],
       ['wikiRefuseChange', { id: 'w2' }],
+      ['wikiChange', { id: 'w2' }],
     ])
   })
 

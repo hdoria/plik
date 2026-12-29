@@ -63,7 +63,7 @@ struct WikiChangesScreen: View {
         .scrollContentBackground(.hidden).background(Theme.bg)
         .navigationTitle("Mudanças na wiki")
         .onChange(of: state) { changes = nil; failed = nil; Task { await load() } }
-        .task(id: "\(store.wikiRevision)\(store.isAdmin)") {
+        .task(id: "\(store.wikiRevision)\(store.phase == .live)") {
             await load()
             #if DEBUG
             if ProcessInfo.processInfo.environment["TUCANO_OPEN_FIRST"] != nil, let c = changes?.first { store.go(.wikiChange(c.id)) }
@@ -85,7 +85,6 @@ struct WikiChangesScreen: View {
         } catch {
             guard asked == state else { return }
             failed = error.localizedDescription
-            if refused(error) { changes = nil } // they aren't this person's to see any more
         }
     }
 
@@ -93,14 +92,19 @@ struct WikiChangesScreen: View {
         do {
             let done = try await store.applyWikiChange(c.id)
             if done.state == "conflict" { store.problem = String(localized: "A página mudou desde que o curador escreveu essa mudança. Abra pra ver.") } else {
-                UINotificationFeedbackGenerator().notificationOccurred(.success)
+                if done.state == "applied" { UINotificationFeedbackGenerator().notificationOccurred(.success) }
+                else { store.problem = String(localized: "Essa mudança já foi decidida.") }
                 changes?.removeAll { $0.id == c.id }
             }
         } catch { store.problem = error.localizedDescription }
     }
 
     private func refuse(_ c: WikiChange) async {
-        do { try await store.refuseWikiChange(c.id); changes?.removeAll { $0.id == c.id } } catch { store.problem = error.localizedDescription }
+        do {
+            let done = try await store.refuseWikiChange(c.id)
+            if done?.state != "refused" { store.problem = String(localized: "Essa mudança já foi decidida.") }
+            changes?.removeAll { $0.id == c.id }
+        } catch { store.problem = error.localizedDescription }
     }
 }
 
@@ -128,7 +132,7 @@ struct WikiChangeScreen: View {
     /// Opened from what needs this person: once it is decided, the ones that still wait take its place, on this same screen.
     var waiting = false
     @Environment(Store.self) private var store
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.closeRoute) private var closeRoute
     @State private var change: WikiChange?
     @State private var over = false
     @State private var busy = false
@@ -137,7 +141,15 @@ struct WikiChangeScreen: View {
     @State private var standing = Standing()
 
     var body: some View {
-        if over { WikiChangesScreen(decided: true) } else { one }
+        if waiting, let out {
+            ContentUnavailableView(out, systemImage: "lock").frame(maxWidth: .infinity, maxHeight: .infinity).background(Theme.bg)
+                .navigationTitle("Mudança").navigationBarTitleDisplayMode(.inline)
+        } else if over { WikiChangesScreen(decided: true) } else { one }
+    }
+
+    /// It was brought to who decides it: not to who no longer does.
+    private var out: LocalizedStringKey? {
+        store.phase == .signedOut ? "O acesso a este servidor não vale mais" : !store.isAdmin ? "Só quem administra decide as mudanças da wiki." : nil
     }
 
     private var one: some View {
@@ -181,9 +193,10 @@ struct WikiChangeScreen: View {
         }
         // The second tap of a double one on the change's line falls here, before anything was read.
         .stands($standing, among: change.map { "\($0.id) \($0.state)" } ?? "")
-        // Someone else may decide it while it is open here, and this person may stop being who decides.
-        .task(id: "\(store.wikiRevision)\(store.phase == .live)\(store.isAdmin)") {
-            error = nil
+        // Someone else may decide it while it is open here.
+        .task(id: "\(store.wikiRevision)\(store.phase == .live)") {
+            // Until the line is back, a decision that got no answer still has none.
+            if store.phase == .live { error = nil }
             await read()
         }
     }
@@ -194,9 +207,7 @@ struct WikiChangeScreen: View {
             let c = try await store.wikiChange(id)
             if !Task.isCancelled, afterDeciding || !busy { show(c) }
         } catch {
-            if Task.isCancelled { return }
-            failed = error.localizedDescription
-            if refused(error) { change = nil } // it isn't this person's to see any more
+            if !Task.isCancelled { failed = error.localizedDescription }
         }
     }
 
@@ -240,20 +251,17 @@ struct WikiChangeScreen: View {
         busy = true
         error = nil
         do {
-            if apply {
-                let done = try await store.applyWikiChange(id)
-                if done.state != "applied" { // in conflict, or somebody decided it first
-                    busy = false
-                    show(done)
-                    return
-                }
-                UINotificationFeedbackGenerator().notificationOccurred(.success)
-            } else {
-                try await store.refuseWikiChange(id)
+            let done = apply ? try await store.applyWikiChange(id) : try await store.refuseWikiChange(id)
+            if done?.state != (apply ? "applied" : "refused") { // in conflict, or somebody decided it first
+                busy = false
+                if done?.state != "conflict" { error = String(localized: "Essa mudança já foi decidida.") }
+                show(done)
+                return
             }
+            if apply { UINotificationFeedbackGenerator().notificationOccurred(.success) }
             // Still `busy`: while this screen goes away, what the wiki says of its own decision isn't news here.
             store.wikiRevision += 1
-            dismiss()
+            closeRoute(.wikiChange(id, waiting: waiting))
         } catch {
             self.error = error.localizedDescription
             // Refused because it is over, or with no answer at all: what it is now says which.
