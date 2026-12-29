@@ -72,6 +72,12 @@ vi.mock(import("open-bot-avatar/dom"), async (original) => ({
   mountAvatar: (() =>
     new Proxy({}, { get: () => () => {} })) as unknown as never,
 }));
+// A page that was signed out saves nothing more (test/board-reload-ui.test.tsx). Here the same one goes on, with the next
+// test.
+vi.mock(import("../src/renderer/src/to-do-saves"), async (original) => ({
+  ...(await original()),
+  forgetToDoSaves: () => {},
+}));
 const { createRoot } = await import("react-dom/client");
 const { getState, navigate, start } = await import("../src/renderer/src/store");
 const { setServed } = await import("../src/renderer/src/served");
