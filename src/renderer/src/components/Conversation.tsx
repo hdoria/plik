@@ -143,7 +143,7 @@ import { LeveAnswered, LeveApproval, LeveArranged, LeveHanded, LeveThinking, Lev
 import { LeveReplyLink } from './leve/team/ReplyLink'
 import { PersonAvatar } from './PersonPicture'
 import { PersonFace } from './leve/team/bits'
-import { AttachButton, AttachedList, DropOverlay, isFile, LostAttachments, pastedFiles, touchScreen, useAttachments, useFileDrop } from './Attachments'
+import { AttachButton, AttachedList, DropOverlay, isFile, LostOnReload, pastedFiles, touchScreen, useAttachments, useFileDrop } from './Attachments'
 import { composerDraft, draftFor, setComposerDraft } from '../composer-drafts'
 import { changeable, MessageWords, OwnMessageTools } from './OwnMessage'
 import { openEdit, useIsEditing } from '../own-messages'
@@ -204,6 +204,7 @@ import { isZip } from '../../../shared/agent-files'
 import { filesReach, filesWords, stands, useFilesChoice } from '../files-choice'
 import { agentIds, searchesWeb, useSearchChoice } from '../search-choice'
 import { openable, reachHere, useChosenFiles, useConversationFiles } from '../conversation-files'
+import { useTicked } from '../message-choices'
 import { ComposerFiles } from './ComposerFiles'
 import { ComposerConsent } from './ComposerConsent'
 import { managesAgents, useAgentAccess, wasDraft } from '../postgres-agents'
@@ -4788,7 +4789,7 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   const [active, setActive] = useState(0)
   const ref = useRef<HTMLTextAreaElement>(null)
   const focusField = useCallback((): void => void (touchScreen() || ref.current?.focus()), [])
-  const { text, setText, items: images, setItems: setImages, note, setNote, refusal, lost, setLost, add: attach, uploading } = useAttachments(focusField, draft)
+  const { text, setText, items: images, setItems: setImages, note, setNote, refusal, lost, lostChoices, forgetLost, add: attach, uploading } = useAttachments(focusField, draft)
   // Dropped, pasted or picked. While a conversation is being made from this view (openMade, PostgreSQL), nothing is
   // typed, sent or taken here.
   const leaving = useStore(leavingView)
@@ -4999,6 +5000,7 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
     draft.forgetAttempt()
     setDocsFor(on ? { text, items: images } : undefined)
   }
+  useTicked(draft, chosenHere, searches, sharePersonalDocs)
 
   const updateMention = (value: string, caret: number): void => {
     const before = value.slice(0, caret)
@@ -5142,7 +5144,7 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
       {strip && onJump && !calling && !cardInView && !askInSight && <AskStrip asked={strip.q} who={strip.who} inThread={!asked && !isDm} more={strip.n - 1} onOpen={() => onJump(strip.q.id, strip.q.threadId)} />}
       <div className={`composer ${plain ? 'composer--plain' : ''}`}>
         <AttachedList items={images} onRemove={(i) => setImages(images.filter((_, j) => j !== i))} />
-        {lost > 0 && <LostAttachments key={key} count={lost} onClose={() => { setLost(0); focusField() }} />}
+        {(lost > 0 || lostChoices.length > 0) && <LostOnReload key={key} attachments={lost} choices={lostChoices} onClose={() => { forgetLost(); focusField() }} />}
         <div className="composer__field">
           <div ref={mirror} className="composer__mirror" aria-hidden>
             {painted}
