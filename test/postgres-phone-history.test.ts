@@ -443,6 +443,50 @@ describe.skipIf(!PROOF)("the older messages on a phone", () => {
     330_000
   );
 
+  it("archives and brings back a thread across two live Android stores", async () => {
+    const store = await signedIn();
+    const other = await signedIn();
+    const rootId = "old-448";
+    await store.request("sendMessage", {
+      conversationId: CHAT,
+      text: "Phone reply",
+      threadId: rootId,
+    });
+    await vi.waitUntil(() => other.rows(CHAT, rootId).length === 2, SOON);
+    const rootOf = (screen: PhoneStore) => {
+      const message = screen.messageById(rootId);
+      if (!message) {
+        throw new Error("No thread");
+      }
+      return message;
+    };
+    await store.archiveThread(rootOf(store), true);
+    await vi.waitUntil(() => rootOf(other).threadArchivedAt !== null, SOON);
+    expect(rootOf(store).threadArchivedAt).toBeGreaterThan(0);
+    const [, reply] = other.rows(CHAT, rootId);
+    expect(reply?.text).toBe("Phone reply");
+    const hits = await other.request("searchMessages", { q: "Phone reply" });
+    expect(hits).toMatchObject([{ messageId: reply?.id }]);
+    await other.openHit(CHAT, reply?.id ?? "");
+    expect(other.route).toStrictEqual({
+      kind: "thread",
+      conversationId: CHAT,
+      rootId,
+    });
+    await other.archiveThread(rootOf(other), false);
+    await vi.waitUntil(() => rootOf(store).threadArchivedAt === null, SOON);
+    await store.archiveThread(rootOf(store), true);
+    await vi.waitUntil(() => rootOf(other).threadArchivedAt !== null, SOON);
+    await other.request("sendMessage", {
+      conversationId: CHAT,
+      text: "Back again",
+      threadId: rootId,
+    });
+    await vi.waitUntil(() => rootOf(store).threadArchivedAt === null, SOON);
+    expect(store.rows(CHAT, rootId).at(-1)?.text).toBe("Back again");
+    expect(store.problem).toBeNull();
+  }, 60_000);
+
   it("take no reply that waited for a first message no longer there, and one taken back still does", async () => {
     const [store, other] = [await signedIn(), await signedIn()];
     const [gone, back] = ["old-450", "old-449"];

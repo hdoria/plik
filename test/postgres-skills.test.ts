@@ -23,6 +23,12 @@ it('uses the original name rules, including the 40-character limit', () => {
   expect(skillName('á'.repeat(45))).toBe('a'.repeat(40))
 })
 
+const upload = (name: string) => ({ name: 'SKILL.md', data: Buffer.from(`---\nname: ${name}\ndescription: When testing\n---\nTest.`).toString('base64') })
+const batch = { agents: ['one'], check: false, clientId: 'pack', files: [
+  upload('Bmad plan'), upload('Revisao de testes'), { name: '../SKILL.md', data: 'YQ==' },
+  upload('bmad-build'), upload('Bmad PLÁN'), { name: 'SKILL.md', data: '/w==' }
+] }
+
 describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('skills on PostgreSQL', () => {
   let root = ''
   let pool: Pool
@@ -67,6 +73,76 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('skills on PostgreSQL', (
     if (root && existsSync(join(root, 'proof.json'))) await cleanProof(root)
     if (root) discardRevocations(defaultRevocations(root))
   }, 120_000)
+
+  it('imports the available names once for the selected agents and can look up a lost answer', async () => {
+    await store.save(owner, recipe)
+    changed.mockClear()
+    const lookup = { ...batch, check: true }
+    await expect(store.importBatch(owner, lookup)).resolves.toBeNull()
+    const results = ['imported', 'duplicate', 'invalid', 'imported', 'duplicate', 'invalid']
+    await expect(Promise.all([store.importBatch(owner, batch), store.importBatch(owner, batch)])).resolves.toStrictEqual([results, results])
+    expect(changed).toHaveBeenCalledOnce()
+    const assigned = await forAgent('one')
+    expect(assigned.map(row => row.name)).toStrictEqual(['bmad-build', 'bmad-plan', 'revisao-de-testes'])
+    const unassigned = await forAgent('two')
+    expect(unassigned.map(row => row.name)).toStrictEqual(['revisao-de-testes'])
+    const restricted = await store.list('none')
+    expect(restricted.map(row => row.name)).toStrictEqual(['revisao-de-testes'])
+    await expect(new PostgresSkills(other).list(owner)).resolves.toStrictEqual([])
+    const [build, plan] = await store.list(owner)
+    await store.remove(owner, build!.id, build!.updatedAt)
+    await store.save(owner, { ...plan!, name: 'renamed' }, plan!.updatedAt)
+    changed.mockClear()
+    await expect(new PostgresSkills(pool).importBatch(owner, lookup)).resolves.toStrictEqual(results)
+    const reordered = batch.files.map(({ name, data }) => ({ data, name }))
+    await expect(store.importBatch(owner, { ...batch, files: reordered })).resolves.toStrictEqual(results)
+    await expect(store.importBatch(owner, { ...batch, agents: [] })).rejects.toBeInstanceOf(Refusal)
+    await expect(store.importBatch(owner, { ...batch, files: [upload('different')] })).rejects.toBeInstanceOf(Refusal)
+    await expect(store.importBatch('admin', lookup)).resolves.toBeNull()
+    expect(changed).not.toHaveBeenCalled()
+    const remaining = await store.list(owner)
+    expect(remaining.map(row => row.name)).toStrictEqual(['renamed', 'revisao-de-testes'])
+  })
+
+  it('refuses unauthorized batches, stale assignments, invalid ids and excessive totals before creating anything', async () => {
+    const ask = { ...batch, clientId: 'bounds' }
+    await Promise.all([member, 'gone', 'absent'].map(async actor => {
+      await expect(store.importBatch(actor, ask)).rejects.toBeInstanceOf(Refusal)
+      await expect(store.importBatch(actor, { ...ask, check: true })).rejects.toBeInstanceOf(Refusal)
+    }))
+    await pool.query("UPDATE agents SET archived_at = 2 WHERE id = 'two'")
+    const full = { name: 'SKILL.md', data: Buffer.alloc(256 * 1024, 97).toString('base64') }
+    const limit = Array.from({ length: 16 }, () => full)
+    await Promise.all([
+      { files: [] }, { agents: ['one', 'two'] }, { agents: ['gone'] }, { clientId: '' },
+      { files: Array.from({ length: 65 }, () => upload('small')) }, { files: [...limit, upload('extra')] }
+    ].map(async patch => {
+      await expect(store.importBatch(owner, { ...ask, ...patch })).rejects.toBeInstanceOf(Refusal)
+    }))
+    await expect(store.list(owner)).resolves.toStrictEqual([])
+    await expect(store.importBatch(owner, { ...ask, files: limit })).resolves.toStrictEqual(Array.from({ length: 16 }, () => 'name'))
+    expect(changed).not.toHaveBeenCalled()
+    const files = Array.from({ length: 64 }, (_, i) => upload(`small-${i}`))
+    await expect(store.importBatch('admin', { ...ask, agents: [], files })).resolves.toStrictEqual(files.map(() => 'imported'))
+    await expect(store.list('none')).resolves.toHaveLength(64)
+  })
+
+  it('rolls back the batch and receipt on commit failure without a change event', async () => {
+    const ask = { ...batch, clientId: 'rollback' }
+    await sql.query(`
+      CREATE FUNCTION fail_batch() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test failure'; END $$;
+      CREATE CONSTRAINT TRIGGER fail_batch AFTER INSERT ON skills DEFERRABLE INITIALLY DEFERRED
+        FOR EACH ROW EXECUTE FUNCTION fail_batch()`)
+    try {
+      await expect(store.importBatch(owner, ask)).rejects.toThrow('test failure')
+      await expect(store.importBatch(owner, { ...ask, check: true })).resolves.toBeNull()
+      await expect(store.list(owner)).resolves.toStrictEqual([])
+      expect(changed).not.toHaveBeenCalled()
+    } finally {
+      await sql.query('DROP TRIGGER fail_batch ON skills; DROP FUNCTION fail_batch()')
+    }
+    await expect(store.importBatch(owner, ask)).resolves.toContain('imported')
+  })
 
   it('shows an assignment only to people who see at least one target and never widens it to everyone', async () => {
     const all = await store.save(owner, recipe)

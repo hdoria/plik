@@ -59,7 +59,10 @@ public struct MessageIndex: Sendable {
     /// What the screen of a conversation shows, or of one of its threads: the first message and its replies. Without that
     /// message there is nothing to show, and the conversation never takes the thread's place.
     public func rows(_ id: String, thread rootId: String?, flat: Bool) -> [Message] {
-        guard let rootId else { return timeline(id, flat: flat) }
+        guard let rootId else {
+            let rows = timeline(id, flat: flat)
+            return flat ? rows.filter { row in row.threadId.flatMap { messages[$0]?.threadArchivedAt } == nil } : rows
+        }
         guard let root = messages[rootId], root.conversationId == id else { return [] }
         return [root] + thread(rootId)
     }

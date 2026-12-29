@@ -70,6 +70,13 @@ struct ChatScreen: View {
                     .accessibilityLabel("Mais opções")
                 }
             }
+            if let threadRootId, here, let root = store.messageById(threadRootId), all.count > 1 || root.threadArchivedAt != nil, store.serves("archiveThread") {
+                ToolbarItem(placement: .primaryAction) {
+                    Button(root.threadArchivedAt == nil ? "Arquivar thread" : "Desarquivar thread", systemImage: root.threadArchivedAt == nil ? "archivebox" : "arrow.up.bin") {
+                        Task { await store.archiveThread(root, archived: root.threadArchivedAt == nil) }
+                    }
+                }
+            }
             if let threadRootId, here, !store.hidesSummary(threadRootId) {
                 ToolbarItem(placement: .primaryAction) { Button("Resumo", systemImage: "text.alignleft") { summary = true } }
             }
@@ -539,6 +546,15 @@ struct MessageRow: View, Equatable {
     var body: some View {
         Group {
             switch message.author {
+            case _ where !inThread && message.threadArchivedAt != nil:
+                Button(action: openThread) {
+                    HStack {
+                        Label("Thread arquivada", systemImage: "archivebox").foregroundStyle(Theme.actionText)
+                        let about = text.isEmpty ? (store.artifacts(of: message.id).first?.name ?? String(localized: "Arquivo")) : text
+                        Text(about).foregroundStyle(Theme.text2).lines(1, large: 2)
+                        Spacer()
+                    }.font(.subheadline).frame(minHeight: 44)
+                }
             case _ where store.isMine(message.author): mine
             case .person(let id): someone(id)
             case .me: mine
@@ -550,6 +566,14 @@ struct MessageRow: View, Equatable {
             let saved = store.favorites.contains(.init(chat: message.conversationId, id: message.id))
             Button(saved ? "Remover dos favoritos" : "Salvar nos favoritos", systemImage: saved ? "bookmark.fill" : "bookmark") {
                 store.toggleFavorite(message.conversationId, message.id)
+            }
+            if !inThread, message.threadId == nil, message.threadArchivedAt == nil,
+               store.conversation(message.conversationId)?.isChannel == false,
+               store.serves("archiveThread"), store.replies(to: message.id) > 0 {
+                Button("Abrir a thread", systemImage: "bubble.left.and.bubble.right", action: openThread)
+                Button("Arquivar thread", systemImage: "archivebox") {
+                    Task { await store.archiveThread(message, archived: true) }
+                }
             }
             if !text.isEmpty {
                 Button("Ouvir mensagem", systemImage: "speaker.wave.2") { ReplyReader.shared.read(text) }
@@ -702,7 +726,7 @@ struct MessageRow: View, Equatable {
         return store.routines.first { $0.id == id }
     }
 
-    // Threads are a channel's thing: in a direct conversation the replies are already in line.
+    // Direct conversations show open replies in line.
     private var inChannel: Bool { store.conversation(message.conversationId)?.isChannel == true }
 
     @ViewBuilder private var threadChip: some View {
