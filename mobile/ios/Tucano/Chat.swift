@@ -39,13 +39,13 @@ struct ChatScreen: View {
                         .font(.subheadline.bold()).padding(8).background(Theme.panel, in: Capsule())
                 }
                 if let c = store.conversation(conversationId), !c.isChannel, let a = store.agent(c.name), a.shownInTest { AgentInTestOver(agent: a) }
+                if here, store.conversation(conversationId)?.wikiCapture == true {
+                    Text("A IA lê as mensagens deste canal para propor mudanças na wiki.").font(.footnote).foregroundStyle(.secondary).padding(.horizontal).padding(.vertical, 6)
+                }
                 if here {
                     ChatProposal(conversationId: conversationId, thread: threadRootId)
                     PausedOver(conversationId: conversationId, thread: threadRootId)
                     ReplyAttempts(conversationId: conversationId, thread: threadRootId)
-                }
-                if store.conversation(conversationId)?.wikiCapture == true {
-                    Text("A IA lê as mensagens deste canal para propor mudanças na wiki.").font(.footnote).foregroundStyle(.secondary).padding(.horizontal).padding(.vertical, 6)
                 }
                 Composer(conversationId: conversationId, thread: threadRootId, draft: store.draft(conversationId, thread: threadRootId), standing: standing)
             }

@@ -340,6 +340,7 @@ export function ChatScreen({ conversationId, threadRootId }: { conversationId: s
         <Text style={[body(15,'semibold'),{color:T.actionText}]}>{t('Parar leitura')}</Text>
       </Pressable>}
       {dmAgent != null && shownInTest(dmAgent) ? <AgentInTestOver agent={dmAgent} /> : null}
+      {here && conversation?.wikiCapture && <Text style={[body(13), { color: T.text2, paddingHorizontal: 16, paddingVertical: 6 }]}>{t('A IA lê as mensagens deste canal para propor mudanças na wiki.')}</Text>}
       {here ? (
         <>
           <ChatProposal conversationId={conversationId} threadRootId={threadRootId} />
@@ -347,7 +348,6 @@ export function ChatScreen({ conversationId, threadRootId }: { conversationId: s
           <ReplyAttempts key={`attempts|${conversationId}|${threadRootId ?? ''}`} conversationId={conversationId} threadRootId={threadRootId} />
         </>
       ) : null}
-      {conversation?.wikiCapture && <Text style={[body(13), { color: T.text2, paddingHorizontal: 16, paddingVertical: 6 }]}>{t('A IA lê as mensagens deste canal para propor mudanças na wiki.')}</Text>}
       <Composer key={conversationId + '|' + threadRootId} conversationId={conversationId} thread={threadRootId} standing={standing} />
       {channelSettings ? <ChannelSettings id={conversationId} onDismiss={() => setChannelSettings(false)} /> : null}
       {gallery && <GalleryPanel chat={conversationId} close={() => showGallery(false)} />}
