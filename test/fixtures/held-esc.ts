@@ -198,8 +198,15 @@ const answers: Partial<Record<Method, (params: never) => unknown>> = {
 const { port1, port2 } = new MessageChannel();
 type Asked = Request & { params: never };
 port2.addEventListener("message", ({ data }: MessageEvent<Asked>) => {
-  const result = answers[data.method]?.(data.params);
-  port2.postMessage({ id: data.id, result });
+  const answer = (): void => {
+    const result = answers[data.method]?.(data.params);
+    port2.postMessage({ id: data.id, result });
+  };
+  if (heldEsc.holds === data.method) {
+    heldEsc.held.push(answer);
+  } else {
+    answer();
+  }
 });
 port2.start();
 const ignore = (): void => {
@@ -235,20 +242,6 @@ const heldEsc: {
   stops: ignore,
 };
 export type HeldEsc = typeof heldEsc;
-// Hears it before the one that answers.
-port2.addEventListener(
-  "message",
-  (event: MessageEvent<Request>) => {
-    const { id, method } = event.data;
-    if (heldEsc.holds === method) {
-      event.stopImmediatePropagation();
-      heldEsc.held.push(() => {
-        port2.postMessage({ id });
-      });
-    }
-  },
-  true
-);
 Object.assign(window, {
   // The page of a server: the address says which screen opens.
   __TUCANO_WEB__: true,
