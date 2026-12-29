@@ -218,7 +218,11 @@ describe.skipIf(!browser)("the name of a call in focus", () => {
       await onMac(page);
       await focusOn(page);
       // The window's own buttons don't shrink with it, and take more of it (Workspaces.tsx).
-      await page.addStyleTag({ content: ":root { --buttons-w: 180px }" });
+      await page.evaluate(() => {
+        document.documentElement.style.setProperty("--buttons-w", "180px");
+      });
+      const corner = await page.locator(".desk-corner").boundingBox();
+      expect(corner?.x).toBe(172);
       await expect(wrong(page)).resolves.toStrictEqual([]);
     });
   });
