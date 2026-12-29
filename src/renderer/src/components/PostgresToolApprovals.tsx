@@ -16,7 +16,7 @@ import type { ToolProposalView } from '../../../shared/tool-approvals'
 import type { AgentReplyView } from '../../../shared/agents'
 import { describeSchedule } from '../../../shared/types'
 import type { Inbox } from '../../../shared/types'
-import { loadAgentReplies, useProposalsSaid } from '../postgres-agents'
+import { agentRepliesIn, loadAgentReplies, useProposalsSaid } from '../postgres-agents'
 import { ownClick } from '../repeat-click'
 import { cardsIn, keepCards } from '../proposal-cards'
 import type { Newest } from '../proposal-cards'
@@ -709,7 +709,8 @@ const byAsked = ({ proposal: a }: Waiting, { proposal: b }: Waiting): number => 
 
 // "For you" (Pages.tsx): the proposals that wait and, among them, each in its place, those this person decided since they
 // came to the page, until they close them or leave it. All of them: that page scrolls, so none has to give way to another
-// as over the field (isOver). They count as decided and as closed in the conversation too. Only which ones is kept here.
+// as over the field (isOver). They count as decided and as closed in the conversation too, where each gives way as if it
+// had been decided there (leaveBehind). Only which ones is kept here.
 // What a card says is what the server last said of it, so it goes with the message that asked for it, and once they no
 // longer read the conversation or see the agent.
 export function useProposalsForYou(waiting: readonly Waiting[]): { close: (item: Waiting) => void; decide: (item: Waiting) => void; shown: readonly Waiting[]; waits: number } {
@@ -727,6 +728,13 @@ export function useProposalsForYou(waiting: readonly Waiting[]): { close: (item:
     const { approvalUnavailable, proposal } = said.get(id) ?? {}
     return proposal ? [{ agentId, conversationId, proposal, ...(approvalUnavailable ? { approvalUnavailable } : {}) }] : []
   })
+  // The conversation isn't open to see what else was on its list as each ended.
+  useEffect(() => {
+    const known = readable.filter(({ id }) => said.get(id) !== undefined)
+    for (const conversationId of new Set(known.map((one) => one.conversationId))) {
+      leaveBehind(agentRepliesIn(conversationId))
+    }
+  }, [readable, said])
   // The list may still bring one they closed as soon as it ended.
   const shown = [...waiting.filter((item) => !said.has(item.proposal.id) && !isPast(item)), ...told].toSorted(byAsked)
   return {

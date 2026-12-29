@@ -13,6 +13,7 @@ import type { ToolProposalView } from "../src/shared/tool-approvals";
 import type { Agent, Inbox } from "../src/shared/types";
 
 const noop = (): void => {};
+const tab = new Map<string, string>();
 const { document, window } = parseHTML(
   '<html><body><div id="root"></div></body></html>'
 );
@@ -37,6 +38,11 @@ Object.assign(globalThis, {
   }),
   requestAnimationFrame: (paint: (at: number) => void) =>
     setTimeout(paint, 0, 0),
+  sessionStorage: {
+    getItem: (key: string) => tab.get(key) ?? null,
+    removeItem: (key: string) => tab.delete(key),
+    setItem: (key: string, value: string) => tab.set(key, value),
+  },
   window,
 });
 // linkedom keeps no focus: what was given it. The page has it otherwise, as in a browser once a button goes.
@@ -149,6 +155,8 @@ const { InboxPage } = await import("../src/renderer/src/components/Pages");
 const { AgentReplyStatus } =
   await import("../src/renderer/src/components/PostgresAgents");
 const store = await import("../src/renderer/src/store");
+const { stashProposalCards } =
+  await import("../src/renderer/src/proposal-cards");
 
 const inboxOf = (...proposals: Listed[]): Inbox => ({
   approvals: [],
@@ -713,5 +721,58 @@ describe("leaving the page", () => {
     await click(closing()[0]);
     await go(<AgentReplyStatus conversationId="dm" />);
     expect(cards()).toStrictEqual(["n2", "n3"]);
+  });
+});
+
+// The page that comes back is another one, and the server's news go to it from then on: last in this file.
+const reloadInto = async (conversationId: string) => {
+  await go(null);
+  stashProposalCards();
+  vi.resetModules();
+  const { AgentReplyStatus: Reopened } =
+    await import("../src/renderer/src/components/PostgresAgents");
+  const { start } = await import("../src/renderer/src/store");
+  await act(async () => {
+    await start();
+  });
+  await go(<Reopened conversationId={conversationId} />);
+};
+
+describe("a conversation opened after a reload", { timeout: 30_000 }, () => {
+  it("doesn't fill with all they decided in For you, one after the other", async () => {
+    await opened();
+    const over: ToolProposalView[] = [];
+    for (const at of [1, 2, 3]) {
+      const id = `p${at}`;
+      const next = channel(id, at);
+      // oxlint-disable-next-line no-await-in-loop -- one after the other
+      await hear("dm", [next, ...over], listed(next));
+      // oxlint-disable-next-line no-await-in-loop -- one after the other
+      await decide(id);
+      over.unshift(made(id, at));
+      // oxlint-disable-next-line no-await-in-loop -- one after the other
+      await hear("dm", over);
+    }
+    // That page scrolls: there, each stays.
+    expect(cards()).toStrictEqual(["p1", "p2", "p3"]);
+    await reloadInto("dm");
+    expect(cards()).toStrictEqual(["p3"]);
+    expect(outcome("p3")).toBe(doneWithLink("p3"));
+  });
+
+  it("still tells of one that ended with the next one already there", async () => {
+    const next = channel("p2", 2);
+    await opened(listed(issue()));
+    await decide("p1");
+    const running = issue({ state: "approved", status: "running" });
+    await hear("dm", [running]);
+    await hear("dm", [next, running], listed(next));
+    const failed = issue({ state: "approved", status: "failed" });
+    await hear("dm", [next, failed], listed(next));
+    await decide("p2");
+    await hear("dm", [made("p2", 2), failed]);
+    await reloadInto("dm");
+    expect(cards()).toStrictEqual(["p1", "p2"]);
+    expect(outcome("p1")).toBe(L("ui.toolApprovals.serviceFailed"));
   });
 });

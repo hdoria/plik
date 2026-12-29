@@ -157,6 +157,17 @@ describe("the cards of proposals after a reload", { timeout: 30_000 }, () => {
     expect(cards()).toStrictEqual([]);
   });
 
+  // Only so many go through a reload: the one just closed is always among them.
+  it("don't bring back the one they closed over many that are over", async () => {
+    const all = Array.from({ length: 25 }, (_, at) =>
+      asked(`p${25 - at}`, "done", 25 - at)
+    );
+    hear(...all);
+    await close("p25");
+    await reload(...all);
+    expect(cards()).toStrictEqual([]);
+  });
+
   it("say how the one they decided ended, until they close it", async () => {
     const newest = asked("p2", "pending", 2);
     hear(newest, asked("p1", "pending", 1));
