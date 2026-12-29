@@ -158,7 +158,7 @@ const { createRoot } = await import("react-dom/client");
 const { PushCard } = await import("../src/renderer/src/components/PushCard");
 const { refreshPush } = await import("../src/renderer/src/push");
 const { setServed } = await import("../src/renderer/src/served");
-const { getState } = await import("../src/renderer/src/store");
+const { getState, setNav } = await import("../src/renderer/src/store");
 
 let root: Root;
 const serve = (...methods: ("setWebPush" | "webPush")[]): void => {
@@ -354,7 +354,12 @@ describe("what this device is told of", () => {
       const { people, you } = getState();
       const as = async (role: Role): Promise<string> => {
         const ana = { about: "", id: "ana", name: "Ana", role };
-        Object.assign(getState(), { people: [ana], you: ana.id });
+        await act(async () => {
+          Object.assign(getState(), { people: [ana], you: ana.id });
+          // Any change of the page has the card read who this is again.
+          setNav(false);
+          await Promise.resolve();
+        });
         await show();
         return words();
       };
