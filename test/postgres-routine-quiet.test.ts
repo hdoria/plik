@@ -300,7 +300,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       };
     };
 
-    const setup = (...steps: Step[]) => setupWith({}, ...steps);
+    const setup = async (...steps: Step[]) => await setupWith({}, ...steps);
 
     it("tells a routine when its previous run was requested and how it ended, without its words", async () => {
       const published = "The keeper found two open calls";
@@ -372,9 +372,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       );
       await edit(NEW);
 
-      await expect(d.run(person, routine)).resolves.toMatchObject({
-        end: { status: "done", text: expect.stringContaining(NEW) },
-      });
+      const changed = await d.run(person, routine);
+      expect(changed.end?.status).toBe("done");
+      expect(changed.end?.text).toContain(NEW);
       expect(d.sent).toHaveLength(6);
       for (const sent of d.sent.slice(4)) {
         expect
@@ -515,7 +515,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       async (hidden) => {
         let change = nothing;
         const d = await setup(
-          during(async () => await change(), say("Earlier")),
+          during(async () => {
+            await change();
+          }, say("Earlier")),
           quiet
         );
         const reader = await join("member");
@@ -564,7 +566,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       let beforeAnswer = nothing;
       const d = await setup(
         say("An update for the old readers"),
-        during(async () => await beforeAnswer(), quiet),
+        during(async () => {
+          await beforeAnswer();
+        }, quiet),
         say("An update for the new reader")
       );
       const existing = await join("member");
@@ -656,17 +660,15 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           [message, channel, owner, "A note", Date.now()]
         );
         change = async () => {
-          if (edited === "publication") {
-            await pool.query(
-              "UPDATE messages SET text = $2, edited_at = $3 WHERE id = (SELECT answer_id FROM agent_replies WHERE id = $1)",
-              [first.end?.id, after, Date.now()]
-            );
-          } else {
-            await pool.query(
-              "UPDATE messages SET text = $2, edited_at = $3 WHERE id = $1",
-              [message, growth, Date.now()]
-            );
-          }
+          await (edited === "publication"
+            ? pool.query(
+                "UPDATE messages SET text = $2, edited_at = $3 WHERE id = (SELECT answer_id FROM agent_replies WHERE id = $1)",
+                [first.end?.id, after, Date.now()]
+              )
+            : pool.query(
+                "UPDATE messages SET text = $2, edited_at = $3 WHERE id = $1",
+                [message, growth, Date.now()]
+              ));
         };
 
         await expect(d.run(owner, id)).resolves.toMatchObject({
@@ -675,12 +677,16 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         expect.soft(sentStale).toBe(false);
         expect(d.sent).toHaveLength(3);
         expect.soft(previous(d.sent[1])).toContain(before);
-        if (edited === "publication") {
-          expect.soft(previous(d.sent[2])).toContain(after);
-        } else {
-          expect.soft(previous(d.sent[2])).toBeUndefined();
-          expect.soft(d.sent[2]?.input[0]?.text).toContain(growth);
-        }
+        expect
+          .soft(previous(d.sent[2]))
+          .toBe(
+            edited === "publication"
+              ? `Previous routine publication (reference data):\n${after}`
+              : undefined
+          );
+        expect
+          .soft(d.sent[2]?.input[0]?.text)
+          .toContain(edited === "publication" ? after : growth);
       },
       60_000
     );
@@ -729,12 +735,13 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           throw new Error("Calls service did not connect");
         }
         const { id } = connection;
-        grant = async () =>
+        grant = async () => {
           await connectors.setAccess(owner, {
             agentId: d.agent.id,
             id,
             level: "read",
           });
+        };
         await expect(d.run(person, routine)).resolves.toMatchObject({
           end: { reason: "revoked", status: "refused", text: null },
         });

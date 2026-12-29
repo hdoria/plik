@@ -1,4 +1,4 @@
-import type { PoolClient } from "pg";
+import type { PoolClient, QueryConfig } from "pg";
 
 import type { ReplyStatus } from "../../shared/agents";
 import { cut } from "../../shared/cut";
@@ -48,11 +48,12 @@ export async function previousRun(
     return "This is the first run of this routine revision in this conversation for this agent.";
   }
   const at = new Date(Number(run.at)).toISOString();
-  const result = run.interrupted
-    ? "was interrupted"
-    : run.quiet
-      ? "finished without posting (nothing new)"
-      : RESULTS[run.status];
+  let result = RESULTS[run.status];
+  if (run.interrupted) {
+    result = "was interrupted";
+  } else if (run.quiet) {
+    result = "finished without posting (nothing new)";
+  }
   return `Previous run requested at ${at}: ${result}.`;
 }
 
@@ -81,7 +82,8 @@ async function hasConnectedService(
     text: "SELECT 1 FROM connector_access WHERE agent_id = $1 LIMIT 1",
     values: [agentId],
   };
-  return (await c.query(query)).rowCount === 1;
+  const { rowCount } = await c.query(query);
+  return rowCount === 1;
 }
 
 async function publicationTimeout(c: PoolClient, ms: number): Promise<void> {
@@ -120,7 +122,7 @@ async function publication(
     const allowance = Math.min(remaining, savedTimeout || remaining);
     // oxlint-disable-next-line eslint/no-await-in-loop -- apply the remaining deadline in PostgreSQL before fetching the page
     await publicationTimeout(c, allowance);
-    const query = {
+    const query: QueryConfig<unknown[]> & { query_timeout: number } = {
       query_timeout: allowance + 250,
       text: `SELECT m.id, m.seq, m.text, ask.id AS root FROM ${EARLIER_RUN}
        JOIN messages m ON m.id = r.answer_id AND m.conversation_id = ask.conversation_id
@@ -142,10 +144,11 @@ async function publication(
     // oxlint-disable-next-line eslint/no-await-in-loop -- each page starts after the last one, under the same deadline
     const { rows } = await c.query<Published & { seq: string }>(query);
     useful = rows.find(({ text }) => !isNoNews(text));
-    if (useful || rows.length < limit || id !== undefined) {
+    const last = rows.at(-1);
+    if (useful || !last || rows.length < limit || id !== undefined) {
       break;
     }
-    before = rows[limit - 1]!.seq;
+    before = last.seq;
   }
   // A failed query rolls back the transaction, including this local setting.
   await publicationTimeout(c, savedTimeout);
