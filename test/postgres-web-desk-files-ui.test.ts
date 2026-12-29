@@ -493,9 +493,10 @@ describe.skipIf(!ready)("the files of a desktop, in the browser", () => {
       });
       await expect(kept(idOf("Lia"))).resolves.toBeUndefined();
       // The button went with them, and the keyboard is still on the desktop's.
-      await expect(focused(derya.page)).resolves.toBe(
-        said("tr", "ui.desk.open")
-      );
+      // It gets there once the desktop has closed.
+      await expect
+        .poll(async () => await focused(derya.page), { timeout: 20_000 })
+        .toBe(said("tr", "ui.desk.open"));
 
       await opens(ana);
       await leaves(ana, "Lia's again");
