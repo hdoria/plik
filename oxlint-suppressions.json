@@ -20698,7 +20698,7 @@
       "count": 1
     },
     "curly": {
-      "count": 13
+      "count": 12
     },
     "import/consistent-type-specifier-style": {
       "count": 7
@@ -20716,16 +20716,16 @@
       "count": 15
     },
     "no-void": {
-      "count": 5
+      "count": 4
     },
     "prefer-destructuring": {
       "count": 1
     },
     "promise/always-return": {
-      "count": 3
+      "count": 2
     },
     "promise/no-nesting": {
-      "count": 3
+      "count": 2
     },
     "promise/prefer-catch": {
       "count": 4
