@@ -15,7 +15,11 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { serve } from "../src/runner/serve.ts";
 import { builtServer, builtServerReady } from "./helpers/built-server";
 import type { BuiltServer } from "./helpers/built-server";
-import { changeInBrowser, salesChart } from "./helpers/change-in-browser";
+import {
+  changeInBrowser,
+  nextVersion,
+  salesChart,
+} from "./helpers/change-in-browser";
 import { FakeBox } from "./helpers/fake-box";
 import { firstNavigation } from "./helpers/first-navigation";
 import { withoutFirstSetup } from "./helpers/first-setup";
@@ -262,8 +266,7 @@ describe.skipIf(!ready)("the agents' computer, in the browser", () => {
       for (const box of boxes) {
         box.makes.set("/work/Vendas por cidade.png", next);
       }
-      await field.fill("Some as vendas por cidade de novo");
-      await field.press("Enter");
+      await nextVersion(page);
       await sheet.nth(1).waitFor();
       await page.getByRole("button", { name: "Pessoas e papéis" }).click();
       await row.getByRole("button", { name: "Remover" }).click();

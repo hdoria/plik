@@ -84,10 +84,33 @@ function useTarget(id: string) {
   });
 }
 
+function draftKey({ scope, viewer, agent, file, threadId }: Target): string {
+  return JSON.stringify([
+    scope,
+    viewer,
+    agent.id,
+    file.conversationId,
+    threadId,
+    file.id,
+  ]);
+}
+
 function useOffer(target: Target | undefined, open: boolean) {
-  const revision = useStore((s) => s.computersRev);
+  // Only the open picture needs to refresh its list of versions.
+  const revision = useStore((s) => {
+    if (!open || target?.file.kind !== "image") {
+      return String(s.computersRev);
+    }
+    const pictures = s.artifacts
+      .filter(
+        (f) =>
+          f.kind === "image" && f.conversationId === target.file.conversationId
+      )
+      .map((f) => f.id);
+    return JSON.stringify([s.computersRev, pictures]);
+  });
   const [read, setRead] = useState<{
-    revision: number;
+    revision: string;
     target: Target;
     offer: ChangeOffer | null;
   }>();
@@ -117,10 +140,13 @@ function useOffer(target: Target | undefined, open: boolean) {
       }
     );
   }, [target, open, revision]);
-  const same = read !== undefined && read.target === target;
+  const same =
+    read !== undefined &&
+    target !== undefined &&
+    draftKey(read.target) === draftKey(target);
   return {
     offer: same ? read.offer : undefined,
-    checking: !same || read.revision !== revision,
+    checking: !same || read.target !== target || read.revision !== revision,
   };
 }
 
@@ -358,17 +384,27 @@ function Editor({
   }, []);
   const current = (): boolean => {
     const s = getState();
+    const author = agentById(s, agent.id);
     return (
       alive.current &&
       scope === sessionScope() &&
       s.you === viewer &&
       s.panel?.kind === "picture" &&
       s.panel.id === file.id &&
-      s.artifacts.includes(file) &&
-      agentById(s, agent.id) === agent &&
+      s.view?.kind === "conversation" &&
+      s.view.id === file.conversationId &&
+      s.artifacts.some(
+        (f) => f.id === file.id && f.conversationId === file.conversationId
+      ) &&
+      author !== undefined &&
+      !author.archived &&
       window.tucano?.isSignedOut?.() !== true
     );
   };
+  // A changed profile cancels an outgoing request before the write. A receipt
+  // for one already written still completes this same draft.
+  const unchanged = (): boolean =>
+    current() && agentById(getState(), agent.id) === agent;
   const kept = notes.filter((n) => n.text.trim());
   const close = (): void => {
     setNotes(kept);
@@ -443,7 +479,7 @@ function Editor({
     );
   };
   const send = async (): Promise<void> => {
-    if (!allowed || sending || !kept.length || !current()) {
+    if (!allowed || sending || !kept.length || !unchanged()) {
       return;
     }
     setSending(true);
@@ -460,7 +496,7 @@ function Editor({
       const why = await sendChange(
         { ...target, agentId: agent.id, computer: offer.computer, notes: kept },
         image,
-        current
+        unchanged
       );
       if (!current()) {
         return;
@@ -591,7 +627,12 @@ export function FileChangePanel({ id }: { id: string }): ReactNode {
   return (
     <div className="work-panel__body">
       {offer?.supported === true ? (
-        <Editor checking={checking} key={id} target={target} offer={offer} />
+        <Editor
+          checking={checking}
+          key={draftKey(target)}
+          target={target}
+          offer={offer}
+        />
       ) : (
         <p className="empty" role="status">
           {offer === undefined

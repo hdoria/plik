@@ -9,6 +9,55 @@ import { expect } from "vitest";
 
 import { firstNavigation } from "./first-navigation";
 
+// Keep the original and its notes open while the agent answers in another tab.
+export async function nextVersion(page: Page): Promise<void> {
+  const panel = page.locator(".side-panel--work");
+  await page.locator(".artifact-image__show").first().press("Enter");
+  await page
+    .locator(".lightbox")
+    .getByRole("button", { name: "Pedir uma mudança" })
+    .press("Enter");
+  await panel.locator(".picture__image:enabled").press("Enter");
+  await panel.locator("textarea").fill("Manter a primeira versão");
+  await panel.locator("textarea").press("Enter");
+  const note = panel.getByRole("button", {
+    name: "1. Manter a primeira versão",
+  });
+  await note.waitFor();
+  const compare = panel.getByRole("button", { name: "Comparar" });
+  await expect(compare.count()).resolves.toBe(0);
+  const other = await page.context().newPage();
+  try {
+    await firstNavigation(other, page.url());
+    await other.locator(".sidebar").getByText("Lia").first().click();
+    const field = other.locator(".composer__field textarea").first();
+    await field.fill("Some as vendas por cidade de novo");
+    await field.press("Enter");
+    await compare.waitFor();
+    await note.waitFor();
+    await panel.getByRole("button", { name: "Fechar" }).click();
+  } finally {
+    await other.close();
+  }
+}
+
+async function editRole(page: Page): Promise<void> {
+  const other = await page.context().newPage();
+  try {
+    await firstNavigation(other, new URL(page.url()).origin);
+    const agent = other.locator(".agent-row", { hasText: "Lia" });
+    await agent.hover();
+    await agent.locator(".agent-row__gear").click();
+    await other.getByRole("tab", { name: "Perfil" }).click();
+    await other.getByLabel("Papel", { exact: true }).fill("Revisa relatórios");
+    const bar = other.locator(".agent-page__save");
+    await bar.getByRole("button", { name: "Salvar", exact: true }).click();
+    await bar.waitFor({ state: "detached" });
+  } finally {
+    await other.close();
+  }
+}
+
 // An unrelated runner registration refreshes computer availability for all
 // tabs, even though the selected agent still has no connected computer.
 async function registerElsewhere(page: Page): Promise<void> {
@@ -195,6 +244,10 @@ export async function changeInBrowser(
   await expect(allow.isChecked()).resolves.toBe(false);
   await allow.check();
   await registerElsewhere(page);
+  await panel.locator("input[type=checkbox]:enabled:not(:checked)").waitFor();
+  await panel.getByText("Renomeie a função").waitFor();
+  await allow.check();
+  await editRole(page);
   await panel.locator("input[type=checkbox]:enabled:not(:checked)").waitFor();
   await panel.getByText("Renomeie a função").waitFor();
   await allow.check();
