@@ -373,13 +373,19 @@ async function erase(
 async function forgetSummaries(
   c: PoolClient,
   conversationId: string,
-  message: Own
+  message: Own,
+  answers: string[]
 ): Promise<Forgotten> {
   if (message.threadId === null) {
+    // An answer may still be in the summary after its older request
+    // left the window used to generate it.
     const channel = await c.query(
-      `DELETE FROM channel_summaries WHERE channel_id = $1 AND origin_seq <= $2
-         AND (until_at > $3 OR (until_at = $3 AND (covered_ids IS NULL OR $4 = ANY(covered_ids))))`,
-      [conversationId, message.seq, message.at, message.id]
+      `DELETE FROM channel_summaries s WHERE s.channel_id = $1 AND EXISTS (
+        SELECT 1 FROM messages m WHERE m.id = ANY($2) AND m.conversation_id = s.channel_id
+          AND m.thread_id IS NULL AND s.origin_seq <= m.seq
+          AND (s.until_at > m.at OR (s.until_at = m.at AND (s.covered_ids IS NULL OR m.id = ANY(s.covered_ids))))
+      )`,
+      [conversationId, [message.id, ...answers]]
     );
     const thread = await c.query(
       `UPDATE messages SET thread_summary = NULL, thread_summary_at = NULL, thread_summary_until = NULL, thread_summary_through = NULL
@@ -623,17 +629,19 @@ export class PostgresMessageEdits {
         "UPDATE message_receipts SET content_hash = NULL WHERE message_id = $1",
         [messageId]
       );
-      const { channelSummary, root } = await forgetSummaries(c, id, own);
-      const audience = await readersOf(c, conversation, ownerId);
-      const ids = [
-        ...new Set([
-          messageId,
-          root ?? messageId,
-          ...(done.answers ?? []),
-          ...(done.restored ?? []),
-          ...(done.hidden ?? []),
-        ]),
+      const answers = [
+        ...(done.answers ?? []),
+        ...(done.restored ?? []),
+        ...(done.hidden ?? []),
       ];
+      const { channelSummary, root } = await forgetSummaries(
+        c,
+        id,
+        own,
+        answers
+      );
+      const audience = await readersOf(c, conversation, ownerId);
+      const ids = [...new Set([messageId, root ?? messageId, ...answers])];
       const events = await asRead(c, conversation, audience, limit, ids);
       for (const item of events) {
         if (item.event.type === "message_changed") {

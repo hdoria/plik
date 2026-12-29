@@ -12,8 +12,12 @@ import { toMessage } from './opening'
 import { messageReceipts, messages, unread } from './schema'
 
 // The message `id`, where a reply to it would go.
-export async function storedMessage(c: PoolClient, id: string): Promise<StoredMessage | undefined> {
-  const [row] = await drizzleOn(c).select({ conversationId: messages.conversationId, threadId: messages.threadId, at: messages.at }).from(messages).where(eq(messages.id, id)).limit(1)
+export async function storedMessage(c: PoolClient, id: string, onHidden?: (root: StoredMessage) => void): Promise<StoredMessage | undefined> {
+  const [row] = await drizzleOn(c).select({ conversationId: messages.conversationId, threadId: messages.threadId, at: messages.at, hidden: sql<boolean>`${messages.savedAnswer} IS NOT NULL` }).from(messages).where(eq(messages.id, id)).limit(1)
+  if (row?.hidden === true) {
+    onHidden?.(row)
+    return undefined
+  }
   return row
 }
 

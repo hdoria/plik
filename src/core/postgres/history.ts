@@ -122,7 +122,7 @@ async function readWeighed<T>(pool: Pool, large: LargePage | undefined, fn: (c: 
 
 // How many replies these messages have, counted up to `most`.
 async function repliesTo(c: PoolClient, ids: string[], most: number): Promise<number> {
-  const { rows } = await c.query<{ replies: number }>('SELECT count(*)::int AS replies FROM (SELECT 1 FROM messages WHERE thread_id = ANY($1) LIMIT $2) r', [ids, most])
+  const { rows } = await c.query<{ replies: number }>('SELECT count(*)::int AS replies FROM (SELECT 1 FROM messages WHERE saved_answer IS NULL AND thread_id = ANY($1) LIMIT $2) r', [ids, most])
   return rows[0]?.replies ?? 0
 }
 
@@ -334,7 +334,7 @@ export async function namesRead(c: PoolClient, who: Pick<Reader, 'person' | 'own
 }
 
 async function messageAt(c: PoolClient, id: string): Promise<{ id: string; conversationId: string; threadId: string | null; at: number } | undefined> {
-  const { rows: [row] } = await c.query<Pick<MessageRow, 'id' | 'conversation_id' | 'thread_id' | 'at'>>('SELECT id, conversation_id, thread_id, at FROM messages WHERE id = $1', [id])
+  const { rows: [row] } = await c.query<Pick<MessageRow, 'id' | 'conversation_id' | 'thread_id' | 'at'>>('SELECT id, conversation_id, thread_id, at FROM messages WHERE id = $1 AND saved_answer IS NULL', [id])
   return row && { id: row.id, conversationId: row.conversation_id, threadId: row.thread_id, at: Number(row.at) }
 }
 

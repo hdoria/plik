@@ -1237,6 +1237,49 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         await expect(visibleWords(dm)).resolves.toContain("follow up");
       }, 60_000);
 
+      it.each(["switch", "delete"])(
+        "clears a channel summary covering only a versioned answer on %s",
+        async (action) => {
+          const { agent } = await desk();
+          const channel = await room();
+          // In a solo installation replies stay in the channel.
+          await sql.query("UPDATE people SET suspended_at = 1 WHERE id = $1", [
+            member.id,
+          ]);
+          try {
+            const id = await send(boss, channel, `@${agent.handle} first`);
+            await finish(1, "old answer");
+            await askForVersion(id, `@${agent.handle} second`);
+            await finish(2, "lilac");
+            const rows = await placed(channel);
+            expect(rows.at(-1)).toMatchObject({ text: "lilac", thread: null });
+            await sql.query(
+              `INSERT INTO messages (id, conversation_id, author_kind, author_id, text, at)
+             SELECT gen_random_uuid(), $1, 'person', $2, 'intervening', $3 FROM generate_series(1, $4)`,
+              [channel, owner.id, Date.now(), AGENT_LIMITS.contextMessages - 1]
+            );
+            const store = new ChannelSummaries(s.pool, model);
+            await summed(
+              store.generate(owner.id, channel, null),
+              "recap of lilac"
+            );
+            await expect(store.read(owner.id, channel)).resolves.toMatchObject({
+              text: "recap of lilac",
+            });
+            await (action === "switch" ? show(id, 1) : remove(boss, id));
+            await expect(store.read(owner.id, channel)).resolves.toMatchObject({
+              text: "",
+            });
+          } finally {
+            await sql.query(
+              "UPDATE people SET suspended_at = NULL WHERE id = $1",
+              [member.id]
+            );
+          }
+        },
+        60_000
+      );
+
       it("withholds a reply that only saw the old version through its generated summary", async () => {
         const { dm } = await desk();
         const id = await send(boss, dm, "first");
@@ -1822,6 +1865,31 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         },
         60_000
       );
+
+      it("refuses a stale reply to a hidden answer instead of publishing it elsewhere", async () => {
+        const { dm } = await desk();
+        const id = await send(boss, dm, "first");
+        await finish(1, "old answer");
+        const messages = await read(boss, dm);
+        const threadId = messages.at(-1)?.id;
+        await askForVersion(id, "second");
+        await finish(2, "new answer");
+        const result = await refusal(
+          send(boss, dm, "stale reply", { threadId })
+        );
+        if (result === "ok") {
+          await finish(3, "unexpected");
+        }
+        expect(result).toBe(L("core.messageEdits.gone"));
+        await expect(visibleWords(dm)).resolves.toStrictEqual([
+          "second",
+          "new answer",
+        ]);
+        await show(id, 1);
+        await send(boss, dm, "now visible", { threadId });
+        await finish(3, "follow up");
+        await expect(visibleWords(dm)).resolves.toContain("now visible");
+      }, 60_000);
 
       it("counts only visible answers toward the first page after switching versions", async () => {
         const { dm } = await desk();

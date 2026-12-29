@@ -429,7 +429,14 @@ export class PostgresChat {
       // Between two people nothing calls an agent. Anywhere else, agent-replies.ts knows whom the message calls.
       const chosen = (p.chosenFiles?.length ?? 0) > 0
       if ((p.shareFiles || chosen) && (conversation.pair === true || this.options.agents === undefined)) throw new Refusal(L('core.postgresAgentFiles.notCalled'))
-      const target = p.threadId ? threadOf(person, conversation, p.threadId, await storedMessage(c, p.threadId), limit) : undefined
+      // A stale page may still be in a thread on a version just hidden.
+      // Do not orphan the reply or fall back to the main conversation.
+      const root = p.threadId === undefined ? undefined : await storedMessage(c, p.threadId, (hidden) => {
+        if (hidden.conversationId === conversation.id && visibleAt(person, conversation, hidden.at, limit)) {
+          threadGone()
+        }
+      })
+      const target = p.threadId ? threadOf(person, conversation, p.threadId, root, limit) : undefined
       const asked = this.options.agents ? await questionFor(c, conversation, person.id, typed, now, p.clientId, target) : undefined
       // Files chosen here are of the messages here: it stays where it was written, and a question of a thread waits there.
       const question = chosen && target === undefined && asked?.threadId !== undefined ? undefined : asked
