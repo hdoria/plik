@@ -4222,6 +4222,7 @@
   "ui.attachments.file": "file",
   "ui.attachments.fileSentP": "File sent: `{p}`",
   "ui.attachments.image": "image",
+  "ui.attachments.lostOnReload": "{count, plural, one {The page reloaded and your attachment wasn't kept. Attach it again to send it.} other {The page reloaded and your # attachments weren't kept. Attach them again to send them.}}",
   "ui.attachments.nameCouldntBeOpened": "{name} couldn't be opened.",
   "ui.attachments.nameCouldntBeOpenedTrySaving": "{name} couldn't be opened. Try saving it again or send another image.",
   "ui.attachments.nameIsEmpty": "{name} is empty.",
