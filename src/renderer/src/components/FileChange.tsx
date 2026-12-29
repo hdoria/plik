@@ -568,6 +568,7 @@ function Editor({
       if (!current()) {
         return;
       }
+      let refreshing = false;
       const why = await sendChange(
         {
           ...target,
@@ -577,14 +578,23 @@ function Editor({
           notes: kept,
         },
         image,
-        unchanged,
-        refresh
+        {
+          current,
+          unchanged,
+          refresh: () => {
+            refreshing = true;
+            refresh();
+          },
+        }
       );
       if (!current()) {
         return;
       }
       if (why) {
-        setNotice({ text: why, forOffer: available.current.offer });
+        setNotice({
+          text: why,
+          forOffer: refreshing ? undefined : available.current.offer,
+        });
       } else {
         setNotes([]);
         setNotice({

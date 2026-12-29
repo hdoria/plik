@@ -57,3 +57,7 @@ Decision after review of 1298b8ea4. A pause affects delivery. It does not revoke
 The change panel supplies an explicit computer choice for both image and code requests. Use it to distinguish these requests from ordinary chat. Refuse the transaction if the agent is paused or its service is unavailable at write time. A previous receipt still confirms an already accepted send. A pause after a committed request follows the ordinary cancellation rules.
 
 Decision after review of 2e53e8b6f. A send can be in transit through a pause and a resume. Bind the editor's permission to the pause revision returned with the offer. Compare that revision on the final read and in the send transaction under the shared administration lock. Missing or stale permission cannot create a message. Check for an existing receipt first, since the pause revision limits when a send may commit and does not change its contents.
+
+## Lost confirmations and missed pause events
+
+Decision after review of c543851d3. The editor requires an unchanged offer to start a write. A receipt read after a lost answer only requires the same open draft and access. The marked copy itself can change the pictures in that conversation before confirmation arrives. Never repeat the write to find out. If the browser missed both pause events and the write is refused for a stale revision, identify that refusal by code, refresh the offer and require one new consent. Ignore late results after the person or draft changes.

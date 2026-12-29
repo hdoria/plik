@@ -1,4 +1,5 @@
 import { AGENT_FILES } from "../../shared/agent-files";
+import { CHANGE_RESUMED } from "../../shared/file-change";
 import { L } from "../../shared/lang";
 import { decodedLength } from "../../shared/message-attachments";
 import type { Params } from "../../shared/rpc";
@@ -6,7 +7,7 @@ import type { Artifact, ImageUpload } from "../../shared/types";
 import { digestOf } from "./digest";
 import type { PictureMark } from "./picture-marks";
 import { callWithTimeout } from "./rpc";
-import { FailedError, RpcRejection } from "./rpc-errors";
+import { FailedError, Refused, RpcRejection } from "./rpc-errors";
 import { sessionScope } from "./session";
 import { UnconfirmedRequests } from "./unconfirmed-requests";
 
@@ -92,13 +93,20 @@ export const forgetChanges = (): void => {
   pending.clear();
 };
 
+interface ChangeEditor {
+  // A changed offer invalidates permission to write, but the marked copy can
+  // itself cause that change before its receipt arrives.
+  current: () => boolean;
+  unchanged: () => boolean;
+  refresh: () => void;
+}
+
 // Check the receipt before a retry and after a lost answer. Only the digest and
 // request id outlive this panel. A refusal ends the attempt.
 export async function sendChange(
   change: Change,
   image: ImageUpload | undefined,
-  current: () => boolean,
-  refresh?: () => void
+  { current, unchanged, refresh }: ChangeEditor
 ): Promise<string> {
   const message = changeMessage(change, image);
   const unavailable = L("ui.fileChange.unavailable");
@@ -125,7 +133,7 @@ export async function sendChange(
   );
   try {
     return await pending.send(key, async (clientId) => {
-      if (!current()) {
+      if (!unchanged()) {
         throw new OfferUnavailableError();
       }
       const read = async () =>
@@ -135,7 +143,7 @@ export async function sendChange(
         return "";
       }
       if (
-        !current() ||
+        !unchanged() ||
         offer?.supported !== true ||
         offer.agentId !== change.agentId ||
         offer.computer !== change.computer
@@ -145,13 +153,20 @@ export async function sendChange(
       if (offer.pauseRevision !== change.pauseRevision) {
         // The page missed the pause events. Replace its stale offer so the
         // next explicit consent can succeed without discarding the notes.
-        refresh?.();
+        refresh();
         throw new OfferUnavailableError(L("core.agentPause.resumed"));
       }
       try {
         await callWithTimeout(120_000, "sendMessage", { ...message, clientId });
       } catch (error) {
         if (error instanceof RpcRejection && !(error instanceof FailedError)) {
+          if (
+            error instanceof Refused &&
+            error.code === CHANGE_RESUMED &&
+            unchanged()
+          ) {
+            refresh();
+          }
           return error.message;
         }
         const after = current() ? await read() : null;

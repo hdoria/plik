@@ -16,6 +16,7 @@ import { serve } from "../src/runner/serve.ts";
 import { builtServer, builtServerReady } from "./helpers/built-server";
 import type { BuiltServer } from "./helpers/built-server";
 import {
+  allowStreamLoss,
   changeInBrowser,
   nextVersion,
   noteOnLongFile,
@@ -304,6 +305,7 @@ describe.skipIf(!ready)("the agents' computer, in the browser", () => {
       });
       expect(answer.status).toBe(401);
       await page.locator(".sidebar").getByText("Lia").first().click();
+      await allowStreamLoss(page);
       await page.reload();
       await changeInBrowser(page, server.admin, chart, SHOTS);
       expect(server.log()).not.toContain(key);

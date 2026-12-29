@@ -84,6 +84,7 @@ import { setAsideError } from './channel-keeping'
 import { activeMembers, historyLimit, threadSummaryColumn, openingFor, forReader, sees, toConversation, unreadCounts, type ConversationRow, type Opening } from './opening'
 import type { Arrival } from './push'
 import type { ChannelRevocation, Revocation, RevocationLog } from './revocations'
+import { CHANGE_RESUMED } from '../../shared/file-change'
 import type { ChangeOffer } from '../../shared/file-change'
 import { markThread } from './thread-archive'
 import { transaction } from './transaction'
@@ -440,7 +441,7 @@ export class PostgresChat {
       // A late send must still have permission under this pause revision.
       // Already committed sends were confirmed by their receipt above.
       if (p.chosenComputer !== undefined && (await refuseWhilePaused(c)) !== p.pauseRevision) {
-        throw new Refusal(L('core.agentPause.resumed'))
+        throw new Refusal(L('core.agentPause.resumed'), CHANGE_RESUMED)
       }
       const target = p.threadId ? threadOf(person, conversation, p.threadId, await storedMessage(c, p.threadId), limit) : undefined
       const asked = this.options.agents ? await questionFor(c, conversation, person.id, typed, now, p.clientId, target) : undefined

@@ -4,11 +4,100 @@ import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
 
 import type { Pool } from "pg";
-import type { Page, Route } from "playwright";
+import type { Locator, Page, Route } from "playwright";
 import { expect } from "vitest";
 
 import { isRecord } from "../../src/core/ai/service";
 import { firstNavigation } from "./first-navigation";
+
+// Omit just the selected stream response or pause events. All other events,
+// including the marked attachment and provider reply, still reach the page.
+export async function allowStreamLoss(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const Stream = window.EventSource;
+    window.EventSource = class extends Stream {
+      constructor(address: string | URL) {
+        super(address);
+        this.addEventListener("message", (e: MessageEvent<string>) => {
+          const wire: unknown = JSON.parse(e.data);
+          if (typeof wire !== "object" || !wire) {
+            return;
+          }
+          const flags = document.documentElement.dataset;
+          if (
+            "id" in wire &&
+            typeof wire.id === "number" &&
+            String(wire.id) === flags.loseAnswer
+          ) {
+            e.stopImmediatePropagation();
+            const { id } = wire;
+            delete flags.loseAnswer;
+            window.addEventListener(
+              "lost-answer",
+              () => {
+                this.dispatchEvent(
+                  new MessageEvent("message", {
+                    data: JSON.stringify({ id, transport: 0 }),
+                  })
+                );
+              },
+              { once: true }
+            );
+            flags.answerLost = "true";
+          }
+          if (
+            flags.dropPauses !== undefined &&
+            "event" in wire &&
+            typeof wire.event === "object" &&
+            wire.event &&
+            "type" in wire.event &&
+            wire.event.type === "agents_paused"
+          ) {
+            e.stopImmediatePropagation();
+            flags.dropPauses = String(Number(flags.dropPauses) + 1);
+          }
+        });
+      }
+    };
+  });
+}
+
+async function loseImageAnswer(page: Page, submit: Locator): Promise<void> {
+  const reads: string[] = [];
+  const track = async (route: Route): Promise<void> => {
+    const body: unknown = route.request().postDataJSON();
+    if (isRecord(body) && isRecord(body.params)) {
+      if (body.method === "sendMessage" && typeof body.id === "number") {
+        await page.evaluate((id) => {
+          document.documentElement.dataset.loseAnswer = String(id);
+        }, body.id);
+      }
+      if (
+        body.method === "fileChange" &&
+        typeof body.params.clientId === "string"
+      ) {
+        reads.push(body.params.clientId);
+      }
+    }
+    await route.fallback();
+  };
+  await page.route("**/rpc?*", track);
+  try {
+    await submit.press("Enter");
+    await page.locator('html[data-answer-lost="true"]').waitFor();
+    await page.getByText(/^Imagens conferidas /u).waitFor();
+    await page.locator('.work-panel__body[aria-busy="false"]').waitFor();
+    await page.evaluate(() => window.dispatchEvent(new Event("lost-answer")));
+    await page
+      .locator(".side-panel--work")
+      .getByText(/Enviado pra Lia|Não deu pra confirmar/u)
+      .waitFor();
+    expect(reads).toHaveLength(2);
+    expect(reads[1]).toBe(reads[0]);
+  } finally {
+    await page.unroute("**/rpc?*", track);
+  }
+}
 
 // Keep the original and its notes open while the agent answers in another tab.
 export async function nextVersion(page: Page): Promise<void> {
@@ -176,7 +265,9 @@ export async function changeInBrowser(
     await expect(submit.isDisabled()).resolves.toBe(true);
     await allow.press("Space");
     await expect(count()).resolves.toBe(n);
-    await submit.press("Enter");
+    await (n === before
+      ? loseImageAnswer(page, submit)
+      : submit.press("Enter"));
     await panel.getByText("Enviado pra Lia").waitFor();
     await expect(count()).resolves.toBe(n + 1);
     await panel.getByRole("button", { name: "Fechar" }).click();
@@ -406,17 +497,18 @@ async function pauseDuringChange(page: Page, db: Pool): Promise<void> {
   const note = panel.getByText("Somar os valores");
   const allow = panel.getByRole("checkbox");
   const send = panel.getByRole("button", { name: "Enviar", exact: true });
+  let observer = page;
   const pause = async () => {
     await admin.locator(".workspace-picker__button").click();
     await admin
       .getByRole("menuitem", { name: "Pausar todos os agentes" })
       .click();
-    await page.locator(".paused-banner").waitFor();
+    await observer.locator(".paused-banner").waitFor();
     await panel.locator('.work-panel__body[aria-busy="false"]').waitFor();
   };
   const resume = async () => {
     await admin.locator(".paused-banner").click();
-    await page.locator(".paused-banner").waitFor({ state: "detached" });
+    await observer.locator(".paused-banner").waitFor({ state: "detached" });
     await panel.locator('.work-panel__body[aria-busy="false"]').waitFor();
   };
   const ready = async () => {
@@ -499,6 +591,19 @@ async function pauseDuringChange(page: Page, db: Pool): Promise<void> {
     await page.unroute("**/rpc?*", hold);
     await expect(requests()).resolves.toStrictEqual([]);
     await ready();
+    // This time only the admin sees the two events. The refusal itself
+    // must trigger a fresh offer before the person confirms once more.
+    observer = admin;
+    await page.evaluate(() => {
+      document.documentElement.dataset.dropPauses = "0";
+    });
+    await page.route("**/rpc?*", hold);
+    await allow.check();
+    await send.press("Enter");
+    await page.locator('html[data-drop-pauses="2"]').waitFor();
+    await ready();
+    await page.unroute("**/rpc?*", hold);
+    await expect(requests()).resolves.toStrictEqual([]);
     await allow.press("Space");
     await send.press("Enter");
     await panel.getByText("Enviado pra Escritor").waitFor();
@@ -525,6 +630,7 @@ export async function noteOnLongFile(page: Page, db: Pool): Promise<void> {
     SELECT $1, id, 0, 'text', 'lista.py.txt', 'text/plain; charset=utf-8', octet_length($3::bytea), $3, $2 FROM sent`,
     [randomUUID(), Date.now(), Buffer.from("total += 1\n".repeat(100))]
   );
+  await allowStreamLoss(page);
   await page.reload();
   await page.locator(".sidebar").getByText("geral", { exact: true }).click();
   await page

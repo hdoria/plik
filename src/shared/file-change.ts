@@ -1,3 +1,5 @@
+export const CHANGE_RESUMED = "change-resumed";
+
 // Only files that can be shown line for line. Their ordinary download type
 // stays unchanged. Source code is never served as a script.
 export const sourceFile = (file: { kind: string }): boolean =>

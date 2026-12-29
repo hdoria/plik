@@ -9,7 +9,11 @@ import {
 } from "../src/renderer/src/file-change";
 import type { Change } from "../src/renderer/src/file-change";
 import { callWithTimeout } from "../src/renderer/src/rpc";
-import { NoAnswer, RpcRejection } from "../src/renderer/src/rpc-errors";
+import {
+  NoAnswer,
+  Refused,
+  RpcRejection,
+} from "../src/renderer/src/rpc-errors";
 import { AGENT_FILES } from "../src/shared/agent-files";
 import { L, setLang } from "../src/shared/lang";
 
@@ -54,11 +58,17 @@ const offer = {
   supported: true,
   versions: [],
 };
-const send = async () => await sendChange(change, image, () => true);
+const editor = {
+  current: () => true,
+  unchanged: () => true,
+  refresh: vi.fn<() => void>(),
+};
+const send = async () => await sendChange(change, image, editor);
 beforeEach(() => {
   setLang("en");
   forgetChanges();
   rpc.mockReset();
+  editor.refresh.mockReset();
 });
 
 describe("an explicit change request", () => {
@@ -141,6 +151,59 @@ describe("an explicit change request", () => {
     expect(rpc.mock.calls[2]?.[2]).toStrictEqual(rpc.mock.calls[0]?.[2]);
   });
 
+  it("still reads the receipt after the marked copy changes the offer", async () => {
+    let unchanged = true;
+    rpc
+      .mockResolvedValueOnce(offer)
+      .mockImplementationOnce(async () => {
+        unchanged = false;
+        return await Promise.reject(new NoAnswer());
+      })
+      .mockResolvedValueOnce({ ...offer, sent: true });
+    await expect(
+      sendChange(change, image, { ...editor, unchanged: () => unchanged })
+    ).resolves.toBe("");
+    expect(rpc.mock.calls[2]?.[2]).toStrictEqual(rpc.mock.calls[0]?.[2]);
+  });
+
+  it("never reads a receipt after the draft closes or refreshes it on a late refusal", async () => {
+    let open = true;
+    const draft = { ...editor, current: () => open, unchanged: () => open };
+    const closeWith = (error: Error) => (): never => {
+      open = false;
+      throw error;
+    };
+    rpc
+      .mockResolvedValueOnce(offer)
+      .mockImplementationOnce(closeWith(new NoAnswer()));
+    await expect(sendChange(change, image, draft)).rejects.toBeInstanceOf(
+      NoAnswer
+    );
+    open = true;
+    rpc
+      .mockResolvedValueOnce(offer)
+      .mockImplementationOnce(
+        closeWith(new Refused("Expired", "change-resumed"))
+      );
+    await expect(sendChange(change, image, draft)).resolves.toBe("Expired");
+    expect(editor.refresh).not.toHaveBeenCalled();
+    expect(rpc.mock.calls.map(([, method]) => method)).toStrictEqual([
+      "fileChange",
+      "sendMessage",
+      "fileChange",
+      "sendMessage",
+    ]);
+  });
+
+  it("refreshes once on a stale write when both pause events were missed", async () => {
+    rpc
+      .mockResolvedValueOnce(offer)
+      .mockRejectedValueOnce(new Refused("Expired", "change-resumed"));
+    await expect(send()).resolves.toBe("Expired");
+    expect(editor.refresh).toHaveBeenCalledOnce();
+    expect(rpc).toHaveBeenCalledTimes(2);
+  });
+
   it("checks a confirmed receipt before rejecting an outdated pause revision", async () => {
     const resumed = { ...offer, pauseRevision: 10 };
     rpc
@@ -148,7 +211,7 @@ describe("an explicit change request", () => {
       .mockResolvedValueOnce({ ...resumed, sent: true });
     const refresh = vi.fn<() => void>();
     const attempt = async () =>
-      await sendChange(change, image, () => true, refresh);
+      await sendChange(change, image, { ...editor, refresh });
     await expect(attempt()).resolves.toBe(L("core.agentPause.resumed"));
     expect(refresh).toHaveBeenCalledOnce();
     await expect(attempt()).resolves.toBe("");
@@ -172,7 +235,7 @@ describe("an explicit change request", () => {
       sendChange(
         { ...change, computer: true, handle: "renamed" },
         { ...image, data: "Yg==" },
-        () => true
+        editor
       )
     ).resolves.toBe("");
     const reads = rpc.mock.calls.filter(
@@ -195,7 +258,7 @@ describe("an explicit change request", () => {
     await sendChange(
       { ...change, notes: [{ x: 0.4, y: 0.7, text: "New" }] },
       image,
-      () => true
+      editor
     );
     expect(rpc.mock.calls[3]?.[2]).not.toStrictEqual(rpc.mock.calls[0]?.[2]);
   });
@@ -223,10 +286,13 @@ describe("an explicit change request", () => {
       .mockResolvedValueOnce({ ...offer, computer: true })
       .mockResolvedValueOnce({ ...offer, agentId: "other" });
     let live = true;
-    await sendChange(change, image, () => {
-      const was = live;
-      live = false;
-      return was;
+    await sendChange(change, image, {
+      ...editor,
+      unchanged: () => {
+        const was = live;
+        live = false;
+        return was;
+      },
     });
     await send();
     await send();
