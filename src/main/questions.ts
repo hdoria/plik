@@ -7,6 +7,7 @@ import { dialog } from "electron";
 import type { BrowserWindow, MessageBoxOptions } from "electron";
 
 import { askOver, isCovered } from "./ask-over";
+import type { AnsweredByMenuKey } from "./menu-key";
 import { TOO_SOON_MS } from "./server-screen";
 
 interface App {
@@ -70,16 +71,26 @@ export class Questions {
 
   // Whether the person agreed, by the questions of `asks`, which come one after
   // the other with no other in between.
-  async agreed(asks: (agrees: Agrees) => Promise<boolean>): Promise<boolean> {
+  async agreed(
+    asks: (agrees: Agrees) => Promise<boolean>,
+    byMenuKey?: AnsweredByMenuKey
+  ): Promise<boolean> {
     const isAgreed = await this.turn(
       async (leaving) =>
-        await asks(async (question) => await this.agrees(question, leaving))
+        await asks(
+          async (question) => await this.agrees(question, leaving, byMenuKey)
+        )
     );
     return isAgreed === true;
   }
 
-  async say(notice: MessageBoxOptions): Promise<void> {
-    await this.turn(async (leaving) => await this.ask(notice, leaving));
+  async say(
+    notice: MessageBoxOptions,
+    byMenuKey?: AnsweredByMenuKey
+  ): Promise<void> {
+    await this.turn(
+      async (leaving) => await this.read(notice, leaving, byMenuKey)
+    );
   }
 
   // What a link that the system hands over has to ask or to say. Nothing, once
@@ -131,18 +142,48 @@ export class Questions {
   }
 
   // A yes too soon was a click or a key for something else: the question comes
-  // back, with a time of its own. A no always counts. The system doesn't tell
-  // when the question is in sight, so the time runs from just before it is
-  // asked for.
+  // back, with a time of its own. A no always counts, unless it is of the key
+  // that chose the question in the menu. The system doesn't tell when the
+  // question is in sight, so the time runs from just before it is asked for.
   private async agrees(
     question: MessageBoxOptions,
-    leaving: Leaving
+    leaving: Leaving,
+    byMenuKey?: AnsweredByMenuKey
   ): Promise<boolean> {
-    const answer = await this.ask(question, leaving);
+    const answer = await this.read(question, leaving, byMenuKey);
     if (answer === undefined || answer.response !== 0) {
       return false;
     }
-    return answer.took >= TOO_SOON_MS || (await this.agrees(question, leaving));
+    return (
+      answer.took >= TOO_SOON_MS ||
+      (await this.agrees(question, leaving, byMenuKey))
+    );
+  }
+
+  // A no, or the end of a notice, that the menu's key gave by itself: nobody
+  // read it, so it comes back once that key is let go.
+  private async read(
+    asks: MessageBoxOptions,
+    leaving: Leaving,
+    byMenuKey?: AnsweredByMenuKey
+  ): Promise<Answer | undefined> {
+    if (byMenuKey === undefined) {
+      return await this.ask(asks, leaving);
+    }
+    // Linux tells Esc apart from the button it stands for, and Esc is never the
+    // menu's key.
+    const no = asks.cancelId ?? 0;
+    const esc = process.platform === "linux" ? (asks.buttons?.length ?? 1) : no;
+    const answer = await this.ask({ ...asks, cancelId: esc }, leaving);
+    if (answer === undefined) {
+      return undefined;
+    }
+    if (esc !== no && answer.response === esc) {
+      return { ...answer, response: no };
+    }
+    return answer.response === no && (await byMenuKey(answer.took))
+      ? await this.read(asks, leaving, byMenuKey)
+      : answer;
   }
 
   // On a Mac, a question with no window stops the whole app until the answer.
