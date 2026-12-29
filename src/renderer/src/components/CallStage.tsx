@@ -20,6 +20,7 @@ import {
 } from "../call-room";
 import type { Mine } from "../call-room";
 import { useCallIn } from "../calls";
+import { useEnterLetGo } from "../enter-let-go";
 import { stayAwake } from "../stay-awake";
 import {
   conversationTitle,
@@ -423,6 +424,9 @@ const Stage = ({ mine }: { mine: Mine }): ReactNode => {
   );
   // In it from another page, there is nothing to leave here.
   const away = awayWords(line, agent !== undefined);
+  // Whoever went in before the app asked about the camera, and lost the line
+  // before the call did, is asked as they come back, the no already chosen.
+  const enter = useEnterLetGo();
   const comeBack = async (): Promise<void> => {
     setBusy(true);
     await run(async () => {
@@ -463,6 +467,7 @@ const Stage = ({ mine }: { mine: Mine }): ReactNode => {
         <span className="grow" />
         {out ? (
           <button
+            {...enter}
             className="btn btn--sm"
             disabled={busy}
             onClick={() => {

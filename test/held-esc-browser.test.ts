@@ -119,6 +119,7 @@ const WIDE = ".wk-panel.is-wide";
 const AGENT = ".org-side";
 const LIST = ".select__menu";
 const SEARCH = ".wk-palette";
+const MENU = '[role="menu"]';
 // A page of the wiki over the whole map, and the question before it goes.
 const read = async (): Promise<void> => {
   await open("wiki/page/Prices", ".wk-page");
@@ -223,6 +224,29 @@ describe.skipIf(!browser)("an Esc held down", () => {
     await compose("´");
     await goDown();
     await compose("");
+    await holdOn();
+    await expect(search.inputValue()).resolves.toBe("caf");
+    await letGo();
+    await goDown();
+    await expect.poll(async () => await search.inputValue()).toBe("");
+  });
+
+  it("closes a menu over a search, which stays as it is, and not with the one that gives up on an accent", async () => {
+    await open("settings", ".settings-search", "?sqlite");
+    const search = page.locator(".settings-search input");
+    await search.fill("caf");
+    await page.locator(".channel-row").click({ button: "right" });
+    await page.locator(MENU).waitFor();
+    await search.focus();
+    await compose("´");
+    await goDown();
+    await compose("");
+    await holdOn();
+    await expect(isThere(MENU)).resolves.toBeTruthy();
+    await expect(search.inputValue()).resolves.toBe("caf");
+    await letGo();
+    await goDown();
+    await isGone(MENU);
     await holdOn();
     await expect(search.inputValue()).resolves.toBe("caf");
     await letGo();

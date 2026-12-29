@@ -617,6 +617,7 @@ export const TeamBoardPage = ({ id }: { id: string }): ReactNode => {
   return (
     <>
       <div className="bd flat" ref={page}>
+        <div className="bd-drag" />
         <div className="bd-top">
           <header className="bd-head">
             <div>
