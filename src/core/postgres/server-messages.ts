@@ -13,7 +13,7 @@ import type { InviteInfo, Person } from '../../shared/types'
 import type { PostgresChat, SendParams } from './chat'
 import type { LargePage } from './history'
 import type { PostgresPeople } from './people'
-import { readAttachments } from './attachments'
+import { marksChosen, readAttachments } from './attachments'
 import { Refusal } from './refusal'
 
 export type CoreReply =
@@ -123,9 +123,11 @@ export async function answerRpc(chat: PostgresChat, person: Pick<Person, 'id'>, 
       return void (await chat.markRead(person, params as Params<'markRead'>, now))
     case 'sendMessage': {
       // Validate uploads before hashing the send or taking the conversation lock.
-      const { conversationId, text, threadId, images, files, mode, steerTo, clientId, shareFiles, shareFilesWith, shareAnyFile, shareZip, chosenFiles, chosenComputer, sharePersonalDocs, searchWeb } = params as Params<'sendMessage'>
+      const request = params as Params<'sendMessage'>
+      const { conversationId, text, threadId, images, files, mode, steerTo, clientId, shareFiles, shareFilesWith, shareZip, chosenFiles, chosenComputer, sharePersonalDocs, searchWeb } = request
       const attachments = readAttachments(images ?? [], files ?? [])
-      return void (await chat.sendMessage(person, { conversationId, text, threadId, attachments, mode, steerTo, clientId: clientId ?? undefined, ...shared({ conversationId, text, shareFiles, shareFilesWith, shareAnyFile }), ...chosenHere(chosenFiles, shareFilesWith, chosenComputer), ...zipChoice(shareZip, shareFiles, chosenFiles, shareFilesWith), ...(sharePersonalDocs ? { sharePersonalDocs: true } : {}), searchWeb: searchWeb === true }, now))
+      const markedPicture = marksChosen(attachments, request)
+      return void (await chat.sendMessage(person, { conversationId, text, threadId, attachments, markedPicture, mode, steerTo, clientId: clientId ?? undefined, ...shared(request), ...chosenHere(chosenFiles, shareFilesWith, chosenComputer), ...zipChoice(shareZip, shareFiles, chosenFiles, shareFilesWith), ...(sharePersonalDocs ? { sharePersonalDocs: true } : {}), searchWeb: searchWeb === true }, now))
     }
     case 'fileChange': {
       return await chat.fileChange(person, changeQuery(params))

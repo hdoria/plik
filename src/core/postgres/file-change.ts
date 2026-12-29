@@ -52,7 +52,7 @@ async function versions(
 ): Promise<PictureVersion[]> {
   const { rows } = await c.query<Version & { at: string }>(
     `SELECT f.id, f.name, m.at, m.thread_id AS thread,
-            CASE WHEN r.shares_files AND cardinality(r.chosen_files) = 1
+            CASE WHEN r.marked_picture AND r.shares_files AND cardinality(r.chosen_files) = 1
                    AND count(*) OVER (PARTITION BY m.id) = 1 THEN r.chosen_files[1] END AS parent
        FROM messages m JOIN message_attachments f ON f.message_id = m.id
        LEFT JOIN agent_replies r ON r.answer_id = m.id AND r.agent_id = m.author_id

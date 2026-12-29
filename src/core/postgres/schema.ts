@@ -551,6 +551,7 @@ export const agentReplies = pgTable(
     sharesZip: boolean('shares_zip').notNull().default(false),
     // 0117: where the person agreed to send the selected original.
     chosenComputer: boolean('chosen_computer'),
+    markedPicture: boolean('marked_picture').notNull().default(false),
     // 0113: files of earlier messages that the person chose for it, and the message each came with (chosen-files.ts).
     chosenFiles: text('chosen_files').array(),
     chosenFrom: text('chosen_from').array(),

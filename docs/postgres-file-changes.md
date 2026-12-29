@@ -43,3 +43,9 @@ Decision after review of 0121ef1de. A lost refresh cannot confirm that the perso
 Decision after review of 99ce5f324. A comparison or preview belongs to the visible set of picture versions. When that set changes, return to the selected original with its draft and require consent again. If the selected file itself is removed, close the editor as before.
 
 Decision after review of 152b9e10e. The server finds versions across the full conversation. A message deletion or file removal in that conversation must invalidate the open preview even when the affected message is outside the loaded history. Use the history change events, which also cover unloaded messages. Keep other conversations and ordinary text edits out of this refresh.
+
+## Recognizing a marked request and keeping the field visible
+
+Decision after review of 9072cc7dc. A person may share one earlier image and a PDF or a different picture without asking for a revision. Treat a renamed answer as a revision only when a single uploaded image explicitly marks the one chosen original. Keep the existing checks on sharing, recipients and file access. Record that fact as a boolean on the queued reply (migration 0118) and include it in the receipt and an approved network retry. The chosen file already identifies the original. Earlier replies default to false. Matching filenames still work independently.
+
+Keep the consent controls in the document flow while writing a note so they cannot cover the focused field. This applies to both code and pictures.

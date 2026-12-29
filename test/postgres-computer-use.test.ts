@@ -1750,6 +1750,63 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       60_000
     );
 
+    it("links a renamed picture only to an explicit marked request", async () => {
+      const [box] = await connected();
+      const s = await server();
+      const d = await desk(s);
+      const deliver = async (
+        name: string,
+        request: Record<string, unknown> = {}
+      ) => {
+        box?.makes.set(`/work/${name}`, PNG);
+        await d.ask([runs("make", name), say("Attached")], request);
+        const { rows } = await sql.query<{ id: string }>(
+          `SELECT f.id FROM message_attachments f JOIN messages m ON m.id = f.message_id
+           WHERE m.conversation_id = $1 AND m.author_kind = 'agent' AND f.name = $2`,
+          [d.dm.id, name]
+        );
+        expect(rows).toHaveLength(1);
+        return rows[0]?.id ?? "";
+      };
+      const original = await deliver("map.png");
+      const share = {
+        chosenFiles: [original],
+        shareFiles: true,
+        shareFilesWith: [d.agent.id],
+      };
+      const chart = await deliver("revenue.png", { ...share, files: [bill] });
+      await deliver("other.png", { ...share, images: [plan] });
+      await deliver("wrong.png", {
+        ...share,
+        images: [{ ...plan, marks: chart }],
+      });
+      const request = {
+        ...share,
+        chosenComputer: true,
+        clientId: "marked-map",
+        images: [{ ...plan, marks: original }],
+      };
+      const revision = await deliver("map-v2.png", request);
+      const offer = async (id: string) =>
+        await answerRpc(s.chat, { id: d.person.id }, "fileChange", {
+          id,
+          open: true,
+        });
+      const versions = [
+        { id: original, name: "map.png" },
+        { id: revision, name: "map-v2.png" },
+      ];
+      await expect(offer(original)).resolves.toMatchObject({ versions });
+      await expect(offer(revision)).resolves.toMatchObject({ versions });
+      await expect(offer(chart)).resolves.toMatchObject({
+        versions: [{ id: chart, name: "revenue.png" }],
+      });
+      await d.send(request);
+      await expect(d.send({ ...request, images: [plan] })).rejects.toThrow(
+        L("core.postgresChat.sendConflict")
+      );
+    }, 60_000);
+
     it("binds the selected source to the computer permission at send time", async () => {
       const [box] = await connected();
       box?.makes.set(
@@ -2148,6 +2205,43 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     const WHY = "Install the package that reads the old format";
     const asksNetwork = calling("use_network", { reason: WHY });
     const network = TOOL_SPECS.use_network;
+
+    it("keeps the marked original when the person approves a network retry", async () => {
+      await withNetwork();
+      const [box] = await connected();
+      const s = await server();
+      const d = await desk(s);
+      box?.makes.set("/work/first.png", PNG);
+      await d.ask([runs("make", "first.png"), say("Ready")]);
+      const { rows } = await sql.query<{ id: string }>(
+        `SELECT f.id FROM message_attachments f JOIN messages m ON m.id = f.message_id
+         WHERE m.conversation_id = $1 AND f.name = 'first.png'`,
+        [d.dm.id]
+      );
+      const original = rows[0]?.id ?? "";
+      const asked = await d.ask([asksNetwork], {
+        chosenComputer: true,
+        chosenFiles: [original],
+        images: [{ ...plan, marks: original }],
+        shareFiles: true,
+        shareFilesWith: [d.agent.id],
+      });
+      await ended(box);
+      box?.makes.set("/work/revised.png", PNG);
+      s.steps.push(runs("make", "revised.png"), say("Done"));
+      await s.tools.decide(d.person.id, cardOf(asked).id, "approved");
+      await s.settle();
+      const offer = await answerRpc(s.chat, { id: d.person.id }, "fileChange", {
+        id: original,
+        open: true,
+      });
+      expect(offer).toMatchObject({
+        versions: [
+          { id: original, name: "first.png" },
+          { name: "revised.png" },
+        ],
+      });
+    }, 60_000);
 
     it("reopens a thread when internet approval waits behind its archive", async () => {
       await withNetwork();
