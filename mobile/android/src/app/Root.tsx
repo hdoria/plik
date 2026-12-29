@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Animated, AppState, BackHandler, Easing, Keyboard, Linking, Pressable, Text, View, useWindowDimensions } from 'react-native'
+import { Animated, AppState, BackHandler, Easing, Keyboard, Linking, Text, View, useWindowDimensions } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { AiAccountScreen, AiAccountsScreen } from '../screens/AiAccounts'
 import { ComputersScreen } from '../screens/Computers'
@@ -33,6 +33,7 @@ import { Pairing } from '../core/Pairing'
 import { LocalOpenUrl } from '../ui/Components'
 import { Icon, Icons, type IconName } from '../ui/Design'
 import { t } from '../ui/L10n'
+import { Problem } from '../ui/Problem'
 import { Empty, Screen, SheetOverlay } from '../ui/Scaffolds'
 import { alpha, body, useTheme } from '../ui/Theme'
 import { useAccountLook } from './Account'
@@ -421,48 +422,11 @@ export function Banner({ text, icon, color }: { text: string; icon: IconName; co
   )
 }
 
-/** What didn't go through, said above everything, sheets included; it goes by itself or with its ×. */
+/** What didn't go through, said above everything, sheets included. */
 function ProblemBanner({ store }: { store: Store }) {
-  const T = useTheme()
-  const insets = useSafeAreaInsets()
   const p = useStoreProblem(store)
-  useEffect(() => {
-    if (p === null) return
-    const timer = setTimeout(() => {
-      if (store.problem === p) store.problem = null
-    }, 7000)
-    return () => clearTimeout(timer)
-  }, [p, store])
   if (p === null) return null
-  return (
-    <View style={{ position: 'absolute', top: insets.top, left: 0, right: 0 }} pointerEvents="box-none">
-      <View
-        accessibilityLiveRegion="assertive"
-        style={{
-          marginHorizontal: 12,
-          marginVertical: 4,
-          backgroundColor: T.panel,
-          borderRadius: 18,
-          paddingLeft: 14,
-          paddingRight: 4,
-          paddingVertical: 10,
-          flexDirection: 'row',
-          alignItems: 'flex-start',
-          gap: 10,
-          elevation: 8,
-          shadowColor: '#000',
-          shadowOpacity: 0.12,
-          shadowRadius: 12,
-        }}
-      >
-        <Icon name={Icons.Warning} size={20} color={T.danger} />
-        <Text style={[body(15), { color: T.text, flex: 1 }]}>{p}</Text>
-        <Pressable onPress={() => (store.problem = null)} accessibilityLabel={t('Fechar')} style={{ width: 28, height: 28, alignItems: 'center', justifyContent: 'center' }}>
-          <Icon name={Icons.Close} size={16} color={T.text3} />
-        </Pressable>
-      </View>
-    </View>
-  )
+  return <Problem text={p} onGone={() => { if (store.problem === p) store.problem = null }} />
 }
 
 /** The problem, followed even where the store isn't (a sheet's own window). */
