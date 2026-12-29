@@ -13,7 +13,7 @@ import type { PostgresChatPages } from './postgres-chat'
 
 export const WIKI_SOURCE_METHODS = ['wikiSources', 'wikiSource', 'wikiRemoveSource', 'wikiAddNote', 'wikiAddFile', 'wikiAddLink', 'wikiOpenOriginal', 'wikiSchema', 'wikiSaveSchema', 'wikiIngestAgain', 'wikiRedoChange'] as const satisfies readonly Method[]
 
-export function serveWikiSources(pages: Pick<PostgresChatPages, 'onAccess' | 'register' | 'tell' | 'tellAdministrators'>, pool: Pool, options: WikiSourcesOptions & WikiCurationOptions & { service?: AiSource } = {}): PostgresWikiSources {
+export function serveWikiSources(pages: Pick<PostgresChatPages, 'onAccess' | 'register' | 'tell' | 'tellAdministrators'>, pool: Pool, options: WikiSourcesOptions & Required<WikiCurationOptions> & { service?: AiSource }): PostgresWikiSources {
   const changed = (): void => pages.tell({ type: 'wiki' })
   const proposalsChanged = async (): Promise<void> => {
     changed()

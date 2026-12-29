@@ -200,7 +200,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           },
         },
         pool,
-        { readLink: site.read }
+        { proposed: () => {}, readLink: site.read }
       );
       return {
         add: async (id: string, url = SLOW): Promise<unknown> =>

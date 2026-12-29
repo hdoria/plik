@@ -201,7 +201,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           await Promise.resolve();
         },
       };
-      serveWikiSources(pages, pool, { extract });
+      serveWikiSources(pages, pool, { extract, proposed: () => {} });
       serveDocuments(pages, pool, { extract });
       return {
         call: async (method: string, params: unknown): Promise<unknown> =>

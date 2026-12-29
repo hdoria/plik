@@ -105,7 +105,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('shared wiki sources on P
         committed.push(sql.query('SELECT id FROM wiki_sources WHERE url = $1', [url]).then(q => q.rowCount))
       },
       tellAdministrators: async () => { events.push('administrators') }
-    }, pool, { readLink: async (address, _reach, _signal, who) => {
+    }, pool, { proposed: () => {}, readLink: async (address, _reach, _signal, who) => {
       expect(pool.totalCount - pool.idleCount).toBe(0)
       expect(who).toBe(member)
       urls.push(address)
@@ -322,7 +322,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('shared wiki sources on P
         committed.push(sql.query('SELECT count(*)::int AS n FROM wiki_sources').then((q) => q.rows[0].n))
       },
       tellAdministrators: async () => { toAdministrators += 1 }
-    }, pool)
+    }, pool, { proposed: () => {} })
     // A stale role on the page cannot grant access.
     const call = (id: string, method: Method, params: unknown) => methods.get(method)!({ person: { id, role: 'owner', name: id, about: '' }, params, now: 500 })
     const before = (await wiki.list(member)).length

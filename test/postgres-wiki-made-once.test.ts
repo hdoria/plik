@@ -126,7 +126,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           },
         },
         pool,
-        { extract, readLink }
+        { extract, proposed: () => {}, readLink }
       );
       const call = async (
         who: string,

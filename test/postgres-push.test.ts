@@ -1153,7 +1153,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         // Moving on under it is no news. Asked again, there is one more, and only
         // of the new one.
         await conflicts();
+        const before = inboxNews(boss);
         await boss.page.call("wikiRedoChange", { id: first });
+        await vi.waitFor(() => {
+          expect(inboxNews(boss)).toBe(before + 1);
+        });
         await expect(heard()).resolves.toStrictEqual([[], [WIKI], [], []]);
         const last = await lastChange();
         await other.page.call("wikiRefuseChange", { id: last });

@@ -24,7 +24,7 @@ import { wikiSources as sources } from './wiki-sources-schema'
 
 export interface WikiCurationOptions {
   // Hears of each proposal once it is written (push.ts). Whoever asked for it never waits on this.
-  proposed?: ((changeId: string) => void) | undefined
+  proposed?: (changeId: string) => void
 }
 
 type Target = { sourceId: string } | { changeId: string }
@@ -121,16 +121,17 @@ export class PostgresWikiCuration extends PostgresWiki {
         const { source, title, page } = current
         const text = result.text.trim() + '\n\n[[' + source.file + ']]'
         const now = Date.now()
-        const { id } = await proposeWikiChange(db, actorId, {
+        const written = await proposeWikiChange(db, actorId, {
           source, ops: [{ op: page ? 'append' : 'create', page: title, text }]
         }, now)
         if ('changeId' in target) {
           await db.update(changes).set({ state: 'refused', decidedBy: person.id, decidedAt: now })
             .where(and(eq(changes.id, target.changeId), eq(changes.state, 'conflict')))
         }
-        return id
+        // The change, not its id: a string is a refusal, which takes back what was written (transaction.ts).
+        return written
       }, reopenings)
-      this.options.proposed?.(proposal)
+      this.options.proposed?.(proposal.id)
     } finally {
       if (reading) this.reading.delete(reading)
       this.actors.delete(actorId)

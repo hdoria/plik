@@ -94,7 +94,7 @@ describe('explicit wiki sources', () => {
     const tell = vi.fn()
     const tellAdministrators = vi.fn<() => Promise<void>>(async () => { await Promise.resolve() })
     const connect = vi.fn(async () => { throw new Error('unexpected database connection') })
-    serveWikiSources({ onAccess: vi.fn<() => void>(), register: (m, action) => void methods.set(m, action), tell, tellAdministrators }, { connect } as never)
+    serveWikiSources({ onAccess: vi.fn<() => void>(), register: (m, action) => void methods.set(m, action), tell, tellAdministrators }, { connect } as never, { proposed: () => {} })
     expect([...methods.keys()].sort()).toEqual([...WIKI_SOURCE_METHODS].sort())
     expect(methods.has('wikiKeepMessage')).toBe(false)
     expect(methods.has('wikiAddLink')).toBe(true)

@@ -249,6 +249,18 @@ test("lets go of one as someone decides it, and keeps the keyboard's place once 
   expect(active).toBe(document.querySelector(".answer-place"));
 });
 
+test("keeps the keyboard's place when all that still wait fit in the list", async () => {
+  await open(<InboxPage />, { wiki: { ...waiting, total: 4 } });
+  others(1)?.focus();
+  inbox.mockResolvedValueOnce({ ...empty, wiki: waiting });
+  await settled(() => {
+    emit({ type: "inbox" });
+  });
+  expect(others(1)).toBeUndefined();
+  expect(rows()).toHaveLength(3);
+  expect(active).toBe(document.querySelector(".answer-place"));
+});
+
 test("asks for them again only on the news that is for whoever decides, not at each change of a page", async () => {
   await open(<InboxPage />, { wiki: waiting });
   await settled(() => {

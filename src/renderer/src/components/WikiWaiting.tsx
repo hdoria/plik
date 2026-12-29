@@ -41,6 +41,23 @@ const Row = ({ change }: { change: InboxWikiChange }): ReactNode => {
   );
 };
 
+// Leaves too, once the ones that still wait are all listed.
+const Others = ({ count }: { count: number }): ReactNode => {
+  const link = useLeaving();
+  return (
+    <button
+      className="link small"
+      onClick={() => {
+        navigate({ kind: "wiki", tab: "pending" });
+      }}
+      ref={link}
+      type="button"
+    >
+      {L("ui.wikiWaiting.others", { count })}
+    </button>
+  );
+};
+
 export const WikiWaiting = (): ReactNode => {
   const waiting = useStore((s) => s.inbox.wiki);
   const { stays } = useDismissal(waiting !== undefined);
@@ -61,17 +78,7 @@ export const WikiWaiting = (): ReactNode => {
               <Row change={change} key={change.id} />
             ))}
           </ul>
-          {others > 0 && (
-            <button
-              className="link small"
-              onClick={() => {
-                navigate({ kind: "wiki", tab: "pending" });
-              }}
-              type="button"
-            >
-              {L("ui.wikiWaiting.others", { count: others })}
-            </button>
-          )}
+          {others > 0 && <Others count={others} />}
         </>
       )}
     </Place>
