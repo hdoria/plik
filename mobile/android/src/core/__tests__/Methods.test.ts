@@ -781,6 +781,13 @@ const KEPT: Record<string, [string, RegExp][]> = {
     ['Chat.swift', /@Entry var tabShown = true/],
     ['Chat.swift', /^(?![\s\S]*(?:UIAccessibility\.post|AccessibilityNotification))[\s\S]*\.announces\(draft\.leaveCleared \? Self\.leaveCleared : nil\)/],
   ],
+  // When its card tells is the Core's (ProposalsTests.swift). The answer can come once the person is in another tab.
+  'how a proposal ended is heard from its card on screen, or else from the notice over every tab': [
+    ['Proposals.swift', /staysToTell: \{ store\.staysToTell\(reply\.id, conversationId, thread: thread\) \}/],
+    ['Proposals.swift', /if staysToTell\(\) \{ say\(ending\.words\) \} else \{ store\.tell\(ending\.words, well: ending\.well\) \}/],
+    ['Store.swift', /func staysToTell\([^\n]*\{\n\s+showsProposals && replyBook\.staysToTell\(replyId, conversationId, thread: thread, onScreen: onScreen\)\n/],
+    ['Chat.swift', /\.onChange\(of: tabShown\) \{ if tabShown \{ store\.opened\(conversationId\) \} else \{ ReplyReader\.shared\.stop\(\); store\.closed\(conversationId\) \} \}/],
+  ],
   'a routine runs now only while an agent would do it, and a tap that comes too late says why it did not': [
     ['Store.swift', /func runs\(_ r: Routine\) -> Bool \{ canEdit\(r\) && agentsOff == nil \}/],
     ['Store.swift', /func run\(_ r: Routine\) async \{\s+await asking\.run\(r\.id\) \{ await perform\(\.runRoutine\(r\.id\), failed: String\(localized: "Não consegui rodar a rotina\."\)\) \}\s+\}/],

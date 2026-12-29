@@ -384,7 +384,7 @@ struct ChatProposal: View {
         let waiting = store.proposals(conversationId, thread: thread).first
         if let reply = waiting ?? store.endedProposal(conversationId, thread: thread) {
             let card = VStack(spacing: 0) {
-                ProposalView(reply: reply, among: "", place: $place, staysToTell: { ended(reply.id) })
+                ProposalView(reply: reply, among: "", place: $place, staysToTell: { store.staysToTell(reply.id, conversationId, thread: thread) })
                 if waiting == nil { Button("Fechar") { store.closeProposal(reply.proposal?.id ?? "") }.buttonStyle(.quiet) }
             }
             .padding(14)
@@ -396,10 +396,5 @@ struct ChatProposal: View {
                 .padding(.horizontal, 12).padding(.bottom, 8)
                 .id(reply.id)
         }
-    }
-
-    /// The next one waiting takes the place of the one just decided.
-    private func ended(_ replyId: String) -> Bool {
-        store.proposals(conversationId, thread: thread).isEmpty && store.endedProposal(conversationId, thread: thread)?.id == replyId
     }
 }
