@@ -595,6 +595,7 @@ button.in-room__row:is(:hover, [aria-expanded='true']) {
   max-width: 780px;
   margin-bottom: 24px;
   overflow: hidden;
+  isolation: isolate;
   border-radius: 22px;
   background: var(--soft);
 }
@@ -619,9 +620,15 @@ button.in-room__row:is(:hover, [aria-expanded='true']) {
   font-size: 13px;
   font-weight: 500;
 }
-.agent-hero__band :is(.save-state.is-error, .field__error) {
+/* Why it wasn't saved may take more lines, and then goes over the face, not under it. */
+.agent-hero__band :is(.save-state.is-warn, .save-state.is-error, .field__error) {
+  position: relative;
+  z-index: 1;
   height: auto;
   min-height: 30px;
+  white-space: normal;
+}
+.agent-hero__band :is(.save-state.is-error, .field__error) {
   background: var(--panel);
   color: var(--danger);
 }
@@ -633,6 +640,23 @@ button.in-room__row:is(:hover, [aria-expanded='true']) {
 }
 .agent-hero__more {
   padding: 0 8px !important;
+}
+/* The way back takes the room the others leave, whatever the name, and is the one cut short: it moves none of them. */
+.agent-hero__lead {
+  display: flex;
+  flex: 1 1 0;
+}
+.agent-hero__lead:not(:empty) {
+  min-width: 72px;
+}
+.agent-hero__back {
+  min-width: 0;
+}
+/* On the words, not on the button: a flex box puts no ellipsis on its own text. */
+.agent-hero__back > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .agent-hero__body {
   display: flex;
