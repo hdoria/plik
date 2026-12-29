@@ -10937,7 +10937,7 @@
       "count": 1
     },
     "curly": {
-      "count": 14
+      "count": 12
     },
     "import/consistent-type-specifier-style": {
       "count": 1
@@ -10964,7 +10964,7 @@
       "count": 2
     },
     "typescript/strict-boolean-expressions": {
-      "count": 4
+      "count": 3
     }
   },
   "src/core/postgres/message-receipts.ts": {
@@ -11523,9 +11523,6 @@
     "no-shadow": {
       "count": 1
     },
-    "require-unicode-regexp": {
-      "count": 3
-    },
     "typescript/no-non-null-assertion": {
       "count": 4
     },
@@ -11539,12 +11536,6 @@
       "count": 3
     },
     "typescript/strict-boolean-expressions": {
-      "count": 3
-    },
-    "unicorn/escape-case": {
-      "count": 1
-    },
-    "unicorn/prefer-string-replace-all": {
       "count": 3
     }
   },
@@ -13168,23 +13159,6 @@
     },
     "unicorn/numeric-separators-style": {
       "count": 7
-    }
-  },
-  "src/core/skill-markdown.ts": {
-    "curly": {
-      "count": 4
-    },
-    "prefer-named-capture-group": {
-      "count": 3
-    },
-    "require-unicode-regexp": {
-      "count": 5
-    },
-    "typescript/no-non-null-assertion": {
-      "count": 2
-    },
-    "unicorn/consistent-existence-index-check": {
-      "count": 1
     }
   },
   "src/core/skills.ts": {
@@ -18252,7 +18226,7 @@
       "count": 4
     },
     "typescript/strict-boolean-expressions": {
-      "count": 45
+      "count": 44
     },
     "typescript/strict-void-return": {
       "count": 4
@@ -29531,7 +29505,7 @@
   },
   "src/server/postgres-skills.ts": {
     "curly": {
-      "count": 5
+      "count": 2
     },
     "typescript/no-confusing-void-expression": {
       "count": 1
@@ -29543,9 +29517,6 @@
       "count": 5
     },
     "typescript/strict-boolean-expressions": {
-      "count": 1
-    },
-    "unicorn/consistent-function-scoping": {
       "count": 1
     }
   },
@@ -39354,7 +39325,7 @@
       "count": 18
     },
     "typescript/no-unsafe-member-access": {
-      "count": 45
+      "count": 44
     },
     "typescript/no-unsafe-return": {
       "count": 2
