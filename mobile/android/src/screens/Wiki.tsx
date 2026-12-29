@@ -995,7 +995,7 @@ export function WikiHistoryScreen({ title }: { title: string }) {
       case 'outside': return t('Em outro app');
       case 'auto': return t('O curador');
       case null: return '';
-      default: return store.agent(who)?.name ?? t('Um agente');
+      default: return store.person(who) !== null ? store.name(who) : store.agent(who)?.name ?? t('Um agente');
     }
   };
   return (
