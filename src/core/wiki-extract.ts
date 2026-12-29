@@ -3,13 +3,14 @@
 // a web page through Readability, so only its main content comes along. All in the core,
 // nothing leaves the computer except the fetch of the link itself.
 import type { Cell, CellValue } from 'exceljs'
+import { isUtf8 } from 'node:buffer'
 import { extname } from 'node:path'
 import { csvSeparator } from '../shared/csv'
 import { L, locale } from '../shared/lang'
 import { MAX_WIKI_FILE } from '../shared/rpc-shapes'
 import { cut } from './clip'
 import { safeFetch } from './safe-fetch'
-import { windowsText } from './windows-text'
+import { isWindowsText, windowsText } from './windows-text'
 import { zipFromBuffer } from './zip'
 
 export const MAX_FILE = MAX_WIKI_FILE
@@ -285,17 +286,61 @@ export const looksLikeText = (data: Buffer): boolean => {
 // zip's own table of contents before an entry is inflated, and a zip inside the zip is only listed, never opened.
 // The wiki and Documents don't take a .zip: they call extractFile.
 export const MAX_ZIP_READ = 200 // entries read from one .zip
-const IMAGES = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.heic', '.heif', '.bmp', '.tif', '.tiff', '.ico'])
+const IMAGES = new Set(['.svg', '.avif', '.png', '.jpg', '.jpeg', '.gif', '.webp', '.heic', '.heif', '.bmp', '.tif', '.tiff', '.ico'])
 const size = (n: number): string => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${Math.round(n / 1024)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`)
+
+const unsafePath = (path: string): boolean =>
+  /^[A-Za-z]:|\p{Cc}/u.test(path) || path.split('/').some((part) => part === '' || part === '.' || part === '..')
+
+// Office parsers inflate ZIPs themselves, without a hard output limit. Give them only a new package
+// of checked XML parts. Count those against the same budget before reading even one of them.
+async function officeParts(bytes: Buffer, ext: string, budget: { used: number }): Promise<Buffer> {
+  const zip = zipFromBuffer(bytes, MAX_ZIP_ENTRIES)
+  const main = ext === '.docx' ? 'word/document.xml' : 'xl/workbook.xml'
+  if (!zip.entries.has('[Content_Types].xml') || !zip.entries.has(main) || zip.locked.length > 0) {
+    throw new Error(L('core.zip.thatZipFileIsCorruptedOr'))
+  }
+  const parts = [...zip.entries.values()].filter((part) => /\.(?:xml|rels)$/iu.test(part.name))
+  const total = parts.reduce((sum, part) => sum + part.size, 0)
+  if (parts.some((part) => part.special === true || part.size > MAX_FILE || unsafePath(part.name.replaceAll('\\', '/'))) || budget.used + total > MAX_UNZIPPED) {
+    throw new Error(L('core.wikiExtract.zipSkipTotal'))
+  }
+  const { default: JSZip } = await import('jszip')
+  budget.used += total
+  const checked = new JSZip()
+  for (const part of parts) {
+    const data = zip.read(part.name, MAX_FILE)
+    if (!data) {
+      throw new Error(L('core.zip.thatZipFileIsCorruptedOr'))
+    }
+    checked.file(part.name, data, { createFolders: false })
+  }
+  return await checked.generateAsync({ compression: 'DEFLATE', type: 'nodebuffer' })
+}
+
+async function entryText(path: string, ext: string, bytes: Buffer, budget: { used: number }): Promise<string> {
+  if (ext === '.docx' || ext === '.xlsx') {
+    return await extractFile(path, await officeParts(bytes, ext, budget))
+  }
+  if (ext === '.pdf') {
+    if (bytes.subarray(0, 5).toString('latin1') !== '%PDF-') {
+      throw new Error(L('core.wikiExtract.zipSkipBinary'))
+    }
+  } else if (bytes.includes(0) || !(isUtf8(bytes) || (ACCEPTS.includes(ext) && isWindowsText(bytes)))) {
+    throw new Error(L('core.wikiExtract.zipSkipBinary'))
+  }
+  return ACCEPTS.includes(ext) ? await extractFile(path, bytes) : bytes.toString('utf-8')
+}
 
 export async function extractAttachment(name: string, data: Buffer): Promise<string> {
   if (extname(name).toLowerCase() !== '.zip') return extractFile(name, data)
   if (data.length > MAX_FILE) throw new Error(L('core.wikiExtract.fileIsOverMaxfileMb', { maxFile: MAX_FILE / 1024 / 1024 }))
-  const zip = zipFromBuffer(data) // throws, saying the zip is broken
+  const zip = zipFromBuffer(data, MAX_ZIP_ENTRIES)
+  const locked = new Set(zip.locked)
   const list: string[] = []
   const parts: string[] = []
   let read = 0
-  let unzipped = 0
+  const budget = { used: 0 }
   let chars = 0
   for (const e of [...zip.entries.values(), ...zip.locked]) {
     const path = e.name.replace(/\\/g, '/')
@@ -303,33 +348,37 @@ export async function extractAttachment(name: string, data: Buffer): Promise<str
     const ext = extname(path).toLowerCase()
     // Why this one isn't read, decided from the table of contents alone; undefined: read it.
     const skip = (): string | undefined => {
-      if (path.startsWith('/') || /^[A-Za-z]:/.test(path) || path.split('/').includes('..')) return L('core.wikiExtract.zipSkipPath')
-      if (zip.locked.includes(e)) return L('core.wikiExtract.zipSkipLocked')
-      if (ext === '.zip') return L('core.wikiExtract.zipSkipZip')
+      if (unsafePath(path)) return L('core.wikiExtract.zipSkipPath')
+      if (e.special === true) {
+        return L('core.wikiExtract.zipSkipLink')
+      }
+      if (locked.has(e)) return L('core.wikiExtract.zipSkipLocked')
+      if (/\.zip$/iu.test(path)) return L('core.wikiExtract.zipSkipZip')
+      if (/\.(?:exe|com|dll|msi|bin|app|dmg|apk|class|jar|so|bat|cmd)$/iu.test(path)) {
+        return L('core.wikiExtract.zipSkipBinary')
+      }
       if (IMAGES.has(ext)) return L('core.wikiExtract.zipSkipImage')
       if (e.size > MAX_FILE) return L('core.wikiExtract.fileIsOverMaxfileMb', { maxFile: MAX_FILE / 1024 / 1024 })
       if (read >= MAX_ZIP_READ) return L('core.wikiExtract.zipSkipCount', { max: MAX_ZIP_READ })
       // One that was cut may have a character less than fits, so as not to end in half of one.
-      if (unzipped + e.size > MAX_UNZIPPED || chars >= MAX_TEXT - 1) return L('core.wikiExtract.zipSkipTotal')
+      if (budget.used + e.size > MAX_UNZIPPED || chars >= MAX_TEXT - 1) return L('core.wikiExtract.zipSkipTotal')
       return undefined
     }
     let why = skip()
     if (!why) {
       read++
-      unzipped += e.size
+      budget.used += e.size
       try {
         const bytes = zip.read(e.name, MAX_FILE)!
-        // A kind extractFile reads goes through it (a scanned PDF says why it can't); anything else only as plain text.
-        let text: string
-        if (ACCEPTS.includes(ext)) text = await extractFile(path, bytes)
-        else if (looksLikeText(bytes)) text = bytes.toString('utf8')
-        else throw new Error(L('core.wikiExtract.zipSkipBinary'))
+        const text = await entryText(path, ext, bytes, budget)
         if (text.trim()) {
           parts.push(`## ${path}\n\n${text.trim()}`)
           chars += text.length
         } else why = L('core.wikiExtract.zipSkipEmpty')
       } catch (err) {
-        why = cut((err instanceof Error ? err.message : String(err)).split('\n')[0]!, 160).text
+        // Parser errors may quote private bytes or library internals. Only name known failures.
+        const known = [L('core.wikiExtract.zipSkipBinary'), L('core.wikiExtract.zipSkipTotal'), L('core.wikiExtract.thisPdfHasNoTextItMustBe')]
+        why = err instanceof Error && known.includes(err.message) ? err.message : L('core.zip.thatZipFileIsCorruptedOr')
       }
     }
     list.push(`- ${path} (${size(e.size)})${why ? ` — ${why}` : ''}`)

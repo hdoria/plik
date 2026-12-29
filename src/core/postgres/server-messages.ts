@@ -62,6 +62,9 @@ const exactTime = (at: number): number => {
 const chosenHere = (chosenFiles: string[] | null | undefined, to: string[] | null | undefined): Pick<SendParams, 'chosenFiles' | 'shareFilesWith'> =>
   chosenFiles && chosenFiles.length > 0 ? { chosenFiles, shareFilesWith: to ?? [] } : {}
 
+const zipChoice = (zip: boolean | null | undefined, attached: boolean | null | undefined, chosen: string[] | null | undefined, to: string[] | null | undefined): Pick<SendParams, 'shareZip' | 'shareFilesWith'> =>
+  zip === true && (attached === true || (chosen?.length ?? 0) > 0) ? { shareZip: true, shareFilesWith: to ?? [] } : {}
+
 // A page's call by this person (only their id is taken), answered as the SQLite core answers it: the opening,
 // a page further back, a thread, the search's hits, or nothing once the change committed. A refusal rejects with
 // a Refusal (src/core/postgres/refusal.ts), whose words a page may show; a failure of the database rejects with
@@ -89,9 +92,9 @@ export async function answerRpc(chat: PostgresChat, person: Pick<Person, 'id'>, 
       return void (await chat.markRead(person, params as Params<'markRead'>, now))
     case 'sendMessage': {
       // Validate uploads before hashing the send or taking the conversation lock.
-      const { conversationId, text, threadId, images, files, mode, steerTo, clientId, shareFiles, shareFilesWith, shareAnyFile, chosenFiles, sharePersonalDocs, searchWeb } = params as Params<'sendMessage'>
+      const { conversationId, text, threadId, images, files, mode, steerTo, clientId, shareFiles, shareFilesWith, shareAnyFile, shareZip, chosenFiles, sharePersonalDocs, searchWeb } = params as Params<'sendMessage'>
       const attachments = readAttachments(images ?? [], files ?? [])
-      return void (await chat.sendMessage(person, { conversationId, text, threadId, attachments, mode, steerTo, clientId: clientId ?? undefined, ...(shareFiles ? { shareFiles: true, shareFilesWith: allowedAgents(shareFilesWith), shareAnyFile: shareAnyFile === true } : {}), ...chosenHere(chosenFiles, shareFilesWith), ...(sharePersonalDocs ? { sharePersonalDocs: true } : {}), searchWeb: searchWeb === true }, now))
+      return void (await chat.sendMessage(person, { conversationId, text, threadId, attachments, mode, steerTo, clientId: clientId ?? undefined, ...(shareFiles ? { shareFiles: true, shareFilesWith: allowedAgents(shareFilesWith), shareAnyFile: shareAnyFile === true } : {}), ...chosenHere(chosenFiles, shareFilesWith), ...zipChoice(shareZip, shareFiles, chosenFiles, shareFilesWith), ...(sharePersonalDocs ? { sharePersonalDocs: true } : {}), searchWeb: searchWeb === true }, now))
     }
     case 'artifactText':
       // Only a text attachment of a message the person reads; anything else (an agent's file): nothing.

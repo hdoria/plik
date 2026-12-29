@@ -15494,13 +15494,13 @@
       "count": 1
     },
     "curly": {
-      "count": 45
+      "count": 42
     },
     "no-await-in-loop": {
       "count": 1
     },
     "no-inline-comments": {
-      "count": 4
+      "count": 3
     },
     "no-loop-func": {
       "count": 1
@@ -15524,10 +15524,10 @@
       "count": 2
     },
     "require-unicode-regexp": {
-      "count": 12
+      "count": 11
     },
     "typescript/no-non-null-assertion": {
-      "count": 4
+      "count": 3
     },
     "typescript/no-unnecessary-type-assertion": {
       "count": 1
@@ -15566,7 +15566,7 @@
       "count": 8
     },
     "unicorn/text-encoding-identifier-case": {
-      "count": 4
+      "count": 3
     }
   },
   "src/core/wiki-git.ts": {
@@ -16063,12 +16063,9 @@
       "count": 1
     },
     "unicorn/numeric-separators-style": {
-      "count": 7
+      "count": 6
     },
     "unicorn/prefer-string-replace-all": {
-      "count": 1
-    },
-    "unicorn/text-encoding-identifier-case": {
       "count": 1
     }
   },

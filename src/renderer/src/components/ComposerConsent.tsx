@@ -9,6 +9,7 @@ interface ComposerConsentProps {
   // Why it can't be made now, in place of what it lets go.
   blocked?: string | undefined;
   checked: boolean;
+  showHint?: boolean;
   hint: string;
   label: string;
   name: string;
@@ -24,6 +25,7 @@ export function ComposerConsent({
   label,
   name,
   onChange,
+  showHint = false,
   what,
 }: ComposerConsentProps): ReactNode {
   const id = useId();
@@ -46,7 +48,7 @@ export function ComposerConsent({
       <p
         className="composer__hint"
         data-hint={what}
-        hidden={!checked && blocked === undefined}
+        hidden={!showHint && !checked && blocked === undefined}
         id={id}
       >
         {said}

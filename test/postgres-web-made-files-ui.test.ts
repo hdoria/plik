@@ -12,6 +12,7 @@ import { chromium } from "playwright";
 import type { Browser, Locator, Page } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { agentZip } from "./helpers/agent-zip";
 import { builtServer, builtServerReady } from "./helpers/built-server";
 import type { BuiltServer } from "./helpers/built-server";
 import { firstNavigation } from "./helpers/first-navigation";
@@ -69,7 +70,7 @@ describe.skipIf(!ready)("a file an agent makes, in the browser", () => {
     server = await builtServer("Pomar");
     server.command("owner", "Ana Prado");
     await server.start({
-      NODE_OPTIONS: `--import ${pathToFileURL(FAKE_AI).href}`,
+      NODE_OPTIONS: `--no-experimental-sqlite --import ${pathToFileURL(FAKE_AI).href}`,
       TUCANO_OPENAI_API_KEY: "fixture-only-not-a-key",
     });
     await withoutFirstSetup(server.admin);
@@ -145,6 +146,31 @@ describe.skipIf(!ready)("a file an agent makes, in the browser", () => {
       await shoot(page, "open");
       expect(problems.flatMap((ofPage) => ofPage())).toStrictEqual([]);
       expect(server.log()).not.toContain("made-file");
+
+      // The reverse direction. A fresh choice for each upload, with the real
+      // reader and the same server and AI transport that delivered the files.
+      await page.locator(".side-panel--artifact").press("Escape");
+      const upload = async () => {
+        await page.locator('.composer input[type="file"]').setInputFiles({
+          buffer: await agentZip(),
+          mimeType: "application/zip",
+          name: "private-title.zip",
+        });
+        const consent = page.locator('input[name="shareFiles"]');
+        await consent.waitFor();
+        await expect(consent.isChecked()).resolves.toBeFalsy();
+        return consent;
+      };
+      await upload();
+      await say("Confira o pacote sem permissão");
+      await page.getByText("Não recebi as notas.", { exact: true }).waitFor();
+      const consent = await upload();
+      await consent.check();
+      await page.getByText(/Para cada ZIP escolhido/u).waitFor();
+      await say("Confira o pacote agora");
+      await page.getByText("Li as notas do pacote.", { exact: true }).waitFor();
+      expect(server.log()).not.toMatch(/cherry|private-title|notes\.txt/u);
+      expect(problems.flatMap((ofPage) => ofPage())).toStrictEqual([]);
     },
     LATE
   );

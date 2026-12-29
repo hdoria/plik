@@ -200,6 +200,7 @@ import { ReplyRows } from './ReplyRows'
 import { WebPages, WebSearches } from './WebPages'
 import { useAgentsOff } from '../agents-off'
 import { useAgentsWithComputer } from '../agents-with-computer'
+import { isZip } from '../../../shared/agent-files'
 import { filesReach, filesWords, stands, useFilesChoice } from '../files-choice'
 import { agentIds, searchesWeb, useSearchChoice } from '../search-choice'
 import { openable, reachHere, useChosenFiles, useConversationFiles } from '../conversation-files'
@@ -4751,6 +4752,24 @@ function useInSight(field: RefObject<HTMLElement | null>, selector: string | und
 const isStillHeld = ({ key, repeat, shiftKey }: Pick<KeyboardEvent, 'key' | 'repeat' | 'shiftKey'>, canPick: boolean): boolean =>
   repeat && (key === 'Enter' ? canPick || !shiftKey : key === 'Escape' || (canPick && key === 'Tab'))
 
+function filesHint(reach: ReturnType<typeof filesReach>, usual: string, zip: boolean, others: boolean): string {
+  if (!zip) {
+    return L(usual)
+  }
+  const archive = L('ui.postgresAgents.shareZipHint')
+  if (!others) {
+    return archive
+  }
+  if (reach === 'computers') {
+    return [archive, L('ui.postgresAgents.shareZipComputer')].join(' ')
+  }
+  const read = [archive, L('ui.postgresAgents.shareZipRead')]
+  if (reach === 'mixed') {
+    read.push(L('ui.postgresAgents.shareZipMixed'))
+  }
+  return read.join(' ')
+}
+
 // `threadId`: it answers in the thread that message started, not in the conversation.
 // `tools`: a screen's own control in the bar (the Tuca's model, on his builder screen), in place of the hint.
 // notice: one quiet line tucked above the field (a computer its agent uses is off).
@@ -4951,10 +4970,12 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   const shareable = agentsOff === undefined && callees.length > 0 && reach !== undefined
   const offered = { items: images, reach: reach ?? 'seen' as const, there: withOne(computing).join(' '), to: calleeIds }
   const { choose: chooseFiles, chosen: shareFiles, cleared: filesCleared, refused: filesRefused } = useFilesChoice({ draft, text }, shareable, offered)
+  const zipAttached = images.some((item) => isFile(item) && isZip(item.name))
   const words = filesWords(offered.reach, withOne(computing).length)
   const everywhere = callees.length > 0 && withOne(computing).length === callees.length
   const offeredHere = openable(filesHere, everywhere)
-  const hereWords = filesWords(reachHere(withOne(computing).length, callees.length), withOne(computing).length)
+  const hereReach = reachHere(withOne(computing).length, callees.length)
+  const hereWords = filesWords(hereReach, withOne(computing).length)
   const { choose: chooseHere, cleared: hereCleared, drop: dropHere, ids: chosenHere, sent: hereSent } = useChosenFiles({ draft, files: offeredHere, text, there: offered.there, to: calleeIds })
   // And the web search, for those of them that may do one (src/renderer/src/search-choice.ts).
   const searchers = callees.filter(searchesWeb)
@@ -5015,11 +5036,11 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
     const now = draft.read()
     // What was chosen on the screen, if what would go now is still the same.
     const agreed = shareFiles && stands(offered, { items: now.items, reach: reachOf(now.items, computingNow()) ?? 'seen', there: withOne(computingNow()).join(' '), to: callsWith(now.text).map((a) => a.id).join(' ') })
-    const leave = agreed ? { any: offered.reach !== 'seen', refused: (why: string) => { filesRefused(offered); return draft.setRefusal(why) }, to: callees.map((a) => a.id) } : undefined
+    const leave = agreed ? { ...(zipAttached ? { zip: true } : {}), any: offered.reach !== 'seen', refused: (why: string) => { filesRefused(offered); return draft.setRefusal(why) }, to: callees.map((a) => a.id) } : undefined
     const docs = sharePersonalDocs && now.text === docsFor?.text && now.items === docsFor.items
     // The same of the files of the conversation.
     const goes = chosenHere.length > 0 && callsWith(now.text).map((a) => a.id).join(' ') === calleeIds && withOne(computingNow()).join(' ') === offered.there
-    const chosen = goes ? { files: chosenHere, refused: (why: string, again: boolean) => { if (again) { dropHere() } return draft.setRefusal(why) }, to: callees.map((a) => a.id) } : undefined
+    const chosen = goes ? { ...(offeredHere.some((f) => chosenHere.includes(f.id) && isZip(f.name)) ? { zip: true } : {}), files: chosenHere, refused: (why: string, again: boolean) => { if (again) { dropHere() } return draft.setRefusal(why) }, to: callees.map((a) => a.id) } : undefined
     // Agreed for who gets it now, and never beside files.
     const searchWeb = searches && leave === undefined && chosen === undefined && agentIds(callsWith(now.text).filter(searchesWeb)) === agentIds(searchers)
     void searchSent(hereSent(draft.send((body, { images, files }, clientId) => sendMessage(conversationId, body, images, threadId, files, undefined, undefined, clientId, leave, docs, searchWeb, chosen), leave, docs, searchWeb, chosen)))
@@ -5178,9 +5199,10 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
           {shareable && (
             <ComposerConsent
               checked={shareFiles}
-              hint={L(words.hint)}
+              hint={filesHint(reach, words.hint, zipAttached, images.some((item) => !isFile(item) || !isZip(item.name)))}
               label={L(words.label, { name: new Intl.ListFormat(locale(), { type: 'conjunction' }).format(callees.map((a) => a.name)) })}
               name="shareFiles"
+              showHint={zipAttached}
               onChange={(on) => { draft.setRefusal(''); chooseFiles(on) }}
               what="files"
             />
@@ -5189,7 +5211,7 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
             <ComposerFiles
               chosen={chosenHere}
               files={offeredHere}
-              hint={L(hereWords.hint)}
+              hint={filesHint(hereReach, hereWords.hint, offeredHere.some((f) => isZip(f.name)), offeredHere.some((f) => !isZip(f.name)))}
               key={key}
               older={older}
               onChoose={(id, on) => { draft.setRefusal(''); chooseHere(id, on) }}

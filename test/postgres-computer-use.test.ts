@@ -46,6 +46,7 @@ import { PostgresWebSearch } from "../src/core/postgres/web-search";
 import { PostgresWiki } from "../src/core/postgres/wiki";
 import { remoteFetch } from "../src/core/remote-mcp/reach";
 import { Runners } from "../src/core/runners/runners.ts";
+import { extractAttachment } from "../src/core/wiki-extract";
 import { RUN_ONLINE_SPEC, RUN_SPEC } from "../src/shared/agent-computer-tools";
 import {
   AGENT_FILES,
@@ -63,6 +64,7 @@ import { L } from "../src/shared/lang";
 import { MESSAGE_ATTACHMENTS } from "../src/shared/message-attachments";
 import { TOOL_SPECS } from "../src/shared/tool-approvals";
 import { MEMORY_PROMPT_BUDGET } from "../src/shared/types";
+import { agentZip } from "./helpers/agent-zip";
 import { FakeBox } from "./helpers/fake-box";
 import { fakeRemote, text } from "./helpers/fake-remote-mcp";
 import type { FakeRemote } from "./helpers/fake-remote-mcp";
@@ -490,6 +492,23 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(s.sent[1]).not.toContain("No such file");
     }, 60_000);
 
+    it("gives a computer agent the ZIP text without putting the archive in its box", async () => {
+      const [box] = await connected();
+      const s = await server({ extract: extractAttachment });
+      const d = await desk(s);
+      await d.ask([runs("cat /work/notes.zip")], {
+        ...agreed,
+        shareZip: true,
+        shareFilesWith: [d.agent.id],
+        files: [{ name: "notes.zip", data: b64(await agentZip()) }, csv],
+      });
+      expect(s.sent[0]).toContain("cherry");
+      expect(s.sent[0]).toContain("/work/sales.csv");
+      expect(s.sent[0]).not.toMatch(/withheld|notes\.zip/u);
+      expect(box?.ran).toHaveLength(1);
+      expect(s.sent[1]).toContain("No such file");
+    }, 60_000);
+
     it("puts nothing there that the person did not agree to send", async () => {
       const [box] = await connected();
       const s = await server();
@@ -910,6 +929,17 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       );
       return rows.map(({ data, name }) => [name, data.toString("latin1")]);
     };
+
+    it("refuses a ZIP made by the agent before attaching the reply", async () => {
+      const [box] = await connected();
+      box?.makes.set("/work/result.zip", await agentZip());
+      const s = await server();
+      const d = await desk(s);
+      await d.ask([runs("make", "result.zip"), say("No attachment")]);
+      expect(s.sent[1]).toContain("/work/result.zip");
+      expect(s.sent[1]).toContain("Only a picture");
+      await expect(sentFiles(d.dm.id)).resolves.toStrictEqual([]);
+    }, 60_000);
 
     it("sends the files it made with its answer", async () => {
       const [box] = await connected();

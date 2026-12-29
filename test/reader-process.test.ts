@@ -10,6 +10,7 @@ import { Readable } from "node:stream";
 import { deflateSync } from "node:zlib";
 
 import ExcelJS from "exceljs";
+import JSZip from "jszip";
 import { build } from "vite";
 import { beforeAll, expect, onTestFinished, test, vi } from "vitest";
 
@@ -212,6 +213,27 @@ function speaks(language: string | undefined): void {
     vi.unstubAllEnvs();
   });
 }
+
+test(
+  "opens a ZIP only as an explicitly shared message attachment",
+  async () => {
+    const read = documentReader(path.join(dir, "files.mjs"), MINUTE);
+    const bytes = await new JSZip()
+      .file("notes.txt", "peach")
+      .generateAsync({ type: "nodebuffer" });
+    await expect(read("file.zip", bytes)).resolves.toBe("");
+    await expect(read("file.zip", bytes, undefined, true)).resolves.toContain(
+      "## notes.txt\n\npeach"
+    );
+    const many = Buffer.from(bytes);
+    many.writeUInt16LE(5001, many.length - 12);
+    speaks("en");
+    await expect(read("file.zip", many, undefined, true)).resolves.toMatch(
+      /too big/iu
+    );
+  },
+  MINUTE
+);
 
 // As many as a company's own sheets have, with days, money and percentages, which each took memory outside V8.
 test(
