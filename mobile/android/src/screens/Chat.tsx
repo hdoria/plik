@@ -305,6 +305,16 @@ export function ChatScreen({ conversationId, threadRootId }: { conversationId: s
             {threadRootId == null && conversation != null ? (
               <MoreMenu openGallery={() => showGallery(true)} openFavorites={() => showFavorites(true)} c={conversation} agent={dmAgent} openChannel={() => setChannelSettings(true)} openSummary={() => setSummary(true)} />
             ) : null}
+            {threadRoot != null && (all.length > 1 || threadRoot.threadArchivedAt != null) && store.serves('archiveThread') ? (
+              <Pressable
+                onPress={() => store.launch(() => store.archiveThread(threadRoot, threadRoot.threadArchivedAt == null))}
+                accessibilityRole="button"
+                accessibilityLabel={threadRoot.threadArchivedAt == null ? t('Arquivar thread') : t('Desarquivar thread')}
+                style={{ minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' }}
+              >
+                {threadRoot.threadArchivedAt == null ? <Icon name={Icons.Archive} size={22} color={T.actionText} /> : <Text style={[body(13), { color: T.actionText }]}>{t('Desarquivar')}</Text>}
+              </Pressable>
+            ) : null}
             {threadRoot != null && !store.hidesSummary(threadRoot.id) ? (
               <Pressable
                 onPress={() => setSummary(true)}
@@ -819,6 +829,21 @@ export function Hello({ agent, conversationId }: { agent: Agent; conversationId:
   );
 }
 
+function ArchivedThread({ text, openThread }: { text: string; openThread: () => void }) {
+  const T = useTheme();
+  const { fontScale } = useWindowDimensions();
+  const larger = fontScale > 1;
+  return (
+    <Pressable onPress={openThread} accessibilityRole="button" style={{ flexDirection: larger ? 'column' : 'row', alignItems: larger ? 'stretch' : 'center', gap: 8, minHeight: 44 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+        <Icon name={Icons.Archive} size={16} color={T.text3} />
+        <Text style={[body(13), { color: T.actionText, flexShrink: 1 }]}>{t('Thread arquivada')}</Text>
+      </View>
+      <Text numberOfLines={larger ? 2 : 1} style={[body(13), { color: T.text2 }, !larger && { flex: 1 }]}>{text}</Text>
+    </Pressable>
+  );
+}
+
 /** One message: who, when, what. A long press: copy it, keep it in the wiki, report it. */
 function MessageRow({ message, grouped, tail, inThread, openThread }: { message: Message; grouped: boolean; tail: boolean; inThread: boolean; openThread: () => void }) {
   const store = useStore();
@@ -834,6 +859,11 @@ function MessageRow({ message, grouped, tail, inThread, openThread }: { message:
   const [menu, setMenu] = useState(false);
   const [at, setAt] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const copy = t('Copiar');
+
+  if (!inThread && message.threadArchivedAt != null) {
+    const about = text || store.artifactsOf(message.id)[0]?.name || t('Arquivo');
+    return <ArchivedThread text={about} openThread={openThread} />;
+  }
 
   let content: ReactNode;
   const author = message.author;
@@ -1070,9 +1100,9 @@ function SourceChips({ text }: { text: string }) {
 function ThreadChip({ message, inThread, openThread }: { message: Message; inThread: boolean; openThread: () => void }) {
   const store = useStore();
   const T = useTheme();
-  // Threads are a channel's thing: in a direct conversation the replies are already in line.
+  // In a direct conversation replies also read in line until archived.
   const inChannel = store.conversation(message.conversationId)?.isChannel === true;
-  const n = inThread || !inChannel ? 0 : store.replies(message.id);
+  const n = inThread || (!inChannel && !store.serves('archiveThread')) ? 0 : store.replies(message.id);
   const last = n > 0 ? store.lastReply(message.id) : null;
   if (last != null) {
     const who = store.agent(Author.agentId(last.author));

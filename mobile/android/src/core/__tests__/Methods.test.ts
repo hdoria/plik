@@ -973,7 +973,7 @@ const LOST: Record<string, [string, RegExp][]> = {
     ['Store.swift', /\} take: \{\s+center\.removePendingNotificationRequests\(withIdentifiers: \[id\]\)\s+center\.removeDeliveredNotifications\(withIdentifiers: \[id\]\)\s+\}/],
   ],
   'a message taken back leaves the copy on the phone soon, or as the app goes': [
-    ['Store.swift', /case \.messageChanged\(let m\):(?:(?!\n {8}case )[\s\S])*if history\.changed\(m\) \{\s+bump\(\)\s+if m\.deleted \{ copying\.soon\(\) \}\s+\}/],
+    ['Store.swift', /case \.messageChanged\(let m\):(?:(?!\n {8}case )[\s\S])*let archiveChanged = messageById\(m\.id\)\?\.threadArchivedAt != m\.threadArchivedAt\s+if history\.changed\(m\) \{\s+bump\(\)\s+if m\.deleted \|\| archiveChanged \{ copying\.soon\(\) \}\s+\}/],
     ['Store.swift', /case \.messagesRemoved\(let ids\):\s+history\.removed\(ids\)\s+threadRoots\.removed\(ids\)\s+bump\(\)\s+copying\.soon\(\)/],
     ['Store.swift', /lazy var copying = OneWrite \{ \[weak self\] in\s+guard let self, offline\.hasCopy else \{ return \}\s+keepCopy\(\)\s+\}/],
     ['Store.swift', /func keepCopy\(\) \{\s+copying\.drop\(\)\s+offline\.cache\(/],

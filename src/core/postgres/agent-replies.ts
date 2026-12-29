@@ -593,6 +593,10 @@ const viewFor = (person: Asked['person'], r: ReplyRow): AgentReplyView | undefin
   return r.picked === 'choosing' ? { ...toView(r), agentId: '' } : undefined
 }
 
+// Work already under way stays folded unless it calls for someone's attention.
+const archiveTiming = (row: ReplyRow, question?: Question, proposal?: Proposal): Pick<AgentGate, 'keepArchivedSince'> =>
+  question || proposal ? {} : { keepArchivedSince: Number(row.created_at) }
+
 // All a question says, with its choices.
 const wordsOf = (q?: Question): string[] =>
   q ? [q.question, ...q.choices, ...(q.decisions ?? []).flatMap((d) => [d.question, ...(d.options ?? []).flatMap((o) => [o.label, o.description ?? ''])])] : []
@@ -880,12 +884,14 @@ export class AgentReplies implements ChatAgents {
       if (this.services.state() === 'unavailable') throw new Refusal(L('core.postgresTasks.offline'))
       await refuseWhilePaused(c)
       if (!(await this.hasRoom(c, actorId, 1, now))) refuseAgent('busy')
+      // The request may have queued behind an archive. Date this new attempt under the same lock.
+      const createdAt = Date.now()
       // Sharing consent belongs to the original send: no file goes, of its message or chosen from an earlier one. Nor does the reason of a choice go
       // on: other people may read the channel by now.
       await c.query(
         `INSERT INTO agent_replies (id, agent_id, conversation_id, request_id, requested_by, thread_id, parent_reply_id, retry_note, picked, created_at)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-        [randomUUID(), held.agent_id, parent.conversation_id, parent.request_id, actorId, parent.thread_id, parent.id, direction, parent.picked, now]
+        [randomUUID(), held.agent_id, parent.conversation_id, parent.request_id, actorId, parent.thread_id, parent.id, direction, parent.picked, createdAt]
       )
       return { conversationId: parent.conversation_id }
     })
@@ -923,7 +929,8 @@ export class AgentReplies implements ChatAgents {
     await c.query(
       `INSERT INTO agent_replies (id, agent_id, conversation_id, request_id, requested_by, thread_id, parent_reply_id, picked, shares_files, shares_any_file, shares_zip, chosen_files, chosen_from, uses_network, created_at)
        SELECT $2, agent_id, conversation_id, request_id, requested_by, thread_id, id, picked, shares_files, shares_any_file, shares_zip, chosen_files, chosen_from, true, $3 FROM agent_replies WHERE id = $1`,
-      [asked.id, randomUUID(), now]
+      // The approval may have waited behind an archive, just as a retry can.
+      [asked.id, randomUUID(), Date.now()]
     )
   }
 
@@ -2314,6 +2321,7 @@ export class AgentReplies implements ChatAgents {
       }
     }
     const gate: AgentGate = {
+      ...archiveTiming(row, question, proposal),
       allowed: async (c) => {
         const open = (await c.query<{ status: ReplyStatus }>('SELECT status FROM agent_replies WHERE id = $1 FOR UPDATE', [row.id])).rows[0]
         const a = open?.status === 'running' ? await stillRead(c, row, state) : undefined

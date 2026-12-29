@@ -291,7 +291,7 @@ export function ConversationView({ id }: { id: string }): ReactNode {
   const [jump, setJump] = useState<{ id: string; rootId?: string; n: number } | null>(null)
   const onJump = (messageId: string, threadId?: string): void => {
     // In a flat DM the jump goes to the message in the timeline.
-    const into = chat ? undefined : threadId
+    const into = chat && !ownTimeline.some(m => m.id === threadId && m.threadArchivedAt !== undefined) ? undefined : threadId
     if (into) openThread(into)
     setJump({ id: messageId, ...(into ? { rootId: into } : {}), n: Date.now() })
   }
@@ -648,7 +648,13 @@ export function MessageList(props: MessageListProps): ReactNode {
 function ConversationRows({ bare, rootId, messages: all, replies, older, conversationId, empty, focus, focusKey, further, onMissed, lead, threadOpen }: MessageListProps): ReactNode {
   // An answer sent from a decisions card shows on the card, not again as a message (Decisions.asShown).
   const everything = useStore((s) => messagesIn(s, conversationId)) // a list: the store compares a Map as always equal
-  const messages = useMemo(() => asShown(all, cardAnswers(everything)), [all, everything])
+  const messages = useMemo(() => {
+    const shown = asShown(all, cardAnswers(everything))
+    if (rootId !== undefined || replies || !onPostgres()) { return shown }
+    // A flat DM includes the replies inline, except for a thread set aside.
+    const archived = new Set(shown.filter(m => m.threadArchivedAt !== undefined).map(m => m.id))
+    return archived.size ? shown.filter(m => m.threadId === undefined || !archived.has(m.threadId)) : shown
+  }, [all, everything, replies, rootId])
   // A routine's message rides on its reply, and its runs with nothing new fold into one line (routine-runs.ts).
   const routines = useStore((s) => s.routines)
   const place = placeName(conversationId, rootId)
@@ -1043,7 +1049,8 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
         if (item.kind === 'backstage') return <BackstageLine key={item.key} line={item} focus={holder === item ? focus : undefined} row={backstageRow} />
         const m = item.message
         if (obvious.has(m.id) || chain.hidden.has(m.id)) return null
-        const shelved = replies && (m.threadArchivedAt ? m : item.ask?.threadArchivedAt ? item.ask : undefined)
+        const candidate = m.threadArchivedAt === undefined ? item.ask : m
+        const shelved = rootId === undefined && (replies !== undefined || onPostgres()) && candidate?.threadArchivedAt !== undefined && candidate
         if (shelved) return <ArchivedThread key={m.id} root={shelved} rowId={m.id} />
         const above = shown[windowed.from + i - 1]
         const prev = above?.kind === 'message' ? above.message : undefined
