@@ -894,7 +894,8 @@ export class AgentReplies implements ChatAgents {
     await c.query(
       `INSERT INTO agent_replies (id, agent_id, conversation_id, request_id, requested_by, thread_id, parent_reply_id, picked, shares_files, shares_any_file, chosen_files, chosen_from, uses_network, created_at)
        SELECT $2, agent_id, conversation_id, request_id, requested_by, thread_id, id, picked, shares_files, shares_any_file, chosen_files, chosen_from, true, $3 FROM agent_replies WHERE id = $1`,
-      [asked.id, randomUUID(), now]
+      // The approval may have waited behind an archive, just as a retry can.
+      [asked.id, randomUUID(), Date.now()]
     )
   }
 

@@ -1803,6 +1803,54 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     const asksNetwork = calling("use_network", { reason: WHY });
     const network = TOOL_SPECS.use_network;
 
+    it("reopens a thread when internet approval waits behind its archive", async () => {
+      await withNetwork();
+      const [box] = await connected();
+      const s = await server();
+      const d = await desk(s);
+      const first = await d.ask([say("Ready")]);
+      const rootId = first?.requestId ?? "";
+      const asked = await d.ask([asksNetwork], { threadId: rootId });
+      const proposal = cardOf(asked);
+      expect(proposal.status).toBe("pending");
+      await ended(box);
+      s.steps.push(say("Back now"));
+      const queued = async (count: number) => {
+        await vi.waitFor(
+          async () => {
+            const { rows } = await sql.query<{ n: number }>(
+              "SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
+            );
+            expect(rows[0]?.n).toBe(count);
+          },
+          { timeout: 5000 }
+        );
+      };
+      const hold = await sql.connect();
+      try {
+        await hold.query("BEGIN");
+        await hold.query(
+          "SELECT 1 FROM conversations WHERE id = $1 FOR UPDATE",
+          [d.dm.id]
+        );
+        const archived = s.chat.archiveThread(d.person, {
+          rootId,
+          archived: true,
+        });
+        await queued(1);
+        const approved = s.tools.decide(d.person.id, proposal.id, "approved");
+        await queued(2);
+        await hold.query("COMMIT");
+        await Promise.all([archived, approved]);
+      } finally {
+        hold.release(true);
+      }
+      await s.settle();
+      const messages = await s.chat.threadMessages(d.person, { rootId });
+      expect(messages.at(-1)?.text).toBe("Back now");
+      expect(messages[0]?.threadArchivedAt).toBeUndefined();
+    }, 60_000);
+
     it("answers again with the internet once the person approves it, for that answer alone", async () => {
       await withNetwork();
       const [box] = await connected();
