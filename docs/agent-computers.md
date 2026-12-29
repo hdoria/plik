@@ -390,7 +390,7 @@ When it can't confirm one of these, the box ends the environment, and nobody get
 
 A handover takes about a second when the programs close by themselves, and up to about two when one asks whether to save. One that is saving takes longer. On a slow machine its steps may add up to 85 seconds. The link waits a bit over twice that, 180 seconds, because the one before may still be under way. Whatever asks for `pass` at the server has to wait longer than the link does, and ask for one at a time: past either limit the environment ends, with the files in it.
 
-Everything is lost when the environment ends, the folder too, unless the server asked for the files [to be kept](#its-files). It doesn't ask yet. For that the box does two things:
+Everything is lost when the environment ends, the folder too, unless the server asked for the files [to be kept](#its-files). For that the box does two things:
 
 - **`keep`** gives them all as one run of bytes, up to 544 MB and 20,000 files and folders, with a digest at the end. It gives nothing that the folder couldn't take back: a file with holes counts whole, and one with several names counts once for each. While the desktop is in use, its programs stand still until the copy is done, so that it is of one moment. The hands wait meanwhile, and the screen doesn't change. As it closes, the programs are ended first, as in steps 1 to 3 above, and nobody has that desktop again.
 - **`bring`** puts them back, before anybody has the desktop: whoever asks for it meanwhile waits. What doesn't match its digest, or doesn't fit, ends the environment: nobody gets half of the files.
@@ -399,12 +399,16 @@ Only the files and folders of step 3 go in, and the same rule goes over them aga
 
 ### Its files
 
-> The link can keep them and give them back. The server doesn't ask for it yet, so closing a desktop still deletes its files.
+The link keeps the files of each agent on the runner's own disk, in the volume `kept`, which no box and no way out has. They never go through the server, which writes down on which runner they are and which copy counts.
 
-The link keeps the files of each agent on the runner's own disk, in the volume `kept`, which no box and no way out has. They never go through the server.
+- **They are kept** when the desktop closes, when somebody's control ends, and every 10 minutes while it is used.
+- **A desktop closes only once they are kept.** If they can't be, it stays open and usable, and it says so. Closing it without them is a separate step.
+- **The desktop goes back to the runner that has them.** While that one is away, it opens nowhere else.
+- **When every desktop is taken, the one that nobody used for the longest closes for the next agent's,** once its files are kept. One with somebody in control never does, and watching doesn't hold it.
 
 - **A new copy takes the place of the one before all at once,** only when it is whole, is what the box said and is on the disk. Whatever fails until then, the one before is still there.
 - **Each copy has a number and an id, both chosen by the server.** A desktop opens with the copy the server names. If another one is there, or none, it doesn't open: the link answers `another` and says which one it has. It never opens empty in the place of files.
+- **It asks when the copy isn't one the server knows,** because the runner was installed again, went back to an older disk or was removed, or the [database was restored](postgres-restore.md#connecting-the-agents-computer-again). Whoever may use the desktop chooses that copy, or to begin empty, which erases it. When no runner here has one, it says that the machine that had it may be away.
 - **When the server doesn't ask for the last copy, the link makes it by itself:** the server stopped answering, refused the key or ended the environment, or the link is being stopped. It has the number and the id of that one beforehand. A desktop that nobody used is left as it was.
 - **Only one desktop has an agent's files at a time.** The next one waits until those of the one before are kept.
 - **1 GB of the disk stays free,** since the chat and the database may be on it too. With less than that, no new copy is made.
@@ -423,7 +427,11 @@ What the server hears when it can't be done:
 
 **A last copy that failed can be tried again.** The person doesn't have the desktop any more by then: it only waits to be kept, with its files, until the server asks for the last copy again or closes the environment. When it closes, the link tries once more, and what it can't keep then is lost.
 
-**Whoever manages that machine can read the files,** which aren't encrypted. Encrypt the machine's disk if that isn't acceptable. No backup of PopOS has them. The volume also stays when an agent is deleted, or the runner is removed in PopOS: `down --volumes` [deletes it](#remove-it), with the files of every agent.
+**Whoever manages that machine can read the files,** which aren't encrypted. Encrypt the machine's disk if that isn't acceptable. No backup of PopOS has them.
+
+**The files are erased when somebody erases the desktop or deletes the agent.** The owner and administrators may erase it, also once the agent may use no computer, and the history has it. If the runner is away, it erases them when it is back, even with another key. Taking the computer from an agent, or archiving it, closes the desktop at once and leaves the files for when it is given back.
+
+> Removing the runner in PopOS leaves the files on its machine: `down --volumes` [deletes them](#remove-it), with those of every agent. The page can't choose a copy or erase a desktop yet. The server already answers `openDesk` and `eraseDesk`.
 
 ### Who sees it and takes it
 
@@ -450,7 +458,7 @@ Whoever is in control clicks the screen to use the keyboard there, and `Ctrl+Alt
 - **What is pasted is typed there,** up to 20,000 characters, in parts that each fit in a request. The page says how much there is to go, and stops when asked. Right after copying on the desktop itself, pasting there pastes that. Characters that no key makes, such as control characters, are left out.
 - **One request at a time.** When one isn't confirmed, the page throws away what waited behind it, says so, and does nothing else until the person looked at the screen and chose to go on.
 - **It never starts with a button held.** A page that opens, or goes on after something wasn't confirmed, first lets go of every mouse button and held key there. Otherwise, the pointer could drag what it goes over.
-- **It warns before anything is lost.** Closing the programs loses what wasn't saved, and somebody who has just asked to save should wait until it finishes. Closing the desktop deletes its files too.
+- **It warns before anything is lost.** Closing the programs, or the desktop, loses what wasn't saved, and somebody who has just asked to save should wait until it finishes.
 
 Leaving the page is not giving it back: control ends in two minutes, and the screen stays hidden.
 
@@ -503,7 +511,7 @@ Don't change `security_opt` to a seccomp profile that allows more than Docker's 
 RUNNER_PROOF=1 npx vitest run test/runner-docker.test.ts
 ```
 
-`test/runner-desk-docker.test.ts` does it for [the desktop](#the-desktop), in CI on the same two kernels: it opens and saves a document by hand, keeps the files and brings them back, also after the link is stopped and made again, hands the screen over with a program that refuses to close, looks for anything else its user could run, opens a document with a macro, fills the memory and ends the screen in the middle. Who may see it and take it is in `test/postgres-desks.test.ts`, with the database, and the page in `test/postgres-web-desks-ui.test.ts`, in a browser.
+`test/runner-desk-docker.test.ts` does it for [the desktop](#the-desktop), in CI on the same two kernels: it opens and saves a document by hand, keeps the files and brings them back, also after the link is stopped and made again, hands the screen over with a program that refuses to close, looks for anything else its user could run, opens a document with a macro, fills the memory and ends the screen in the middle. Who may see it and take it is in `test/postgres-desks.test.ts`, and what becomes of its files in `test/postgres-desk-files.test.ts`, with the database, and the page in `test/postgres-web-desks-ui.test.ts`, in a browser.
 
 `test/runner-proxies-docker.test.ts` puts the published link behind Caddy, with the site that [`new-client`](new-client.md) writes, and behind nginx, with the settings [above](#connect-it-to-a-server), over `https`. It sees that a [live line](#live-lines) passes each word at once and 8 MB whole, stays open for 75 seconds with nothing to say and beside others that nobody reads, and gives all that came before an end. It sees too that neither lets a visitor say where they are. It also adds a site to Caddy, has both read their settings again, kills both, and has a new line each time. What answers there is a box made for the proof, not the desktop.
 
@@ -539,6 +547,7 @@ On the server:
 | `src/core/runners/` | What each runner is doing, in memory |
 | `src/core/postgres/computers.ts`, `open-computer.ts` | Who may do what, and a computer open for an agent |
 | `src/core/postgres/desks.ts`, `src/core/desk-control.ts` | Who may see and take a desktop, and whose turn it is |
+| `src/core/postgres/desk-keeping.ts`, `desk-homes.ts`, `src/core/desk-files.ts` | On which runner a desktop's files are, which copy counts, and what is to be erased |
 | `src/core/runners/desk-*.ts` | The server's end of the lines to a desktop |
 | `src/server/postgres-desks.ts` | A desktop's picture and hands, as a page asks for them |
 | `src/renderer/src/components/AgentDesk.tsx`, `DeskScreen.tsx` | A desktop on its agent's page, and its screen |
