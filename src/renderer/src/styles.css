@@ -17456,7 +17456,13 @@ button.agent-card__now:hover {
 .bd-card { position: relative; padding: 13px 14px 12px; border-radius: 15px; background: var(--panel); box-shadow: var(--bd-shadow1), inset 0 0 0 1px var(--bd-line); cursor: pointer; user-select: none; -webkit-user-select: none; transition: box-shadow var(--dur-hover-out) var(--ease-out), transform var(--dur-hover-out) var(--ease-out), opacity var(--duration-fast) var(--ease-out); outline: none; }
 .bd-card.task { touch-action: none; }
 .bd-card:hover { box-shadow: var(--bd-shadow2), inset 0 0 0 1px var(--bd-line2); transform: translateY(-1px); }
-.bd-card.focus, .bd-card:focus-visible { box-shadow: var(--bd-shadow2), inset 0 0 0 1.5px var(--accent); }
+/* The card the person is on (use-board-focus.ts): with its window open beside the board, or with the keyboard on a
+   button in it. It is the line that the keyboard draws around a card, so one that has both has one line. Never a
+   box-shadow: that is the card's own edge, which each look and each kind of card changes. */
+.bd-card.focus:not(.ghost, .bd-clone) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 .bd-card.ghost { opacity: 0.25; transform: none; }
 .bd-card.routine { background: transparent; box-shadow: inset 0 0 0 1px var(--bd-line); cursor: default; }
 .bd-card.routine:hover { transform: none; }
