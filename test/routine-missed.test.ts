@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import type { Ask, Lookup } from "../src/core/postgres/reply-lookups";
 import { isQuiet, noteRound } from "../src/core/postgres/routine-quiet";
 import type { Missed } from "../src/core/postgres/routine-quiet";
+import { readCall } from "../src/shared/agent-knowledge-tools";
 import { noNewsPhrase } from "../src/shared/routine-news";
 
 type Looked = [ask: Ask, output: unknown];
@@ -23,7 +24,16 @@ const quietAfter = (...looked: Looked[]): boolean => {
 };
 
 const page = (title: string): Ask => ({ name: "wiki_read", page: title });
-const file = (document: string): Ask => ({ document, name: "docs_read" });
+const file = (document: string): Ask => {
+  const ask = readCall(
+    [{ arguments: JSON.stringify({ document }), name: "docs_read" }],
+    ["docs_read"]
+  );
+  if (!ask) {
+    throw new Error("Expected a valid document lookup");
+  }
+  return ask;
+};
 const listing: Ask = { folder: null, name: "docs_list" };
 const issues = (q: string): Ask => ({
   arguments: { q },
@@ -90,8 +100,21 @@ describe("a routine's run with nothing new", () => {
     expect(quietAfter(asked, read("calls.txt"))).toBeTruthy();
     expect(quietAfter(asked, read("prices.txt"))).toBeFalsy();
     expect(quietAfter(asked, read("calls.txt", true))).toBeFalsy();
+    expect(
+      quietAfter([file("calls.txt"), GONE], read("calls.txt"))
+    ).toBeFalsy();
+    expect(quietAfter(read("calls.txt", true), read("calls.txt"))).toBeTruthy();
     const byPath: Looked = [file("Team/calls.txt"), asked[1]];
     expect(quietAfter(byPath, read("calls.txt"))).toBeTruthy();
+  });
+
+  it("never takes a matching name for a different file that came cut", () => {
+    const cut: Looked = [
+      file("d2"),
+      { id: "d2", name: "calls.txt", truncated: true },
+    ];
+    const other: Looked = [file("d1"), { id: "d1", name: "d2" }];
+    expect(quietAfter(cut, other)).toBeFalsy();
   });
 
   it.each<[string, Looked, Looked]>([

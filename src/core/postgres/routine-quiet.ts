@@ -2,6 +2,7 @@
 // (docs/postgres-routines.md, "A run with nothing new"). Its reply is done with
 // no answer, which is what this reads back: nothing else is kept of it.
 import { SERVICE_TOOLS } from "../../shared/agent-service-tools";
+import { displayKey } from "../../shared/docs";
 import { L } from "../../shared/lang";
 import { isNoNews, noNewsPhrase } from "../../shared/routine-news";
 import { isRecord } from "../ai/service";
@@ -59,6 +60,9 @@ function pathOf({ ask: made, tool, wanted }: Sought): string[] {
   if (ask === undefined) {
     return tool === undefined ? [] : [kindOf(tool)];
   }
+  if (ask.name === "docs_read") {
+    return [ask.name, "exact", ask.document];
+  }
   if (!asksService(ask)) {
     return [ask.name, JSON.stringify(ask)];
   }
@@ -76,6 +80,13 @@ function shortOf(sought: Sought, told: unknown): string[] | undefined {
   if ("error" in told) {
     return pathOf(sought).slice(0, SLIPS[String(told.error)]);
   }
+  if (
+    sought.ask?.name === "docs_read" &&
+    "ambiguous" in told &&
+    told.ambiguous === true
+  ) {
+    return [sought.ask.name, "ambiguous", sought.ask.document];
+  }
   // A page, a file or a folder that isn't there, and what came cut: what is new
   // may be in it, so nothing makes up for it but the same one, whole.
   const whole =
@@ -85,20 +96,19 @@ function shortOf(sought: Sought, told: unknown): string[] | undefined {
   return whole ? undefined : pathOf(sought);
 }
 
-// What a lookup that came whole makes up for: the same one and, for a file,
-// the ones that gave its name or its path. Two files may have it, and the agent
-// then hears to ask for one by its id.
+// Only an ambiguous reference can be resolved by another lookup with the
+// same displayed name or path. A missing or cut file needs its own retry.
 function gotBy(sought: Sought, told: unknown): string[][] {
-  const names =
-    sought.ask?.name === "docs_read" && isRecord(told)
-      ? [told.name, told.path].filter((name) => typeof name === "string")
-      : [];
-  return [
-    pathOf(sought),
-    ...names.map((document) =>
-      pathOf({ ask: { document, name: "docs_read" } })
-    ),
-  ];
+  const paths = [pathOf(sought)];
+  const { ask } = sought;
+  if (ask?.name === "docs_read" && isRecord(told)) {
+    for (const ref of [ask.document, told.name, told.path]) {
+      if (typeof ref === "string") {
+        paths.push([ask.name, "ambiguous", displayKey(ref)]);
+      }
+    }
+  }
+  return paths;
 }
 
 // What the agent hears of a round, before it goes on. One that worked makes up
