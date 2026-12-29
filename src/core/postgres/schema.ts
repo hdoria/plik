@@ -279,6 +279,7 @@ export const messages = pgTable(
     text: text('text').notNull(),
     at: int8('at').notNull(),
     threadId: text('thread_id'),
+    threadArchivedAt: int8('thread_archived_at'),
     // 0035: the summary on a thread's root, its version and the last message it covers.
     threadSummary: text('thread_summary'),
     threadSummaryAt: int8('thread_summary_at'),
@@ -308,6 +309,7 @@ export const messages = pgTable(
     check('messages_picked_why_check', PICKED_WHY_CHECK),
     check('messages_web_pages_check', sql.raw(`((web_pages IS NULL) OR ((author_kind = 'agent'::text) AND (cardinality(web_pages) >= 1) AND (cardinality(web_pages) <= 12)))`)),
     check('messages_web_searches_check', sql.raw(`((web_searches IS NULL) OR ((author_kind = 'agent'::text) AND (cardinality(web_searches) >= 1) AND (cardinality(web_searches) <= 12)))`)),
+    check('messages_thread_archive', sql.raw('((thread_archived_at IS NULL) OR (thread_id IS NULL))')),
     check('messages_thread_summary', sql.raw('(((thread_summary IS NULL) AND (thread_summary_at IS NULL) AND (thread_summary_until IS NULL)) OR ((thread_id IS NULL) AND (thread_summary IS NOT NULL) AND (thread_summary_at IS NOT NULL) AND (thread_summary_until IS NOT NULL) AND (length(thread_summary) <= 20000)))')),
     index('messages_by_conversation').on(t.conversationId, t.at),
     // 0003: what a chat's opening reads.
@@ -563,6 +565,7 @@ export const agentReplies = pgTable(
     // 0108: whose limit ended it, when not the installation's (ai-limit.ts).
     limitOf: text('limit_of', { enum: ['agent', 'person'] }),
     createdAt: int8('created_at').notNull(),
+    threadArchiveOrder: int8('thread_archive_order'),
     startedAt: int8('started_at'),
     finishedAt: int8('finished_at')
   },

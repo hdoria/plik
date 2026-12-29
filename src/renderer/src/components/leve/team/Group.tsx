@@ -8,6 +8,7 @@ import { onPostgres, serves } from '../../../served'
 import { useChoice, useNextKeeper, usePeopleChoice, useSwitch, useText } from '../../../channel-choice'
 import { isTeam, type Agent, type Conversation } from '../../../../../shared/types'
 import {
+  archiveThread,
   canEditChannel,
   channelTitle,
   conversationIndex,
@@ -356,7 +357,7 @@ function PairSide({ conv, other, members, onGroup }: { conv: Conversation; other
 }
 
 // The replies to one message, on the side: the message, what was answered, and a field to answer.
-function Replies({ conv, rootId, members }: { conv: Conversation; rootId: string; members: Agent[] }): ReactNode {
+export function Replies({ conv, rootId, members }: { conv: Conversation; rootId: string; members: Agent[] }): ReactNode {
   const target = useStore((s) => s.panel?.kind === 'thread' ? s.panel : null)
   const root = useStore((s) => messageById(s, rootId, conv.id))
   const replies = useStore((s) => repliesOf(s, conv.id, rootId))
@@ -381,6 +382,16 @@ function Replies({ conv, rootId, members }: { conv: Conversation; rootId: string
     <aside className="lvt-gside lvt-replies" aria-label={L('ui.leve.team.group.replies')}>
       <header className="lvt-replies__head">
         <h2 className="lvt-card__title">{L('ui.leve.team.group.replies')}</h2>
+        {root && replies.length > 0 && serves('archiveThread') && (
+          <button
+            type="button"
+            className="lv-round"
+            aria-label={root.threadArchivedAt === undefined ? L('ui.messageMenu.archiveTheThread') : L('ui.messageMenu.bringTheThreadBack')}
+            onClick={() => { void archiveThread(root.id, root.threadArchivedAt === undefined) }}
+          >
+            <Icon name="archive" size={15} />
+          </button>
+        )}
         <button className="lv-round" aria-label={L('ui.leve.team.group.closeTheReplies')} onClick={() => openPanel(null)}>
           <Icon name="x" size={15} />
         </button>
@@ -401,13 +412,15 @@ function Replies({ conv, rootId, members }: { conv: Conversation; rootId: string
       </div>
       <div className="lvt-replies__compose">
         <Composer conversationId={conv.id} threadId={rootId} members={members} placeholder={L('ui.leve.team.group.replyToThisMessage')} plain />
-        <span className="lvt-compose__hint">
-          {conv.pair
-            ? L('ui.leve.team.group.onlyTheTwoOfYouReadItAColleague')
-            : calledOnly && !conv.threads
-              ? L('ui.leve.team.group.wholeGroupCanReadItAColleague')
-              : L('ui.leve.team.group.wholeGroupCanReadItAColleague2')}
-        </span>
+        {conv.kind === 'channel' && (
+          <span className="lvt-compose__hint">
+            {conv.pair
+              ? L('ui.leve.team.group.onlyTheTwoOfYouReadItAColleague')
+              : calledOnly && !conv.threads
+                ? L('ui.leve.team.group.wholeGroupCanReadItAColleague')
+                : L('ui.leve.team.group.wholeGroupCanReadItAColleague2')}
+          </span>
+        )}
       </div>
     </aside>
   )

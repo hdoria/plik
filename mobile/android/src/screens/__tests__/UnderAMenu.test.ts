@@ -5,14 +5,14 @@ import { createElement as h } from "react";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
-import { Agent } from "../../core/Models";
+import { Agent, Author, Message } from "../../core/Models";
 import { AgentReply } from "../../core/Replies";
 import type { IconName } from "../../ui/Design";
 import { Problem } from "../../ui/Problem";
 import { Confirm, Sheet } from "../../ui/Scaffolds";
 import { followsFinger } from "../../ui/Standing";
 import { AgentInTestOver } from "../AgentTest";
-import { DropdownMenu, MenuItem } from "../Chat";
+import { DropdownMenu, MenuItem, MessageRow } from "../Chat";
 import { ChatProposal } from "../Proposals";
 import { DropdownMenu as TeamMenu } from "../TeamKit";
 import { clearScreen, onScreen } from "./onScreen";
@@ -83,7 +83,7 @@ vi.mock("../../ui/Components", () => named("AgentFace"));
 vi.mock("../../ui/Design", () => ({
   ...named("Field", "Flow", "GroupLabel", "Icon", "PillButton"),
   ...named("QuietButton", "SoftButton"),
-  BubbleShape: class {},
+  BubbleShape: () => ({}),
   Icons: { AutoMirrored: { Rounded: {} } },
 }));
 vi.mock("../../ui/L10n", () => ({
@@ -96,7 +96,7 @@ vi.mock("../../ui/Theme", () => ({
   body: () => ({}),
   useTheme: () => ({}),
 }));
-vi.mock("../../ui/When", () => ({ When: {} }));
+vi.mock("../../ui/When", () => ({ When: { ago: () => "agora" } }));
 vi.mock("../AgentPanels", () => named("SummarySheet"));
 vi.mock("../Artifacts", () => named("ArtifactStrip"));
 vi.mock("../Channels", () => named("ChannelSettings"));
@@ -328,6 +328,96 @@ test("a menu that only opens takes no tap from what it is over", () => {
   tap("Aprovar");
   expect([did, told]).toStrictEqual([[true], []]);
 });
+
+test.each([
+  { archived: false, channel: false, inThread: false, serves: true },
+  { archived: false, channel: false, inThread: false, serves: false },
+  {
+    archived: false,
+    channel: false,
+    inThread: false,
+    replyCount: 0,
+    serves: true,
+  },
+  { archived: false, channel: true, inThread: false, serves: true },
+  { archived: false, channel: true, inThread: true, serves: true },
+  { archived: true, channel: false, inThread: false, serves: true },
+])(
+  "thread controls on a message row (%j)",
+  ({ archived, channel, inThread, replyCount = 1, serves }) => {
+    const root = new Message({
+      author: Author.Me,
+      conversationId: "c",
+      id: "root",
+      text: "Question",
+      threadArchivedAt: archived ? 3 : null,
+    });
+    const reply = root.copy({ id: "reply", text: "Answer", threadId: root.id });
+    const archiveThread = vi.fn();
+    const openThread = vi.fn();
+    Object.assign(phone.store, {
+      archiveThread,
+      artifactsOf: () => [],
+      conversation: () => ({ isChannel: channel }),
+      isFavorite: () => false,
+      isMine: () => true,
+      keepsInWiki: () => false,
+      lastReply: () => reply,
+      name: () => "Ana",
+      replies: () => replyCount,
+      serves: (method: string) => serves && method === "archiveThread",
+      working: [],
+    });
+    const row = h(MessageRow, {
+      grouped: false,
+      inThread,
+      message: root,
+      openThread,
+      tail: true,
+    });
+    const words = (text: string): Piece | undefined =>
+      onScreen(row).find(
+        (piece) => piece.type === "Text" && piece.props.children === text
+      );
+    const button = (piece: Piece | undefined): (() => void) | undefined =>
+      piece?.within.findLast((parent) => parent.type === "Pressable")?.props
+        .onPress;
+
+    expect(words("1 resposta · %@") !== undefined).toBe(channel && !inThread);
+    if (archived || (channel && !inThread)) {
+      button(words(archived ? "Thread arquivada" : "1 resposta · %@"))?.();
+      expect(openThread).toHaveBeenCalledOnce();
+    }
+
+    const touch = { nativeEvent: { pageX: 40, pageY: 600 } };
+    const rootHasThread =
+      serves && !channel && !inThread && !archived && replyCount > 0;
+    const more = onScreen(row).find(
+      ({ props }) => props.accessibilityLabel === "Mais opções"
+    );
+    expect(more !== undefined).toBe(rootHasThread);
+
+    const press = onScreen(row).find(({ type }) => type === "Pressable")?.props;
+    (
+      press as { onLongPress?: (e: typeof touch) => void } | undefined
+    )?.onLongPress?.(touch);
+    const open = button(words("Abrir a thread"));
+    expect(open !== undefined).toBe(rootHasThread);
+    if (open !== undefined) {
+      open();
+      expect(openThread).toHaveBeenCalledOnce();
+      expect(words("Arquivar thread")).toBeUndefined();
+      more?.props.onPress?.();
+    }
+
+    const archive = button(words("Arquivar thread"));
+    expect(archive !== undefined).toBe(rootHasThread);
+    if (archive !== undefined) {
+      archive();
+      expect(archiveThread).toHaveBeenCalledExactlyOnceWith(root, true);
+    }
+  }
+);
 
 // Whoever opens a window of its own over the app any other way, or a question of the system, leaves what was under it to
 // the second tap.

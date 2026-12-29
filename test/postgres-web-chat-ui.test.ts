@@ -45,6 +45,38 @@ function watch(page: Page): Watch {
   return w
 }
 
+async function checkThreadArchive(owner: Page, member: Page, mod: string): Promise<void> {
+  const root = 'Bom dia, equipe.'
+  const reply = 'Mudas de jabuticaba'
+  const panel = member.locator('.side-panel--thread')
+  const folded = (page: Page) => page.locator('.thread-shelved', { hasText: root })
+  const opened = member.locator('.msg').filter({ hasText: root }).first()
+  await opened.hover()
+  await opened.locator('.msg__reply').first().click()
+  await panel.locator(FIELD).fill(reply)
+  await panel.locator(FIELD).press('Enter')
+  await panel.locator('.msg', { hasText: reply }).waitFor()
+  await panel.getByRole('button', { name: 'Arquivar thread', exact: true }).click()
+  await panel.waitFor({ state: 'detached' })
+  await Promise.all([folded(owner).waitFor(), folded(member).waitFor()])
+  await owner.keyboard.press(`${mod}+k`)
+  await owner.locator('.search input').fill('jabuticaba')
+  await owner.locator('.search__hit', { hasText: 'jabuticaba' }).first().click()
+  const thread = owner.locator('.side-panel--thread')
+  await thread.getByText(reply, { exact: true }).waitFor()
+  await folded(owner).locator('.link').click()
+  await folded(member).waitFor({ state: 'detached' })
+  await thread.getByRole('button', { name: 'Arquivar thread', exact: true }).click()
+  await folded(member).locator('.thread-shelved__open').click()
+  await panel.locator(FIELD).fill('Chegaram hoje.')
+  await panel.locator(FIELD).press('Enter')
+  await panel.locator('.msg', { hasText: 'Chegaram hoje.' }).waitFor()
+  await folded(owner).waitFor({ state: 'detached' })
+  await folded(member).waitFor({ state: 'detached' })
+  await member.keyboard.press('Escape')
+  await panel.waitFor({ state: 'detached' })
+}
+
 describe.skipIf(!ready)('the chat in the browser on PostgreSQL', () => {
   let root = ''
   let db: ProofInstallation
@@ -230,6 +262,7 @@ describe.skipIf(!ready)('the chat in the browser on PostgreSQL', () => {
       expect(await page.locator('.composer button[title^="Anexar"]').count(), `${who}: the clip`).toBe(1)
     }
 
+    await checkThreadArchive(owner, member, mod)
     const manager = await joinTeam('admin', 'Clara Ficticia')
     await checkSkills(owner, member, manager.page)
     expect(manager.seen.failed).toEqual([])
