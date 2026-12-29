@@ -58,10 +58,13 @@ const PAIRS: [string, string][] = [
 // The colors are read from those rules, so a ring that goes back to a color that fades is caught, and so is a new box.
 type Rule = [file: string, selector: string]
 const CARD: Rule[] = [['styles.css', '.approval'], ['completo.css', ':root[data-skin] .ticket,\n:root[data-skin] .conversation .ticket']]
+// A card of the board and what is behind it: in "Precisa de você" both are of another color.
+const BOARD: Rule[] = [':root[data-skin] .bd', ':root[data-skin] .bd-card', ':root[data-skin] .bd-col.wait-col', ':root[data-skin] .bd-col.wait-col .bd-card'].map((selector) => ['completo.css', selector])
 const RINGS: { ring: Rule; over: Rule[] }[] = [
   { ring: ['styles.css', '.approval__title:focus-visible'], over: CARD },
   { ring: ['styles.css', '.approval__notes:focus-visible'], over: CARD },
   { ring: ['postgres-agents.css', '.agent-page__save .field__error:focus-visible'], over: [['postgres-agents.css', '.agent-page__save']] },
+  { ring: ['styles.css', '.bd-card.focus:not(.ghost, .bd-clone)'], over: BOARD },
   { ring: ['completo.css', ".looks__side .skins__one[aria-checked='true'] .skin-tile"], over: [['completo.css', ':root[data-skin] .form-modal.looks']] }
 ]
 // The look's colors a rule paints a property with.
