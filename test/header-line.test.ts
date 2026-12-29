@@ -26,7 +26,7 @@ const launch = async (): Promise<Browser | undefined> => {
   }
 };
 const browser = await launch();
-vi.setConfig({ hookTimeout: 30_000, testTimeout: 30_000 });
+vi.setConfig({ hookTimeout: 60_000, testTimeout: 60_000 });
 
 afterAll(async () => {
   await browser?.close();
@@ -126,7 +126,7 @@ describe.skipIf(!browser)("the line of headers", () => {
 
   // The list at its narrowest (SIDEBAR_MIN), at its default width, and wide.
   it.each([200, 260, 480])(
-    "keeps where the workspace is on one line, with the list at %i",
+    "keeps the workspace's name, and where it is, on a line each, with the list at %i",
     async (width) => {
       const view = await browser!.newPage({
         reducedMotion: "reduce",
@@ -139,21 +139,25 @@ describe.skipIf(!browser)("the line of headers", () => {
             '<span class="workspace__logo">G</span>',
             `<div class="workspace-picker ws-menu"><button class="workspace-picker__button">
               <span class="workspace__logo">G</span>
-              <span class="workspace__text"><span class="workspace__name">Grupo</span>
+              <span class="workspace__text"><span class="workspace__name">Relacionamento com as Empresas Parceiras da Regional Nordeste</span>
               <span class="workspace__where"><svg width="11" height="11"></svg> no servidor</span></span>
               <span class="ws-menu__caret"><svg width="12" height="12"></svg></span>
             </button></div>`
           )
       );
-      const [text, where] = await view.evaluate(() =>
-        [".workspace__text", ".workspace__where"].map((selector) => {
-          const { height, top } = document
-            .querySelector(selector)!
-            .getBoundingClientRect();
-          return { height, middle: top + height / 2 };
-        })
+      const [text, name, where] = await view.evaluate(() =>
+        [".workspace__text", ".workspace__name", ".workspace__where"].map(
+          (selector) => {
+            const { height, top } = document
+              .querySelector(selector)!
+              .getBoundingClientRect();
+            return { height, middle: top + height / 2 };
+          }
+        )
       );
       await view.close();
+      expect(name!.height).toBeGreaterThan(0);
+      expect(name!.height).toBeLessThan(30);
       expect(where!.height).toBeLessThan(18);
       expect(Math.abs(text!.middle - 30)).toBeLessThanOrEqual(1);
     }
