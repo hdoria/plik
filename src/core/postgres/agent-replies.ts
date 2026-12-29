@@ -126,7 +126,7 @@ import { type Question, QUESTION_LIMITS, QUESTION_SPEC, questionMessage, questio
 import { type Proposal, answerWithNote, fromRoutine, NO_PLACES, proposalNote, proposalOf, TOOL_LIMITS, toolSpecs, type ToolLimits, type ToolName } from '../../shared/tool-approvals'
 import { L } from '../../shared/lang'
 import { MESSAGE_ATTACHMENTS } from '../../shared/message-attachments'
-import type { Artifact, Memory, Message } from '../../shared/types'
+import type { Artifact, Message } from '../../shared/types'
 import { actionBack, besidesFile, bothRefusals, onlyMemory, proposalRefusal, proposalRefusalNote, routineRunNote, untold } from '../../shared/proposal-refusals'
 import type { ProposalRefusal } from '../../shared/proposal-refusals'
 import type { DocumentRefusal } from '../../shared/document-refusals'
@@ -280,6 +280,7 @@ interface Reading {
   places?: readonly string[]
   named?: readonly string[]
   notes?: ReplyNotes
+  sentOlder?: boolean
   // What the agent remembers here, as the first round took it.
   recalled?: readonly Recalled[]
   // What became of what it proposed here, read once: a decision taken meanwhile changes no answer in progress.
@@ -1299,7 +1300,16 @@ export class AgentReplies implements ChatAgents {
       if (carriesAny(row) && !state.computer && state.documents === undefined && this.options.extract !== undefined) {
         return 'unread' as const
       }
-      const built = await this.request(c, row, a, state, notes?.prompt)
+      const hasWeb = this.web !== undefined && a.agent.web === true
+      const webOn = !alone && !unasked(row) && hasWeb
+      const noSearch = webOn ? await this.noSearch(c, row, a) : undefined
+      // Decide before reserving any older notes. When the first round can visit a site it gets no private
+      // background. An unsent match must stay searchable and forgetting it cannot revoke the reply.
+      const firstWeb = webOn && notes && !state.initial ? await this.webToolsFor(c, row, a, state, noSearch) : undefined
+      if (notes && (firstWeb?.length ?? 0) > 0) {
+        notes.older = []
+      }
+      const built = await this.request(c, row, a, state, notes)
       if (!built) return undefined
       const { sent, withheld, ...context } = built
       const { background: _background, ...request } = context
@@ -1311,7 +1321,7 @@ export class AgentReplies implements ChatAgents {
       if (state.initial && !isDeepStrictEqual(state.initial, context)) return undefined
       state.initial = context
       state.left = withheld.count
-      if (notes) state.notes = notes = keepSent(notes, sent)
+      if (sent) state.notes = notes = sent
       const rereads = await rereadsWiki(c, row)
       const knowledge = again && !rereads
         ? { offered: [], results: [] }
@@ -1350,14 +1360,14 @@ export class AgentReplies implements ChatAgents {
       const asks = dm && !alone && untouched && !actionBack(state.refused)
       const ran = state.computer?.used === true
       // Any page the message points to, a search and what it found, while no other source is in the answer.
-      const hasWeb = this.web !== undefined && a.agent.web === true
-      const webOn = !alone && !unasked(row) && hasWeb
-      const noSearch = webOn ? await this.noSearch(c, row, a) : undefined
-      const webTools = webOn && state.told !== true && !state.last && !writing && !ran && state.results.length === 0 && readFrom(state.uses) === undefined ? await this.webToolsFor(c, row, a, state, noSearch) : []
+      const webTools = webOn && state.told !== true && !state.last && !writing && !ran && state.results.length === 0 && readFrom(state.uses) === undefined ? firstWeb ?? await this.webToolsFor(c, row, a, state, noSearch) : []
       const web = webTools.length > 0
       // Neither the notes nor the summary, in a round that may open a page: which address it asks for, and in what order,
       // is told to the sites.
       const personal = state.uses.length || opened || web ? undefined : withheld.background
+      if (personal && (notes?.older?.length ?? 0) > 0) {
+        state.sentOlder = true
+      }
       const ready = again || opened || (writing && !row.by_routine) || this.options.services === undefined ? [] : await availableServices(c, a)
       const connected = writing ? [] : ready.map((s) => (proposes ? s : onlyRead(s)))
       // A routine it proposes could still read in those that a page it opened put out of this answer.
@@ -1404,9 +1414,9 @@ export class AgentReplies implements ChatAgents {
       state.startedAt ??= Date.now()
       if (this.remaining(state) <= 0) return 'timeout' as const
       const input = personal ? [personal, ...withheld.input] : withheld.input
-      // What it says before it looked anything up came from no source. A lead that may end without a word shows none,
-      // and nobody waits for a routine's.
-      const draft = untouched && state.refused === undefined && row.picked === null && a.routine === undefined ? this.draft(row, call, state) : undefined
+      // Keep an answer with automatically recalled notes private until the publication check, like a search.
+      // A lead that may end without a word shows none, and nobody waits for a routine's.
+      const draft = untouched && state.sentOlder !== true && state.refused === undefined && row.picked === null && a.routine === undefined ? this.draft(row, call, state) : undefined
       const response = this.ask(service, { instructions: request.instructions + instructions + (beyond ? reachRule(beyond) : ''), input, tools, effort: state.effort, ...(state.exchanges.length ? { reads: [...state.exchanges] } : {}), ...(a.routine ? {} : { asker: a.person.name }), still: async () => await this.still(row, call, state), ...(draft === undefined ? {} : { wrote: draft.wrote }) }, call, state)
       return { response, draft, tools, offered, asks, dm, routine: a.routine?.name, wiki: a.agent.wiki === 'read', reads, runs, services: services.tools, connected: services.names, files, web: webTools }
     })
@@ -1460,7 +1470,7 @@ export class AgentReplies implements ChatAgents {
         if (state.notes && !notes) {
           return false
         }
-        const built = await this.request(c, row, a, state, notes?.prompt)
+        const built = await this.request(c, row, a, state, notes)
         if (!built) {
           return false
         }
@@ -2017,6 +2027,8 @@ export class AgentReplies implements ChatAgents {
           state.initial = undefined
           state.previousPublication = undefined
           state.recalled = undefined
+          state.notes = undefined
+          state.sentOlder = false
           state.computer = undefined
           state.told = false
           state.named = undefined
@@ -2161,7 +2173,7 @@ export class AgentReplies implements ChatAgents {
         return
       }
       // What it says next to a question may call done what it was turned back over.
-      if (question) return this.answer(row, questionMessage(question, turnedBack ? '' : outcome.text, this.limits.answer), 'done', undefined, Date.now(), { question, named: state.named, recalled })
+      if (question) return this.answer(row, questionMessage(question, turnedBack ? '' : outcome.text, this.limits.answer), 'done', undefined, Date.now(), { question, named: state.named, recalled, state })
       // The silence of one nobody mentioned, only the first time: whoever asks for it again wants an answer.
       const silent = unasked(row) && nothingToAdd(outcome.text)
       if (silent || !outcome.text.trim()) return this.nothing(row, silent)
@@ -2309,6 +2321,10 @@ export class AgentReplies implements ChatAgents {
           // Whoever decides on what it asks for hears of it, whether or not they follow the routine.
           gate.notify = new Set(proposal ? [...watched, a.routine.owner] : watched)
         }
+        // An automatic lookup has no tool result in sourcesNow. Recheck it under the publication lock.
+        if (state?.sentOlder === true && !(await notesForReply(c, a.person.id, state.contextAt, state.notes))) {
+          return false
+        }
         if (status === 'done' && !(await filesStand(c, row, a))) {
           return false
         }
@@ -2396,7 +2412,7 @@ export class AgentReplies implements ChatAgents {
   // of the person in private comes apart, as the turn that goes first. What became of what it proposed goes with
   // the messages that proposed them. `withheld`: what of it goes, without the messages deleted since the first round and
   // the summary that went with one, how many those are, and whether others say something else by now.
-  private async request(c: PoolClient, row: ReplyRow, a: Asked, state: Reading, notes?: Memory[]): Promise<{ instructions: string; input: ReplyTurn[]; background?: ReplyTurn; sent: Memory[]; withheld: { background?: ReplyTurn; count: number; edited: boolean; input: ReplyTurn[] } } | undefined> {
+  private async request(c: PoolClient, row: ReplyRow, a: Asked, state: Reading, notes?: ReplyNotes): Promise<{ instructions: string; input: ReplyTurn[]; background?: ReplyTurn; sent: ReplyNotes | undefined; withheld: { background?: ReplyTurn; count: number; edited: boolean; input: ReplyTurn[] } } | undefined> {
     const conv = a.conversation
     const channel = conv.kind === 'channel'
     // In a channel the answer is for everyone there: nothing from before the history limit, and in a closed
@@ -2528,9 +2544,10 @@ export class AgentReplies implements ChatAgents {
     }
     state.recalled = recalled
     const memory = recalledText(recalled)
-    const room = this.limits.context - used - memory.length
-    const background = notes ? privateContext(notes, forgotten ? state.summary : conv.summary, room) : undefined
-    const kept = background && forgotten ? privateContext(background.sent, undefined, room) : background
+    const room = this.limits.context - used - memory.length - (memory ? 2 : 0)
+    const background = notes ? privateContext(notes, forgotten ? state.summary : conv.summary, room, words.get(row.request_id) ?? '') : undefined
+    const sent = notes && keepSent(notes, background)
+    const kept = sent && forgotten ? privateContext(sent, undefined, room, '') : background
     if (row.by_routine && state.previousPublication === undefined) {
       state.previousPublication = input.length < this.limits.contextMessages ? await previousPublication(c, a, room) ?? null : null
     }
@@ -2560,7 +2577,7 @@ export class AgentReplies implements ChatAgents {
       instructions,
       input,
       ...privately(memory, background),
-      sent: background?.sent ?? [],
+      sent,
       withheld: { ...privately(memory, kept), count: withdrawn.size + Number(forgotten), edited, input: input.filter((t) => !withdrawn.has(t)) }
     }
   }
