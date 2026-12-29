@@ -114,6 +114,8 @@ describe("a connection link from outside", () => {
   let answers: (response: Partial<HttpResponse>) => void;
   let used: Pairing[];
   let connected: () => void;
+  // The clock of a phone never goes back, as a new one for each test would.
+  let clock = 0;
   const servers = {
     add: async (link: Pairing) => {
       used.push(link);
@@ -160,9 +162,15 @@ describe("a connection link from outside", () => {
     await vi.advanceTimersByTimeAsync(ms);
     home();
   };
-  const opens = async (link: string): Promise<void> => {
+  const arrives = async (link: string): Promise<void> => {
     phone.arrived = link;
     await settles();
+  };
+  // A question takes no answer before there was time to read it.
+  const READING = 600;
+  const opens = async (link: string): Promise<void> => {
+    await arrives(link);
+    await settles(READING);
   };
   const says = (name: string, custom = true): void => {
     answers({
@@ -175,6 +183,8 @@ describe("a connection link from outside", () => {
   beforeEach(async () => {
     vi.stubGlobal("__DEV__", false);
     vi.useFakeTimers();
+    clock += 60_000;
+    vi.advanceTimersByTime(clock);
     clearScreen();
     phone.arrived = null;
     [asked, used] = [[], []];
@@ -211,6 +221,22 @@ describe("a connection link from outside", () => {
     expect([question(), asked, used]).toStrictEqual([[], [], []]);
   });
 
+  it("is not answered by a tap that comes just as it opens, and says so with no server to say it", async () => {
+    const IGNORED =
+      "Toque ignorado: a pergunta tinha acabado de aparecer. Confira e toque de novo.";
+    await arrives(LINK);
+    button("Conectar")();
+    await settles(150);
+    button("Cancelar")();
+    await settles();
+    expect(question()).toStrictEqual([ADDRESS, WARNING, IGNORED]);
+    expect([asked, used]).toStrictEqual([[], []]);
+    await settles(450);
+    button("Conectar")();
+    await settles();
+    expect([question(), asked.length]).toStrictEqual([[], 1]);
+  });
+
   it("has the server's name in a second question, before its code is used", async () => {
     await opens(LINK);
     button("Conectar")();
@@ -225,6 +251,7 @@ describe("a connection link from outside", () => {
     ]);
     expect(JSON.stringify(asked)).not.toContain(CODE);
     expect(used).toStrictEqual([]);
+    await settles(READING);
     button("Conectar")();
     await settles();
     expect([question(), waits()]).toStrictEqual([[], true]);
@@ -250,6 +277,7 @@ describe("a connection link from outside", () => {
     button("Conectar")();
     says("Acme Works");
     await settles(600);
+    await settles(READING);
     button("Cancelar")();
     await settles(5000);
     expect([question(), waits(), used]).toStrictEqual([[], false, []]);

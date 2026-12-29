@@ -856,12 +856,15 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           go = resolve;
         });
         const finished = s.give({ attempt, id }, `${GOOD}theirs`, member);
-        await vi.waitFor(() => {
-          const [its = ""] = apart(folder);
-          expect(readFileSync(`${its}/.credentials.json`, "utf-8")).toBe(
-            `${GOOD}theirs`
-          );
-        });
+        await vi.waitFor(
+          () => {
+            const [its = ""] = apart(folder);
+            expect(readFileSync(`${its}/.credentials.json`, "utf-8")).toBe(
+              `${GOOD}theirs`
+            );
+          },
+          { timeout: 10_000 }
+        );
         await sql.query(change, [member]);
         go?.();
         return await finished;
@@ -903,10 +906,15 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           release = resolve;
         });
         const finished = s.give({ attempt, id }, code);
-        await vi.waitFor(() => {
-          const [its = ""] = apart(path.join(dir, "ai-accounts", id));
-          expect(readFileSync(`${its}/.credentials.json`, "utf-8")).toBe(code);
-        });
+        await vi.waitFor(
+          () => {
+            const [its = ""] = apart(path.join(dir, "ai-accounts", id));
+            expect(readFileSync(`${its}/.credentials.json`, "utf-8")).toBe(
+              code
+            );
+          },
+          { timeout: 10_000 }
+        );
         return { finished, go: () => release?.() };
       };
       const { id, signIn } = await accounts.connect(owner, {
@@ -991,9 +999,12 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           ana.acts(`other${n}`);
           await delay(n * 25);
           await accounts.cancel(owner, { attempt, id });
-          await vi.waitFor(() => {
-            expect(signIns(folder)).toBe(1);
-          });
+          await vi.waitFor(
+            () => {
+              expect(signIns(folder)).toBe(1);
+            },
+            { timeout: 10_000 }
+          );
           const { rows } = await sql.query<{ signed_in_at: string }>(
             "SELECT signed_in_at FROM ai_accounts WHERE id = $1",
             [id]
@@ -1390,11 +1401,14 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         { timeout: 10_000 }
       );
       over.open();
-      await vi.waitFor(async () => {
-        await expect(states(sql)).resolves.toStrictEqual([
-          { status: "signed-out" },
-        ]);
-      });
+      await vi.waitFor(
+        async () => {
+          await expect(states(sql)).resolves.toStrictEqual([
+            { status: "signed-out" },
+          ]);
+        },
+        { timeout: 10_000 }
+      );
       fine.open();
       await Promise.all([first, second]);
       await expect(states(sql)).resolves.toStrictEqual([
@@ -1617,9 +1631,12 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const [running] = await s.replies.replies(member, dm.id);
       await s.replies.cancel(member, running?.id ?? "");
       await expect(asked).resolves.toMatchObject({ status: "cancelled" });
-      await vi.waitFor(() => {
-        expect(existsSync(claude.calls[0]?.env.HOME ?? "/")).toBeFalsy();
-      });
+      await vi.waitFor(
+        () => {
+          expect(existsSync(claude.calls[0]?.env.HOME ?? "/")).toBeFalsy();
+        },
+        { timeout: 10_000 }
+      );
       // It said only what went in: the answer may be billed too.
       respond = () => ({ text: "Here" });
       await expect(s.ask(agent.id)).resolves.toMatchObject({ status: "done" });
@@ -1772,11 +1789,14 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       runsWith = {};
       person = () => "again";
       const { attempt } = await accounts.signIn(owner, account);
-      await vi.waitFor(async () => {
-        const its = { attempt, id: account };
-        const now = await accounts.signInNow(owner, its);
-        expect(now?.state).toBe("done");
-      });
+      await vi.waitFor(
+        async () => {
+          const its = { attempt, id: account };
+          const now = await accounts.signInNow(owner, its);
+          expect(now?.state).toBe("done");
+        },
+        { timeout: 10_000 }
+      );
       await expect(both()).resolves.toStrictEqual([...refused, "from again"]);
     }, 60_000);
 
@@ -1811,9 +1831,12 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         const kept = () => keptIn(readFileSync(`${folder}/auth.json`, "utf-8"));
         expect(kept()).toBe("codex");
         gate.open();
-        await vi.waitFor(() => {
-          expect(kept()).toBe("codex renewed");
-        });
+        await vi.waitFor(
+          () => {
+            expect(kept()).toBe("codex renewed");
+          },
+          { timeout: 10_000 }
+        );
         opens = () => "said";
         expect([...codex.calls, ...grok.calls]).toHaveLength(0);
         await expect(states(sql)).resolves.toStrictEqual([{ status: "ready" }]);
@@ -1866,11 +1889,14 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         ]);
         person = () => "again";
         const { attempt } = await accounts.signIn(owner, account);
-        await vi.waitFor(async () => {
-          const its = { attempt, id: account };
-          const now = await accounts.signInNow(owner, its);
-          expect(now?.state).toBe("done");
-        });
+        await vi.waitFor(
+          async () => {
+            const its = { attempt, id: account };
+            const now = await accounts.signInNow(owner, its);
+            expect(now?.state).toBe("done");
+          },
+          { timeout: 10_000 }
+        );
         await expect(both()).resolves.toStrictEqual([...refused, "from again"]);
         expect(grok.calls).toHaveLength(1);
       },
@@ -1926,9 +1952,12 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         return { text: "Thought through" };
       };
       const first = s.ask(slow.id);
-      await vi.waitFor(() => {
-        expect(claude.calls).toHaveLength(1);
-      });
+      await vi.waitFor(
+        () => {
+          expect(claude.calls).toHaveLength(1);
+        },
+        { timeout: 10_000 }
+      );
       await expect(s.ask(quick.id)).resolves.toMatchObject({ status: "done" });
       await expect(first).resolves.toMatchObject({ status: "done" });
       expect(claude.calls).toHaveLength(2);

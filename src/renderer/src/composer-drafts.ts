@@ -4,8 +4,8 @@
 // with its own, never with what someone else typed or a send of theirs still waiting for its answer.
 //
 // On a server the page reloads to reconnect (src/server's bridge): the texts are kept in this tab for that moment,
-// with the id of a send whose answer never came, and come back once, to the same account only. Images aren't: attach
-// them again.
+// with the id of a send whose answer never came, and come back once, to the same account only. Attachments aren't, nor
+// anything that says what they were: only how many each field had, for it to ask for them again.
 import { TAB_TEXTS } from '../../shared/tab-texts'
 import { type KeptDraft, MessageDraft } from './components/Attachments'
 import { sessionScope } from './session'
@@ -18,6 +18,12 @@ const drafts = new Map<string, MessageDraft>()
 const account = (): string => JSON.stringify([sessionScope(), getState().you])
 const slot = (key: string): string => `${account()}\u0000${key}`
 
+// Whether a draft has anything for the page to bring back.
+const holds = ({ text, uploadHash, lost = 0 }: KeptDraft): boolean => text.trim() !== '' || uploadHash !== undefined || lost > 0
+
+// How many attachments the tab says there were: none, unless it is a number of them.
+const countOf = (kept: unknown): number => (typeof kept === 'number' && Number.isSafeInteger(kept) ? Math.max(0, kept) : 0)
+
 // What the last reload kept, read once an account is known: dropped unread when it was someone else's.
 let stashed = true
 function restoreOnce(): void {
@@ -29,15 +35,19 @@ function restoreOnce(): void {
     const kept = JSON.parse(raw ?? 'null') as Partial<Kept> | null
     if (!kept || kept.account !== account() || !kept.drafts || typeof kept.drafts !== 'object') return
     for (const [key, d] of Object.entries(kept.drafts)) {
-      if (typeof d?.text !== 'string' || (!d.text.trim() && !d.uploadHash)) continue
-      draftFor(key).restore({
+      if (typeof d?.text !== 'string') continue
+      const draft = {
         text: d.text,
         ...(typeof d.clientId === 'string' ? { clientId: d.clientId } : {}),
         ...(typeof d.uploadHash === 'string' ? { uploadHash: d.uploadHash } : {}),
         ...(d.personalDocs === true ? { personalDocs: true as const } : {}),
         ...(d.searchWeb === true ? { searchWeb: true as const } : {}),
-        ...(typeof d.chosen === 'string' ? { chosen: d.chosen } : {})
-      })
+        ...(typeof d.chosen === 'string' ? { chosen: d.chosen } : {}),
+        lost: countOf(d.lost)
+      }
+      if (holds(draft)) {
+        draftFor(key).restore(draft)
+      }
     }
   } catch {}
 }
@@ -75,7 +85,8 @@ export function forgetComposerDrafts(): void {
   }
 }
 
-// Before the page reloads: this account's texts, and the sends among them still waiting for an answer.
+// Before the page reloads: this account's texts, the sends among them still waiting for an answer, and how many
+// attachments go with the page.
 export function keepForReload(): void {
   if (signedOut || !getState().you) return
   restoreOnce()
@@ -84,7 +95,7 @@ export function keepForReload(): void {
   for (const [k, d] of drafts) {
     if (!k.startsWith(mine)) continue
     const draft = d.kept()
-    if (draft.text.trim() || draft.uploadHash) kept.drafts[k.slice(mine.length)] = draft
+    if (holds(draft)) kept.drafts[k.slice(mine.length)] = draft
   }
   try {
     sessionStorage.setItem(RELOAD_KEY, JSON.stringify(kept))

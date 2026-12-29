@@ -87,6 +87,7 @@ Nothing in the file comes in by itself. The owner sees all of it and confirms, a
 | `<root>/acme/settings.env` | The domain, brand, image and limits. No secrets. |
 | `<root>/acme/update.json`, `<root>/acme/update-failed.log` | Only from [`update`](#move-to-another-version): how far a move to another version got, while it is under way, and what the last version that didn't work said. |
 | `<root>/_proxy/` | The proxy's settings and one site file per installation. No secrets. |
+| `<root>/_alerts/` | Only for [alerts by email](#be-told-by-email): the mail server with its password, which you write, and what was already told. |
 | Volumes `popos-acme-database`, `popos-acme-state`, `popos-acme-revocations` | The data, `server.key` and the [revocation registry](server.md#the-revocation-registry). `docker compose down -v` leaves them alone. |
 | Network `popos-acme_proxy` | Only this server and the proxy. |
 | Containers `popos-acme-database-1`, `popos-acme-server-1` | PostgreSQL 18.7 and the server, from [`deploy/compose.yaml`](../deploy/compose.yaml). |
@@ -274,9 +275,54 @@ It looks at every installation in the root and at the disk with Docker's volumes
 - less than 10% of the disk is free (`--min-free`), or it couldn't be measured;
 - a restore or an [update](#move-to-another-version) didn't finish.
 
-It exits with 1 when there is a problem, and when Docker doesn't answer or the root has no installation, so your monitoring can run it. `--json` prints the same for a program. What couldn't be measured shows as `unknown`, which is `null` in `--json`, and a problem says why. When every backup is damaged, its age says `damaged`. One installation gets 30 seconds, and one that doesn't answer doesn't hide the others.
+It exits with 1 when there is a problem, and when Docker doesn't answer or the root has no installation, so your monitoring can run it. `--json` prints the same for a program. Beside `problems`, `kinds` has one word for each of them, in the same order, which stays the same while the text changes with the hours and the sizes. `unchecked` has the kinds that this run could not look at, which doesn't make them well. What couldn't be measured shows as `unknown`, which is `null` in `--json`, and a problem says why. When every backup is damaged, its age says `damaged`. One installation gets 30 seconds, and one that doesn't answer doesn't hide the others.
 
 The command runs on the host, as whoever controls Docker, and no installation can ask for it. It changes nothing, reads each database in a read-only session, and shows only states, sizes, counts and ages: no conversation, document or name of a person.
+
+### Be told by email
+
+With `--alert`, the same command sends an email when something goes wrong and another when it is over. Run by a timer, it spares everyone from looking. It has an SMTP server and an address of the host's own, because an installation that fell can't send anything.
+
+**1. Say whom to tell.** Write `<root>/_alerts/email.env`, as the user who runs `new-client`:
+
+```bash
+mkdir -m 700 ~/.config/popos/installations/_alerts
+nano ~/.config/popos/installations/_alerts/email.env
+```
+
+```bash
+POPOS_ALERTS_TO=ops@example.com
+TUCANO_SMTP_HOST=smtp.example.com
+TUCANO_SMTP_FROM=popos@example.com
+TUCANO_SMTP_USER=popos
+TUCANO_SMTP_PASSWORD='the password'
+```
+
+`POPOS_ALERTS_TO` is one address: for more people, use a group's. The other lines are [those of a server](server.md#signing-in-by-email), and `TUCANO_SMTP_PASSWORD_FILE` works here too. Each run closes the folder to the other users of the host. No installation gets these files, and the [backups](backup.md) don't have them: write them again on a new host.
+
+**2. Try it.** This sends an email that only says it is a test. If it doesn't arrive, no alert will.
+
+```bash
+npm run installations -- --alert-test
+```
+
+**3. Schedule it.** Copy `popos-installations.service` and `popos-installations.timer` from [`deploy/systemd`](../deploy/systemd) to `/etc/systemd/system`, and set `User` and `WorkingDirectory` in the service. It is one for the whole host. With another root or other limits, add them to `ExecStart`, after `--alert`.
+
+```bash
+systemctl daemon-reload
+systemctl enable --now popos-installations.timer
+```
+
+What to expect:
+
+- **What it tells.** Everything that the command calls a problem, and also a Docker that doesn't answer and a root without installations. The email has the lines that the command shows, the names of the host's installations and the times, and nothing else.
+- **When.** The timer runs every 5 minutes. A problem is told when a later run still finds it, at least 4 minutes after the first, so within about 10 minutes. A site that misses one answer tells nobody, and neither does an update that ends sooner. The same goes for the end of a problem.
+- **How many.** One email when a problem begins and one when it is over, however long it lasts and however its numbers change. What happens in the same run goes in the same email.
+- **What can't be looked at isn't over.** While a database is down, nobody knows whether a message still waits in it, so that problem stays open until a run can look.
+- **An email that doesn't go** is sent again by the next run, also when its problem ended meanwhile. If the mail server took it and the answer was lost, it can arrive twice.
+- **How it ends.** With `--alert`, the command ends with 1 only when it couldn't tell someone or couldn't keep what it told. So a failed `popos-installations` in `systemctl --failed` means that you are not being told, and `journalctl -u popos-installations` says why, without the password. When it can't keep what it told, as on a full disk, it tells again at every run.
+
+**A host that is off, or without internet, sends no email.** Only something outside it can notice that, such as a monitor that asks for each company's address.
 
 ## Remove one
 
@@ -323,7 +369,7 @@ After the first publication, look at the package's visibility on GitHub: a packa
 ## What is not here yet
 
 - A [restore](backup.md) tried on a real server with real storage and a real amount of data.
-- A history of how each installation was, and alerts of its own: [`installations`](#see-how-they-all-are) shows how they are now.
+- A history of how each installation was, and one page for the team with those of every host: [`installations`](#see-how-they-all-are) shows how those of one host are now, and [tells by email](#be-told-by-email) when that changes.
 - A command that [removes an installation](#remove-one).
 - Going back to an older version days after the [update](#move-to-another-version), without a restore on another host.
 

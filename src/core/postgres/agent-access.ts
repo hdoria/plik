@@ -58,19 +58,20 @@ export interface AskedMessage {
   joined_after_seq: string | null
 }
 
-// Those of these messages that are still there, not deleted, and from after this person last came in.
-export async function askedMessages(c: PoolClient, personId: string, ids: readonly string[]): Promise<AskedMessage[]> {
-  const { rows } = await c.query<AskedMessage>(
-    `SELECT m.id, m.conversation_id, m.seq, m.at, m.text, m.author_kind, m.author_id, m.thread_id, m.sent_with_handles, m.routine_revision, p.joined_after_seq FROM messages m
-     LEFT JOIN conversation_people p ON p.conversation_id = m.conversation_id AND p.person_id = $2
-     WHERE m.id = ANY($1) AND m.deleted_at IS NULL AND (p.kept_access OR p.joined_after_seq IS NULL OR m.seq > p.joined_after_seq)`,
-    [ids, personId]
+// Those of these messages that are still there, not deleted, and from after the person each is read for last came in.
+export async function askedMessages(c: PoolClient, asked: readonly { id: string; personId: string }[]): Promise<(AskedMessage & { asked_by: string })[]> {
+  const { rows } = await c.query<AskedMessage & { asked_by: string }>(
+    `SELECT a.person_id AS asked_by, m.id, m.conversation_id, m.seq, m.at, m.text, m.author_kind, m.author_id, m.thread_id, m.sent_with_handles, m.routine_revision, p.joined_after_seq
+     FROM unnest($1::text[], $2::text[]) AS a(id, person_id) JOIN messages m ON m.id = a.id
+     LEFT JOIN conversation_people p ON p.conversation_id = m.conversation_id AND p.person_id = a.person_id
+     WHERE m.deleted_at IS NULL AND (p.kept_access OR p.joined_after_seq IS NULL OR m.seq > p.joined_after_seq)`,
+    [asked.map((one) => one.id), asked.map((one) => one.personId)]
   )
   return rows
 }
 
-// What stillAsked looks at. The rule is one, wherever it reads: in the database, one after the other, or in what a
-// snapshot read at once for many requests (proposal-approval.ts).
+// What stillAsked looks at. The rule is one, wherever it reads: in the database, one after the other, or in what was
+// read at once for many requests (proposal-standing.ts).
 export interface AskedReads {
   agent: (id: string) => Promise<AgentRecord | undefined>
   conversation: (id: string) => Promise<Conversation | undefined>
@@ -91,7 +92,7 @@ export const askedReads = (c: PoolClient, locks: boolean): AskedReads => ({
   conversation: async (id) => await conversationAt(c, id, locks ? 'FOR SHARE' : undefined),
   historyLimit: async () => await historyLimit(c),
   message: async (personId, id) => {
-    const [message] = await askedMessages(c, personId, [id])
+    const [message] = await askedMessages(c, [{ id, personId }])
     return message
   },
   others: async (personId) => {

@@ -483,7 +483,8 @@ export class PostgresChatPages {
   }
 
   // What is "For you" for whoever runs the installation changed: a month's limit on AI use or the room for files is
-  // near, or some of that room was freed. A page not told reads it when it opens.
+  // near, some of that room was freed, or a change proposed to the wiki waits or was decided. A page not told reads it
+  // when it opens.
   async tellAdministrators(): Promise<void> {
     try {
       for (const id of await administratorIds(this.pool)) {
@@ -605,10 +606,12 @@ export class PostgresChatPages {
     const current = () => revision === this.accessRevision
     this.staleAgentsThrough = this.chat.posted
     // At once, before anything is read (a caller may not wait): an opening read before this change is read again
-    // before it goes out, and what a line holds of agents' instructions and access goes. That opening, read again,
-    // has them as they are now; the news below follows it.
+    // before it goes out, and what a line holds of the people and of agents' instructions and access goes. That
+    // opening, read again, has them as they are now; the news below follows it. The people go only here: news about
+    // agents may come after a list read since, which stays.
     for (const line of this.lines.values()) {
       line.access++
+      line.held = line.held.filter((e) => e.type !== 'people')
       forgetAgentAccess(line)
     }
     try {

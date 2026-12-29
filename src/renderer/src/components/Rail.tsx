@@ -359,8 +359,8 @@ export const Rail = (): ReactNode => {
           label={
             desktop.peek ? L("ui.desktop.collapse") : L("ui.desktop.expand")
           }
-          onClick={() => {
-            desktop.toggle();
+          onClick={(e) => {
+            desktop.toggle(e);
           }}
           onKeyDown={pressOnce}
         >
