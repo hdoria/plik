@@ -992,12 +992,13 @@ time.sleep(20)`;
   it("say nothing to who came in just before they ended", () => {
     // Which is how the link knows that one is only on its way back.
     const said = inLink(`const { connect } = await import("node:net");
-      const { once } = await import("node:events");
+      // Just started, so it is still there to hear, closed before its ten seconds.
+      await renewed();
       await opened(box, "mine");
       const late = connect(door).on("error", () => {});
-      await once(late, "connect");
+      await new Promise((r) => late.once("connect", r));
       await box.close("mine");
-      const over = once(late.resume(), "close");
+      const over = new Promise((r) => late.resume().once("close", r));
       late.write(JSON.stringify({ env: "late", lifeMs: 60_000, op: "open" }) + "\\n");
       await over;
       return late.bytesRead;`);

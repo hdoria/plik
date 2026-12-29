@@ -201,6 +201,18 @@ describe.runIf(process.platform === "linux")("a call to a box", () => {
       expect(asked).toStrictEqual(["open", "open", "run", "close"]);
     });
 
+    it("waits for one that hung up before it heard", async () => {
+      const asked = says("open", []);
+      door.once("connection", (line: Socket) => {
+        line.destroy();
+      });
+      await expect(checked(box)).resolves.toStrictEqual({
+        says: "closed",
+        standing: "closed",
+      });
+      expect(asked).toStrictEqual(["open", "run", "close"]);
+    });
+
     it("waits no longer for one that only hangs up", async () => {
       let now = Date.now();
       vi.spyOn(Date, "now").mockImplementation(() => now);

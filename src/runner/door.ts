@@ -79,8 +79,8 @@ export async function tell(
     most?: number;
     rest?: (said: Record<string, unknown>, link: Socket) => Promise<void>;
     signal?: AbortSignal | undefined;
-    // What it is that the other side hung up without a byte of an answer. It
-    // may have done what it was asked, so only who can ask again says "away".
+    // What to call it when the other side hangs up without a byte of an answer.
+    // It may have done what it was asked, so only who can ask again says "away".
     unanswered?: "away" | "broken";
   } = {}
 ): Promise<Record<string, unknown>> {
