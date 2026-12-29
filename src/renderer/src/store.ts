@@ -2803,7 +2803,9 @@ export const closePanel = (): void => {
 export const widenPanel = (wide: boolean): void => set((s) => ({ ...s, panelWide: wide && !!s.panel }))
 export const openThread = (messageId: string, focus?: string): void => {
   // Keep a panel opened from a folded DM alive with its draft, even if a new reply restores the thread.
-  const fromArchive = messageById(state, messageId)?.threadArchivedAt !== undefined
+  const previous = state.panel
+  const alreadyOpen = previous?.kind === 'thread' && previous.id === messageId && previous.fromArchive === true
+  const fromArchive = alreadyOpen || messageById(state, messageId)?.threadArchivedAt !== undefined
   openPanel({ kind: 'thread', id: messageId, ...(fromArchive && { fromArchive: true }), ...(focus && { focus, token: Date.now() }) })
 }
 export const openWork = (job: string, at?: WorkPlace): void => openPanel({ kind: 'work', job, ...(at ? { at } : {}), token: Date.now() })

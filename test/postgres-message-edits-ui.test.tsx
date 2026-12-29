@@ -25,11 +25,13 @@ const { document, window } = parseHTML(
   '<html><body><div id="root"></div></body></html>'
 );
 Object.assign(document, { oninput: null });
+Object.assign(window.HTMLElement.prototype, { scrollIntoView: noop });
 Object.assign(window, { tucano: { onNavigate() {}, viewing() {} } });
 Object.assign(globalThis, {
   window,
   document,
   HTMLElement: window.HTMLElement,
+  CSS: { escape: (value: string) => value, supports: () => false },
   Node: window.Node,
   IS_REACT_ACT_ENVIRONMENT: true,
   localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
@@ -445,6 +447,44 @@ describe("archiving a thread", () => {
     });
   });
 
+  it("opens a restored Leve panel without a precomputed archive mark", async () => {
+    await show(
+      [
+        { ...marked, conversationId: dm.id },
+        { ...reply, conversationId: dm.id },
+      ],
+      { conversation: dm, light: true }
+    );
+    await act(async () => {
+      store.openPanel({ kind: "thread", id: mine.id });
+      root.render(<LeveConversation id={dm.id} Replies={Replies} />);
+    });
+    expect(document.querySelector(".lvt-replies")?.textContent).toContain(
+      reply.text
+    );
+    await changed({ ...mine, conversationId: dm.id });
+    expect(document.querySelector(".lvt-replies")?.textContent).toContain(
+      reply.text
+    );
+  });
+
+  it("opens a Leve search hit when the folded root arrives later", async () => {
+    await show([], { conversation: dm, light: true, since: 13 });
+    const page = [
+      { ...marked, conversationId: dm.id },
+      { ...reply, conversationId: dm.id },
+    ];
+    inThread.mockResolvedValue(page);
+    await act(async () => {
+      store.openThread(mine.id, reply.id);
+      root.render(<LeveConversation id={dm.id} Replies={Replies} />);
+    });
+    expect(inThread).toHaveBeenCalledOnce();
+    expect(document.querySelector(".lvt-replies")?.textContent).toContain(
+      reply.text
+    );
+  });
+
   it("keeps the draft in an archived Leve panel while another person brings the thread back", async () => {
     const first = { ...mine, conversationId: dm.id };
     await show(
@@ -471,6 +511,12 @@ describe("archiving a thread", () => {
       draft!.dispatchEvent(new window.Event("input", { bubbles: true }));
     });
     await changed(first);
+    expect(document.querySelector<HTMLTextAreaElement>(selector)?.value).toBe(
+      "A draft"
+    );
+    await act(async () => {
+      store.openThread(first.id, reply.id);
+    });
     expect(document.querySelector<HTMLTextAreaElement>(selector)?.value).toBe(
       "A draft"
     );

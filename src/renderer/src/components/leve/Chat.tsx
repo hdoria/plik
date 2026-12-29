@@ -8,7 +8,7 @@ import { newestDraft } from '../../tuca-screen'
 import { STORE } from '../../../../shared/store'
 import { L } from '../../../../shared/lang'
 import { isTeam, type Agent, type Conversation } from '../../../../shared/types'
-import { amAdmin, ensureTuca, getState, markRead, messagesIn, navigate, sendMessage, useStore } from '../../store'
+import { amAdmin, ensureTuca, getState, loadThread, markRead, messagesIn, navigate, openPanel, sendMessage, useStore } from '../../store'
 import { lastSaid, tucaConversations, tucaOf, tucaTitle } from '../../tuca-conversations'
 import { Composer, MessageList } from '../Conversation'
 import { AgentAvatar, Icon, TucaMark } from '../ui'
@@ -111,8 +111,22 @@ export function LeveConversation({ id, focus, Replies }: { id: string; focus?: s
   // which gets only what came of it (the instructions it wrote, to approve).
   const study = colleague?.specialty?.threadId
   const shown = study ? opening.filter((m) => m.id !== study && m.threadId !== study) : opening
+  // A link, a restored panel or a search hit can arrive before the root. Decide once,
+  // when it is here. An inline reply needs no panel, a folded thread keeps its own composer.
+  const { target } = useStore((s) => ({ target: s.panel?.kind === 'thread' ? s.panel : null }))
+  const panel = Replies && onPostgres() ? target : null
+  const first = panel ? shown.find(m => m.id === panel.id) : undefined
+  useEffect(() => {
+    if (!panel || getState().panel !== panel) { return }
+    if (!first) {
+      void loadThread(panel.id)
+      return
+    }
+    if (panel.fromArchive !== true) {
+      openPanel(first.threadArchivedAt === undefined ? null : { ...panel, fromArchive: true })
+    }
+  }, [panel, first])
   // Studying and nothing said yet: no "write what you need" over a field that isn't there.
-  const thread = useStore((s) => s.panel?.kind === 'thread' && s.panel.fromArchive === true ? s.panel.id : undefined)
   const bare = colleague !== undefined && isStudying(colleague) && shown.length === 0
   if (!conv)
     return (
@@ -121,8 +135,8 @@ export function LeveConversation({ id, focus, Replies }: { id: string; focus?: s
         <p className="lv-calm">{L('ui.leve.chat.thisConversationNoLonger')}</p>
       </div>
     )
-  if (Replies && onPostgres() && thread !== undefined && shown.some(m => m.id === thread)) {
-    return <div className="lv-chat lvt-group-page has-side"><Replies conv={conv} rootId={thread} members={members} /></div>
+  if (Replies && panel?.fromArchive === true && first) {
+    return <div className="lv-chat lvt-group-page has-side"><Replies conv={conv} rootId={first.id} members={members} /></div>
   }
   return (
     <div className="lv-chat">
