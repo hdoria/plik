@@ -1,6 +1,6 @@
 {
-  "displayName": "PopOS",
-  "shortName": "PopOS",
+  "displayName": "Plik",
+  "shortName": "Plik",
   "server": "",
   "icons": {
     "app": "build/icon.png",

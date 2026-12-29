@@ -4,11 +4,11 @@ import { describe, expect, it } from 'vitest'
 import { bootScreen } from '../src/shared/boot-screen'
 
 describe('the opening screen', () => {
-  it('has the Tuca at work, what is happening, a bar, and the slow-connection word (hidden until it is slow)', () => {
+  it('has the key at work, what is happening, a bar, and the slow-connection word (hidden until it is slow)', () => {
     const html = bootScreen({ title: 'Carregando seu Tucano', slow: 'Está demorando mais que o normal.' })
     expect(html).toContain('class="boot-wait"')
     expect(html).toContain('role="status"')
-    expect(html).toContain('avatar--tuca is-busy') // his beak goes, as when he works
+    expect(html).toContain('boot-wait__key')
     expect(html).toContain('<p class="boot-wait__title">Carregando seu Tucano</p>')
     expect(html).toContain('class="boot-wait__bar"')
     expect(html).toContain('<p class="boot-wait__slow">Está demorando mais que o normal.</p>')
@@ -33,15 +33,15 @@ describe('the opening screen', () => {
     expect(html).not.toContain('<script>')
   })
 
-  it("has a company's own icon in the toucan's place, and the toucan as ever without one", () => {
+  it("has a company's own icon in the key's place, and the key without one", () => {
     const html = bootScreen({ title: 't', slow: 's', icon: '/os/brand/icon.png?v=a_1' })
     expect(html).toContain('<span class="boot-wait__icon" style="background-image:url(&quot;/os/brand/icon.png?v=a_1&quot;)" aria-hidden="true"></span><p class="boot-wait__title">')
-    expect(html).not.toContain('avatar--tuca')
+    expect(html).not.toContain('boot-wait__key')
     expect(html).not.toContain('<img')
     expect(bootScreen({ title: 't', slow: 's', icon: null })).toBe(bootScreen({ title: 't', slow: 's' }))
   })
 
-  it("gives the icon the toucan's size before it comes: an empty box has none of its own", () => {
+  it("gives the icon the key's size before it comes: an empty box has none of its own", () => {
     const css = readFileSync(new URL('../src/renderer/src/styles.css', import.meta.url), 'utf-8')
     expect(bootScreen({ title: 't', slow: 's' })).toContain('width="64" height="64"')
     expect(css).toMatch(/\.boot-wait__icon \{\s+width: 64px;\s+height: 64px;/u)

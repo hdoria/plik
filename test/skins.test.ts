@@ -61,7 +61,7 @@ describe('the looks', () => {
     for (const skin of SKINS) expect(Object.keys(colors(skin, 'dark')).filter((k) => !k.startsWith('art-')).sort(), skin).toEqual(names)
   })
 
-  it.each(['delta', 'popcode'] as const)('keeps the %s workspace and server indicator visible in both modes', (skin) => {
+  it.each(['delta', 'popcode', 'plik'] as const)('keeps the %s workspace and server indicator visible in both modes', (skin) => {
     for (const side of ['light', 'dark'] as const) {
       const c = colors(skin, side)
       expect(contrast(c['art-logo']!, c['art-sky']!)).toBeGreaterThanOrEqual(4.5)
@@ -108,12 +108,13 @@ describe('the look a workspace starts in', () => {
   const dirs: string[] = []
   afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }) })
 
-  it('is the forest on a new install, and paper on one from before the looks', () => {
+  it('is the keyboard on a new install, and paper on one from before the looks', () => {
     const dir = mkdtempSync(join(tmpdir(), 'tucano-skins-'))
     dirs.push(dir)
     const db = new Db(join(dir, 'tucano.db'))
     // Nothing chosen: what an install from before the looks has.
     expect(db.getSettings({} as never).skin ?? DEFAULT_SKIN).toBe('papel')
+    expect(NEW_INSTALL_SKIN).toBe('plik')
     initializeWorkspace(db, {})
     expect(db.getSettings({} as never).skin).toBe(NEW_INSTALL_SKIN)
     db.close()

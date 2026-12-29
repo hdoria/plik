@@ -126,7 +126,7 @@ describe('the usage data, from the real core', () => {
     expect(Object.keys(turn).sort()).toEqual(expect.arrayContaining(['engine', 'model', 'origin', 'status', 'duration_ms', 'tool_calls', 'compacted']))
     expect(captured.find((c) => c.event.payload.name === 'routine_run')!.event.payload.properties).toMatchObject({ trigger: 'manual' })
     expect(captured.find((c) => c.event.payload.name === 'connector_added')!.event.payload.properties).toMatchObject({ type: 'custom' })
-    expect(captured.find((c) => c.event.payload.name === 'app_opened')!.event.payload.properties).toMatchObject({ client: 'desktop', lang: expect.any(String), theme: 'system', skin: 'mata' })
+    expect(captured.find((c) => c.event.payload.name === 'app_opened')!.event.payload.properties).toMatchObject({ client: 'desktop', lang: expect.any(String), theme: 'system', skin: 'plik' })
     expect(captured.filter((c) => c.event.payload.name === 'skin_chosen').map((c) => c.event.payload.properties['skin'])).toEqual(['olinda'])
   })
 

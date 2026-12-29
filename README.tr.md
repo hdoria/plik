@@ -1,10 +1,10 @@
-> **PopOS sürümü.** [PostgreSQL sunucusunu](docs/server.md) ve [masaüstü istemcisini](docs/desktop-client.md) bu depodan derleyin. Her iki istemci de sunucuya bağlanır. Eski SQLite verileri diskte kalır. Aşağıdaki özellikler ve ilk çalıştırma adımları özgün Tucano sürümüne aittir.
+> **Plik sürümü.** [PostgreSQL sunucusunu](docs/server.md) ve [masaüstü istemcisini](docs/desktop-client.md) bu depodan derleyin. Her iki istemci de sunucuya bağlanır. Eski SQLite verileri diskte kalır. Aşağıdaki özellikler ve ilk çalıştırma adımları özgün Tucano sürümüne aittir.
 
 <div align="center">
 
-<img src="build/icon.png" width="112" alt="Tucano">
+<img src="build/icon.png" width="112" alt="Plik">
 
-# Tucano
+# Plik
 
 **Yapay zeka ajanlarından oluşan ekibiniz, kendi bilgisayarınızda. Sizin kurallarınızla.**
 
@@ -114,13 +114,13 @@ claude auth login
 
 Windows'ta PowerShell içinde: `irm https://claude.ai/install.ps1 | iex`, ardından `claude auth login`. Codex mi tercih edersiniz? `npm install -g @openai/codex`. Tucano içinden oturum açacaksınız.
 
-**2. PopOS'u kurun.** Masaüstü uygulaması şirketinizin PopOS sunucusunu açar; bu yüzden sunucuyu yöneten kişiden bir giriş bağlantısı alın. **Henüz yayımlanmış bir yükleyici yok:** [sürümler sayfası](https://github.com/hdoria/popos/releases) boş; `install.sh` ve `install.ps1` oradan indirdiği için ilk sürüme kadar çalışmaz. Şimdilik uygulamayı, kullanılacağı bilgisayarda [bu deponun kodundan](#geliştirme), Node 24+ ile ve `npm install` sonrasında derleyin:
+**2. Plik'u kurun.** Masaüstü uygulaması şirketinizin Plik sunucusunu açar; bu yüzden sunucuyu yöneten kişiden bir giriş bağlantısı alın. **Henüz yayımlanmış bir yükleyici yok:** [sürümler sayfası](https://github.com/hdoria/popos/releases) boş; `install.sh` ve `install.ps1` oradan indirdiği için ilk sürüme kadar çalışmaz. Şimdilik uygulamayı, kullanılacağı bilgisayarda [bu deponun kodundan](#geliştirme), Node 24+ ile ve `npm install` sonrasında derleyin:
 
 - **Mac üzerinde:** `npm run install-app`, `PopOS.app` uygulamasını derler ve **Uygulamalar**'a koyar.
 - **Linux üzerinde:** `npm run build && npx electron-builder --linux deb AppImage --publish never`, `popos-linux-*.deb` ve `popos-linux-*.AppImage` dosyalarını `dist/` içine bırakır. Ubuntu 24.04 ve sonrasında .deb'i tercih edin: Electron uygulamalarının orada ihtiyaç duyduğu AppArmor profilini kurar.
 - **Windows üzerinde:** `npm run dist:win`, yükleyiciyi `dist/popos-win-x64.exe` olarak bırakır. Kod imzalı değildir; Windows bilgisayarınızı koruduğunu söylerse **Ek bilgi**, ardından **Yine de çalıştır** seçeneğine tıklayın.
 
-PopOS ve Tucano ayrı uygulamalardır: her birinin kendi klasörü, verileri ve bağlantıları vardır ve ikisi aynı bilgisayara kurulabilir.
+Plik ve Tucano ayrı uygulamalardır: her birinin kendi klasörü, verileri ve bağlantıları vardır ve ikisi aynı bilgisayara kurulabilir.
 
 **Bir sunucuda** (örneğin bir VPS): bu fork pencere olmadan çalışır; insanlar onu bir tarayıcıdan veya [masaüstü istemcisinden](docs/desktop-client.md) kullanır. Kendine ait bir PostgreSQL veritabanı gerekir. `TUCANO_DATABASE_URL` ve `TUCANO_INSTALLATION_ID` değerlerini ayarlayın, ardından bu depodaki imajı Docker Compose ile derleyip başlatın. Sunucunun `owner` komutu sahibi bir kez oluşturur, `pair` ise bir cihazda oturum açan tek kullanımlık bir bağlantı üretir. Bkz. [docs/server.md](docs/server.md).
 

@@ -1,13 +1,13 @@
 import SwiftUI
 import TucanoCore
 
-// The pieces the first minutes share (Home, Scanner, Join, Onboarding): the orange blob the toucan
+// The pieces the first minutes share (Home, Scanner, Join, Onboarding): the backdrop the app icon
 // sits on, the bar with Voltar and the step dots, chips that wrap, and what an invite leaves for
 // the steps after it (it was an invite; what the person said they do).
 
 extension Theme {
-    /// The warm orange the toucan sits on in the first minutes (the blob, the scanner's frame).
-    static let onboardingBlob = dynamic(light: 0xF08A3E, dark: 0xD9702A)
+    /// The app icon backdrop and scanner frame.
+    static let onboardingBlob = dynamic(light: 0x5B34D6, dark: 0x7DEBC3)
 }
 
 /// A soft, uneven round shape: each corner its own pair of radii, as a fraction of the size
@@ -45,19 +45,19 @@ struct BlobShape: Shape {
     }
 }
 
-/// The toucan on its blob: the welcome's, smaller on "Achamos seu servidor".
-struct ToucanOnBlob: View {
+/// The app icon on its backdrop: the welcome's, smaller on "Achamos seu servidor".
+struct ProductOnBlob: View {
     var blob: CGFloat = 250
-    var toucan: CGFloat = 196
+    var iconSize: CGFloat = 196
     var shape = BlobShape()
 
     var body: some View {
         ZStack {
             shape.fill(Theme.onboardingBlob).frame(width: blob, height: blob)
-            Image("Toucan").resizable().scaledToFill()
-                .frame(width: toucan, height: toucan)
-                .clipShape(RoundedRectangle(cornerRadius: toucan * 0.265, style: .continuous))
-                .shadow(color: Color(red: 120 / 255, green: 48 / 255, blue: 10 / 255).opacity(0.28), radius: toucan * 0.1, y: toucan * 0.08)
+            Image("ProductMark").resizable().scaledToFill()
+                .frame(width: iconSize, height: iconSize)
+                .clipShape(RoundedRectangle(cornerRadius: iconSize * 0.265, style: .continuous))
+                .shadow(color: Color(red: 29 / 255, green: 30 / 255, blue: 44 / 255).opacity(0.28), radius: iconSize * 0.1, y: iconSize * 0.08)
         }
         .accessibilityHidden(true)
     }

@@ -1,20 +1,20 @@
 {
   "expo": {
-    "name": "Tucano",
+    "name": "Plik",
     "slug": "tucano",
     "scheme": "tucano",
     "version": "1.4.0",
     "orientation": "portrait",
     "icon": "./assets/app-icon.png",
     "userInterfaceStyle": "automatic",
-    "backgroundColor": "#F4EFE6",
+    "backgroundColor": "#F5F6FC",
     "android": {
       "package": "sh.tucano.android",
       "versionCode": 7,
       "version": "1.4.0",
       "userInterfaceStyle": "automatic",
       "adaptiveIcon": {
-        "backgroundColor": "#F3EEE4",
+        "backgroundColor": "#FFC928",
         "foregroundImage": "./assets/adaptive-icon.png",
         "monochromeImage": "./assets/adaptive-icon.png"
       },
@@ -78,13 +78,13 @@
       [
         "expo-splash-screen",
         {
-          "image": "./assets/toucan.png",
+          "image": "./assets/app-icon.png",
           "imageWidth": 160,
           "resizeMode": "contain",
-          "backgroundColor": "#F4EFE6",
+          "backgroundColor": "#F5F6FC",
           "dark": {
-            "image": "./assets/toucan.png",
-            "backgroundColor": "#121110"
+            "image": "./assets/app-icon.png",
+            "backgroundColor": "#1D1E2C"
           }
         }
       ],
