@@ -4225,6 +4225,8 @@
   "ui.attachments.fileSentP": "File sent: `{p}`",
   "ui.attachments.image": "image",
   "ui.attachments.lostOnReload": "{count, plural, one {The page reloaded and your attachment wasn't kept. Attach it again to send it.} other {The page reloaded and your # attachments weren't kept. Attach them again to send them.}}",
+  "ui.attachments.choicesLostOnReload": "The page reloaded and what you had ticked for this message wasn't kept: {choices}. It only counts if you tick it again.",
+  "ui.attachments.choicesLostToo": "What you had ticked for this message wasn't kept either: {choices}. It only counts if you tick it again.",
   "ui.attachments.nameCouldntBeOpened": "{name} couldn't be opened.",
   "ui.attachments.nameCouldntBeOpenedTrySaving": "{name} couldn't be opened. Try saving it again or send another image.",
   "ui.attachments.nameIsEmpty": "{name} is empty.",
