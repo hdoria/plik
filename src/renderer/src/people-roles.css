@@ -89,6 +89,21 @@
     padding-left: 0;
   }
 }
+/* On a wider window too, what can be done goes under the name before it squeezes it into a column of a few letters: the
+   list of conversations takes up to half of the window, and marks and written buttons take most of the rest. The name
+   stays beside its picture. */
+@media (width > 560px) {
+  .people-roles__person > .person-row__who,
+  .people-roles__invite > .person-row__who,
+  .people-roles__role-row > .person-row__who {
+    flex-basis: min(220px, calc(100% - 42px));
+  }
+  .people-roles__person > .people-roles__actions,
+  .people-roles__invite > .people-roles__actions,
+  .people-roles__role-row > .people-roles__actions {
+    margin-left: auto;
+  }
+}
 /* As icons, what can be done with a team or a role fits beside its name on a narrow window too. Only as icons: a row
    with choices and written buttons, as an AI account's, still needs the whole line to wrap in. */
 @media (max-width: 560px) and (hover: hover) and (pointer: fine) {

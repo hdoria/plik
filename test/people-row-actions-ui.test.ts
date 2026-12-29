@@ -49,7 +49,7 @@ const PHONE: BrowserContextOptions = {
 const visit = async (
   options: BrowserContextOptions,
   check: (page: Page) => Promise<void>,
-  lang = "pt"
+  query = "lang=pt"
 ): Promise<void> => {
   const context = await browser?.newContext(options);
   const page = await context?.newPage();
@@ -63,7 +63,7 @@ const visit = async (
   try {
     await serve(page.context());
     await untilReady(page, "people, teams and accounts", async () => {
-      await page.goto(`${FIXTURE_PAGE}?lang=${lang}`);
+      await page.goto(`${FIXTURE_PAGE}?${query}`);
       await page.locator('[data-person="Ana Fictícia"]').waitFor();
       await page.locator('[data-team="Vendas"]').waitFor();
       await page.getByTestId("shared-invite").waitFor();
@@ -178,6 +178,58 @@ const fit = async (page: Page): Promise<Fit> =>
       width: Math.round(Math.min(...boxes.map(({ box }) => box.width))),
     };
   });
+
+// What is wrong with the rows at this width: a name in a column too thin to read, away from its picture, or with what can
+// be done neither beside it nor under it, at the end of the row. A team's or a role's icons stay beside its name on a
+// phone's width with a mouse, however thin.
+const names = async (page: Page, at: string): Promise<string[]> =>
+  await page.evaluate(
+    ([where, least]) => {
+      const phone = window.innerWidth <= 560;
+      const wrong = [
+        ...document.querySelectorAll<HTMLElement>(".people-roles .table__row"),
+      ].flatMap((row) => {
+        const who = row
+          .querySelector(":scope > .person-row__who")
+          ?.getBoundingClientRect();
+        const acts = row
+          .querySelector(":scope > .people-roles__actions")
+          ?.getBoundingClientRect();
+        if (!who || !acts) {
+          return [];
+        }
+        const picture = row
+          .querySelector(":scope > :first-child:not(.person-row__who)")
+          ?.getBoundingClientRect();
+        const { paddingRight } = getComputedStyle(row);
+        const end =
+          row.getBoundingClientRect().right -
+          Number(paddingRight.replace("px", ""));
+        const beside =
+          acts.left >= who.right - 1 &&
+          acts.top < who.bottom &&
+          acts.bottom > who.top;
+        const under = acts.top >= who.bottom - 1;
+        const says = [
+          ...(who.width < least &&
+          !(phone && row.classList.contains("people-roles__role-row"))
+            ? [`a name ${Math.round(who.width)} wide`]
+            : []),
+          ...(picture && who.left < picture.right ? ["a picture apart"] : []),
+          ...(beside || under ? [] : ["the actions out of place"]),
+          ...(!phone && Math.abs(acts.right - end) > 1
+            ? [`the actions ${Math.round(end - acts.right)} from the end`]
+            : []),
+        ];
+        const name = row.querySelector("strong")?.textContent;
+        return says.map((what) => `${where}, ${name}: ${what}`);
+      });
+      return document.documentElement.scrollWidth > window.innerWidth
+        ? [...wrong, `${where}: the page goes sideways`]
+        : wrong;
+    },
+    [at, 200] as const
+  );
 
 describe.skipIf(!browser)("the actions of each row", () => {
   beforeAll(async () => {
@@ -443,7 +495,43 @@ describe.skipIf(!browser)("the actions of each row", () => {
           expect(height).toBeGreaterThanOrEqual(touch ? 44 : 28);
         }
       },
-      lang
+      `lang=${lang}`
+    );
+  });
+
+  it.each(
+    ["en", "pt", "tr"].flatMap((lang) => [
+      { lang, touch: false },
+      { lang, touch: true },
+    ])
+  )("leave the name room to be read: %o", async ({ lang, touch }) => {
+    await visit(
+      touch ? PHONE : WIDE,
+      async (page) => {
+        await page.locator('[data-runner="runner"]').waitFor();
+        await page.locator('[data-state="ready"]').waitFor();
+        // The link for several people, and seven invites.
+        await page.locator(".people-roles__invite").nth(7).waitFor();
+        const found = [];
+        for (const width of [390, 560, 561, 570, 620, 680, 800, 1280]) {
+          // oxlint-disable-next-line no-await-in-loop -- one width after the other, on one page
+          await page.setViewportSize({ height: 844, width });
+          // oxlint-disable-next-line no-await-in-loop -- as above
+          found.push(...(await names(page, `${width}`)));
+        }
+        // Beside the list of conversations, which takes up to half of the window (sidebar-size.ts).
+        await page.addStyleTag({
+          content: "@media (width > 760px) { .app { padding-left: 50% } }",
+        });
+        for (const width of [761, 800, 900, 1024, 1280]) {
+          // oxlint-disable-next-line no-await-in-loop -- as above
+          await page.setViewportSize({ height: 844, width });
+          // oxlint-disable-next-line no-await-in-loop -- as above
+          found.push(...(await names(page, `${width} beside the list`)));
+        }
+        expect(found).toStrictEqual([]);
+      },
+      `lang=${lang}&marks`
     );
   });
 });
