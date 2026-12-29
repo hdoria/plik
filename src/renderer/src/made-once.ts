@@ -1,12 +1,13 @@
 import type { ConnectOutcome } from "../../shared/connections";
 import type { Doc, DocFolder } from "../../shared/docs";
 // A memory of mine, a message kept in the wiki, an agent, a file or a new folder of
-// Documentos, a service connected and a to-do of mine: on PostgreSQL, each is made once however many
-// times it is sent before the server confirms it
+// Documentos, a service connected, a to-do of mine, a card of a team's board and a comment on one: on PostgreSQL,
+// each is made once however many times it is sent before the server confirms it
 // (unconfirmed-requests.ts). Held for the whole page, since the screen that asked
 // may be left and opened again meanwhile.
 import { cleanName } from "../../shared/names";
 import type { Params } from "../../shared/rpc";
+import type { TeamCard, TeamCardComment } from "../../shared/team-board";
 import type {
   Agent,
   MemoryScope,
@@ -26,6 +27,8 @@ const docs = new UnconfirmedRequests<Doc>();
 const folders = new UnconfirmedRequests<DocFolder>();
 const services = new UnconfirmedRequests<ConnectOutcome>();
 const tasks = new UnconfirmedRequests<Task>();
+const teamCards = new UnconfirmedRequests<TeamCard>();
+const teamComments = new UnconfirmedRequests<TeamCardComment>();
 // The names of the agents asked for whose answer was lost: each may have been made.
 let lostNames = new Set<string>();
 
@@ -37,6 +40,8 @@ export const forgetUnconfirmed = (): void => {
   folders.clear();
   services.clear();
   tasks.clear();
+  teamCards.clear();
+  teamComments.clear();
   lostNames = new Set();
 };
 
@@ -191,3 +196,26 @@ export const saveTaskOnce = async (task: TaskInput): Promise<Task> => {
     async (clientId) => await call("saveTask", { clientId, task })
   );
 };
+
+// A new card on top of the first column of a team's board. Those boards are on PostgreSQL only.
+export const addTeamCardOnce = async (
+  team: string,
+  title: string
+): Promise<TeamCard> =>
+  await teamCards.send(
+    JSON.stringify([team, title]),
+    async (clientId) =>
+      await call("saveTeamCard", { card: { title }, clientId, team })
+  );
+
+// The same, for something new said on a card. The server doesn't keep the spaces around it.
+export const addTeamCommentOnce = async (
+  team: string,
+  card: string,
+  text: string
+): Promise<TeamCardComment> =>
+  await teamComments.send(
+    JSON.stringify([team, card, text.trim()]),
+    async (clientId) =>
+      await call("saveTeamCardComment", { card, clientId, team, text })
+  );
