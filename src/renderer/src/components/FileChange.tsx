@@ -110,14 +110,18 @@ function useOffer(target: Target | undefined, open: boolean) {
           target,
         });
       },
-      () => {
-        setRead({ revision, offer: null, target });
+      (again) => {
+        if (!again) {
+          setRead({ revision, offer: null, target });
+        }
       }
     );
   }, [target, open, revision]);
-  return read && read.target === target && read.revision === revision
-    ? read.offer
-    : undefined;
+  const same = read !== undefined && read.target === target;
+  return {
+    offer: same ? read.offer : undefined,
+    checking: !same || read.revision !== revision,
+  };
 }
 
 export function ChangeButton({
@@ -128,8 +132,8 @@ export function ChangeButton({
   lightbox?: boolean;
 }): ReactNode {
   const target = useTarget(id);
-  const offer = useOffer(target, false);
-  if (offer?.supported !== true) {
+  const { offer, checking } = useOffer(target, false);
+  if (checking || offer?.supported !== true) {
     return null;
   }
   return (
@@ -332,14 +336,17 @@ function hint(picture: boolean, n: number): string {
 function Editor({
   target,
   offer,
+  checking,
 }: {
+  checking: boolean;
   target: Target;
   offer: ChangeOffer;
 }): ReactNode {
   const { agent, file, viewer, scope } = target;
   const [notes, setNotes] = useState<FileNote[]>([]);
   const [active, setActive] = useState<number>();
-  const [allowed, setAllowed] = useState(false);
+  const [consent, setConsent] = useState<ChangeOffer>();
+  const allowed = !checking && consent === offer;
   const [sending, setSending] = useState(false);
   const [notice, setNotice] = useState("");
   const alive = useRef(false);
@@ -401,6 +408,7 @@ function Editor({
         text={note.text}
         sending={sending}
         onChange={(text) => {
+          setConsent(undefined);
           setNotes((list) =>
             list.map((n, j) => (i === j ? { ...n, text } : n))
           );
@@ -408,6 +416,7 @@ function Editor({
         onClose={close}
         onSend={close}
         onRemove={() => {
+          setConsent(undefined);
           setNotes(notes.filter((_, j) => j !== i));
           setActive(undefined);
         }}
@@ -439,7 +448,7 @@ function Editor({
     }
     setSending(true);
     setNotice("");
-    setAllowed(false);
+    setConsent(undefined);
     close();
     try {
       const marks = kept.filter((n) => "x" in n);
@@ -544,9 +553,9 @@ function Editor({
                 <input
                   type="checkbox"
                   checked={allowed}
-                  disabled={sending}
+                  disabled={sending || checking}
                   onChange={(e) => {
-                    setAllowed(e.target.checked);
+                    setConsent(e.target.checked ? offer : undefined);
                   }}
                 />{" "}
                 {L(picture ? "ui.fileChange.picture" : "ui.fileChange.source", {
@@ -575,14 +584,14 @@ function Editor({
 
 export function FileChangePanel({ id }: { id: string }): ReactNode {
   const target = useTarget(id);
-  const offer = useOffer(target, true);
+  const { offer, checking } = useOffer(target, true);
   if (!target) {
     return null;
   }
   return (
     <div className="work-panel__body">
       {offer?.supported === true ? (
-        <Editor key={id} target={target} offer={offer} />
+        <Editor checking={checking} key={id} target={target} offer={offer} />
       ) : (
         <p className="empty" role="status">
           {offer === undefined

@@ -7,6 +7,25 @@ import type { Pool } from "pg";
 import type { Page } from "playwright";
 import { expect } from "vitest";
 
+import { firstNavigation } from "./first-navigation";
+
+// An unrelated runner registration refreshes computer availability for all
+// tabs, even though the selected agent still has no connected computer.
+async function registerElsewhere(page: Page): Promise<void> {
+  const other = await page.context().newPage();
+  try {
+    await firstNavigation(other, new URL(page.url()).origin);
+    await other.getByRole("button", { name: "Pessoas e papéis" }).click();
+    await other.getByRole("button", { name: "Conectar computador" }).click();
+    const dialog = other.getByRole("dialog");
+    await dialog.getByLabel("Nome aqui").fill("Outro computador");
+    await dialog.getByLabel("Nome aqui").press("Enter");
+    await dialog.getByRole("button", { name: "Concluir" }).click();
+  } finally {
+    await other.close();
+  }
+}
+
 const digest = (data: Buffer): string =>
   createHash("sha256").update(data).digest("hex").slice(0, 16);
 
@@ -166,10 +185,29 @@ export async function changeInBrowser(
     .press("Enter");
   const lines = panel.locator(".patch__line");
   await lines.first().press("Enter");
+  await note("Apagar esta nota");
+  const allow = panel.getByRole("checkbox");
+  await allow.check();
+  await panel.getByText("Apagar esta nota").click();
+  await panel.getByRole("button", { name: "Apagar este pedido" }).click();
+  await lines.first().press("Enter");
   await note("Renomeie a função");
+  await expect(allow.isChecked()).resolves.toBe(false);
+  await allow.check();
+  await registerElsewhere(page);
+  await panel.locator("input[type=checkbox]:enabled:not(:checked)").waitFor();
+  await panel.getByText("Renomeie a função").waitFor();
+  await allow.check();
   await lines.nth(1).click();
   await note("Some as taxas");
   await shot("code");
   await send(before + 1);
   await page.getByText("Código e linhas conferidos").waitFor();
+  const requests = await db.query(
+    "SELECT chosen_computer FROM agent_replies WHERE chosen_files IS NOT NULL"
+  );
+  expect(requests.rows).toStrictEqual([
+    { chosen_computer: false },
+    { chosen_computer: false },
+  ]);
 }
