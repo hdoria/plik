@@ -106,6 +106,7 @@ vi.mock("../../ui/Design", () => ({
 vi.mock("../../ui/L10n", () => ({ t: (text: string) => text }));
 vi.mock("../../ui/Scaffolds", () => ({
   SheetOverlay: { Provider: "Overlay" },
+  useKeyboardHeight: () => 0,
 }));
 vi.mock("../../ui/Theme", () => ({ alpha: () => "", useTheme: () => ({}) }));
 vi.mock("../../screens/AiAccounts", () => ({}));
