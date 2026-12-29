@@ -697,6 +697,8 @@ export interface Api {
   changeDesk: (p: { agentId: string; id: string; step: DeskStep; turn: number }) => DeskView
   // Its files too, once the computer they are on is there. Open or not.
   eraseDesk: (p: { agentId: string }) => DeskView
+  // The owner's and administrators', before they remove somebody: the agents on whose desktops this person may have left an account open.
+  desksTaken: (p: { id: string }) => { id: string; name: string }[]
   setMyTheme(p: { theme: Theme }): void // my own, kept with my other preferences
   setMySkin: (p: { skin: Skin }) => void // my own look: its colors and the place over the sidebar (shared/skins.ts)
   setMyLanguage(p: { language: string }): void // the interface on my devices

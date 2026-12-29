@@ -474,6 +474,8 @@ When the last copy that the server knows is the damaged one, the desktop stays c
 
 **Erase the files** is there for the owner and administrators while the desktop is closed, also for an archived agent and for one that may use no computer now. If the runner is away, the page says that they aren't erased yet.
 
+**Removing a person closes no account they opened on a desktop,** because it is the agent's. When the owner or an administrator removes somebody, the page names the agents whose desktops that person was in control of since the last time they were erased. It can't tell whether an account was opened there. The desktops can be erased with the removal, with everything that others keep on them too. The person loses access first, and the page says which desktops couldn't be erased. The apps for the phone don't show this yet.
+
 Beginning empty, closing without keeping and erasing each ask first and say what is lost. **Cancel** has the focus. If what was asked about changed meanwhile, nothing is done, and the page shows what there is now.
 
 Leaving the page is not giving it back: control ends in two minutes, and the screen stays hidden.

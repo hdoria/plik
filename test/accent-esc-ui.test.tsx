@@ -24,6 +24,7 @@ import type {
   Message,
   Person,
 } from "../src/shared/types";
+import { focusShows } from "./helpers/focus-shows";
 import { keyboardOf } from "./helpers/keyboard";
 
 const dom = parseHTML(
@@ -80,6 +81,7 @@ Object.assign(window.HTMLElement.prototype, {
   selectionStart: 0,
   setSelectionRange: vi.fn<() => void>(),
 });
+focusShows(window);
 
 const ANA: Person = { about: "", id: "ana", name: "Ana", role: "owner" };
 const LIA: Agent = {

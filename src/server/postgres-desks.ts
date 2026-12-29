@@ -206,4 +206,5 @@ export function serveDesks(
     await desks.erase(personId, p.agentId);
     return await desks.view(personId, p.agentId);
   });
+  on("desksTaken", async (personId, p) => await desks.takenBy(personId, p.id));
 }
