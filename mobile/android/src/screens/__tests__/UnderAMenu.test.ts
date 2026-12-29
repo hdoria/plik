@@ -1,0 +1,342 @@
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+
+import { createElement as h } from "react";
+import type { ReactElement } from "react";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+
+import { Agent } from "../../core/Models";
+import { AgentReply } from "../../core/Replies";
+import type { IconName } from "../../ui/Design";
+import { Problem } from "../../ui/Problem";
+import { Confirm, Sheet } from "../../ui/Scaffolds";
+import { followsFinger } from "../../ui/Standing";
+import { AgentInTestOver } from "../AgentTest";
+import { DropdownMenu, MenuItem } from "../Chat";
+import { ChatProposal } from "../Proposals";
+import { DropdownMenu as TeamMenu } from "../TeamKit";
+import { clearScreen, onScreen } from "./onScreen";
+import type { Piece } from "./onScreen";
+
+// The menu of a message opens at the finger, over the request that waits for a decision and the notice that the agent is
+// in test. It goes at the first tap on it, and the second one of a double tap falls on what was under it, which neither
+// moved nor came up. So it is with all else that closes over them.
+
+const phone = vi.hoisted(() => ({
+  faded: [] as (() => void)[],
+  store: {} as Record<string, unknown>,
+}));
+const named = vi.hoisted(
+  () =>
+    (...names: string[]): Record<string, string> =>
+      Object.fromEntries(names.map((name) => [name, name]))
+);
+vi.mock("react", async (original) => ({
+  ...(await original<object>()),
+  ...(await import("./onScreen")).hooks,
+}));
+vi.mock("react-native", () => ({
+  ...named("ActivityIndicator", "FlatList", "Modal", "Pressable"),
+  ...named("RefreshControl", "ScrollView", "Switch", "Text", "TextInput"),
+  ...named("View"),
+  Animated: {
+    Value: class {
+      setValue = (): void => undefined;
+    },
+    View: "Animated.View",
+    // A sheet is out of sight when the test says so.
+    parallel: () => ({
+      start: (done?: () => void) => {
+        if (done) {
+          phone.faded.push(done);
+        }
+      },
+    }),
+    spring: () => ({ start: () => null }),
+    timing: () => ({ start: () => null }),
+  },
+  Easing: { bezier: () => null, cubic: null, in: () => null },
+  Keyboard: { addListener: () => ({ remove: () => null }) },
+  PanResponder: { create: () => ({ panHandlers: {} }) },
+  Platform: { OS: "android" },
+  useWindowDimensions: () => ({ fontScale: 1, height: 800, width: 400 }),
+}));
+vi.mock("react-native-safe-area-context", () => ({
+  useSafeAreaInsets: () => ({ bottom: 0, top: 0 }),
+}));
+vi.mock("expo-clipboard", () => ({}));
+vi.mock("expo-haptics", () => ({
+  AndroidHaptics: {},
+  performAndroidHapticsAsync: async () => {
+    await Promise.resolve();
+  },
+}));
+vi.mock("../../app/Help", () => ({ Help: {} }));
+vi.mock("../../app/Nav", () => ({ Route: {} }));
+vi.mock("../../app/ReadAloud", () => ({}));
+vi.mock("../../app/Store", () => ({
+  Refusal: class {},
+  useStore: () => phone.store,
+  useStoreRef: () => phone.store,
+}));
+vi.mock("../../ui/Components", () => named("AgentFace"));
+vi.mock("../../ui/Design", () => ({
+  ...named("Field", "Flow", "GroupLabel", "Icon", "PillButton"),
+  ...named("QuietButton", "SoftButton"),
+  BubbleShape: class {},
+  Icons: { AutoMirrored: { Rounded: {} } },
+}));
+vi.mock("../../ui/L10n", () => ({
+  L10n: { locale: "en" },
+  t: (words: string) => words,
+}));
+vi.mock("../../ui/Presence", () => ({}));
+vi.mock("../../ui/Theme", () => ({
+  alpha: () => "",
+  body: () => ({}),
+  useTheme: () => ({}),
+}));
+vi.mock("../../ui/When", () => ({ When: {} }));
+vi.mock("../AgentPanels", () => named("SummarySheet"));
+vi.mock("../Artifacts", () => named("ArtifactStrip"));
+vi.mock("../Channels", () => named("ChannelSettings"));
+vi.mock("../Replies", () => named("GoingReplies", "NoNews", "ReplyAttempts"));
+vi.mock("../TalkComposer", () => named("Composer"));
+vi.mock("../TalkText", () => named("TalkText"));
+
+const IGNORED =
+  "Toque ignorado: o cartão tinha acabado de aparecer ou de mudar de lugar. Confira e toque de novo.";
+const RELEASE = "Liberar para a equipe";
+
+const asks = AgentReply.decode({
+  agentId: "a",
+  conversationId: "c",
+  createdAt: 1,
+  id: "asks",
+  proposal: {
+    createdAt: 1,
+    editable: {
+      args: { notes: "Before noon", title: "Call the printer" },
+      tool: "create_task",
+    },
+    expiresAt: 9,
+    id: "p",
+    notes: "Before noon",
+    status: "pending",
+    title: "Call the printer",
+    tool: "create_task",
+  },
+  requestId: "m",
+  status: "done",
+});
+const testing = Agent.decode({
+  handle: "lia",
+  id: "lia",
+  name: "Lia",
+  testing: true,
+});
+
+const COPY: IconName = "content-copy";
+const OUTSIDE = "";
+
+/** The clock of the phone, which never goes back. */
+let now = 0;
+let open: boolean;
+let did: unknown[];
+let told: string[];
+const close = (): void => {
+  open = false;
+};
+const OVER: [what: string, over: () => ReactElement, words: string][] = [
+  [
+    "the menu of a message",
+    () =>
+      h(
+        DropdownMenu,
+        { at: { x: 40, y: 600 }, expanded: open, onDismissRequest: close },
+        h(MenuItem, { icon: COPY, onClick: close, title: "Copiar" })
+      ),
+    "Copiar",
+  ],
+  [
+    "a menu of the team, by a tap outside it,",
+    () => h(TeamMenu, { expanded: open, onDismissRequest: close }),
+    OUTSIDE,
+  ],
+  [
+    "a sheet",
+    () => h(Sheet, { onDismiss: close, title: "Resumo", visible: open }),
+    "Cancelar",
+  ],
+  [
+    "a question",
+    () =>
+      h(Confirm, {
+        action: "Apagar",
+        onConfirm: () => null,
+        onDismiss: close,
+        title: "Apagar o canal?",
+        visible: open,
+      }),
+    "Apagar",
+  ],
+  [
+    "what the app says of something that did not go through",
+    () => h("Bar", null, open && h(Problem, { onGone: close, text: "Oops" })),
+    "Fechar",
+  ],
+];
+
+let over: () => ReactElement;
+/** What is on screen, in a conversation where all of it was laid out where it stays. */
+const shown = (): Piece[] => {
+  const pieces = onScreen([
+    h(AgentInTestOver, { agent: testing, key: "test" }),
+    h(ChatProposal, { conversationId: "c", key: "asks", threadRootId: null }),
+    h("Over", { key: "over" }, over()),
+  ]);
+  const layout = { height: 120, width: 336, x: 12, y: 500 };
+  for (const { props, type, within } of pieces) {
+    if (within.length === 0 && (type === "View" || type === "ScrollView")) {
+      props.onLayout?.({ nativeEvent: { layout } });
+    }
+  }
+  return pieces;
+};
+/** Taps what says these words, or around the window that is over the rest. */
+const tap = (words: string): void => {
+  const pieces = shown();
+  const around = pieces.find(
+    ({ props, within }) =>
+      props.accessible === false && within.some(({ type }) => type === "Modal")
+  );
+  const button =
+    (words === OUTSIDE ? around : undefined)?.props.onPress ??
+    pieces.findLast(({ props }) => props.title === words)?.props.onClick ??
+    pieces.find(({ props }) => props.accessibilityLabel === words)?.props
+      .onPress ??
+    pieces
+      .findLast(
+        ({ props, type }) => type === "Text" && props.children === words
+      )
+      ?.within.findLast(({ type }) => type === "Pressable")?.props.onPress;
+  expect(button).toBeDefined();
+  button?.();
+  shown();
+};
+
+beforeEach(() => {
+  clearScreen();
+  now += 10_000;
+  open = true;
+  did = [];
+  told = [];
+  phone.faded = [];
+  vi.spyOn(performance, "now").mockImplementation(() => now);
+  phone.store = {
+    agent: () => null,
+    decideProposal: async (_: AgentReply, approve: boolean) => {
+      did.push(approve);
+      return await Promise.resolve(null);
+    },
+    endedProposal: () => null,
+    isDeciding: () => false,
+    launch: (work: () => Promise<void>) => work(),
+    proposals: () => [asks],
+    releaseAgent: async (id: string) => {
+      did.push(id);
+      return await Promise.resolve(false);
+    },
+    releases: () => true,
+    releasing: () => false,
+    serverZone: "UTC",
+    tell: (words: string) => told.push(words),
+    wordsOver: () => null,
+    wordsTyped: () => null,
+  };
+});
+afterEach(() => {
+  followsFinger.onTouchEnd();
+  vi.restoreAllMocks();
+});
+
+const DECIDES: [title: string, does: unknown][] = [
+  ["Aprovar", true],
+  ["Recusar", false],
+  [RELEASE, "lia"],
+];
+
+describe.each(OVER)("with %s closed over them", (_, what, words) => {
+  beforeEach(() => {
+    over = what;
+    shown();
+    now += 5000;
+    tap(words);
+    for (const done of phone.faded) {
+      done();
+    }
+    shown();
+    expect(open).toBe(false);
+  });
+
+  test.each(DECIDES)(
+    "the second tap of a double tap, on %s, does nothing and says so",
+    (title) => {
+      now += 150;
+      tap(title);
+      expect([did, told]).toStrictEqual([[], [IGNORED]]);
+      now += 449;
+      tap(title);
+      expect([did, told]).toStrictEqual([[], [IGNORED, IGNORED]]);
+    }
+  );
+
+  test("nor does one that a busy app gets to much later", () => {
+    now += 150;
+    followsFinger.onTouchStartCapture({ nativeEvent: { timestamp: now } });
+    now += 900;
+    tap("Aprovar");
+    expect([did, told]).toStrictEqual([[], [IGNORED]]);
+  });
+
+  test.each(
+    DECIDES.flatMap(([title, does]) => [
+      { by: "a finger", does, title },
+      { by: "a screen reader", does, title },
+    ])
+  )("a tap of its own on $title, by $by, is heard", ({ by, does, title }) => {
+    now += 600;
+    if (by === "a finger") {
+      followsFinger.onTouchStartCapture({ nativeEvent: { timestamp: now } });
+      now += 80;
+    }
+    tap(title);
+    expect([did, told]).toStrictEqual([[does], []]);
+  });
+});
+
+test("a menu that only opens takes no tap from what it is over", () => {
+  [, over] = OVER[0]!;
+  open = false;
+  shown();
+  now += 5000;
+  open = true;
+  shown();
+  now += 150;
+  tap("Aprovar");
+  expect([did, told]).toStrictEqual([[true], []]);
+});
+
+// Whoever opens a window of its own over the app any other way, or a question of the system, leaves what was under it to
+// the second tap.
+test("all that opens over the screen is seen as it goes", () => {
+  const src = path.join(import.meta.dirname, "../..");
+  const opens = readdirSync(src, { encoding: "utf-8", recursive: true })
+    .filter((file) => file.endsWith(".tsx"))
+    .filter((file) =>
+      /import \{[^}]*\b(?:Alert|Modal)\b[^}]*\} from ["']react-native["']/u.test(
+        readFileSync(path.join(src, file), "utf-8")
+      )
+    );
+  expect(opens).toStrictEqual([path.join("ui", "Over.tsx")]);
+});
