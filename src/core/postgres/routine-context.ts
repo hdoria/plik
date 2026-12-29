@@ -154,6 +154,7 @@ async function scanPublication(
        JOIN messages m ON m.id = r.answer_id AND m.conversation_id = ask.conversation_id
          AND m.thread_id = ask.id AND m.author_kind = 'agent' AND m.author_id = $3
       WHERE ${RUN_SCOPE} AND r.status = 'done' AND ask.deleted_at IS NULL AND m.deleted_at IS NULL
+        AND NOT EXISTS (SELECT 1 FROM tool_approvals t WHERE t.reply_id = r.id)
         AND m.text ~ '[^[:space:]]' AND ($5::text IS NULL OR m.id = $5)
         AND ($6::bigint IS NULL OR m.seq < $6)
       ORDER BY m.seq DESC LIMIT $7`,
