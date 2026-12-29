@@ -17,7 +17,8 @@ const goesUp = (e?: Touch): void => {
  * same start, and the finger goes up here only after the tap was handled.
  */
 export const followsFinger = {
-  onTouchStartCapture: (e: Touch & { nativeEvent: { timestamp: number } }): void => finger.down(e.nativeEvent.timestamp, fingersDown(e) > 1),
+  onTouchStartCapture: (e: Touch & { nativeEvent: { timestamp: number; pageY?: number } }): void =>
+    finger.down(e.nativeEvent.timestamp, fingersDown(e) > 1, e.nativeEvent.pageY ?? null),
   onTouchEnd: goesUp,
   onTouchCancel: goesUp,
   // One that was on something that left the screen goes up unheard. A click comes with no finger, and by here first.
