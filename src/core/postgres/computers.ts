@@ -28,6 +28,7 @@ import {
 } from "./administration";
 import { agentsPaused } from "./agent-pause";
 import { activeAgent, presentPerson } from "./agents";
+import { desksOnRunners } from "./desk-homes";
 import { destinationRules, tellBlocked } from "./destinations";
 import { drizzleOn } from "./drizzle";
 import type { Tx } from "./drizzle";
@@ -240,15 +241,25 @@ export class PostgresComputers {
         const access = await db
           .select({ id: computerAccess.agentId })
           .from(computerAccess);
+        const desks = await desksOnRunners(c);
         const runners = rows.map(({ id, name }): RunnerView => {
           const { boxes: all, connected } = this.o.runners.line(id);
           // A desktop runs no code, and is counted with the others of its kind.
           const boxes = all.filter(({ kind }) => kind === CODE);
           const how = (standing: BoxStanding): number =>
             boxes.filter((box) => box.standing === standing).length;
+          const namesOf = (isLeaving: boolean): string[] =>
+            desks
+              .filter((one) => one.runnerId === id)
+              .filter((one) => one.isLeaving === isLeaving)
+              .map((one) => one.name);
+          const holds = namesOf(false);
+          const leaving = namesOf(true);
           return {
             connected,
+            ...(holds.length > 0 ? { holds } : {}),
             id,
+            ...(leaving.length > 0 ? { leaving } : {}),
             name,
             ...(this.internet.isOut(id) ? { offline: true } : {}),
             ready: how("closed"),

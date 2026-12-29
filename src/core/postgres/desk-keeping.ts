@@ -180,6 +180,27 @@ export class DeskKeeping {
     });
   }
 
+  // Has one runner erase all that it was asked to, now. Says whether nothing of
+  // that is left there.
+  async clears(runnerId: string): Promise<boolean> {
+    const place = this.places().find((one) => one.runnerId === runnerId);
+    const own = async (): Promise<Order[]> => {
+      const all = await transaction(
+        this.pool,
+        async (c) => await erasuresOn(c, runnerId)
+      );
+      return all.filter((one) => one.runnerId === runnerId);
+    };
+    if (place !== undefined) {
+      for (const one of await own()) {
+        // oxlint-disable-next-line no-await-in-loop -- its runner does one at a time
+        await this.erased(place, one);
+      }
+    }
+    const left = await own();
+    return left.length === 0;
+  }
+
   // Has the runners that are here erase what they were asked to: of one agent,
   // or of all. What one doesn't do now waits for the next time. Asked twice at
   // once, it is done once. A copy that was on a runner removed since is looked for

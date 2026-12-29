@@ -434,7 +434,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   agentsWithComputer: {},
   addRunner: { name: 's' },
   checkRunner: { id: 's' },
-  removeRunner: { id: 's' },
+  removeRunner: { id: 's', erase: 'b?' },
   setComputerAccess: { agentId: 's', allowed: 'b' },
   agentDesk: { agentId: 's' },
   openDesk: { agentId: 's', files: 's?' },
