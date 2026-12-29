@@ -595,14 +595,20 @@ describe("an agent's save as the page starts over", () => {
     expect(tab.size).toBe(0);
   });
 
-  it("drops a name that came late from a note, and keeps the note for the rest", async () => {
-    await saveUnheard("desk", { name: "Reception" });
+  it("goes on with its note when a part came late, and says it once", async () => {
+    await saveUnheard("desk", { "channel:money": true, name: "Reception" });
     await away();
     await startOver();
     expect(notes()).toStrictEqual([told("Front desk")]);
     await hear({ agent: { ...DESK, name: "Reception" }, type: "agent" });
-    expect(editsOf()).toStrictEqual({});
-    expect(tab.size).toBe(0);
+    expect(editsOf()).toStrictEqual({ "channel:money": true });
+    expect(notes()).toStrictEqual([told("Front desk")]);
+    await closeNotes();
+    agents = [{ ...DESK, name: "Reception" }, BOOKS];
+    await startOver();
+    expect(notes()).toStrictEqual([]);
+    await open("desk");
+    expect(reason()?.textContent).toBe(UNSURE);
   });
 
   it("doesn't blame the save for what was typed after it", async () => {
