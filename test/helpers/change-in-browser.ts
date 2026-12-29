@@ -398,6 +398,101 @@ export async function releaseComparedPicture(
   await older.waitFor({ state: "detached" });
 }
 
+// The send is held only on the way to the server. The owner pauses through
+// another real page, and the transaction itself must refuse the stale send.
+async function pauseDuringChange(page: Page, db: Pool): Promise<void> {
+  const admin = await page.context().newPage();
+  const panel = page.locator(".side-panel--work");
+  const note = panel.getByText("Somar os valores");
+  const allow = panel.getByRole("checkbox");
+  const send = panel.getByRole("button", { name: "Enviar", exact: true });
+  const pause = async () => {
+    await admin.locator(".workspace-picker__button").click();
+    await admin
+      .getByRole("menuitem", { name: "Pausar todos os agentes" })
+      .click();
+    await page.locator(".paused-banner").waitFor();
+    await panel.locator('.work-panel__body[aria-busy="false"]').waitFor();
+  };
+  const resume = async () => {
+    await admin.locator(".paused-banner").click();
+    await page.locator(".paused-banner").waitFor({ state: "detached" });
+    await panel.locator('.work-panel__body[aria-busy="false"]').waitFor();
+  };
+  const ready = async () => {
+    await panel.locator("input[type=checkbox]:enabled:not(:checked)").waitFor();
+    await note.waitFor();
+    await expect(send.isDisabled()).resolves.toBe(true);
+    await expect(
+      panel.getByText(/agentes estão pausados/iu).count()
+    ).resolves.toBe(0);
+  };
+  const requests = async () => {
+    const { rows } = await db.query<{ id: unknown }>(
+      `SELECT r.id FROM messages m LEFT JOIN agent_replies r ON r.request_id = m.id
+       WHERE m.author_kind = 'person' AND m.text LIKE '%Somar os valores%'`
+    );
+    return rows.map(({ id }) => typeof id);
+  };
+  const hold = async (route: Route): Promise<void> => {
+    const body: unknown = route.request().postDataJSON();
+    if (isRecord(body) && body.method === "sendMessage") {
+      await pause();
+    }
+    await route.fallback();
+  };
+  const lateRead = async (route: Route): Promise<void> => {
+    const body: unknown = route.request().postDataJSON();
+    if (
+      isRecord(body) &&
+      body.method === "fileChange" &&
+      isRecord(body.params) &&
+      typeof body.params.clientId === "string"
+    ) {
+      await pause();
+      await resume();
+    }
+    await route.fallback();
+  };
+  try {
+    await firstNavigation(admin, new URL(page.url()).origin);
+    await allow.check();
+    await pause();
+    await expect(note.count()).resolves.toBe(1);
+    await panel.getByText("Os agentes estão pausados agora.").waitFor();
+    await expect(allow.isChecked()).resolves.toBe(false);
+    await expect(allow.isDisabled()).resolves.toBe(true);
+    await expect(send.isDisabled()).resolves.toBe(true);
+    await resume();
+    await ready();
+    // A read started before the pause cannot authorize a send after resumption.
+    await allow.check();
+    await page.route("**/rpc?*", lateRead);
+    await send.press("Enter");
+    await ready();
+    await page.unroute("**/rpc?*", lateRead);
+    await expect(requests()).resolves.toStrictEqual([]);
+    await allow.check();
+    await page.route("**/rpc?*", hold);
+    await send.press("Enter");
+    await panel
+      .getByText(/O dono ou um administrador pode retomá-los/u)
+      .waitFor();
+    await page.unroute("**/rpc?*", hold);
+    await expect(requests()).resolves.toStrictEqual([]);
+    await resume();
+    await ready();
+    await allow.press("Space");
+    await send.press("Enter");
+    await panel.getByText("Enviado pra Escritor").waitFor();
+    await expect(requests()).resolves.toStrictEqual(["string"]);
+  } finally {
+    await page.unroute("**/rpc?*", lateRead);
+    await page.unroute("**/rpc?*", hold);
+    await admin.close();
+  }
+}
+
 export async function noteOnLongFile(page: Page, db: Pool): Promise<void> {
   await page.setViewportSize({ height: 720, width: 1280 });
   await db.query(
@@ -447,4 +542,5 @@ export async function noteOnLongFile(page: Page, db: Pool): Promise<void> {
     .toBe(true);
   await page.keyboard.press("Enter");
   await panel.getByText("Somar os valores").waitFor();
+  await pauseDuringChange(page, db);
 }

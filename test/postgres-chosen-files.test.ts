@@ -404,6 +404,93 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(turn).not.toContain("can't open");
     }, 60_000);
 
+    it("refuses a change that cannot queue after the last read, keeping ordinary chat and earlier receipts", async () => {
+      const { service, sent } = ai();
+      const s = await server(service);
+      const ana = await joins(s);
+      const its = await agent(s);
+      const { id: conversationId } = await s.agents.openDm(ana, its.id);
+      await send(s, ana, { conversationId, text: "Draw the map" });
+      await s.settle();
+      const id = randomUUID();
+      await sql.query(
+        `INSERT INTO message_attachments (id, message_id, ordinal, kind, name, mime, size, data, created_at)
+         SELECT $1, id, 0, 'image', 'map.png', 'image/png', $2, $3, at FROM messages
+         WHERE conversation_id = $4 AND author_kind = 'agent'`,
+        [id, PNG.length, PNG, conversationId]
+      );
+      const change = {
+        chosenComputer: false,
+        chosenFiles: [id],
+        clientId: randomUUID(),
+        conversationId,
+        images: [{ ...picture, marks: id }],
+        shareFiles: true,
+        shareFilesWith: [its.id],
+        text: "Mark the park",
+      };
+      const read = async () =>
+        await answerRpc(s.chat, { id: ana }, "fileChange", {
+          clientId: change.clientId,
+          id,
+        });
+      await expect(read()).resolves.toMatchObject({ supported: true });
+      const before = await written(conversationId);
+      await s.replies.pause(owner, true);
+      try {
+        await expect(send(s, ana, change)).rejects.toThrow(
+          L("core.agentPause.paused")
+        );
+        await expect(read()).resolves.toMatchObject({
+          sent: false,
+          supported: false,
+        });
+        await expect(written(conversationId)).resolves.toBe(before);
+        await send(s, ana, { conversationId, text: "Ordinary chat" });
+      } finally {
+        await s.replies.pause(owner, false);
+      }
+      await expect(written(conversationId)).resolves.toBe(before + 1);
+      const offline = agentChat(s.pool, { revocations: revocationsOf(alpha) });
+      await expect(
+        answerRpc(offline.chat, { id: ana }, "sendMessage", change)
+      ).rejects.toThrow(L("core.postgresTasks.offline"));
+      // A configured server may still have lost this agent's provider.
+      const disconnected = agentChat(s.pool, {
+        revocations: revocationsOf(alpha),
+        service: {
+          ...aiServices(service),
+          resolve: async () =>
+            await Promise.resolve("provider-unavailable" as const),
+        },
+      });
+      await expect(
+        answerRpc(disconnected.chat, { id: ana }, "sendMessage", change)
+      ).rejects.toThrow(L("core.postgresTasks.offline"));
+      await expect(read()).resolves.toMatchObject({
+        sent: false,
+        supported: true,
+      });
+      await send(s, ana, change);
+      await s.settle();
+      await s.replies.pause(owner, true);
+      try {
+        await send(s, ana, change);
+        await expect(read()).resolves.toMatchObject({
+          sent: true,
+          supported: false,
+        });
+      } finally {
+        await s.replies.pause(owner, false);
+      }
+      await expect(endings(conversationId)).resolves.toStrictEqual([
+        DONE,
+        DONE,
+      ]);
+      await expect(written(conversationId)).resolves.toBe(before + 3);
+      expect(sent).toHaveLength(2);
+    }, 60_000);
+
     it("offers a change only on the author's readable files and checks the real model again", async () => {
       const { sent, service } = ai({ images: false, pdfs: false });
       const s = await server(service);

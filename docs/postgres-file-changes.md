@@ -49,3 +49,9 @@ Decision after review of 152b9e10e. The server finds versions across the full co
 Decision after review of 9072cc7dc. A person may share one earlier image and a PDF or a different picture without asking for a revision. Treat a renamed answer as a revision only when a single uploaded image explicitly marks the one chosen original. Keep the existing checks on sharing, recipients and file access. Record that fact as a boolean on the queued reply (migration 0118) and include it in the receipt and an approved network retry. The chosen file already identifies the original. Earlier replies default to false. Matching filenames still work independently.
 
 Keep the consent controls in the document flow while writing a note so they cannot cover the focused field. This applies to both code and pictures.
+
+## Pausing the agents
+
+Decision after review of 1298b8ea4. A pause affects delivery. It does not revoke access to the file. Preserve notes in the open editor, explain the pause, block sending and require fresh consent after a new availability check. A missing file or lost access still removes the editor.
+
+The change panel supplies an explicit computer choice for both image and code requests. Use it to distinguish these requests from ordinary chat. Refuse the transaction if the agent is paused or its service is unavailable at write time. A previous receipt still confirms an already accepted send. A pause after a committed request follows the ordinary cancellation rules.

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 
 import { sourceFile } from "../../../shared/file-change";
@@ -33,6 +33,7 @@ interface Target {
   agent: Agent;
   file: Artifact;
   handle: string;
+  off: string | undefined;
   scope: string;
   threadId?: string;
   viewer: string;
@@ -42,7 +43,6 @@ function useTarget(id: string) {
   const off = useAgentsOff();
   return useStore((s): Target | undefined => {
     if (
-      off !== undefined ||
       !onPostgres() ||
       !serves("fileChange") ||
       isLeve(s) ||
@@ -78,6 +78,7 @@ function useTarget(id: string) {
       agent,
       file,
       handle: conversation.kind === "channel" ? agent.handle : "",
+      off,
       scope: sessionScope(),
       threadId: message?.threadId,
       viewer: s.you,
@@ -97,6 +98,7 @@ function draftKey({ scope, viewer, agent, file, threadId }: Target): string {
 }
 
 function useOffer(target: Target | undefined, open: boolean) {
+  const ai = useStore((s) => s.aiRev);
   // Only the open picture needs to refresh its list of versions.
   const revision = useStore((s) => {
     if (!open || target?.file.kind !== "image") {
@@ -112,8 +114,8 @@ function useOffer(target: Target | undefined, open: boolean) {
   });
   const [attempt, setAttempt] = useState(0);
   const query = useMemo(
-    () => ({ attempt, revision, target }),
-    [attempt, revision, target]
+    () => ({ ai, attempt, revision, target }),
+    [ai, attempt, revision, target]
   );
   const [read, setRead] = useState<{
     query: typeof query;
@@ -121,7 +123,7 @@ function useOffer(target: Target | undefined, open: boolean) {
     lost?: boolean;
   }>();
   useEffect(() => {
-    if (!target) {
+    if (!target || (!open && target.off !== undefined)) {
       return () => {
         /* No read to cancel. */
       };
@@ -181,7 +183,7 @@ export function ChangeButton({
 }): ReactNode {
   const target = useTarget(id);
   const { offer, checking } = useOffer(target, false);
-  if (checking || offer?.supported !== true) {
+  if (target?.off !== undefined || checking || offer?.supported !== true) {
     return null;
   }
   return (
@@ -381,6 +383,46 @@ function hint(picture: boolean, n: number): string {
     ? L("ui.work.nothingWasSentYetCode")
     : L("ui.work.wantAChangeClickTheLine");
 }
+function usePermission(target: Target, offer: ChangeOffer, checking: boolean) {
+  const [consent, setConsent] = useState<ChangeOffer>();
+  const blocked =
+    target.off ??
+    (offer.supported ? undefined : L("ui.fileChange.unavailable"));
+  const ready = !checking && blocked === undefined;
+  const allowed = ready && consent === offer;
+  // A refresh during drawing or the final read invalidates that permission.
+  const available = useRef({ offer, ready });
+  useLayoutEffect(() => {
+    available.current = { offer, ready };
+  }, [ready, offer]);
+  const [sending, setSending] = useState(false);
+  const [notice, setNotice] = useState<{
+    text: string;
+    forOffer?: ChangeOffer;
+  }>();
+  const status =
+    notice?.forOffer && notice.forOffer !== offer ? undefined : notice?.text;
+  const feedback = (
+    <>
+      {blocked !== undefined &&
+        !(status !== undefined && notice?.forOffer !== undefined) && (
+          <p role="status">{blocked}</p>
+        )}
+      {status !== undefined && <p role="status">{status}</p>}
+    </>
+  );
+  return {
+    available,
+    allowed,
+    ready,
+    setConsent,
+    sending,
+    setSending,
+    setNotice,
+    feedback,
+  };
+}
+
 function Editor({
   target,
   offer,
@@ -393,10 +435,16 @@ function Editor({
   const { agent, file, viewer, scope } = target;
   const [notes, setNotes] = useState<FileNote[]>([]);
   const [active, setActive] = useState<number>();
-  const [consent, setConsent] = useState<ChangeOffer>();
-  const allowed = !checking && consent === offer;
-  const [sending, setSending] = useState(false);
-  const [notice, setNotice] = useState("");
+  const {
+    available,
+    allowed,
+    ready,
+    setConsent,
+    sending,
+    setSending,
+    setNotice,
+    feedback,
+  } = usePermission(target, offer, checking);
   const alive = useRef(false);
   useEffect(() => {
     alive.current = true;
@@ -426,7 +474,10 @@ function Editor({
   // A changed profile cancels an outgoing request before the write. A receipt
   // for one already written still completes this same draft.
   const unchanged = (): boolean =>
-    current() && agentById(getState(), agent.id) === agent;
+    current() &&
+    available.current.ready &&
+    available.current.offer === offer &&
+    agentById(getState(), agent.id) === agent;
   const kept = notes.filter((n) => n.text.trim());
   const close = (): void => {
     setNotes(kept);
@@ -436,7 +487,7 @@ function Editor({
     if (sending) {
       return;
     }
-    setNotice("");
+    setNotice(undefined);
     const found =
       "line" in spot
         ? kept.findIndex((n) => "line" in n && n.line === spot.line)
@@ -505,7 +556,7 @@ function Editor({
       return;
     }
     setSending(true);
-    setNotice("");
+    setNotice(undefined);
     setConsent(undefined);
     close();
     try {
@@ -524,14 +575,16 @@ function Editor({
         return;
       }
       if (why) {
-        setNotice(why);
+        setNotice({ text: why, forOffer: available.current.offer });
       } else {
         setNotes([]);
-        setNotice(L("ui.work.sentToName", { name: agent.name, hasName: true }));
+        setNotice({
+          text: L("ui.work.sentToName", { name: agent.name, hasName: true }),
+        });
       }
     } catch {
       if (current()) {
-        setNotice(L("ui.fileChange.unknown"));
+        setNotice({ text: L("ui.fileChange.unknown") });
       }
     }
     if (current()) {
@@ -615,7 +668,7 @@ function Editor({
       )}
       {here && (
         <div className="picture__foot">
-          {notice && <p role="status">{notice}</p>}
+          {feedback}
           <p>{hint(picture, notes.length)}</p>
           {kept.length > 0 && (
             <>
@@ -623,7 +676,7 @@ function Editor({
                 <input
                   type="checkbox"
                   checked={allowed}
-                  disabled={sending || checking}
+                  disabled={sending || !ready}
                   onChange={(e) => {
                     setConsent(e.target.checked ? offer : undefined);
                   }}
@@ -655,7 +708,7 @@ function Editor({
 function OpenChange({ target }: { target: Target }): ReactNode {
   const { offer, checking, retry } = useOffer(target, true);
   return (
-    <div className="work-panel__body">
+    <div className="work-panel__body" aria-busy={checking}>
       {retry && (
         <p role="status">
           {L("ui.fileChange.refreshLost")}{" "}
@@ -664,7 +717,7 @@ function OpenChange({ target }: { target: Target }): ReactNode {
           </button>
         </p>
       )}
-      {offer?.supported === true ? (
+      {offer ? (
         <Editor checking={checking} target={target} offer={offer} />
       ) : (
         !retry && (

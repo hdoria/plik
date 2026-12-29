@@ -844,7 +844,7 @@ export class AgentReplies implements ChatAgents {
       // One that can't take them refuses the message for all: the person chose to send them to everyone it calls.
       for (const { id } of agents) {
         // oxlint-disable-next-line no-await-in-loop -- one after the other, on the transaction's connection
-        await this.refuseUntakenBy(c, id, s.person.id, files.ok ? files.files : [])
+        await this.refuseUntakenBy(c, id, s.person.id, files.ok ? files.files : [], s.chosenComputer !== undefined)
       }
     }
     // A message of theirs in the DM answers or declines the question waiting there, with the reply it queues; a card's
@@ -854,9 +854,16 @@ export class AgentReplies implements ChatAgents {
       // The closed card must disappear on every page even when the service is now offline.
       this.queued.set(s.message, { person: s.person.id, conversation: s.conversation.id })
     }
-    // A file without a prompt stays in the chat even when a service is available. While agents are paused the message
-    // stands and nothing is queued, now or later.
-    if (!s.message.text || this.services.state() === 'unavailable' || (await agentsPaused(c))) return
+    // A change request must queue its reply in this transaction. Ordinary
+    // chat can still be saved while agents are paused or offline.
+    if (s.chosenComputer !== undefined) {
+      await refuseWhilePaused(c)
+      if (this.services.state() === 'unavailable') {
+        throw new Refusal(L('core.postgresTasks.offline'))
+      }
+    } else if (!s.message.text || this.services.state() === 'unavailable' || (await agentsPaused(c))) {
+      return
+    }
     const asked = s.routineAgentId === undefined ? 'asked' : 'routine'
     if (!(await this.hasRoom(c, s.person.id, agents.length, now, own ? 'unasked' : asked))) {
       // Nobody asked for it by name: the message stands without it.
@@ -1024,11 +1031,13 @@ export class AgentReplies implements ChatAgents {
     return true
   }
 
-  private async refuseUntakenBy(c: PoolClient, agentId: string, personId: string, files: readonly Pick<Artifact, 'kind' | 'name' | 'size'>[]): Promise<void> {
+  private async refuseUntakenBy(c: PoolClient, agentId: string, personId: string, files: readonly Pick<Artifact, 'kind' | 'name' | 'size'>[], change: boolean): Promise<void> {
     const agent = await activeAgent(c, agentId)
     const service = await this.services.resolve(drizzleOn(c), agent?.ai ?? null, [personId], agent?.id)
     if (typeof service !== 'string') {
       refuseUntaken(service, files, agent?.name ?? '')
+    } else if (change) {
+      throw new Refusal(L('core.postgresTasks.offline'))
     }
   }
 
