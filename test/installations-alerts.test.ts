@@ -662,14 +662,15 @@ describe.skipIf(process.platform === "win32")("the alerts of a host", () => {
   });
 
   it.each([
-    [5, "the disk"],
-    [12, "the disk"],
-    [20, "the disk"],
-    [12, "memory"],
-    [20, "memory"],
+    [5, "the disk", "acme (server)"],
+    [12, "the disk", "acme (server)"],
+    [20, "the disk", "acme (server)"],
+    // By then the disk that keeps nothing is told too.
+    [12, "memory", "acme (server), this host (alerts)"],
+    [20, "memory", "acme (server), this host (alerts)"],
   ])(
     "an email that was going when the run was killed goes with the first run, %d minutes later, from %s",
-    async (after, where) => {
+    async (after, where, problems) => {
       const more = where === "memory" ? { runtime: memory } : {};
       await settle();
       await run(DOWN);
@@ -686,9 +687,9 @@ describe.skipIf(process.platform === "win32")("the alerts of a host", () => {
       ).rejects.toThrow("Killed");
       storage.refuses = (what) => where === "memory" && what === "write";
       await run(DOWN, after * MINUTE, more);
-      storage.code = "";
+      expect(subjects()).toStrictEqual([`PopOS: problem: ${problems}`]);
       await run(DOWN, 5 * MINUTE, more);
-      expect(subjects()).toStrictEqual(["PopOS: problem: acme (server)"]);
+      expect(mails()).toStrictEqual([]);
     }
   );
 
