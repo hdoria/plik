@@ -13,3 +13,11 @@ Keep the [file consent and access rules](postgres-agents.md#files-sent-to-an-age
 | The reference can send the words alone if drawing fails. | Do not fall back to text. Model checks use the effective service, including the installation default, without revealing its configuration. |
 
 The native phone clients do not have Tucano's work panel or the conversation file picker. Their existing attachment options keep their scope. The ZIP draft #1400 also touches the agent file checks. This change does not enable ZIP, change ordinary upload consent or depend on pending migrations.
+
+## Verifying delivery
+
+On a [disposable installation](postgres-proof.md), run `test/postgres-web-computers-ui.test.ts` against the built server with Chromium, `POSTGRES_PROOF=1` and `NODE_OPTIONS=--no-experimental-sqlite`. The runner fixture attaches two fictional sales reports and a Python file. After disconnecting the computer, the test reopens the conversation and chooses the older report. It compares both image digests at the simulated provider, checks pixels on the numbered copy and checks each line reference against the source received. It counts the person's messages in PostgreSQL before and after each explicit send.
+
+The [comparison](images/pt/change-compare.png), [image notes](images/pt/change-image.png) and [code notes](images/pt/change-code.png) show the shared renderer before sending. A connected computer can also get the original file. The panel names this destination and checks it again before sending.
+
+`test/postgres-chosen-files.test.ts` covers the channel, a provider without vision, a missing service, a missing recipient, membership changes and the receipt. `test/file-change.test.ts` covers message construction, byte limits, lost replies, invalid text and version grouping. A renamed revision is linked when the agent replies with one picture to a message sharing the marked copy and one chosen original. Matching names alone cannot link across threads.
