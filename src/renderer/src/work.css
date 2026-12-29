@@ -1562,9 +1562,11 @@
   grid-template-columns: minmax(0, 1fr);
   gap: 16px;
 }
-.file-change .picture__foot {
+.file-change:not(:has(.note-box, .patch__line:focus-visible)) .picture__foot {
   position: sticky;
   bottom: 0;
+}
+.file-change .picture__foot {
   padding: 12px;
   border-radius: 12px;
   background: var(--panel);

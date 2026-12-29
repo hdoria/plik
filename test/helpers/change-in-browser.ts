@@ -290,11 +290,11 @@ export async function changeInBrowser(
   await send(before + 1);
   await page.getByText("Código e linhas conferidos").waitFor();
   const requests = await db.query(
-    "SELECT chosen_computer FROM agent_replies WHERE chosen_files IS NOT NULL"
+    "SELECT chosen_computer, marked_picture FROM agent_replies WHERE chosen_files IS NOT NULL ORDER BY marked_picture"
   );
   expect(requests.rows).toStrictEqual([
-    { chosen_computer: false },
-    { chosen_computer: false },
+    { chosen_computer: false, marked_picture: false },
+    { chosen_computer: false, marked_picture: true },
   ]);
 }
 
@@ -396,4 +396,55 @@ export async function releaseComparedPicture(
   await confirm.click();
   await pair.waitFor({ state: "detached" });
   await older.waitFor({ state: "detached" });
+}
+
+export async function noteOnLongFile(page: Page, db: Pool): Promise<void> {
+  await page.setViewportSize({ height: 720, width: 1280 });
+  await db.query(
+    "INSERT INTO agents (id, name, handle, instructions, created_at, updated_at) VALUES ('writer', 'Escritor', 'escritor', '', 1, 1)"
+  );
+  await db.query(
+    `WITH sent AS (
+      INSERT INTO messages (id, conversation_id, author_kind, author_id, text, at)
+      SELECT $1, id, 'agent', 'writer', 'Exemplo', $2 FROM conversations WHERE kind = 'channel' AND name = 'geral'
+      RETURNING id
+    )
+    INSERT INTO message_attachments (id, message_id, ordinal, kind, name, mime, size, data, created_at)
+    SELECT $1, id, 0, 'text', 'lista.py.txt', 'text/plain; charset=utf-8', octet_length($3::bytea), $3, $2 FROM sent`,
+    [randomUUID(), Date.now(), Buffer.from("total += 1\n".repeat(100))]
+  );
+  await page.reload();
+  await page.locator(".sidebar").getByText("geral", { exact: true }).click();
+  await page
+    .locator(".artifact-card", { hasText: "lista.py.txt" })
+    .getByRole("button", { name: "Pedir uma mudança" })
+    .press("Enter");
+  const panel = page.locator(".side-panel--work");
+  const lines = panel.locator(".patch__line");
+  await lines.nth(22).press("Tab");
+  await expect(
+    lines.nth(23).evaluate((el) => el === document.activeElement)
+  ).resolves.toBe(true);
+  await page.keyboard.press("Enter");
+  const field = panel.locator("textarea");
+  await field.waitFor();
+  await page.keyboard.insertText("Somar os valores");
+  await panel.getByRole("checkbox").waitFor();
+  await expect(field.inputValue()).resolves.toBe("Somar os valores");
+  await expect
+    .poll(
+      async () =>
+        await field.evaluate((el) => {
+          const box = el.getBoundingClientRect();
+          return (
+            document.elementFromPoint(
+              box.x + box.width / 2,
+              box.y + box.height / 2
+            ) === el
+          );
+        })
+    )
+    .toBe(true);
+  await page.keyboard.press("Enter");
+  await panel.getByText("Somar os valores").waitFor();
 }

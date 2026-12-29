@@ -18,6 +18,7 @@ import type { BuiltServer } from "./helpers/built-server";
 import {
   changeInBrowser,
   nextVersion,
+  noteOnLongFile,
   releaseComparedPicture,
   salesChart,
 } from "./helpers/change-in-browser";
@@ -95,6 +96,29 @@ async function shootConsent(page: Page): Promise<void> {
   }
   await page.setViewportSize({ height: 860, width: 1280 });
 }
+
+const asOwner = async (check: (page: Page) => Promise<void>) => {
+  const context = await browser.newContext({
+    locale: "pt-BR",
+    serviceWorkers: "block",
+    viewport: { height: 860, width: 1280 },
+  });
+  try {
+    const page = await context.newPage();
+    page.setDefaultTimeout(20_000);
+    const errors = pageErrors(page);
+    await firstNavigation(
+      page,
+      /^http\S+$/mu.exec(server.command("pair"))?.[0] ?? ""
+    );
+    await page.locator("form button").first().click();
+    await page.locator(FIELD).waitFor();
+    await check(page);
+    return errors();
+  } finally {
+    await context.close();
+  }
+};
 
 describe.skipIf(!ready)("the agents' computer, in the browser", () => {
   beforeAll(async () => {
@@ -291,26 +315,21 @@ describe.skipIf(!ready)("the agents' computer, in the browser", () => {
   it.each([0, 150])(
     "returns to the annotated picture after releasing another version with %i messages between them",
     async (gap) => {
-      const context = await browser.newContext({
-        locale: "pt-BR",
-        serviceWorkers: "block",
-        viewport: { height: 860, width: 1280 },
-      });
-      try {
-        const page = await context.newPage();
-        page.setDefaultTimeout(20_000);
-        const errors = pageErrors(page);
-        await firstNavigation(
-          page,
-          /^http\S+$/mu.exec(server.command("pair"))?.[0] ?? ""
-        );
-        await page.locator("form button").first().click();
-        await page.locator(FIELD).waitFor();
+      const errors = await asOwner(async (page) => {
         await releaseComparedPicture(page, server.admin, gap);
-        expect(errors()).toStrictEqual([]);
-      } finally {
-        await context.close();
-      }
+      });
+      expect(errors).toStrictEqual([]);
+    },
+    LATE
+  );
+
+  it(
+    "keeps a keyboard note visible in a long file",
+    async () => {
+      const errors = await asOwner(async (page) => {
+        await noteOnLongFile(page, server.admin);
+      });
+      expect(errors).toStrictEqual([]);
     },
     LATE
   );
