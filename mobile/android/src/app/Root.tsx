@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Animated, AppState, BackHandler, Easing, Keyboard, Linking, View, useWindowDimensions } from 'react-native'
+import { Animated, AppState, BackHandler, Easing, Linking, View, useWindowDimensions } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { AiAccountScreen, AiAccountsScreen } from '../screens/AiAccounts'
 import { ComputersScreen } from '../screens/Computers'
@@ -34,7 +34,7 @@ import { LocalOpenUrl } from '../ui/Components'
 import { Icons } from '../ui/Design'
 import { t } from '../ui/L10n'
 import { Problem } from '../ui/Problem'
-import { Empty, Screen, SheetOverlay } from '../ui/Scaffolds'
+import { Empty, Screen, SheetOverlay, useKeyboardHeight } from '../ui/Scaffolds'
 import { alpha, useTheme } from '../ui/Theme'
 import { useAccountLook } from './Account'
 import { useServerBrand } from './Brand'
@@ -111,25 +111,13 @@ export function RootView({
   )
 }
 
-function useKeyboardShown(): boolean {
-  const [shown, setShown] = useState(false)
-  useEffect(() => {
-    const a = Keyboard.addListener('keyboardDidShow', () => setShown(true))
-    const b = Keyboard.addListener('keyboardDidHide', () => setShown(false))
-    return () => {
-      a.remove()
-      b.remove()
-    }
-  }, [])
-  return shown
-}
-
 function Tabs({ nav, switchServer }: { nav: Nav; switchServer: () => void }) {
   const store = useStore()
   const T = useTheme()
   const insets = useSafeAreaInsets()
   useNavState(nav)
-  const keyboard = useKeyboardShown()
+  const keyboardHeight = useKeyboardHeight()
+  const keyboard = keyboardHeight > 0
   const [askName, setAskName] = useState(false)
   const askedName = useRef(false)
   const opening = useOpening()
@@ -255,13 +243,14 @@ function Tabs({ nav, switchServer }: { nav: Nav; switchServer: () => void }) {
     <LocalNav.Provider value={nav}>
       <LocalOpenUrl.Provider value={openUrl}>
         <SheetOverlay.Provider value={Overlay}>
-          <View style={{ flex: 1, backgroundColor: T.bg }}>
+          <View style={{ flex: 1, backgroundColor: T.bg, paddingBottom: ownBottom ? 0 : keyboardHeight }}>
             <View style={{ flex: 1 }}>
               {[0, 1, 2, 3].map((tab) => (
                 <TabStack key={tab} tab={tab} nav={nav} switchServer={switchServer} />
               ))}
-              {ownBottom ? null : <LineNotice edge="bottom" />}
+              {!ownBottom && !keyboard ? <LineNotice edge="bottom" /> : null}
             </View>
+            {!ownBottom && keyboard ? <LineNotice /> : null}
             {showBar ? (
               <View style={{ paddingTop: 6, paddingBottom: 6 + insets.bottom, backgroundColor: alpha(T.bg, 0.92) }}>
                 <TabBar store={store} tab={nav.tab} select={(i) => (nav.tab = i)} reselect={(i) => nav.top(i)} />

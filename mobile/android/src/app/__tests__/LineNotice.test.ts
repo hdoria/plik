@@ -31,7 +31,7 @@ vi.mock("../../ui/Theme", () => ({
 const SRC = path.join(import.meta.dirname, "../..");
 const read = (file: string): string =>
   readFileSync(path.join(SRC, file), "utf-8");
-const notice = (edge: "bottom" | "top" = "bottom"): ReturnType<typeof onScreen> =>
+const notice = (edge?: "bottom"): ReturnType<typeof onScreen> =>
   onScreen(createElement(LineNotice, { edge }));
 
 beforeEach(() => {
@@ -58,24 +58,61 @@ test.each([
     phase,
     server: { pin },
   };
-  expect(spoken(notice())[0]).toBe(said);
+  expect(spoken(notice("bottom"))[0]).toBe(said);
 });
 
-test.each(["bottom", "top"] as const)(
-  "at the %s it takes no room and no touch: nothing moves when it comes or goes",
-  (edge) => {
-    const [around] = notice(edge);
-    expect(around?.props).toMatchObject({
+test("at the tab bar it takes no room and no touch", () => {
+  expect(notice("bottom")[0]?.props).toMatchObject({
+    pointerEvents: "none",
+    style: { bottom: 4, position: "absolute" },
+  });
+});
+
+test("the slot measures the same hidden words through reconnects", () => {
+  for (const phase of ["offline", "connecting", "live"] as const) {
+    phone.store.phase = phase;
+    const pieces = notice();
+    expect(pieces[0]?.props).toMatchObject({
       pointerEvents: "none",
-      style: { [edge]: 4, position: "absolute" },
+      style: { alignItems: "center" },
     });
+    const measuring = pieces
+      .filter((piece) => piece.type === "Text")
+      .filter((piece) =>
+        piece.within.some(
+          ({ props }) => props.importantForAccessibility === "no-hide-descendants"
+        )
+      )
+      .map(({ props }) => props.children);
+    expect(measuring).toEqual([
+      "Sem conexão: tentando de novo",
+      "Conectando ao seu servidor…",
+    ]);
+    const visible = pieces.filter(
+      (piece) =>
+        piece.type === "Text" &&
+        piece.within.every(
+          ({ props }) => props.importantForAccessibility !== "no-hide-descendants"
+        )
+    );
+    const words = {
+      offline: ["Sem conexão: tentando de novo"],
+      connecting: ["Conectando ao seu servidor…"],
+      live: [],
+    };
+    expect(visible.map(({ props }) => props.children)).toEqual(
+      words[phase]
+    );
   }
-);
+});
 
 test("over the tab bar of every screen, but where the screen has something of its own at its bottom", () => {
   // The room of the screens, which ends where the tab bar begins.
   expect(read("app/Root.tsx")).toMatch(
-    /\{ownBottom \? null : <LineNotice edge="bottom" \/>\}\s+<\/View>\s+\{showBar \? \(/u
+    /\{!ownBottom && !keyboard \? <LineNotice edge="bottom" \/> : null\}\s+<\/View>\s+\{!ownBottom && keyboard \? <LineNotice \/> : null\}/u
+  );
+  expect(read("app/Root.tsx")).toContain(
+    "paddingBottom: ownBottom ? 0 : keyboardHeight"
   );
   expect(read("app/Root.tsx")).toContain(
     "Route.hasOwnBottom(top.route) && (area === null || store.has(area))"
@@ -99,11 +136,12 @@ test.each([
     "Wiki.tsx",
     /\{shown\}<LineNotice edge="bottom" \/><\/View>\s+\{c\?\.state === 'pending' \? \(/u,
   ],
-  // The field is at the bottom, with the latest message over it: here it goes under the bar at the top.
-  [
-    "Chat.tsx",
-    /<TopBar[\s\S]*?<View style=\{\{ flex: 1, alignSelf: 'stretch' \}\}>[\s\S]{0,700}<LineNotice edge="top" \/>\s+<\/View>/u,
-  ],
 ])("%s says it itself, over what it has at its bottom", (screen, where) => {
   expect(read(`screens/${screen}`)).toMatch(where);
+});
+
+test("the conversation puts its notice under the title and before the viewport", () => {
+  expect(read("screens/Chat.tsx")).toMatch(
+    /<TopBar[\s\S]*?\s+\/>\s+<LineNotice \/>\s+<View style=\{\{ flex: 1, alignSelf: 'stretch' \}\}>\s+\{here \|\| threadRootId == null \? \(\s+<MessageList/u
+  );
 });

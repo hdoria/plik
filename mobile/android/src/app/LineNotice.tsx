@@ -40,16 +40,13 @@ export const Banner = ({
   );
 };
 
-/**
- * How the line to the server is, while it isn't up. It floats at an `edge` of what scrolls, away from the title: at the
- * bottom, over the tab bar, and in a conversation, whose field is there, at the top, under its bar. It takes no room and
- * no touch, so nothing moves under the finger when it comes or goes.
- */
-export const LineNotice = ({ edge }: { edge: "bottom" | "top" }) => {
+/** Over the tab bar, or in a permanent slot where the screen needs the whole viewport for its own content. */
+export const LineNotice = ({ edge }: { edge?: "bottom" }) => {
   const store = useStore();
   const T = useTheme();
   const away = store.phase === "offline";
-  if (!away && !(store.phase === "connecting" && store.agents.length === 0)) {
+  const connecting = store.phase === "connecting" && store.agents.length === 0;
+  if (edge !== undefined && !away && !connecting) {
     return null;
   }
   const offline =
@@ -58,6 +55,52 @@ export const LineNotice = ({ edge }: { edge: "bottom" | "top" }) => {
       : t(
           "Longe do computador: só no Wi-Fi de casa. Se ele mudou de rede, leia o QR de novo."
         );
+  const offlinePill = (
+    <Banner
+      text={offline}
+      icon={Icons.SignalWifiStatusbarConnectedNoInternet4}
+      color={T.warn}
+    />
+  );
+  const connectingPill = (
+    <Banner
+      text={t("Conectando ao seu servidor…")}
+      icon={Icons.WifiTethering}
+      color={T.text2}
+    />
+  );
+  const notice = away ? offlinePill : connecting ? connectingPill : null;
+
+  if (edge === undefined) {
+    return (
+      <View
+        pointerEvents="none"
+        style={{ alignItems: "center", overflow: "hidden" }}
+      >
+        {/* Each hidden pill wraps at the full width. The row takes the taller pill's height. */}
+        <View
+          aria-hidden
+          importantForAccessibility="no-hide-descendants"
+          style={{ flexDirection: "row", opacity: 0, width: "100%" }}
+        >
+          <View style={{ alignItems: "center", width: "100%" }}>{offlinePill}</View>
+          <View style={{ alignItems: "center", width: "100%" }}>{connectingPill}</View>
+        </View>
+        <View
+          style={{
+            alignItems: "center",
+            left: 0,
+            position: "absolute",
+            right: 0,
+            top: 0,
+          }}
+        >
+          {notice}
+        </View>
+      </View>
+    );
+  }
+
   return (
     <View
       pointerEvents="none"
@@ -66,22 +109,10 @@ export const LineNotice = ({ edge }: { edge: "bottom" | "top" }) => {
         left: 0,
         position: "absolute",
         right: 0,
-        [edge]: 4,
+        bottom: 4,
       }}
     >
-      {away ? (
-        <Banner
-          text={offline}
-          icon={Icons.SignalWifiStatusbarConnectedNoInternet4}
-          color={T.warn}
-        />
-      ) : (
-        <Banner
-          text={t("Conectando ao seu servidor…")}
-          icon={Icons.WifiTethering}
-          color={T.text2}
-        />
-      )}
+      {notice}
     </View>
   );
 };

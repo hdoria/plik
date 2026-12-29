@@ -320,13 +320,13 @@ export function ChatScreen({ conversationId, threadRootId }: { conversationId: s
           </>
         }
       />
+      <LineNotice />
       <View style={{ flex: 1, alignSelf: 'stretch' }}>
         {here || threadRootId == null ? (
           <MessageList key={`${conversationId}|${threadRootId ?? ''}`} conversationId={conversationId} threadRootId={threadRootId} all={all} />
         ) : (
           <NoThread standing={standing} live={store.phase === 'live'} retry={() => store.launch(async () => { await store.lookForThread(conversationId, threadRootId); })} />
         )}
-        <LineNotice edge="top" />
       </View>
       {reading && <Pressable accessibilityRole="button" onPress={stopReading} style={{alignSelf:'center', padding:12}}>
         <Text style={[body(15,'semibold'),{color:T.actionText}]}>{t('Parar leitura')}</Text>

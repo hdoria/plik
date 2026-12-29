@@ -7,13 +7,17 @@ const APP = path.join(import.meta.dirname, "../mobile/ios/Tucano");
 const read = (file: string): string =>
   readFileSync(path.join(APP, file), "utf-8");
 
-test("the iPhone's reconnect notice floats without moving the content or taking touches", () => {
+test("the iPhone's reconnect notice reserves the same space above the conversation through reconnects", () => {
   const notice = read("LineNotice.swift");
   expect(notice).toContain("Sem conexão: tentando de novo");
   expect(notice).toContain(".allowsHitTesting(false)");
   expect(notice).toContain("overlay(alignment: .bottom) { LineNotice() }");
-  expect(notice).toContain("overlay(alignment: .top) { LineNotice() }");
-  expect(notice).not.toContain(".safeAreaInset");
+  expect(notice).toContain(
+    "safeAreaInset(edge: .top, spacing: 0) { LineNotice(reservesSpace: true) }"
+  );
+  expect(notice).toMatch(
+    /if reservesSpace \{\s+offline\.hidden\(\)\s+connecting\.hidden\(\)/u
+  );
   expect(read("Root.swift")).not.toContain("Sem conexão: tentando de novo");
 });
 
