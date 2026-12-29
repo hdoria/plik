@@ -862,6 +862,7 @@ export class PostgresChatPages {
             }
             const large: LargePage | undefined = history ? {
               above: this.room.callBytes,
+              count: counts,
               wait: async (bytes) => {
                 turn = await this.largeTurn(line, person, came + this.room.lineWaitMs)
                 ;({ access } = line)

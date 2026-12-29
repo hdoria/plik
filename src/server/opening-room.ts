@@ -256,9 +256,13 @@ export const whenLess = (
       },
       (bytes) => {
         if (counted) {
-          line.more -= more;
-          more = Math.max(0, bytes - room.callBytes);
-          line.more += more;
+          const next = Math.max(0, bytes - room.callBytes);
+          const change = next - more;
+          line.more += change;
+          more = next;
+          if (change < 0) {
+            letOn(line);
+          }
         }
       }
     );

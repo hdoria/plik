@@ -10839,7 +10839,7 @@
   },
   "src/core/postgres/history.ts": {
     "curly": {
-      "count": 18
+      "count": 16
     },
     "import/consistent-type-specifier-style": {
       "count": 2

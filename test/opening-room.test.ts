@@ -484,6 +484,36 @@ describe("a call whose size is known while it runs", () => {
     expect(line).toMatchObject({ answered: 2, running: 2 });
   });
 
+  it("admits calls that fit after a revised estimate shrinks", () => {
+    const { call, line } = lineWith(0);
+    line.slow = true;
+    call();
+    line.sizes[0]?.(room.lineBytes);
+    call();
+    call();
+    expect(line.answered).toBe(1);
+
+    line.sizes[0]?.(room.lineBytes - 1);
+    expect(line).toMatchObject({ answered: 2, more: 49, running: 2 });
+  });
+
+  it("uses a revised estimate that grows and ignores revisions after expiry", () => {
+    const { call, line } = lineWith(0);
+    line.slow = true;
+    call();
+    line.sizes[0]?.(room.lineBytes - 1);
+    line.sizes[0]?.(room.lineBytes);
+    line.clock = room.callMs - room.lineWaitMs + 1;
+    vi.advanceTimersByTime(line.clock);
+    call();
+    expect(line).toMatchObject({ answered: 1, more: 50 });
+
+    vi.advanceTimersByTime(room.callMs - line.clock);
+    line.sizes[0]?.(room.lineBytes);
+    line.sizes[0]?.(1);
+    expect(line).toMatchObject({ answered: 2, more: 0, overdue: 1 });
+  });
+
   it("counts for no less than any other call", () => {
     const { call, line } = lineWith(0);
     line.slow = true;

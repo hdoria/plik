@@ -132,13 +132,14 @@ const withProcess = (give: Give): Give => {
 
 // The server's leave to go on now, with a turn of `take`: what gives it back. Undefined: nobody waits any more.
 // Refused with `busy` when there was no turn or no room until `end`. `own`: how many of the processes are its own.
-async function admitted({ room: roomFor }: Pick<ReaderLeave, 'room'>, own: number, take: () => Promise<Give>, busy: () => Error, end: number, signal?: AbortSignal): Promise<Give | undefined> {
+async function admitted({ room: roomFor, turn }: ReaderLeave, own: number, take: () => Promise<Give>, busy: () => Error, end: number, signal?: AbortSignal): Promise<Give | undefined> {
   const room = (): boolean => roomFor(processes === own)
   for (;;) {
     if (signal?.aborted === true) {
       return undefined
     }
-    if (room()) {
+    // Join the shared reading queue if the work can fit alone. The current reader may be why it doesn't fit yet.
+    if (room() || (take === turn && roomFor(true))) {
       // oxlint-disable-next-line no-await-in-loop -- one try after another, until there is room when its turn comes
       const give = await turnBy(take, end, signal)
       if (give === undefined) {

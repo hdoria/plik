@@ -73,7 +73,7 @@ const EACH = 512
 // What a page or thread over `above` bytes waits on (LargePage), and the sizes it was told.
 const waits = (above: number, meanwhile?: () => Promise<unknown>): { large: LargePage; told: number[] } => {
   const told: number[] = []
-  return { large: { above, wait: async (bytes) => { told.push(bytes); await meanwhile?.() } }, told }
+  return { large: { above, count: () => {}, wait: async (bytes) => { told.push(bytes); await meanwhile?.() } }, told }
 }
 
 describe.skipIf(!PROOF)('a chat opening on PostgreSQL', () => {
@@ -404,6 +404,44 @@ describe.skipIf(!PROOF)('a chat opening on PostgreSQL', () => {
         const line: unknown = expect.objectContaining({ id: 'heritage:general' })
         const page = { conversationId: 'general', before: Number.MAX_SAFE_INTEGER, through: edge.id }
         await expect(chat.olderMessages({ id: 'member' }, page)).resolves.toStrictEqual({ messages: [line, latest], since: edge.at })
+      })
+
+      it('counts the summary only for whoever receives it on the same page', async () => {
+        post('earlier', { conversationId: 'ops' })
+        const selected = post('short', { conversationId: 'ops' })
+        const summary = { text: 'é'.repeat(30), at: selected.at + 1, until: selected.at }
+        await open()
+        await admin.query('UPDATE messages SET thread_summary = $2, thread_summary_at = $3, thread_summary_until = $4 WHERE id = $1', [selected.id, summary.text, summary.at, summary.until])
+        await admin.query("UPDATE conversation_people SET joined_at = $1 WHERE conversation_id = 'ops' AND person_id = 'member'", [selected.at + 1])
+        try {
+          const size = EACH + Buffer.byteLength(selected.text) + Buffer.byteLength(summary.text)
+          const visible = waits(size - 1)
+          const hidden = waits(size - 1)
+          const page = { conversationId: 'ops', before: Number.MAX_SAFE_INTEGER, through: selected.id }
+          await expect(chat.olderMessages(owner, page, visible.large)).resolves.toStrictEqual({ messages: [{ ...selected, threadSummary: summary }], since: selected.at })
+          await expect(chat.olderMessages({ id: 'member' }, page, hidden.large)).resolves.toStrictEqual({ messages: [selected], since: selected.at })
+          expect(visible.told).toStrictEqual([size])
+          expect(hidden.told).toStrictEqual([])
+          const thread = waits(size - 1)
+          await expect(chat.threadMessages(owner, { rootId: selected.id }, thread.large)).resolves.toStrictEqual([{ ...selected, threadSummary: summary }])
+          expect(thread.told).toStrictEqual([size])
+        } finally {
+          await admin.query("UPDATE conversation_people SET joined_at = $1 WHERE conversation_id = 'ops' AND person_id = 'member'", [FIRST_INVITE + 4])
+        }
+      })
+
+      it.each(['short', 'é'.repeat(50)])('counts the recomputed bytes after waiting for a turn', async (text) => {
+        const first = post('before waiting'.repeat(3))
+        await open()
+        const wait = waits(EACH + 10, async () => {
+          await admin.query('UPDATE messages SET text = $2 WHERE id = $1', [first.id, text])
+        })
+        const revised: number[] = []
+        const large = { ...wait.large, count: (bytes: number) => { revised.push(bytes) } }
+        const page = { conversationId: 'general', before: Number.MAX_SAFE_INTEGER }
+        await expect(chat.olderMessages(owner, page, large)).resolves.toStrictEqual({ messages: [{ ...first, text }], since: 0 })
+        expect(wait.told).toStrictEqual([EACH + Buffer.byteLength(first.text)])
+        expect(revised).toStrictEqual([EACH + Buffer.byteLength(text)])
       })
 
       it('holds no connection while a page waits, and reads it as it is after that', async () => {

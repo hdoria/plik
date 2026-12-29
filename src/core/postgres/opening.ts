@@ -97,8 +97,11 @@ export interface ConversationRow {
 // The surrounding query already requires access to the conversation. A summary can reveal
 // earlier replies, so its reader must also have been here for the root. The arguments are
 // SQL bind positions or a column of the recipient list, never identifiers supplied by a page.
-export function threadSummaryColumn(reader: '$3' | '$6' | 'viewer.id', floor: '$4' | '$5'): string {
-  return `CASE WHEN m.thread_summary_at IS NOT NULL AND EXISTS (
+type SummaryReader = '$3' | '$6' | 'viewer.id'
+type SummaryFloor = '$4' | '$5'
+
+function readsThreadSummary(reader: SummaryReader, floor: SummaryFloor): string {
+  return `m.thread_summary_at IS NOT NULL AND EXISTS (
     SELECT 1 FROM conversations place
     LEFT JOIN conversation_people member ON member.conversation_id = place.id AND member.person_id = ${reader}
     WHERE place.id = m.conversation_id AND (
@@ -106,7 +109,15 @@ export function threadSummaryColumn(reader: '$3' | '$6' | 'viewer.id', floor: '$
       (place.kind = 'channel' AND NOT place.pair AND m.at >= ${floor} AND (NOT place.closed OR member.kept_access OR
         (m.at >= member.joined_at AND CASE WHEN member.joined_after_seq IS NULL THEN m.at > member.joined_at ELSE m.seq > member.joined_after_seq END)))
     )
-  ) THEN jsonb_strip_nulls(jsonb_build_object('text', m.thread_summary, 'at', m.thread_summary_at,
+  )`
+}
+
+export function threadSummaryBytes(reader: SummaryReader, floor: SummaryFloor): string {
+  return `CASE WHEN ${readsThreadSummary(reader, floor)} THEN octet_length(m.thread_summary) ELSE 0 END`
+}
+
+export function threadSummaryColumn(reader: SummaryReader, floor: SummaryFloor): string {
+  return `CASE WHEN ${readsThreadSummary(reader, floor)} THEN jsonb_strip_nulls(jsonb_build_object('text', m.thread_summary, 'at', m.thread_summary_at,
     'until', m.thread_summary_until, 'coveredIds', CASE WHEN m.thread_summary_through IS NOT NULL THEN ARRAY(
       SELECT tied.id FROM messages tied JOIN messages boundary ON boundary.id = m.thread_summary_through
       WHERE tied.conversation_id = m.conversation_id AND tied.at = m.thread_summary_until

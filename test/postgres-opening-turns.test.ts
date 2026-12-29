@@ -1512,7 +1512,7 @@ process.once("disconnect", () => process.exit());`
           return await original(who, params);
         }
         return await original(who, params, {
-          above: large.above,
+          ...large,
           wait: async (bytes) => {
             queued.push(who.id);
             await large.wait(bytes);
