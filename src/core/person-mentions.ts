@@ -110,8 +110,14 @@ function by<T>(items: T[], key: (item: T) => string): Map<string, T[]> {
   return found;
 }
 
+// Older agents may still have a reserved handle. They cannot answer to it
+// (agentsMentioned), so they cannot claim it ahead of a spelled name either.
 const handlesOf = (agents: Pick<Agent, "handle">[]): Set<string> =>
-  new Set(agents.map((a) => a.handle.toLowerCase()));
+  new Set(
+    agents
+      .filter((agent) => !isChannelMention(agent.handle))
+      .map((agent) => agent.handle.toLowerCase())
+  );
 
 // The people a message calls with @name. An agent's handle is never a person:
 // an agent named like someone keeps the @ (people are told apart by their full

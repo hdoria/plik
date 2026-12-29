@@ -331,6 +331,28 @@ describe.skipIf(!PROOF)("messages to read on PostgreSQL", () => {
     await expect(kept(everyone)).resolves.toBe(0);
   });
 
+  it("delivers full names even when an older agent has a channel handle", async () => {
+    const ana = await newcomer();
+    const reader = await newcomer("member", "All Costa");
+    const id = await room([ana, reader]);
+    await sql.query(
+      `INSERT INTO agents (id, name, handle, created_at, updated_at)
+       VALUES ('legacy-all', 'Legacy', 'all', 1, 1)`
+    );
+    try {
+      await say(ana, id, "@All Costa, hi");
+      expect(told()).toStrictEqual([reader.id]);
+      await quiet();
+      await answer(id, "@All Costa, thanks");
+      expect(told()).toStrictEqual([reader.id]);
+      await quiet();
+      await say(ana, id, "@all");
+      expect(told()).toStrictEqual([owner.id, reader.id].toSorted());
+    } finally {
+      await sql.query("DELETE FROM agents WHERE id = 'legacy-all'");
+    }
+  });
+
   it("uses the readers at the first send even if an open channel grows before a retry", async () => {
     const [ana, bia, caio] = [
       await newcomer(),

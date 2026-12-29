@@ -43,6 +43,23 @@ describe("the people a message calls", () => {
     }
   );
 
+  it("lets only callable agents claim a handle before a full name", () => {
+    const all = person("a", "All Lima");
+    const souza = person("b", "Everyone Souza");
+    const people = [all, souza, person("c", "Lia Silva")];
+    const agents = [
+      { handle: "ALL" },
+      { handle: "everyone" },
+      { handle: "lia" },
+    ];
+    const text = "@All Lima and @Everyone Souza";
+    expect(mentionedPeople(text, people, agents)).toStrictEqual([all, souza]);
+    expect(toPeopleOnly(text, people, agents)).toBeTruthy();
+    expect(mentionedPeople("@all @everyone", people, agents)).toStrictEqual([]);
+    expect(mentionedPeople("@Lia Silva", people, agents)).toStrictEqual([]);
+    expect(toPeopleOnly(`${text} @lia`, people, agents)).toBeFalsy();
+  });
+
   it("keeps channel handles out of individual name lookups", () => {
     const people = [person("a", "All Lima"), person("b", "Everyone")];
     expect(mentionedPeople("@ALL @everyone", people, [])).toStrictEqual([]);
