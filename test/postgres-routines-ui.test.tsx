@@ -137,6 +137,24 @@ describe('routines on PostgreSQL', () => {
     ])
   })
 
+  it('speaks of the routine when the agent’s DM gets no answer, and saves it on the next try', async () => {
+    await render()
+    await fill()
+    call.mockRejectedValueOnce(new NoAnswer(L('ui.rpc.noConfirmation')))
+    await save()
+    const form = document.querySelector('.routine-form')!
+    expect(call.mock.calls.map(([method]) => method)).toStrictEqual(['openDm'])
+    expect(form.textContent).toContain(word('notSaved'))
+    expect(form.textContent).not.toContain(L('ui.rpc.noConfirmation'))
+    // The routine itself, sent and never answered, may have been saved.
+    call.mockResolvedValueOnce('dm-cedar').mockRejectedValueOnce(new NoAnswer(L('ui.rpc.changeNotConfirmed')))
+    await save()
+    expect(form.textContent).toContain(L('ui.rpc.changeNotConfirmed'))
+    expect(form.textContent).not.toContain(word('notSaved'))
+    await save()
+    expect(document.querySelector('.routine-form')).toBeNull()
+  })
+
   it('sends the same new routine again with the same id, another one with another, and a change with none', async () => {
     await render({ conversations: [dm], routines: [personal] })
     await fill()
