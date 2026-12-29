@@ -183,6 +183,9 @@ import type { Draft } from './reply-drafts'
 import { ReplyDrafts } from './reply-drafts'
 import { ALONE, askedIn, asksRun, asksService, asksWeb, callsAgain, exchangeOf, madeIn, outOfTime, readsIn, type Round, roundOf } from './reply-lookups'
 import { ReplySteps, stepOf } from './reply-steps'
+import type { DeskReplyTurn, ReplyPlace } from '../desk-replies'
+import { ReplyPlaces } from '../reply-places'
+import type { PostgresDesks } from './desks'
 import { shownReplies } from './replies-shown'
 import { isQuiet, noteReach, noteRound, quietRule, reachRule } from './routine-quiet'
 import type { Missed } from './routine-quiet'
@@ -192,6 +195,7 @@ import type { Asking } from './routine-requests'
 import { BY_ROUTINE } from './routine-runs'
 import { endQuietly } from './routine-silence'
 import { keepUsed, tellLost } from './routine-used-sources'
+import { threadAttemptTimes } from './thread-archive'
 import { canApprove, heldAfter, insertProposal, proposalOutcomes, proposalsOn } from './tool-approvals'
 import { Refusal } from './refusal'
 import type { Hit } from '../exa-search'
@@ -459,11 +463,12 @@ interface ReplyRow {
   limit_of: LimitOf | null
   finished_at: string | null
   created_at: string
+  thread_archive_order: string | null
   // A routine's run (routine-runs.ts), which nobody waits for.
   by_routine: boolean
 }
 
-const COLUMNS = `id, agent_id, conversation_id, request_id, requested_by, thread_id, status, reason, answer_id, parent_reply_id, retry_note, truncated, shares_files, shares_any_file, shares_zip, chosen_files, chosen_from, shares_personal_docs, uses_network, searches_web, web_searches, picked, picked_why, limit_of, finished_at, created_at, ${BY_ROUTINE} AS by_routine`
+const COLUMNS = `id, agent_id, conversation_id, request_id, requested_by, thread_id, status, reason, answer_id, parent_reply_id, retry_note, truncated, shares_files, shares_any_file, shares_zip, chosen_files, chosen_from, shares_personal_docs, uses_network, searches_web, web_searches, picked, picked_why, limit_of, finished_at, created_at, thread_archive_order, ${BY_ROUTINE} AS by_routine`
 
 // Whether the pictures and PDFs of its message went to the model with the reply `r`: sent along with any other file, only
 // within AGENT_FILES (filesOf).
@@ -596,7 +601,7 @@ const viewFor = (person: Asked['person'], r: ReplyRow): AgentReplyView | undefin
 
 // Work already under way stays folded unless it calls for someone's attention.
 const archiveTiming = (row: ReplyRow, question?: Question, proposal?: Proposal): Pick<AgentGate, 'keepArchivedSince'> =>
-  question || proposal ? {} : { keepArchivedSince: Number(row.created_at) }
+  question || proposal ? {} : { keepArchivedSince: Number(row.thread_archive_order ?? row.created_at) }
 
 // All a question says, with its choices.
 const wordsOf = (q?: Question): string[] =>
@@ -683,8 +688,9 @@ export class AgentReplies implements ChatAgents {
   private readonly services: AiServices
   private readonly web: WebUse | undefined
   private stopped = false
-  // Replies with the service now, by id, each with what ends its call.
-  private readonly running = new Map<string, AbortController>()
+  // Claimed replies include those waiting for a desktop, who have given up their place.
+  private readonly running = new Map<string, { call: AbortController; place: ReplyPlace; row: ReplyRow }>()
+  private readonly places: ReplyPlaces
   // The one among them that nobody asked for, if any: a lead's, or one the AI chooses who answers, from that question to
   // the answer. One message at a time is read so, however much room there is: what someone asks for never waits behind
   // several of those, here or for a turn at the subscription they share.
@@ -714,6 +720,9 @@ export class AgentReplies implements ChatAgents {
   ) {
     this.services = aiServices(options.service)
     this.limits = { ...AGENT_LIMITS, ...options.limits }
+    this.places = new ReplyPlaces(this.limits.running, () => {
+      this.kick()
+    })
     this.toolLimits = { ...TOOL_LIMITS, ...options.tools }
     this.questionLimits = { ...QUESTION_LIMITS, ...options.questions }
     this.web = options.readPage && new WebUse(pool, options.readPage)
@@ -885,14 +894,13 @@ export class AgentReplies implements ChatAgents {
       if (this.services.state() === 'unavailable') throw new Refusal(L('core.postgresTasks.offline'))
       await refuseWhilePaused(c)
       if (!(await this.hasRoom(c, actorId, 1, now))) refuseAgent('busy')
-      // The request may have queued behind an archive. Date this new attempt under the same lock.
-      const createdAt = Date.now()
+      const { archiveOrder, createdAt } = await threadAttemptTimes(c, parent.thread_id)
       // Sharing consent belongs to the original send: no file goes, of its message or chosen from an earlier one. Nor does the reason of a choice go
       // on: other people may read the channel by now.
       await c.query(
-        `INSERT INTO agent_replies (id, agent_id, conversation_id, request_id, requested_by, thread_id, parent_reply_id, retry_note, picked, created_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-        [randomUUID(), held.agent_id, parent.conversation_id, parent.request_id, actorId, parent.thread_id, parent.id, direction, parent.picked, createdAt]
+        `INSERT INTO agent_replies (id, agent_id, conversation_id, request_id, requested_by, thread_id, parent_reply_id, retry_note, picked, created_at, thread_archive_order)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+        [randomUUID(), held.agent_id, parent.conversation_id, parent.request_id, actorId, parent.thread_id, parent.id, direction, parent.picked, createdAt, archiveOrder]
       )
       return { conversationId: parent.conversation_id }
     })
@@ -927,11 +935,11 @@ export class AgentReplies implements ChatAgents {
     if ((others ?? 0) > 0 || computers?.isFree(a.person.id) !== true) {
       throw new Refusal(L('core.computers.busy'))
     }
+    const { archiveOrder, createdAt } = await threadAttemptTimes(c, asked.thread_id)
     await c.query(
-      `INSERT INTO agent_replies (id, agent_id, conversation_id, request_id, requested_by, thread_id, parent_reply_id, picked, shares_files, shares_any_file, shares_zip, chosen_files, chosen_from, uses_network, created_at)
-       SELECT $2, agent_id, conversation_id, request_id, requested_by, thread_id, id, picked, shares_files, shares_any_file, shares_zip, chosen_files, chosen_from, true, $3 FROM agent_replies WHERE id = $1`,
-      // The approval may have waited behind an archive, just as a retry can.
-      [asked.id, randomUUID(), Date.now()]
+      `INSERT INTO agent_replies (id, agent_id, conversation_id, request_id, requested_by, thread_id, parent_reply_id, picked, shares_files, shares_any_file, shares_zip, chosen_files, chosen_from, uses_network, created_at, thread_archive_order)
+       SELECT $2, agent_id, conversation_id, request_id, requested_by, thread_id, id, picked, shares_files, shares_any_file, shares_zip, chosen_files, chosen_from, true, $3, $4 FROM agent_replies WHERE id = $1`,
+      [asked.id, randomUUID(), createdAt, archiveOrder]
     )
   }
 
@@ -1164,11 +1172,39 @@ export class AgentReplies implements ChatAgents {
   }
 
   private abort(id: string): void {
-    const call = this.running.get(id)
-    if (call) {
+    const job = this.running.get(id)
+    if (job) {
       this.cancelled.add(id)
-      call.abort()
+      job.call.abort()
     }
+  }
+
+  // A desktop uses the running job's identity and place. No route or tool can
+  // supply another person's turn, and a new attempt cannot use the old desktop.
+  async runOnDesktop(id: string, desks: PostgresDesks, work: (turn: DeskReplyTurn) => Promise<void>): ReturnType<PostgresDesks['reply']> {
+    const job = this.running.get(id)
+    if (!job) {
+      return 'ended'
+    }
+    const { call, place, row } = job
+    if (row.parent_reply_id !== null || row.by_routine || row.uses_network || unasked(row)) {
+      return 'ended'
+    }
+    return await desks.reply({
+      agentId: row.agent_id,
+      conversationId: row.conversation_id,
+      personId: row.requested_by,
+      replyId: id,
+      place,
+      signal: call.signal,
+      permit: async (c) => {
+        if (!await stillAsked(c, row) || await agentsPaused(c)) {
+          return false
+        }
+        const { rows: [reply] } = await c.query<{ status: ReplyStatus }>('SELECT status FROM agent_replies WHERE id = $1 FOR SHARE', [id])
+        return reply?.status === 'running'
+      }
+    }, work)
   }
 
   // ---------- running ----------
@@ -1186,7 +1222,7 @@ export class AgentReplies implements ChatAgents {
   // interrupted. Resolves once nothing of this runner is left.
   async stop(): Promise<void> {
     this.stopped = true
-    for (const call of this.running.values()) call.abort()
+    for (const { call } of this.running.values()) call.abort()
     await this.idle()
   }
 
@@ -1198,23 +1234,36 @@ export class AgentReplies implements ChatAgents {
   // Claims waiting replies while there is room: once each, oldest first, and what nobody asked for last. A routine's run
   // only while there is room for one: until then the ones after it go ahead.
   private kick(): void {
-    // A running job calls kick again when it frees its slot. At capacity there would be
-    // no await in the loop below, leaving a resolved promise in filling after finally.
-    if (this.stopped || !this.chat || this.running.size >= this.limits.running) return
+    if (this.stopped || !this.chat) return
+    // The claim may be borrowing the last place. Remember new work in case its
+    // query returns no row and gives that place back.
     if (this.filling) {
       this.again = true
+      return
+    }
+    if (!this.places.hasRoom) {
       return
     }
     this.filling = (async () => {
       try {
         do {
           this.again = false
-          while (!this.stopped && this.running.size < this.limits.running) {
-            const row = await this.claim()
-            if (!row) break
+          while (!this.stopped && this.places.hasRoom) {
+            const place = this.places.enter()
+            if (!place) {
+              break
+            }
+            const row = await this.claim().catch((error: unknown) => {
+              place.give(false)
+              throw error
+            })
+            if (!row || this.stopped) {
+              place.give(false)
+              break
+            }
             this.tell(row.requested_by, row.conversation_id)
             const call = new AbortController()
-            this.running.set(row.id, call)
+            this.running.set(row.id, { call, place, row })
             if (unasked(row)) {
               this.reading = row.id
             }
@@ -1244,11 +1293,12 @@ export class AgentReplies implements ChatAgents {
                 this.remembered.delete(row.id)
                 this.cancelled.delete(row.id)
                 this.jobs.delete(job)
+                place.give(false)
                 this.kick()
               })
             this.jobs.add(job)
           }
-        } while (this.again && !this.stopped && this.running.size < this.limits.running)
+        } while (this.again && !this.stopped && this.places.hasRoom)
       } catch {
         // The database failed: what waits stays pending, for the next kick or start.
       } finally {

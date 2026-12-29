@@ -26,7 +26,7 @@ Parte do que o Tucano ganhou nas versões 0.9.1 e 0.9.2 não tem método própri
 - os agentes nos grupos do WhatsApp: o servidor só lê [conversas individuais](../postgres-whatsapp.md);
 - o computador de uma pessoa como lugar de trabalho dos agentes: aqui cada agente trabalha no [computador isolado](../adr/0016-computador-dos-agentes.md) do executor.
 
-Os 7 métodos de backup e restauração local continuam nos 186 sem correspondência. O fork retirou esses métodos do contrato atual. O servidor recusa as chamadas de clientes antigos e preserva os arquivos se encontrar uma restauração SQLite pendente. A [prova de restauração do PostgreSQL](../postgres-restore.md) usa instalações descartáveis.
+Os 7 métodos de backup e restauração local continuam nos 184 sem correspondência. O fork retirou esses métodos do contrato atual. O servidor recusa as chamadas de clientes antigos e preserva os arquivos se encontrar uma restauração SQLite pendente. A [prova de restauração do PostgreSQL](../postgres-restore.md) usa instalações descartáveis.
 
 O navegador e o desktop baixam o anexo pelo endereço autenticado `/artifact/…?download=1`. O servidor confere a sessão e o acesso à conversa em cada pedido. Esse caminho substitui `saveArtifact`. O comando local `revealArtifact` abria a pasta no computador que guardava os arquivos. Ele saiu sem equivalente. Os dois nomes continuam no inventário histórico.
 

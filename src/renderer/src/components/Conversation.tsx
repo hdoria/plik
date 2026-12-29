@@ -653,7 +653,7 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
     const shown = asShown(all, cardAnswers(everything))
     if (rootId !== undefined || replies || !onPostgres()) { return shown }
     // A flat DM includes the replies inline, except for a thread set aside.
-    const archived = new Set(shown.filter(m => m.threadArchivedAt !== undefined).map(m => m.id))
+    const archived = new Set(everything.filter(m => m.threadArchivedAt !== undefined).map(m => m.id))
     return archived.size ? shown.filter(m => m.threadId === undefined || !archived.has(m.threadId)) : shown
   }, [all, everything, replies, rootId])
   // A routine's message rides on its reply, and its runs with nothing new fold into one line (routine-runs.ts).

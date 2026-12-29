@@ -254,13 +254,25 @@ const begin = (words: readonly string[]): ChildProcess =>
     // It isn't up, which is what is looked at.
   });
 
-// What is in the person's folder, by a program that may enter it.
-const files = async (): Promise<FolderSaid> => {
-  const said = await did(process.execPath, [`${HERE}/folder.ts`], {
+const askFolder = async (args: readonly string[]): Promise<unknown> => {
+  const said = await did(process.execPath, [`${HERE}/folder.ts`, ...args], {
     env: {},
     timeout: PASSING.toolMs,
   });
-  const folder = folderOf(JSON.parse(said));
+  return JSON.parse(said);
+};
+
+const file = async (name: string): Promise<boolean> => {
+  const found = await askFolder([name]);
+  if (typeof found !== "boolean") {
+    throw new TypeError("Not a file answer");
+  }
+  return found;
+};
+
+// What is in the person's folder, by a program that may enter it.
+const files = async (): Promise<FolderSaid> => {
+  const folder = folderOf(await askFolder([]));
   if (folder === undefined) {
     throw new Error("Not a folder");
   }
@@ -333,6 +345,7 @@ export class Session implements Steps {
   ): Promise<Answer | undefined> {
     const body: Body = {
       does: async (steps) => await this.each(steps, goes),
+      file,
       files,
       rest: async (ms) => {
         await calm(this.opened, ms, goes);

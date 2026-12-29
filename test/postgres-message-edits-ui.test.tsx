@@ -425,6 +425,27 @@ describe("archiving a thread", () => {
     expect(row(reply.id)?.textContent).toContain(reply.text);
   });
 
+  it("keeps a flat DM reply folded when its archived root is shown on a card", async () => {
+    const first = { ...marked, conversationId: dm.id };
+    const inside = { ...reply, conversationId: dm.id };
+    await show(
+      [
+        first,
+        inside,
+        {
+          ...answer,
+          conversationId: dm.id,
+          run: { answerMessage: first.id, status: "done", steps: [] },
+        },
+      ],
+      { conversation: dm }
+    );
+    expect(row(first.id)).toBeNull();
+    expect(row(inside.id)).toBeNull();
+    await changed({ ...mine, conversationId: dm.id });
+    expect(row(inside.id)?.textContent).toContain(inside.text);
+  });
+
   it("reads and restores a folded direct thread in Leve", async () => {
     const first = { ...marked, conversationId: dm.id };
     await show([first, { ...reply, conversationId: dm.id }], {
