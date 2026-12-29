@@ -181,6 +181,7 @@ public enum Author: Decodable, Hashable, Sendable {
 
 public struct Message: Decodable, Identifiable, Hashable, Sendable {
     public let id: String
+    public var threadArchivedAt: Double?
     public var threadSummary: String? // on a thread's first message: what the thread covered
     public var threadSummaryAt: Double = 0 // when that was written: what a change of it sends back (Summaries.swift); 0: none yet
     public var deleted: Bool // whoever wrote it took it back: only its place in the conversation is left
@@ -193,10 +194,11 @@ public struct Message: Decodable, Identifiable, Hashable, Sendable {
     public var asked: Bool // a question the agent asked, whose answer the inbox takes
     public var noNews: Bool // a routine's request whose run found nothing new and ended without a message
 
-    enum K: String, CodingKey { case id, conversationId, author, text, at, threadId, threadSummary, deletedAt, failed, asked, noNews }
+    enum K: String, CodingKey { case id, conversationId, author, text, at, threadId, threadArchivedAt, threadSummary, deletedAt, failed, asked, noNews }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
         id = try c.decode(String.self, forKey: .id)
+        threadArchivedAt = c.maybe(.threadArchivedAt)
         if case .object(let t)? = c.maybe(.threadSummary) as JSON? {
             threadSummary = t["text"]?.plain
             if case .number(let at)? = t["at"] { threadSummaryAt = at }
@@ -232,7 +234,7 @@ public struct Message: Decodable, Identifiable, Hashable, Sendable {
         case .routine(let id): ["kind": "routine", "id": id]
         }
         return ["id": id, "at": at, "conversationId": conversationId,
-                "text": deleted ? "" : written, "author": from, "threadId": threadId as Any,
+                "text": deleted ? "" : written, "author": from, "threadId": threadId as Any, "threadArchivedAt": threadArchivedAt as Any,
                 "failed": failed, "asked": asked, "noNews": noNews,
                 "deletedAt": (deleted ? at : nil) as Any] // when doesn't matter: that it was
     }

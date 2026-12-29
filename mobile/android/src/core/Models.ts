@@ -543,6 +543,7 @@ export type MessageInit = Init<Message, 'id', 'date' | 'isAnswer' | 'written'>
 
 export class Message {
   readonly id: string
+  readonly threadArchivedAt: number | null
   /** On a thread's first message: what the thread covered. */
   readonly threadSummary: string | null
   /** When that summary was written: what a change of it sends back (Summaries.ts). 0: none yet. */
@@ -564,6 +565,7 @@ export class Message {
 
   constructor(f: MessageInit) {
     this.id = f.id
+    this.threadArchivedAt = f.threadArchivedAt ?? null
     this.threadSummary = f.threadSummary ?? null
     this.threadSummaryAt = f.threadSummaryAt ?? 0
     this.deleted = f.deleted ?? false
@@ -605,6 +607,7 @@ export class Message {
     const deleted = c.dbl('deletedAt') !== null
     return new Message({
       id: c.need('id', Decodable.string),
+      threadArchivedAt: c.dbl('threadArchivedAt'),
       threadSummary: plain(at(summary, 'text')) ?? null,
       threadSummaryAt: num(at(summary, 'at')) ?? 0,
       deleted,

@@ -40,6 +40,14 @@ export class Link {
   private static readonly LONGER: Readonly<Record<string, number>> = { draftAgent: 600_000 }
 
   /**
+   * The most a line's text grows to, in characters, where the platform keeps all of it (React
+   * Native), before the line is ended and opened again. It counts from the snapshot every line
+   * starts with, which can be bigger than this by itself, and the line ends only where nothing
+   * is cut: between events, with no answer still to come.
+   */
+  static readonly HELD = 8 * 1024 * 1024
+
+  /**
    * Coming back to the app: whether the line it had is taken for dead without asking. Away for
    * more than a moment, the system froze it; quiet for longer than the server's beat (25 s), it
    * is dead already. In seconds.
@@ -341,7 +349,12 @@ export class Link {
   private async read(g: number, response: HttpStream, onBytes: () => void): Promise<void> {
     const parser = new SSEParser()
     let buffer = ''
+    // What the platform held when the line's first snapshot had come: HELD counts from there.
+    let base: number | null = null
+    // Whether the last line read ended an event: none is half read.
+    let whole = true
     const line = (raw: string) => {
+      whole = raw.length === 0
       const item = parser.feed(raw)
       if (item === null) return
       const incoming = Incoming.parse(item.event, item.data)
@@ -364,7 +377,10 @@ export class Link {
             else d.resolve(incoming.result)
           }
           if (this.snapshots.delete(incoming.id)) {
-            if (incoming.error === null) this.served = Served.of(incoming.result)
+            if (incoming.error === null) {
+              this.served = Served.of(incoming.result)
+              base ??= response.held?.() ?? 0
+            }
             this.channel?.trySend({ kind: 'synced' })
           }
           break
@@ -392,6 +408,12 @@ export class Link {
       // A large answer is one line, which can take minutes on a slow connection: its pieces say the
       // line is alive, and that what was asked is on its way.
       if (buffer.length >= LARGE && g === this.generation) this.heard = this.movedAt = now()
+      // The platform holds too much of this line: it ends here, where nothing is cut, and run() opens another.
+      if (whole && buffer.length === 0 && this.waiting.size === 0 && (response.held?.() ?? 0) - (base ?? 0) > Link.HELD) {
+        // What is asked from now on waits for that one: on this line, its answer would never come.
+        if (this.current(g)) this.client = null
+        return
+      }
     }
   }
 

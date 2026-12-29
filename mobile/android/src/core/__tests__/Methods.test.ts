@@ -317,14 +317,18 @@ it('on the iPhone, a link the app may not read goes in a field', () => {
   expect(home).toMatch(/return Pasted\(holds: board\.hasURLs \|\| board\.hasStrings\) \{ board\.hasURLs \? board\.url\?\.absoluteString : board\.string \}\n/)
   expect(home).toMatch(/switch Self\.copied \{[\s\S]*case \.nothing: problem = Problem\([^\n]*Copie o link[^\n]*\n\s+case \.unread:\s+typed = ""\s+typing = true\s+case \.text\(let text\): connect\(text\)/)
   expect(home).toMatch(/\.alert\("Colar um link", isPresented: \$typing\) \{\s+TextField\("Colar um link", text: \$typed\)\n[^\n]*\n\s+Button\("Conectar"\) \{ connect\(typed\) \}[\s\S]*?message: \{ Text\("Não consegui ler o que você copiou\. Cole o link neste campo\."\) \}/)
-  // A link from outside takes its place.
-  expect(home).toMatch(/\n {8}problem = nil\n {8}typing = false\n {8}guard let p = Pairing\.parse\(url\.absoluteString\)/)
+  // A link from outside takes its place, once it is away: two at a time, and the iPhone may show neither.
+  expect(home).toMatch(
+    /\n {8}if problem != nil \|\| typing \{\n {12}problem = nil\n {12}typing = false\n {12}desk\.waits\(url\)\n {12}return\n {8}\}\n {8}guard let p = Pairing\.parse\(url\.absoluteString\)/,
+  )
 })
 
 // What comes after the first yes, and when, is the Core's to say (LinkDeskTests.swift). Android's screen is run (Home.test.ts).
 it('on the iPhone, a link from outside is used after the yes to its address, and to the name its server says', () => {
   const home = readFileSync(join(mobile, 'ios/Tucano/Home.swift'), 'utf8')
-  expect(home).toMatch(/\.alert\(item: \$pending\) \{ p in\s+Alert\(\s+title: Text\("Conectar ao servidor em \\\(p\.name\)\?"\),\n[^\n]*\n\s+primaryButton: \.default\(Text\("Conectar"\)\) \{ desk\.agreed\(to: p, use: pair\) \}/)
+  expect(home).toMatch(
+    /\.alert\(item: Binding\(get: \{ desk\.question \}, set: \{ if \$0 == nil \{ desk\.closed\(\) \} \}\)\) \{ asked in\s+Alert\(\s+title: Text\("Conectar ao servidor em \\\(asked\.link\.name\)\?"\),\n[^\n]*\n\s+primaryButton: \.default\(Text\("Conectar"\)\) \{ desk\.yes\(to: asked, use: pair\) \}/,
+  )
   expect(home).toMatch(
     /\n {8}\.alert\(\n {12}desk\.asking\.map \{ String\(localized: "Conectar ao servidor em \\\(\$0\.link\.name\)\?"\) \} \?\? "",\n {12}isPresented: Binding\(get: \{ desk\.asking != nil \}, set: \{ if !\$0 \{ desk\.asking = nil \} \}\), presenting: desk\.asking\n {8}\) \{ named in\n {12}Button\("Conectar"\) \{ pair\(named\.link\) \}\n {12}Button\("Cancelar", role: \.cancel\) \{\}\n {8}\} message: \{ named in\n {12}Text\(String\(localized: "O servidor diz que se chama “\\\(named\.name\)”\. Quem cuida dele escolhe esse nome, então confira o endereço\."\)\)\n/,
   )
@@ -332,8 +336,25 @@ it('on the iPhone, a link from outside is used after the yes to its address, and
   expect(home.match(/\bAlert\(/g)).toHaveLength(1)
   // Meanwhile there is a wait on the screen, no other link takes its place, and what came waits for the end of it.
   expect(home).toMatch(/\.overlay \{ if busy \|\| desk\.reading \{ connecting/)
-  expect(home).toMatch(/LinkTurn\(url\.absoluteString, pairing: busy \|\| desk\.busy, covered: /)
+  expect(home).toMatch(/LinkTurn\(url\.absoluteString, pairing: busy \|\| desk\.busy, asking: desk\.holds\(shown: alertIsUp\), covered: /)
   expect(home).toMatch(/\.onChange\(of: busy \|\| desk\.busy\) \{ if !\$1 \{ openArrived\(\) \} \}/)
+})
+
+// How long each one waits, and that a tap too soon doesn't count, is the Core's to say too.
+it('on the iPhone, one more link from outside waits for the answer to the question that is open', () => {
+  const home = readFileSync(join(mobile, 'ios/Tucano/Home.swift'), 'utf8')
+  expect(home).toMatch(/\n {8}case \.next:\n {12}desk\.waits\(url\)\n {12}return\n/)
+  // Only a link that is read asks, and the only yes is the one in the question.
+  expect(home.match(/desk\.asks\(/g)).toHaveLength(1)
+  expect(home.match(/desk\.yes\(/g)).toHaveLength(1)
+  // It is read when nothing at all is over the screen, also not how the first one ended.
+  expect(home).toMatch(/\.onChange\(of: over\) \{ desk\.screen\(clear: !\$1, read: opened\) \}/)
+  const over = /private var over: Bool \{\n([^\n]*)\n/.exec(home)?.[1]?.trim().split(' || ')
+  expect(over).toEqual(['busy', 'desk.busy', 'desk.question != nil', 'problem != nil', 'typing', 'scanning', 'scanned != nil', 'pasteAfterScan', 'inviting != nil'])
+  // Nothing is left for it at a server that the phone just connected to.
+  expect(home).toMatch(/try await servers\.add\(p\)\.id\.uuidString\n {16}desk\.connected\(to: p\.origin\)/)
+  // What the system was asked for on the way to the front, the person had no time to read.
+  expect(home).toMatch(/\.onChange\(of: scene\) \{ if \$1 == \.active \{ desk\.seen\(\) \} \}/)
 })
 
 /** What the iPhone's sheet of an invite asks of the core (JoinDesk). Android's is run (Join.test.ts). */
@@ -973,7 +994,7 @@ const LOST: Record<string, [string, RegExp][]> = {
     ['Store.swift', /\} take: \{\s+center\.removePendingNotificationRequests\(withIdentifiers: \[id\]\)\s+center\.removeDeliveredNotifications\(withIdentifiers: \[id\]\)\s+\}/],
   ],
   'a message taken back leaves the copy on the phone soon, or as the app goes': [
-    ['Store.swift', /case \.messageChanged\(let m\):(?:(?!\n {8}case )[\s\S])*if history\.changed\(m\) \{\s+bump\(\)\s+if m\.deleted \{ copying\.soon\(\) \}\s+\}/],
+    ['Store.swift', /case \.messageChanged\(let m\):(?:(?!\n {8}case )[\s\S])*let archiveChanged = messageById\(m\.id\)\?\.threadArchivedAt != m\.threadArchivedAt\s+if history\.changed\(m\) \{\s+bump\(\)\s+if m\.deleted \|\| archiveChanged \{ copying\.soon\(\) \}\s+\}/],
     ['Store.swift', /case \.messagesRemoved\(let ids\):\s+history\.removed\(ids\)\s+threadRoots\.removed\(ids\)\s+bump\(\)\s+copying\.soon\(\)/],
     ['Store.swift', /lazy var copying = OneWrite \{ \[weak self\] in\s+guard let self, offline\.hasCopy else \{ return \}\s+keepCopy\(\)\s+\}/],
     ['Store.swift', /func keepCopy\(\) \{\s+copying\.drop\(\)\s+offline\.cache\(/],

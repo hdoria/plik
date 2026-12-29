@@ -43,7 +43,7 @@ export async function answerServer(people: PostgresPeople, r: Record<string, unk
 
 // The page's methods PostgreSQL answers. Any other is refused, so nothing reaches what this store doesn't
 // guard yet.
-export const CHAT_METHODS = ['snapshot', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead', 'artifactText'] as const satisfies readonly Method[]
+export const CHAT_METHODS = ['snapshot', 'olderMessages', 'threadMessages', 'archiveThread', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead', 'artifactText'] as const satisfies readonly Method[]
 type ChatMethod = (typeof CHAT_METHODS)[number]
 const isChatMethod = (method: string): method is ChatMethod => (CHAT_METHODS as readonly string[]).includes(method)
 
@@ -62,20 +62,39 @@ const exactTime = (at: number): number => {
 const chosenHere = (chosenFiles: string[] | null | undefined, to: string[] | null | undefined): Pick<SendParams, 'chosenFiles' | 'shareFilesWith'> =>
   chosenFiles && chosenFiles.length > 0 ? { chosenFiles, shareFilesWith: to ?? [] } : {}
 
+function checkChatRequest(method: string, params: unknown): asserts method is ChatMethod {
+  if (!isChatMethod(method)) {
+    throw new Refusal(`${method} is not available on PostgreSQL yet`)
+  }
+  const wrong = paramsError(method, params) ?? limitError(method, params)
+  if (wrong !== undefined) {
+    throw new Refusal(wrong)
+  }
+}
+
+function archiveParams(params: unknown): Params<'archiveThread'> {
+  if (params === null || typeof params !== 'object' || !('rootId' in params) || typeof params.rootId !== 'string' || !('archived' in params) || typeof params.archived !== 'boolean') {
+    throw new Refusal(L('core.postgresTasks.invalid'))
+  }
+  return { rootId: params.rootId, archived: params.archived }
+}
+
 // A page's call by this person (only their id is taken), answered as the SQLite core answers it: the opening,
 // a page further back, a thread, the search's hits, or nothing once the change committed. A refusal rejects with
 // a Refusal (src/core/postgres/refusal.ts), whose words a page may show; a failure of the database rejects with
 // its own error, for the server's log only.
 export async function answerRpc(chat: PostgresChat, person: Pick<Person, 'id'>, method: string, params: unknown, now = Date.now()): Promise<unknown> {
-  if (!isChatMethod(method)) throw new Refusal(`${method} is not available on PostgreSQL yet`)
-  const wrong = paramsError(method, params) ?? limitError(method, params)
-  if (wrong) throw new Refusal(wrong)
+  checkChatRequest(method, params)
   switch (method) {
     case 'snapshot':
       return chat.snapshot(person)
     case 'olderMessages': {
       const { conversationId, before, through, reopening } = params as Params<'olderMessages'>
       return chat.olderMessages(person, { conversationId, before: exactTime(before), ...(through !== undefined ? { through } : {}), reopening: reopening === true })
+    }
+    case 'archiveThread': {
+      await chat.archiveThread(person, archiveParams(params))
+      return
     }
     case 'threadMessages':
       return chat.threadMessages(person, { rootId: (params as Params<'threadMessages'>).rootId })
