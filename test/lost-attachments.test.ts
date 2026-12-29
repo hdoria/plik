@@ -229,6 +229,77 @@ describe("the attachments that a reload takes from a message", () => {
   });
 });
 
+// What is ticked in the field, and when: test/lost-message-choices-ui.test.tsx.
+describe("the choices for one message that a reload takes from it", () => {
+  it("come back as their kind, in their own field and never ticked", async () => {
+    field().setText("Compare the contracts");
+    field().setTicked(["personalDocs", "files"]);
+    field("thread").setTicked(["searchWeb"]);
+    await reload();
+    expect(field().read()).toMatchObject({
+      lost: 0,
+      lostChoices: ["files", "personalDocs"],
+      text: "Compare the contracts",
+    });
+    expect(field("thread").read().lostChoices).toStrictEqual(["searchWeb"]);
+    expect(field("empty").read().lostChoices).toStrictEqual([]);
+    field().forgetLost();
+    expect(field().kept()).toStrictEqual({ text: "Compare the contracts" });
+  });
+
+  it("are told to the account that ticked them alone, and not once this device was signed out", async () => {
+    field().setTicked(["searchWeb"]);
+    drafts.keepForReload();
+    you = "bia";
+    await freshPage();
+    expect(field().read().lostChoices).toStrictEqual([]);
+    you = "ana";
+    field().setTicked(["searchWeb"]);
+    drafts.keepForReload();
+    drafts.forgetComposerDrafts();
+    expect(kept.size).toBe(0);
+    field().setTicked(["searchWeb"]);
+    await reload();
+    expect(field().read().lostChoices).toStrictEqual([]);
+  });
+
+  it("are nothing when the tab says anything else", async () => {
+    for (const [said, are] of [
+      ["files", []],
+      [{ files: true }, []],
+      [[["files"], "contract.pdf", 1, null], []],
+      [["searchWeb", "searchWeb"], ["searchWeb"]],
+    ]) {
+      field().setText("Compare the contracts");
+      field().setTicked(["files"]);
+      drafts.keepForReload();
+      const [key, text] = [...kept][0]!;
+      kept.set(key, text.replace('["files"]', JSON.stringify(said)));
+      // oxlint-disable-next-line no-await-in-loop -- one page at a time
+      await freshPage();
+      expect(field().read()).toMatchObject({
+        lostChoices: are,
+        text: "Compare the contracts",
+      });
+      field().forgetLost();
+    }
+  });
+
+  it("aren't told of a message that went, but of one ticked meanwhile", async () => {
+    field().setText("Compare the contracts");
+    field().setTicked(["files"]);
+    await field().send(async () => await Promise.resolve(true));
+    expect(field().kept()).toStrictEqual({ text: "" });
+    field().setText("And these");
+    field().setTicked(["files"]);
+    await field().send(async () => {
+      field().setTicked(["files"]);
+      return await Promise.resolve(true);
+    });
+    expect(field().kept()).toStrictEqual({ lostChoices: ["files"], text: "" });
+  });
+});
+
 describe("what a reload took, once told", () => {
   beforeEach(async () => {
     field().setText("The numbers of May");
