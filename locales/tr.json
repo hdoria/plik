@@ -7130,6 +7130,7 @@
   "ui.agentPage.noServices": "Ona açılmış bağlayıcı yok.",
   "ui.agentPage.noSkills": "Beceri yok.",
   "ui.agentPage.noWiki": "Ekibin wiki'sini okumuyor.",
+  "ui.agentPage.nobodyAnswers": "Kaydettikten sonra {channel} kanalında @ olmadan hiçbir ajan yanıt vermez.",
   "ui.agentPage.readWeb": "Web sayfalarını oku",
   "ui.agentPage.readsWeb": "Web sayfalarını okur.",
   "ui.agentPage.noWeb": "Web sayfalarını okumaz.",
