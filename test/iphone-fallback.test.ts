@@ -143,7 +143,7 @@ test.each([
   { head_repository: { full_name: "fork/popos" } },
   { head_sha: "bad" },
   { pull_requests: [] },
-])("no paid request outside eligible Mobile runs %j", async (change) => {
+])("no Codemagic request outside eligible Mobile runs %j", async (change) => {
   const { start, request } = setup();
   await expect(start({ ...run, ...change })).resolves.toBe("rerun");
   expect(request).not.toHaveBeenCalled();
@@ -179,7 +179,7 @@ test.each([
   ],
   ["/actions/runs/7/attempts/2/jobs?per_page=100", { jobs: [android] }],
 ] as const)(
-  "no charge for an unconfirmed shortage at %s",
+  "no build for an unconfirmed shortage at %s",
   async (path, reply) => {
     const { start, replies, requests } = setup();
     replies.set(path, reply);
@@ -213,6 +213,7 @@ test("a lost response is reconciled by label without a second POST", async () =>
 });
 
 test.each([
+  [402, "refused (HTTP 402)"],
   [403, "refused"],
   [503, "confirm"],
 ] as const)("a %i is reported without service text", async (code, message) => {
@@ -249,12 +250,12 @@ test.each([
   }
 );
 
-test("the API-only Mac job checks the requested commit before both Mobile commands", () => {
+test("the API-only M2 job checks the requested commit before both Mobile commands", () => {
   const file = readFileSync("codemagic.yaml", "utf-8");
   const config: unknown = parse(file);
   expect(config).toMatchObject({
     workflows: {
-      "iphone-core": { instance_type: "mac_mini_m4", max_build_duration: 20 },
+      "iphone-core": { instance_type: "mac_mini_m2", max_build_duration: 20 },
     },
   });
   expect(file).not.toContain("triggering:");

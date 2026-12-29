@@ -243,7 +243,7 @@ export async function fallback(
     return "handled";
   }
   // Branch builds load their own YAML. Older branches or changes to the
-  // paid workflow itself must use GitHub until they match main.
+  // Codemagic workflow itself must use GitHub until they match main.
   const config = "/contents/codemagic.yaml?ref=";
   const trusted = object(await get(`${config}main`)).sha;
   if (
@@ -273,7 +273,7 @@ export async function fallback(
       if (error instanceof FallbackError) {
         throw error;
       }
-      // A timed-out POST may already have reserved a paid Mac.
+      // A timed-out POST may already have reserved a Mac.
       build = await lookup().catch(() => null);
       if (build === null) {
         throw new FallbackError(null, error);

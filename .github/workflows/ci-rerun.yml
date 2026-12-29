@@ -46,7 +46,7 @@ jobs:
             echo "Nothing to do: $failed failed job(s), stranded: ${stranded:-none}."
           fi
 
-      # Setup cannot have started a paid build. If it fails, keep the GitHub
+      # Setup cannot have started a Codemagic build. If it fails, keep the GitHub
       # retry. Once the API step starts, require an explicit retry decision.
       - name: Read the fallback script from the default branch
         if: >-
