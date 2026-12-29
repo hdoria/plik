@@ -9151,6 +9151,7 @@
   "ui.agentPage.noServices": "No connector opened to it.",
   "ui.agentPage.noSkills": "No skills.",
   "ui.agentPage.noWiki": "Doesn't read the team wiki.",
+  "ui.agentPage.nobodyAnswers": "Once you save, no agent answers in {channel} without an @.",
   "ui.agentPage.readWeb": "Read web pages",
   "ui.agentPage.readsWeb": "Reads web pages.",
   "ui.agentPage.noWeb": "Does not read web pages.",

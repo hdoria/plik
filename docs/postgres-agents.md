@@ -175,6 +175,7 @@ The owner and administrators also see every [connector](postgres-connectors.md) 
 
 - **A skill open to every agent has no switch**, because it can't be taken from one agent. Choose who uses it on the Skills page.
 - **The last agent of a skill stays.** An empty list would open the skill to every agent, so the page explains that instead, and offers the way to the skill, where it can be archived or given to someone else. An agent that was deleted doesn't count as one that is left.
+- **Taking it out of a channel where it answers without an @** says so under the channel before the save: no agent will answer there without one. That covers the [lead](#when-no-one-is-mentioned), the only agent the AI has to choose from, and the only one fixed there for someone alone. Where the AI chooses, only the owner and administrators read it, since anyone else may not see another agent that is there. The save goes as usual.
 - **An agent in test** can be given skills that name agents, and goes in no channel before its release. Connectors too can be set before it. An archived one changes nothing, and its page lists only the connectors it has.
 - **What someone else changed stays.** A channel gets only this agent, in or out, and the server applies it to [whoever is there by then](postgres-channels.md#fixed-agents). A skill's list is worked out from what the server said last, right before it is sent, and goes with the revision it came from, so the server refuses it over a newer one, and the page says so.
 - **A connector goes with the level picked, over what is there.** Beside a level that isn't saved, the page says the one the agent has now, also when someone else changes it meanwhile. One that needs attention, or that the [allowed destinations](postgres-destinations.md) leave out, says so. Until the list of connectors comes, a level picked before is still there to save.
@@ -426,6 +427,8 @@ The server chooses which read operations to offer according to access, including
 | `wiki_index`, `wiki_search` | Up to 16 titles with summaries or search excerpts |
 | `docs_list`, `docs_search` | Up to 16 files with names, paths, ids, versions and summaries, plus visible folders for a list or excerpts for a search |
 | `wiki_read`, `docs_read` | Up to 8,000 characters of the page or the file's extracted text |
+
+When `search_threads`, `wiki_search`, `docs_list` or `docs_search` finds more than it brings, the result says `truncated: true`, and `wiki_search` then carries its results in `pages`. `wiki_index` doesn't say so: it brings the pages changed last.
 
 For `docs_list` and `docs_search`, the service can specify a visible folder ID or path. Each folder `docs_list` returns carries its `path`: the readable folder names from the top down, joined by `/`, without bidi controls. A hidden parent ends the visible path. An ID takes priority. Otherwise the server compares the whole path with every readable folder's path, first exactly (after trimming, removing bidi controls and Unicode normalization) and, when nothing matches, without case or accents. It never matches part of a path or a suffix, so a path copied back from `docs_list` names that folder or is reported as ambiguous. When more than one readable folder shows the same path the result says it is ambiguous and asks for the folder ID. Unknown and unavailable folders return the same result.
 

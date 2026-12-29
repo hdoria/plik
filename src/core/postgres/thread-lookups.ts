@@ -4,6 +4,7 @@ import { isDeepStrictEqual } from 'node:util'
 import type { PoolClient } from 'pg'
 import type { ReadCall, ReadTool } from '../../shared/agent-knowledge-tools'
 import { AGENT_LIMITS } from '../../shared/agents'
+import { isRecord } from '../ai/service'
 import { rank } from '../memory-search'
 import type { Asked } from './agent-access'
 import type { KnowledgeRead } from './agent-knowledge'
@@ -16,6 +17,8 @@ type Row = Line & { root: string; opening: string | null }
 type Hit = { root: Line; replies: Line[]; order: number }
 type Search = Extract<ReadCall, { name: 'search_threads' }>
 type Open = Extract<ReadCall, { name: 'read_thread' }>
+
+const FOUND = 5
 
 const allowed = (a: Asked) => a.conversation.kind === 'dm' ||
   (!a.conversation.pair && a.conversation.members.includes(a.agent.id))
@@ -83,13 +86,14 @@ function search(call: Search, rows: Row[]) {
     }
     hit.replies.push({ id: r.id, kind: r.kind, text: clip(r.text, AGENT_LIMITS.input) })
   }
-  const hits = rank([...groups.values()], h => [h.root.text, ...h.replies.map(m => m.text)].join('\n'),
-    searchWords(call.query).join(' '), 5, (a, b) => a.order - b.order)
+  const found = rank([...groups.values()], h => [h.root.text, ...h.replies.map(m => m.text)].join('\n'),
+    searchWords(call.query).join(' '), FOUND + 1, (a, b) => a.order - b.order)
+  const hits = found.slice(0, FOUND)
   const threads = hits.map((h, i) => ({
     thread: String(i + 1), root: clip(h.root.text, 240), last: clip(h.replies[0]!.text, 240)
   }))
   const result: KnowledgeRead = {
-    call, output: JSON.stringify({ threads }), lines: hits.flatMap(h => [h.root.id, h.replies[0]!.id])
+    call, output: JSON.stringify({ threads, ...(found.length > FOUND ? { truncated: true } : {}) }), lines: hits.flatMap(h => [h.root.id, h.replies[0]!.id])
   }
   return { hits, result }
 }
@@ -113,6 +117,12 @@ function open(call: Open, hits: Hit[]): KnowledgeRead {
   }
 }
 
+// What of a search was sent: one thread more or less that it left out changes nothing.
+const sent = ({ lines, output }: KnowledgeRead): unknown[] => {
+  const told: unknown = JSON.parse(output)
+  return [lines, isRecord(told) ? told.threads : undefined]
+}
+
 // Before each continuation and publication, reconstruct the results under
 // today's access. A later message cannot displace a hit from before the request.
 export async function threadKnowledge(c: PoolClient, a: Asked, reads: readonly KnowledgeRead[], next?: ReadCall) {
@@ -124,8 +134,9 @@ export async function threadKnowledge(c: PoolClient, a: Asked, reads: readonly K
   if (!rows.length && !reads.length) return
   const { result, hits } = search(first, rows)
   const offered: ReadTool[] = hits.length ? ['read_thread'] : []
-  if (!reads.length) return { offered, result }
-  if (!isDeepStrictEqual(result, reads[0])) return
+  const [searched] = reads
+  if (!searched) return { offered, result }
+  if (!isDeepStrictEqual(sent(result), sent(searched))) return
   if (reads[1]) {
     const call = reads[1].call
     if (next || call.name !== 'read_thread' || !isDeepStrictEqual(open(call, hits), reads[1])) return
