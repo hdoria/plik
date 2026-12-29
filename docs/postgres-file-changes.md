@@ -16,7 +16,7 @@ The native phone clients do not have Tucano's work panel or the conversation fil
 
 ## Verifying delivery
 
-On a [disposable installation](postgres-proof.md), run `test/postgres-web-computers-ui.test.ts` against the built server with Chromium, `POSTGRES_PROOF=1` and `NODE_OPTIONS=--no-experimental-sqlite`. The runner fixture attaches two fictional sales reports and a Python file. After disconnecting the computer, the test reopens the conversation and chooses the older report. It compares both image digests at the simulated provider, checks pixels on the numbered copy and checks each line reference against the source received. It counts the person's messages in PostgreSQL before and after each explicit send.
+On a [disposable installation](postgres-proof.md), run `test/postgres-web-computers-ui.test.ts` against the built server with Chromium, `POSTGRES_PROOF=1` and `NODE_OPTIONS=--no-experimental-sqlite`. The runner fixture attaches two fictional sales reports and a Python file. After revoking the agent’s access to the computer, the test reopens the conversation and chooses the older report. A second tab then grants and revokes access while the editor misses those notifications. The same notes must survive and the original must only go to the confirmed destination. It compares both image digests at the simulated provider, checks pixels on the numbered copy and checks each line reference against the source received. It counts the person's messages in PostgreSQL before and after each explicit send.
 
 The [comparison](images/pt/change-compare.png), [image notes](images/pt/change-image.png) and [code notes](images/pt/change-code.png) show the shared renderer before sending. A connected computer can also get the original file. The panel names this destination and checks it again before sending.
 
@@ -61,3 +61,7 @@ Decision after review of 2e53e8b6f. A send can be in transit through a pause and
 ## Lost confirmations and missed pause events
 
 Decision after review of c543851d3. The editor requires an unchanged offer to start a write. A receipt read after a lost answer only requires the same open draft and access. The marked copy itself can change the pictures in that conversation before confirmation arrives. Never repeat the write to find out. If the browser missed both pause events and the write is refused for a stale revision, identify that refusal by code, refresh the offer and require one new consent. Ignore late results after the person or draft changes.
+
+## A missed change of destination
+
+Decision after review of d983240b9. A tab can miss a computer grant or revocation. After checking for an existing receipt, refresh a stale offer when the last read disagrees with the editor or when the server refuses the chosen files at write time. Keep the notes if access still holds, display the new destination and require fresh consent. The refresh cannot send anything.

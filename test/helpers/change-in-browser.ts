@@ -10,7 +10,7 @@ import { expect } from "vitest";
 import { isRecord } from "../../src/core/ai/service";
 import { firstNavigation } from "./first-navigation";
 
-// Omit just the selected stream response or pause events. All other events,
+// Omit just the selected stream response or access events. All other events,
 // including the marked attachment and provider reply, still reach the page.
 export async function allowStreamLoss(page: Page): Promise<void> {
   await page.addInitScript(() => {
@@ -46,15 +46,25 @@ export async function allowStreamLoss(page: Page): Promise<void> {
             flags.answerLost = "true";
           }
           if (
-            flags.dropPauses !== undefined &&
             "event" in wire &&
             typeof wire.event === "object" &&
             wire.event &&
-            "type" in wire.event &&
-            wire.event.type === "agents_paused"
+            "type" in wire.event
           ) {
-            e.stopImmediatePropagation();
-            flags.dropPauses = String(Number(flags.dropPauses) + 1);
+            if (
+              flags.dropPauses !== undefined &&
+              wire.event.type === "agents_paused"
+            ) {
+              e.stopImmediatePropagation();
+              flags.dropPauses = String(Number(flags.dropPauses) + 1);
+            }
+            if (
+              flags.dropComputers !== undefined &&
+              wire.event.type === "agent_computers"
+            ) {
+              e.stopImmediatePropagation();
+              flags.dropComputers = String(Number(flags.dropComputers) + 1);
+            }
           }
         });
       }
@@ -192,7 +202,71 @@ async function registerElsewhere(page: Page): Promise<void> {
     await dialog.getByLabel("Nome aqui").fill("Outro computador");
     await dialog.getByLabel("Nome aqui").press("Enter");
     await dialog.getByRole("button", { name: "Concluir" }).click();
+    const row = other.locator("[data-runner]", { hasText: "Outro computador" });
+    await row.getByRole("button", { name: "Remover" }).click();
+    await dialog.getByRole("button", { name: "Remover" }).click();
+    await row.waitFor({ state: "detached" });
   } finally {
+    await other.close();
+  }
+}
+
+// The other tab changes the actual runner grant. The editor does not hear
+// those events. The last read and the refused write must both recover.
+async function missedComputer(page: Page): Promise<void> {
+  const other = await page.context().newPage();
+  const panel = page.locator(".side-panel--work");
+  const checkbox = panel.getByRole("checkbox");
+  const computer = panel.getByText(/original também vai para o computador/u);
+  const submit = panel.getByRole("button", { name: "Enviar 2 pedidos" });
+  const changeAccess = async (on: boolean) => {
+    const access = other.getByRole("switch", { name: "Lia" });
+    await access.click();
+    await expect
+      .poll(async () => await access.getAttribute("aria-checked"))
+      .toBe(String(on));
+  };
+  const revokeDuringWrite = async (route: Route) => {
+    const body: unknown = route.request().postDataJSON();
+    if (isRecord(body) && body.method === "sendMessage") {
+      await changeAccess(false);
+    }
+    await route.fallback();
+  };
+  const review = async (on: boolean) => {
+    await submit.press("Enter");
+    await panel.locator("input[type=checkbox]:enabled:not(:checked)").waitFor();
+    await expect(computer.count()).resolves.toBe(Number(on));
+    await expect(submit.isDisabled()).resolves.toBe(true);
+    await panel.getByText("Renomeie a função").waitFor();
+    await panel.getByText("Some as taxas").waitFor();
+  };
+  try {
+    await firstNavigation(other, new URL(page.url()).origin);
+    await other.getByRole("button", { name: "Pessoas e papéis" }).click();
+    await page.evaluate(() => {
+      document.documentElement.dataset.dropComputers = "0";
+    });
+    await checkbox.check();
+    await changeAccess(true);
+    await page.locator('html[data-drop-computers="1"]').waitFor();
+    await expect(checkbox.isChecked()).resolves.toBe(true);
+    await review(true);
+    await checkbox.check();
+    await changeAccess(false);
+    await review(false);
+    await checkbox.check();
+    await changeAccess(true);
+    await review(true);
+    await checkbox.check();
+    await page.route("**/rpc?*", revokeDuringWrite);
+    await review(false);
+    await page.locator('html[data-drop-computers="4"]').waitFor();
+  } finally {
+    await page.unroute("**/rpc?*", revokeDuringWrite);
+    await page.evaluate(() => {
+      delete document.documentElement.dataset.dropComputers;
+    });
     await other.close();
   }
 }
@@ -378,6 +452,7 @@ export async function changeInBrowser(
   await lines.nth(1).click();
   await note("Some as taxas");
   await shot("code");
+  await missedComputer(page);
   await send(before + 1);
   await page.getByText("Código e linhas conferidos").waitFor();
   const requests = await db.query(

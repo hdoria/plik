@@ -1,5 +1,6 @@
-import { AGENT_FILES } from "../../shared/agent-files";
+import { AGENT_FILES, FILES_CHOSEN } from "../../shared/agent-files";
 import { CHANGE_RESUMED } from "../../shared/file-change";
+import type { ChangeOffer } from "../../shared/file-change";
 import { L } from "../../shared/lang";
 import { decodedLength } from "../../shared/message-attachments";
 import type { Params } from "../../shared/rpc";
@@ -101,6 +102,32 @@ interface ChangeEditor {
   refresh: () => void;
 }
 
+// The view can miss a notification. Re-read the full offer before asking
+// for fresh permission, without using this last check to send anything.
+function checkOffer(
+  change: Change,
+  offer: ChangeOffer | null,
+  refresh: () => void
+): void {
+  if (!offer || offer.agentId !== change.agentId) {
+    refresh();
+    throw new OfferUnavailableError();
+  }
+  if (offer.computer !== change.computer) {
+    refresh();
+    throw new OfferUnavailableError(
+      L("core.postgresAgentFiles.computerChanged")
+    );
+  }
+  if (!offer.supported) {
+    throw new OfferUnavailableError();
+  }
+  if (offer.pauseRevision !== change.pauseRevision) {
+    refresh();
+    throw new OfferUnavailableError(L("core.agentPause.resumed"));
+  }
+}
+
 // Check the receipt before a retry and after a lost answer. Only the digest and
 // request id outlive this panel. A refusal ends the attempt.
 export async function sendChange(
@@ -142,27 +169,17 @@ export async function sendChange(
       if (offer?.sent === true) {
         return "";
       }
-      if (
-        !unchanged() ||
-        offer?.supported !== true ||
-        offer.agentId !== change.agentId ||
-        offer.computer !== change.computer
-      ) {
+      if (!unchanged()) {
         throw new OfferUnavailableError();
       }
-      if (offer.pauseRevision !== change.pauseRevision) {
-        // The page missed the pause events. Replace its stale offer so the
-        // next explicit consent can succeed without discarding the notes.
-        refresh();
-        throw new OfferUnavailableError(L("core.agentPause.resumed"));
-      }
+      checkOffer(change, offer, refresh);
       try {
         await callWithTimeout(120_000, "sendMessage", { ...message, clientId });
       } catch (error) {
         if (error instanceof RpcRejection && !(error instanceof FailedError)) {
           if (
             error instanceof Refused &&
-            error.code === CHANGE_RESUMED &&
+            (error.code === CHANGE_RESUMED || error.code === FILES_CHOSEN) &&
             unchanged()
           ) {
             refresh();

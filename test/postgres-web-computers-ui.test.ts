@@ -295,6 +295,15 @@ describe.skipIf(!ready)("the agents' computer, in the browser", () => {
       await nextVersion(page);
       await sheet.nth(1).waitFor();
       await page.getByRole("button", { name: "Pessoas e papéis" }).click();
+      await allow.click();
+      await expect
+        .poll(async () => await allow.getAttribute("aria-checked"))
+        .toBe("false");
+      await page.locator(".sidebar").getByText("Lia").first().click();
+      await allowStreamLoss(page);
+      await page.reload();
+      await changeInBrowser(page, server.admin, chart, SHOTS);
+      await page.getByRole("button", { name: "Pessoas e papéis" }).click();
       await row.getByRole("button", { name: "Remover" }).click();
       await dialog.getByRole("button", { name: "Remover" }).click();
       await card.getByText("Nenhum computador está conectado").waitFor();
@@ -304,10 +313,6 @@ describe.skipIf(!ready)("the agents' computer, in the browser", () => {
         method: "POST",
       });
       expect(answer.status).toBe(401);
-      await page.locator(".sidebar").getByText("Lia").first().click();
-      await allowStreamLoss(page);
-      await page.reload();
-      await changeInBrowser(page, server.admin, chart, SHOTS);
       expect(server.log()).not.toContain(key);
       expect(problems.flatMap((ofPage) => ofPage())).toStrictEqual([]);
     },

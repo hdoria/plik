@@ -14,7 +14,7 @@ import {
   Refused,
   RpcRejection,
 } from "../src/renderer/src/rpc-errors";
-import { AGENT_FILES } from "../src/shared/agent-files";
+import { AGENT_FILES, FILES_CHOSEN } from "../src/shared/agent-files";
 import { L, setLang } from "../src/shared/lang";
 
 vi.mock(import("../src/renderer/src/rpc"));
@@ -202,6 +202,50 @@ describe("an explicit change request", () => {
     await expect(send()).resolves.toBe("Expired");
     expect(editor.refresh).toHaveBeenCalledOnce();
     expect(rpc).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([true, false])(
+    "refreshes a missed computer change to %s only after checking the receipt",
+    async (computer) => {
+      const changed = { ...offer, computer };
+      const draft = { ...change, computer: !computer };
+      rpc
+        .mockResolvedValueOnce(changed)
+        .mockResolvedValueOnce({ ...changed, sent: true });
+      await expect(sendChange(draft, image, editor)).resolves.toBe(
+        L("core.postgresAgentFiles.computerChanged")
+      );
+      expect(editor.refresh).toHaveBeenCalledOnce();
+      await expect(sendChange(draft, image, editor)).resolves.toBe("");
+      expect(editor.refresh).toHaveBeenCalledOnce();
+      expect(rpc.mock.calls.map(([, method]) => method)).toStrictEqual([
+        "fileChange",
+        "fileChange",
+      ]);
+    }
+  );
+
+  it("refreshes after a refused destination without automatically writing again", async () => {
+    rpc
+      .mockResolvedValueOnce(offer)
+      .mockRejectedValueOnce(new Refused("Choose again", FILES_CHOSEN));
+    await expect(send()).resolves.toBe("Choose again");
+    expect(editor.refresh).toHaveBeenCalledOnce();
+    expect(rpc).toHaveBeenCalledTimes(2);
+  });
+
+  it("ignores a late computer refusal after switching drafts", async () => {
+    let open = true;
+    rpc.mockResolvedValueOnce(offer).mockImplementationOnce(async () => {
+      open = false;
+      return await Promise.reject(new Refused("Choose again", FILES_CHOSEN));
+    });
+    await sendChange(change, image, {
+      ...editor,
+      current: () => open,
+      unchanged: () => open,
+    });
+    expect(editor.refresh).not.toHaveBeenCalled();
   });
 
   it("checks a confirmed receipt before rejecting an outdated pause revision", async () => {
