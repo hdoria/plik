@@ -202,6 +202,8 @@ const draw = async (lang: Lang, shown: Shown): Promise<string> => {
     {
       addedAt: 1,
       addedBy: "ana",
+      // "became 4 changes" leaves the line under the title less than a word.
+      changes: 4,
       file: "fontes/manual",
       id: "s1",
       kind: "note",
