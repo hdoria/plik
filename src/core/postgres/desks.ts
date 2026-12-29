@@ -398,7 +398,8 @@ export class PostgresDesks {
     files?: string,
     signal?: AbortSignal
   ): Promise<void> {
-    if (this.stopped || signal?.aborted === true) {
+    signal?.throwIfAborted();
+    if (this.stopped) {
       throw new DeskChangedError();
     }
     const there = this.desks.get(agentId);
@@ -1229,7 +1230,10 @@ export class PostgresDesks {
         // oxlint-disable-next-line no-await-in-loop -- the next one only if this one stays
         (await this.leave(
           desk,
-          () => desk.control.turn === turn && !this.replies.has(desk.agentId)
+          () =>
+            desk.control.turn === turn &&
+            !this.replies.has(desk.agentId) &&
+            signal?.aborted !== true
         ));
       if (place !== undefined && left === "closed") {
         this.gaveWay.add(desk.agentId);

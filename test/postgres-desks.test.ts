@@ -406,6 +406,30 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(shown).toStrictEqual(["previous work", "nothing", "nothing"]);
     });
 
+    it("keeps a parked desktop open if the reply waiting for its box stops", async () => {
+      const { agentId, box } = await opened();
+      const other = await agent();
+      const before = await now(owner, agentId);
+      const saving = gate();
+      box.keepsAfter = saving.until;
+      const keep = vi.spyOn(box, "keep");
+      const work = vi.fn<() => Promise<void>>(async () => {
+        await Promise.resolve();
+      });
+      const reply = startReply(other, { work });
+      try {
+        await vi.waitFor(() => {
+          expect(keep).toHaveBeenCalledOnce();
+        }, SOON);
+        reply.stop.abort();
+      } finally {
+        saving.open();
+      }
+      await expect(reply.result).resolves.toBe("ended");
+      expect(work).not.toHaveBeenCalled();
+      await expect(now(owner, agentId)).resolves.toStrictEqual(before);
+    });
+
     it("refuses a reply without desk access and cuts one that loses access to the conversation", async () => {
       const { agentId } = await opened();
       const ordinary = await holder();
