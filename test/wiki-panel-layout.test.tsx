@@ -146,6 +146,9 @@ afterAll(async () => {
 
 const METHODS: Method[] = [
   "wiki",
+  "wikiAddFile",
+  "wikiAddLink",
+  "wikiAddNote",
   "wikiApplyChange",
   "wikiApplyWaiting",
   "wikiChanges",
@@ -313,7 +316,9 @@ const panelOf = async (
   await view.locator("main").evaluate((main, inside) => {
     main.innerHTML = inside;
   }, html);
-  return await view.locator(".wk-panel").evaluate(measured);
+  return await view
+    .locator(".wk-panel")
+    .evaluate(measured, undefined, { timeout: 5000 });
 };
 
 const apart = (a: Box, b: Box, by = 0): boolean =>
