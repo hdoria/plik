@@ -179,57 +179,123 @@ const fit = async (page: Page): Promise<Fit> =>
     };
   });
 
-// What is wrong with the rows at this width: a name in a column too thin to read, away from its picture, or with what can
-// be done neither beside it nor under it, at the end of the row. A team's or a role's icons stay beside its name on a
-// phone's width with a mouse, however thin.
-const names = async (page: Page, at: string): Promise<string[]> =>
-  await page.evaluate(
-    ([where, least]) => {
-      const phone = window.innerWidth <= 560;
-      const wrong = [
-        ...document.querySelectorAll<HTMLElement>(".people-roles .table__row"),
-      ].flatMap((row) => {
-        const who = row
-          .querySelector(":scope > .person-row__who")
+interface Box {
+  bottom: number;
+  left: number;
+  right: number;
+  top: number;
+}
+interface Row {
+  acts: Box;
+  // Where what the row holds ends, and how much of it is left beside the picture.
+  end: number;
+  // Each mark, choice and button.
+  held: Pick<Box, "left" | "right">[];
+  line: number;
+  name: string;
+  picture: Box | undefined;
+  // A team's, a role's, or another with the same drawing.
+  role: boolean;
+  who: Box;
+}
+const rowsOf = async (page: Page): Promise<Row[]> =>
+  await page.evaluate(() =>
+    [
+      ...document.querySelectorAll<HTMLElement>(".people-roles .table__row"),
+    ].flatMap((row) => {
+      const [who, acts, picture] = [
+        ".person-row__who",
+        ".people-roles__actions",
+        ":first-child:not(.person-row__who)",
+      ].map((part) => {
+        const box = row
+          .querySelector(`:scope > ${part}`)
           ?.getBoundingClientRect();
-        const acts = row
-          .querySelector(":scope > .people-roles__actions")
-          ?.getBoundingClientRect();
-        if (!who || !acts) {
-          return [];
-        }
-        const picture = row
-          .querySelector(":scope > :first-child:not(.person-row__who)")
-          ?.getBoundingClientRect();
-        const { paddingRight } = getComputedStyle(row);
-        const end =
-          row.getBoundingClientRect().right -
-          Number(paddingRight.replace("px", ""));
-        const beside =
-          acts.left >= who.right - 1 &&
-          acts.top < who.bottom &&
-          acts.bottom > who.top;
-        const under = acts.top >= who.bottom - 1;
-        const says = [
-          ...(who.width < least &&
-          !(phone && row.classList.contains("people-roles__role-row"))
-            ? [`a name ${Math.round(who.width)} wide`]
-            : []),
-          ...(picture && who.left < picture.right ? ["a picture apart"] : []),
-          ...(beside || under ? [] : ["the actions out of place"]),
-          ...(!phone && Math.abs(acts.right - end) > 1
-            ? [`the actions ${Math.round(end - acts.right)} from the end`]
-            : []),
-        ];
-        const name = row.querySelector("strong")?.textContent;
-        return says.map((what) => `${where}, ${name}: ${what}`);
+        return (
+          box && {
+            bottom: box.bottom,
+            left: box.left,
+            right: box.right,
+            top: box.top,
+          }
+        );
       });
-      return document.documentElement.scrollWidth > window.innerWidth
-        ? [...wrong, `${where}: the page goes sideways`]
-        : wrong;
-    },
-    [at, 200] as const
+      if (!who || !acts) {
+        return [];
+      }
+      const { columnGap, paddingLeft, paddingRight } = getComputedStyle(row);
+      const [gap = 0, left = 0, right = 0] = [
+        columnGap,
+        paddingLeft,
+        paddingRight,
+      ].map((length) => Number(length.replace("px", "")));
+      const box = row.getBoundingClientRect();
+      const starts = picture ? picture.right + gap : box.left + left;
+      return [
+        {
+          acts,
+          end: box.right - right,
+          held: [
+            ...row.querySelectorAll(":scope > .people-roles__actions > *"),
+          ].map((el) => {
+            const at = el.getBoundingClientRect();
+            return { left: at.left, right: at.right };
+          }),
+          line: box.right - right - starts,
+          name: row.querySelector("strong")?.textContent ?? "",
+          picture,
+          role: row.classList.contains("people-roles__role-row"),
+          who,
+        },
+      ];
+    })
   );
+
+// What a name needs to be read, or all of the line beside its picture where that is less.
+const READABLE = 200;
+const wrongWith = (
+  { acts, end, held, line, picture, role, who }: Row,
+  phone: boolean
+): string[] => {
+  const wide = who.right - who.left;
+  const beside =
+    acts.left >= who.right - 1 &&
+    acts.top < who.bottom &&
+    acts.bottom > who.top;
+  const wrong: string[] = [];
+  // A team's or a role's icons stay beside its name on a phone's width with a mouse, however thin that leaves it.
+  if (wide < Math.min(READABLE, line - 1) && !(phone && role)) {
+    wrong.push(`a name ${Math.round(wide)} wide`);
+  }
+  if (picture && who.left < picture.right) {
+    wrong.push("a picture apart");
+  }
+  if (!beside && acts.top < who.bottom - 1) {
+    wrong.push("the actions neither beside the name nor under it");
+  }
+  if (
+    held.some(
+      ({ left, right }) => left < acts.left - 1 || right > acts.right + 1
+    )
+  ) {
+    wrong.push("an action out of its place");
+  }
+  if (!phone && Math.abs(acts.right - end) > 1) {
+    wrong.push(`the actions ${Math.round(end - acts.right)} from the end`);
+  }
+  return wrong;
+};
+const wrongAt = async (page: Page, where: string): Promise<string[]> => {
+  const phone = (page.viewportSize()?.width ?? 0) <= 560;
+  const rows = await rowsOf(page);
+  const { sideways } = await fit(page);
+  return [
+    ...rows.flatMap((row) =>
+      wrongWith(row, phone).map((what) => `${where}, ${row.name}: ${what}`)
+    ),
+    ...(sideways ? [`${where}: something goes sideways`] : []),
+  ];
+};
 
 describe.skipIf(!browser)("the actions of each row", () => {
   beforeAll(async () => {
@@ -517,7 +583,7 @@ describe.skipIf(!browser)("the actions of each row", () => {
           // oxlint-disable-next-line no-await-in-loop -- one width after the other, on one page
           await page.setViewportSize({ height: 844, width });
           // oxlint-disable-next-line no-await-in-loop -- as above
-          found.push(...(await names(page, `${width}`)));
+          found.push(...(await wrongAt(page, `${width}`)));
         }
         // Beside the list of conversations, which takes up to half of the window (sidebar-size.ts).
         await page.addStyleTag({
@@ -527,7 +593,17 @@ describe.skipIf(!browser)("the actions of each row", () => {
           // oxlint-disable-next-line no-await-in-loop -- as above
           await page.setViewportSize({ height: 844, width });
           // oxlint-disable-next-line no-await-in-loop -- as above
-          found.push(...(await names(page, `${width} beside the list`)));
+          found.push(...(await wrongAt(page, `${width} beside the list`)));
+        }
+        // Another system draws the same words wider.
+        await page.addStyleTag({
+          content: ".people-roles * { letter-spacing: 1px !important }",
+        });
+        for (const width of [761, 800, 900]) {
+          // oxlint-disable-next-line no-await-in-loop -- as above
+          await page.setViewportSize({ height: 844, width });
+          // oxlint-disable-next-line no-await-in-loop -- as above
+          found.push(...(await wrongAt(page, `${width}, in wide letters`)));
         }
         expect(found).toStrictEqual([]);
       },
