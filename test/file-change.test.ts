@@ -1,0 +1,169 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { relatedPictures, sourceText } from "../src/core/postgres/file-change";
+import {
+  changeMessage,
+  forgetChanges,
+  sendChange,
+} from "../src/renderer/src/file-change";
+import type { Change } from "../src/renderer/src/file-change";
+import { callWithTimeout } from "../src/renderer/src/rpc";
+import { NoAnswer, RpcRejection } from "../src/renderer/src/rpc-errors";
+import { AGENT_FILES } from "../src/shared/agent-files";
+import { setLang } from "../src/shared/lang";
+
+vi.mock(import("../src/renderer/src/rpc"), () => ({
+  callWithTimeout: vi.fn<typeof callWithTimeout>(),
+}));
+const rpc = vi.mocked(callWithTimeout);
+const file = {
+  agentId: "",
+  conversationId: "chat",
+  createdAt: 1,
+  id: "original",
+  kind: "image" as const,
+  messageId: "m",
+  name: "plan.png",
+  size: 1024,
+  source: "anexo",
+  title: "plan",
+};
+const change: Change = {
+  agentId: "one",
+  file,
+  handle: "lia",
+  notes: [
+    { text: "First", x: 0.25, y: 0.5 },
+    { text: "Second", x: 0.7, y: 0.2 },
+  ],
+  threadId: "thread",
+  viewer: "ana",
+};
+const image = {
+  data: "YQ==",
+  marks: file.id,
+  mime: "image/png",
+  name: "copy.png",
+};
+const offer = { agentId: "one", sent: false, supported: true, versions: [] };
+const send = async () => await sendChange(change, image, () => true);
+beforeEach(() => {
+  setLang("en");
+  forgetChanges();
+  rpc.mockReset();
+});
+
+describe("an explicit change request", () => {
+  it("binds both marks and one allowed recipient to the selected version and thread", () => {
+    const message = changeMessage(change, image);
+    expect(message).toMatchObject({
+      chosenFiles: ["original"],
+      images: [image],
+      shareFiles: true,
+      shareFilesWith: ["one"],
+      threadId: "thread",
+    });
+    expect(message?.text).toMatch(
+      /^@lia .*plan\.png.*\n\n1\. \(25%, 50%\) First\n2\. \(70%, 20%\) Second$/u
+    );
+  });
+
+  it("refuses a missing drawing, a different version and excess bytes, even together", () => {
+    expect(changeMessage(change)).toBeUndefined();
+    expect(
+      changeMessage(change, { ...image, marks: "second" })
+    ).toBeUndefined();
+    const full = { ...change, file: { ...file, size: AGENT_FILES.bytes } };
+    expect(
+      changeMessage(full, { ...image, data: "x".repeat(4 * 1024 * 1024 + 4) })
+    ).toBeUndefined();
+    expect(
+      changeMessage(change, { ...image, data: "x".repeat(7 * 1024 * 1024) })
+    ).toBeUndefined();
+    expect(changeMessage({ ...change, notes: [] }, image)).toBeUndefined();
+  });
+
+  it("uses the line numbers in the chosen source, without pasting code in the instructions", () => {
+    const message = changeMessage({
+      ...change,
+      file: { ...file, kind: "text", name: "report.py.txt" },
+      notes: [
+        { line: 7, text: "One" },
+        { line: 14, text: "Two" },
+      ],
+    });
+    expect(message?.text).toMatch(
+      /report\.py\.txt.*line 7.*One\n.*line 14.*Two/u
+    );
+    expect(message?.chosenFiles).toStrictEqual([file.id]);
+    expect(message?.images).toBeUndefined();
+    expect(sourceText(Buffer.from("first\r\n\r\nthird"))).toBe(
+      "first\n\nthird"
+    );
+    expect(sourceText(Buffer.from([255]))).toBeUndefined();
+    expect(sourceText(Buffer.from([65, 0]))).toBeUndefined();
+    expect(sourceText(Buffer.alloc(AGENT_FILES.text + 1, 65))).toBeUndefined();
+  });
+
+  it("does not join two threads by name or lose an explicitly renamed revision", () => {
+    const first = { id: "a", name: "chart.png", parent: null, thread: "first" };
+    const pictures = [
+      first,
+      { ...first, id: "b", thread: "second" },
+      { ...first, id: "c" },
+      { ...first, id: "d", name: "final.png", parent: "c" },
+    ];
+    expect(relatedPictures("a", pictures)).toStrictEqual(["a", "c", "d"]);
+    expect(relatedPictures("b", pictures)).toStrictEqual(["b"]);
+  });
+
+  it("looks up a lost answer and does not repeat a committed send", async () => {
+    rpc
+      .mockResolvedValueOnce(offer)
+      .mockRejectedValueOnce(new NoAnswer())
+      .mockResolvedValueOnce({ ...offer, sent: true });
+    await expect(send()).resolves.toBe("");
+    expect(rpc.mock.calls.map(([, m]) => m)).toStrictEqual([
+      "fileChange",
+      "sendMessage",
+      "fileChange",
+    ]);
+    expect(rpc.mock.calls[2]?.[2]).toStrictEqual(rpc.mock.calls[0]?.[2]);
+  });
+
+  it("keeps the id on uncertainty and retires it on a refusal", async () => {
+    rpc
+      .mockResolvedValueOnce(offer)
+      .mockRejectedValueOnce(new NoAnswer())
+      .mockResolvedValueOnce(offer);
+    await expect(send()).rejects.toBeInstanceOf(NoAnswer);
+    rpc
+      .mockResolvedValueOnce(offer)
+      .mockRejectedValueOnce(new RpcRejection("choose again"));
+    await expect(send()).resolves.toBe("choose again");
+    rpc.mockResolvedValueOnce(offer).mockResolvedValueOnce(undefined);
+    await send();
+    expect(rpc.mock.calls[3]?.[2]).toStrictEqual(rpc.mock.calls[0]?.[2]);
+    expect(rpc.mock.calls[5]?.[2]).not.toStrictEqual(rpc.mock.calls[0]?.[2]);
+  });
+
+  it("sends nothing after access ends or the model or the recipient changes", async () => {
+    rpc
+      .mockResolvedValueOnce(offer)
+      .mockResolvedValueOnce({ ...offer, supported: false })
+      .mockResolvedValueOnce({ ...offer, agentId: "other" });
+    let live = true;
+    await sendChange(change, image, () => {
+      const was = live;
+      live = false;
+      return was;
+    });
+    await send();
+    await send();
+    expect(rpc.mock.calls.map(([, m]) => m)).toStrictEqual([
+      "fileChange",
+      "fileChange",
+      "fileChange",
+    ]);
+  });
+});

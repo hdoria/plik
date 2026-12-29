@@ -11470,7 +11470,7 @@
       "count": 5
     },
     "typescript/strict-boolean-expressions": {
-      "count": 3
+      "count": 2
     },
     "unicorn/no-negated-condition": {
       "count": 2
@@ -19909,9 +19909,6 @@
       "count": 2
     },
     "typescript/no-meaningless-void-operator": {
-      "count": 1
-    },
-    "typescript/strict-boolean-expressions": {
       "count": 1
     },
     "unicorn/no-negated-condition": {

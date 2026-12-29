@@ -1,0 +1,566 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { ReactNode } from "react";
+
+import { sourceFile } from "../../../shared/file-change";
+import type { ChangeOffer, PictureVersion } from "../../../shared/file-change";
+import { L } from "../../../shared/lang";
+import type { FilePatch } from "../../../shared/patch";
+import type { Agent, Artifact } from "../../../shared/types";
+import { useAgentsOff } from "../agents-off";
+import { sendChange } from "../file-change";
+import type { FileNote } from "../file-change";
+import { markedPicture } from "../picture-marks";
+import { readAgain } from "../read-again";
+import { callWithTimeout } from "../rpc";
+import { onPostgres, serves } from "../served";
+import { sessionScope } from "../session";
+import {
+  agentById,
+  artifactUrl,
+  closeLightbox,
+  getState,
+  isLeve,
+  messageById,
+  openPanel,
+  useStore,
+} from "../store";
+import { Diff } from "./Diff";
+import { NoteBox, sendLabel } from "./NoteBox";
+import { Icon } from "./ui";
+
+interface Target {
+  agent: Agent;
+  file: Artifact;
+  handle: string;
+  scope: string;
+  threadId?: string;
+  viewer: string;
+}
+
+function useTarget(id: string) {
+  const off = useAgentsOff();
+  return useStore((s): Target | undefined => {
+    if (
+      off !== undefined ||
+      !onPostgres() ||
+      !serves("fileChange") ||
+      isLeve(s) ||
+      s.view?.kind !== "conversation"
+    ) {
+      return undefined;
+    }
+    const file = s.artifacts.find((a) => a.id === id);
+    if (
+      !file ||
+      file.conversationId !== s.view.id ||
+      (file.kind !== "image" && !sourceFile(file))
+    ) {
+      return undefined;
+    }
+    const message = messageById(s, file.messageId, file.conversationId);
+    const agent =
+      message?.author.kind === "agent"
+        ? agentById(s, message.author.id)
+        : undefined;
+    const conversation = s.conversations.find(
+      (c) => c.id === file.conversationId
+    );
+    if (
+      !agent ||
+      agent.archived ||
+      !conversation ||
+      conversation.archived === true
+    ) {
+      return undefined;
+    }
+    return {
+      agent,
+      file,
+      handle: conversation.kind === "channel" ? agent.handle : "",
+      scope: sessionScope(),
+      threadId: message?.threadId,
+      viewer: s.you,
+    };
+  });
+}
+
+function useOffer(target: Target | undefined, open: boolean) {
+  const [read, setRead] = useState<{
+    target: Target;
+    offer: ChangeOffer | null;
+  }>();
+  useEffect(() => {
+    if (!target) {
+      return () => {
+        /* No read to cancel. */
+      };
+    }
+    return readAgain(
+      async () =>
+        await callWithTimeout(15_000, "fileChange", {
+          id: target.file.id,
+          open,
+        }),
+      (offer) => {
+        setRead({
+          offer: offer?.agentId === target.agent.id ? offer : null,
+          target,
+        });
+      },
+      () => {
+        setRead({ offer: null, target });
+      }
+    );
+  }, [target, open]);
+  return read && read.target === target ? read.offer : undefined;
+}
+
+export function ChangeButton({
+  id,
+  lightbox = false,
+}: {
+  id: string;
+  lightbox?: boolean;
+}): ReactNode {
+  const target = useTarget(id);
+  const offer = useOffer(target, false);
+  if (offer?.supported !== true) {
+    return null;
+  }
+  return (
+    <button
+      type="button"
+      className={lightbox ? "btn btn--sm btn--ghost" : "artifact-card__open"}
+      onClick={() => {
+        if (lightbox) {
+          closeLightbox();
+        }
+        openPanel({ kind: "picture", id });
+      }}
+    >
+      <Icon name="pointer" size={14} /> {L("ui.lightbox.askForAChange")}
+    </button>
+  );
+}
+
+type Spot = { line: number } | { x: number; y: number };
+function Versions({
+  file,
+  ids: versions,
+  preview,
+  show,
+}: {
+  file: Artifact;
+  ids: PictureVersion[];
+  preview: string;
+  show: (id: string) => void;
+}): ReactNode {
+  const ids = versions.map((v) => v.id);
+  if (ids.length < 2) {
+    return null;
+  }
+  const last = ids.at(-1);
+  const label = (id: string): string =>
+    id === last
+      ? L("ui.work.currentVersion")
+      : L("ui.work.nthVersion", { n: ids.indexOf(id) + 1 });
+  const pair = file.id === last ? ids.slice(-2) : [file.id, last ?? file.id];
+  return (
+    <>
+      <div
+        className="picture__versions"
+        role="group"
+        aria-label={L("ui.work.versions")}
+      >
+        {ids.map((id) => (
+          <button
+            type="button"
+            key={id}
+            aria-pressed={preview === id}
+            onClick={() => {
+              show(id);
+            }}
+          >
+            {label(id)}
+          </button>
+        ))}
+        <button
+          type="button"
+          aria-pressed={preview === "both"}
+          onClick={() => {
+            show("both");
+          }}
+        >
+          {L("ui.work.compare")}
+        </button>
+      </div>
+      {preview !== file.id && (
+        <div
+          className={preview === "both" ? "picture__pair" : "picture__sheet"}
+        >
+          {(preview === "both" ? pair : [preview]).map((id) => (
+            <figure key={id}>
+              <img
+                src={artifactUrl({
+                  id,
+                  name: versions.find((v) => v.id === id)?.name ?? file.name,
+                })}
+                alt={label(id)}
+              />
+              <figcaption>{label(id)}</figcaption>
+            </figure>
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
+
+const clamp = (n: number): number => Math.min(1, Math.max(0, n));
+function Points({
+  file,
+  notes,
+  active,
+  mark,
+  select,
+}: {
+  file: Artifact;
+  notes: FileNote[];
+  active?: number;
+  mark: (spot: Spot) => void;
+  select: (i: number) => void;
+}): ReactNode {
+  const [point, setPoint] = useState({ x: 0.5, y: 0.5 });
+  const [aim, setAim] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  return (
+    <div className="picture__stage">
+      <div className="picture__sheet">
+        <button
+          type="button"
+          className="picture__image"
+          aria-label={L("ui.work.clickWhereToChange")}
+          disabled={!loaded}
+          onFocus={() => {
+            setAim(true);
+          }}
+          onBlur={() => {
+            setAim(false);
+          }}
+          onKeyDown={(e) => {
+            const dx =
+              Number(e.key === "ArrowRight") - Number(e.key === "ArrowLeft");
+            const dy =
+              Number(e.key === "ArrowDown") - Number(e.key === "ArrowUp");
+            if (dx || dy) {
+              e.preventDefault();
+              e.stopPropagation();
+              setPoint((p) => ({
+                x: clamp(p.x + dx / 20),
+                y: clamp(p.y + dy / 20),
+              }));
+            }
+          }}
+          onClick={(e) => {
+            const r = e.currentTarget.getBoundingClientRect();
+            mark(
+              e.detail === 0
+                ? point
+                : {
+                    x: clamp((e.clientX - r.left) / r.width),
+                    y: clamp((e.clientY - r.top) / r.height),
+                  }
+            );
+          }}
+        >
+          <img
+            src={artifactUrl(file)}
+            alt={file.title}
+            draggable={false}
+            onLoad={() => {
+              setLoaded(true);
+            }}
+          />
+        </button>
+        {aim && (
+          <span
+            aria-hidden
+            className="picture__mark change-aim"
+            style={{ left: `${point.x * 100}%`, top: `${point.y * 100}%` }}
+          >
+            +
+          </span>
+        )}
+        {notes.map(
+          (note, i) =>
+            "x" in note && (
+              <button
+                type="button"
+                key={`${note.x},${note.y}:${i}`}
+                className={`picture__mark ${active === i ? "is-open" : ""}`}
+                style={{ left: `${note.x * 100}%`, top: `${note.y * 100}%` }}
+                aria-label={L("ui.work.nthRequest", { n: i + 1 })}
+                title={note.text}
+                onClick={() => {
+                  select(i);
+                }}
+              >
+                {i + 1}
+              </button>
+            )
+        )}
+      </div>
+    </div>
+  );
+}
+
+function hint(picture: boolean, n: number): string {
+  if (picture) {
+    return n > 0
+      ? L("ui.work.nothingWasSentYetPicture")
+      : L("ui.fileChange.point");
+  }
+  return n > 0
+    ? L("ui.work.nothingWasSentYetCode")
+    : L("ui.work.wantAChangeClickTheLine");
+}
+function Editor({
+  target,
+  offer,
+}: {
+  target: Target;
+  offer: ChangeOffer;
+}): ReactNode {
+  const { agent, file, viewer, scope } = target;
+  const [notes, setNotes] = useState<FileNote[]>([]);
+  const [active, setActive] = useState<number>();
+  const [allowed, setAllowed] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [notice, setNotice] = useState("");
+  const alive = useRef(false);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+  const current = (): boolean => {
+    const s = getState();
+    return (
+      alive.current &&
+      scope === sessionScope() &&
+      s.you === viewer &&
+      s.panel?.kind === "picture" &&
+      s.panel.id === file.id &&
+      s.artifacts.includes(file) &&
+      agentById(s, agent.id) === agent &&
+      window.tucano?.isSignedOut?.() !== true
+    );
+  };
+  const kept = notes.filter((n) => n.text.trim());
+  const close = (): void => {
+    setNotes(kept);
+    setActive(undefined);
+  };
+  const mark = (spot: Spot): void => {
+    if (sending) {
+      return;
+    }
+    setNotice("");
+    const found =
+      "line" in spot
+        ? kept.findIndex((n) => "line" in n && n.line === spot.line)
+        : -1;
+    setNotes(found < 0 ? [...kept, { ...spot, text: "" }] : kept);
+    setActive(found < 0 ? kept.length : found);
+  };
+  const edit = (i: number): ReactNode => {
+    const note = notes[i];
+    if (!note || active !== i) {
+      return null;
+    }
+    return (
+      <NoteBox
+        key={i}
+        keep
+        id={`${file.id}:${i}`}
+        count={kept.length}
+        text={note.text}
+        sending={sending}
+        onChange={(text) => {
+          setNotes((list) =>
+            list.map((n, j) => (i === j ? { ...n, text } : n))
+          );
+        }}
+        onClose={close}
+        onSend={close}
+        onRemove={() => {
+          setNotes(notes.filter((_, j) => j !== i));
+          setActive(undefined);
+        }}
+      />
+    );
+  };
+  const under = (i: number): ReactNode => {
+    const index = notes.findIndex((n) => "line" in n && n.line === i + 1);
+    if (index === -1) {
+      return null;
+    }
+    return (
+      edit(index) ?? (
+        <button
+          type="button"
+          className="patch__note"
+          onClick={() => {
+            mark({ line: i + 1 });
+          }}
+        >
+          {notes[index]?.text} <small>{L("ui.work.notSentYet")}</small>
+        </button>
+      )
+    );
+  };
+  const send = async (): Promise<void> => {
+    if (!allowed || sending || !kept.length || !current()) {
+      return;
+    }
+    setSending(true);
+    setNotice("");
+    setAllowed(false);
+    close();
+    try {
+      const marks = kept.filter((n) => "x" in n);
+      const image =
+        file.kind === "image" ? await markedPicture(file, marks) : undefined;
+      if (!current()) {
+        return;
+      }
+      const why = await sendChange(
+        { ...target, agentId: agent.id, notes: kept },
+        image,
+        current
+      );
+      if (!current()) {
+        return;
+      }
+      if (why) {
+        setNotice(why);
+      } else {
+        setNotes([]);
+        setNotice(L("ui.work.sentToName", { name: agent.name, hasName: true }));
+      }
+    } catch {
+      if (current()) {
+        setNotice(L("ui.fileChange.unknown"));
+      }
+    }
+    if (current()) {
+      setSending(false);
+    }
+  };
+  const picture = file.kind === "image";
+  const [preview, setPreview] = useState(file.id);
+  const here = preview === file.id;
+  const patch = useMemo(
+    (): FilePatch => ({
+      adds: 0,
+      dels: 0,
+      path: file.name,
+      state: "changed",
+      lines: (offer.code ?? "")
+        .split("\n")
+        .map((text, i) => ({ kind: "same", n: i + 1, text })),
+    }),
+    [file.name, offer.code]
+  );
+  return (
+    <div className="file-change">
+      {picture ? (
+        <div className="picture">
+          <Versions
+            file={file}
+            ids={offer.versions}
+            preview={preview}
+            show={setPreview}
+          />
+          {here && (
+            <>
+              <Points
+                file={file}
+                notes={notes}
+                active={active}
+                mark={mark}
+                select={setActive}
+              />
+              {active !== undefined && edit(active)}
+            </>
+          )}
+        </div>
+      ) : (
+        <Diff
+          patch={patch}
+          marked={(i) => notes.some((n) => "line" in n && n.line === i + 1)}
+          onLine={(i) => {
+            mark({ line: i + 1 });
+          }}
+          under={under}
+        />
+      )}
+      {here && (
+        <div className="picture__foot">
+          {notice && <p role="status">{notice}</p>}
+          <p>{hint(picture, notes.length)}</p>
+          {kept.length > 0 && (
+            <>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={allowed}
+                  disabled={sending}
+                  onChange={(e) => {
+                    setAllowed(e.target.checked);
+                  }}
+                />{" "}
+                {L(picture ? "ui.fileChange.picture" : "ui.fileChange.source", {
+                  name: agent.name,
+                  file: file.name,
+                })}
+              </label>
+              <button
+                type="button"
+                className="btn btn--primary btn--sm"
+                disabled={sending || !allowed}
+                onClick={() => {
+                  send().catch(() => null);
+                }}
+              >
+                {sendLabel(kept.length)}
+              </button>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function FileChangePanel({ id }: { id: string }): ReactNode {
+  const target = useTarget(id);
+  const offer = useOffer(target, true);
+  if (!target) {
+    return null;
+  }
+  return (
+    <div className="work-panel__body">
+      {offer?.supported === true ? (
+        <Editor key={id} target={target} offer={offer} />
+      ) : (
+        <p className="empty" role="status">
+          {offer === undefined
+            ? L("ui.account.loading")
+            : L("ui.fileChange.unavailable")}
+        </p>
+      )}
+    </div>
+  );
+}

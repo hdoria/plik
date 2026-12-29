@@ -43,7 +43,7 @@ export async function answerServer(people: PostgresPeople, r: Record<string, unk
 
 // The page's methods PostgreSQL answers. Any other is refused, so nothing reaches what this store doesn't
 // guard yet.
-export const CHAT_METHODS = ['snapshot', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead', 'artifactText'] as const satisfies readonly Method[]
+export const CHAT_METHODS = ['snapshot', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead', 'fileChange', 'artifactText'] as const satisfies readonly Method[]
 type ChatMethod = (typeof CHAT_METHODS)[number]
 const isChatMethod = (method: string): method is ChatMethod => (CHAT_METHODS as readonly string[]).includes(method)
 
@@ -61,6 +61,17 @@ const exactTime = (at: number): number => {
 // Files already in the conversation, for the agents the person chose them for. A client that says none says no agent.
 const chosenHere = (chosenFiles: string[] | null | undefined, to: string[] | null | undefined): Pick<SendParams, 'chosenFiles' | 'shareFilesWith'> =>
   chosenFiles && chosenFiles.length > 0 ? { chosenFiles, shareFilesWith: to ?? [] } : {}
+
+function changeQuery(params: unknown): Params<'fileChange'> {
+  if (typeof params !== 'object' || !params || !('id' in params) || typeof params.id !== 'string') {
+    throw new Refusal(L('core.postgresTasks.invalid'))
+  }
+  const clientId = 'clientId' in params && typeof params.clientId === 'string' ? params.clientId : undefined
+  return { id: params.id, clientId, open: 'open' in params && params.open === true }
+}
+
+const shared = (p: Params<'sendMessage'>): Pick<SendParams, 'shareFiles' | 'shareFilesWith' | 'shareAnyFile'> =>
+  p.shareFiles === true ? { shareFiles: true, shareFilesWith: allowedAgents(p.shareFilesWith), shareAnyFile: p.shareAnyFile === true } : {}
 
 // A page's call by this person (only their id is taken), answered as the SQLite core answers it: the opening,
 // a page further back, a thread, the search's hits, or nothing once the change committed. A refusal rejects with
@@ -91,7 +102,10 @@ export async function answerRpc(chat: PostgresChat, person: Pick<Person, 'id'>, 
       // Validate uploads before hashing the send or taking the conversation lock.
       const { conversationId, text, threadId, images, files, mode, steerTo, clientId, shareFiles, shareFilesWith, shareAnyFile, chosenFiles, sharePersonalDocs, searchWeb } = params as Params<'sendMessage'>
       const attachments = readAttachments(images ?? [], files ?? [])
-      return void (await chat.sendMessage(person, { conversationId, text, threadId, attachments, mode, steerTo, clientId: clientId ?? undefined, ...(shareFiles ? { shareFiles: true, shareFilesWith: allowedAgents(shareFilesWith), shareAnyFile: shareAnyFile === true } : {}), ...chosenHere(chosenFiles, shareFilesWith), ...(sharePersonalDocs ? { sharePersonalDocs: true } : {}), searchWeb: searchWeb === true }, now))
+      return void (await chat.sendMessage(person, { conversationId, text, threadId, attachments, mode, steerTo, clientId: clientId ?? undefined, ...shared({ conversationId, text, shareFiles, shareFilesWith, shareAnyFile }), ...chosenHere(chosenFiles, shareFilesWith), ...(sharePersonalDocs ? { sharePersonalDocs: true } : {}), searchWeb: searchWeb === true }, now))
+    }
+    case 'fileChange': {
+      return await chat.fileChange(person, changeQuery(params))
     }
     case 'artifactText':
       // Only a text attachment of a message the person reads; anything else (an agent's file): nothing.

@@ -13116,5 +13116,10 @@
   "ui.decisions.choose": "Choose",
   "ui.decisions.chooseLabel": "Choose {label}",
   "ui.decisions.seeItLarge": "See it large",
-  "ui.lightbox.askForAChange": "Ask for a change"
+  "ui.lightbox.askForAChange": "Ask for a change",
+  "ui.fileChange.point": "Use the arrow keys and Enter or click the picture to mark a point.",
+  "ui.fileChange.picture": "Send “{file}” and the marked copy to {name} with this message only. The AI service receives both pictures.",
+  "ui.fileChange.source": "Send “{file}” to {name} with this message only. The AI service can read all the code.",
+  "ui.fileChange.unavailable": "Could not prepare the file for this agent. Check the version and size and try again.",
+  "ui.fileChange.unknown": "Could not confirm the send. Try again to check."
 }

@@ -1,4 +1,5 @@
 // The contract between the renderer and the core, carried over a MessagePort.
+import type { ChangeOffer, ChangeQuery } from './file-change'
 import type { RoutineRuns } from './routine-runs'
 import type { TeamBoard, TeamCard, TeamCardComment, TeamCardInput, TeamCardWords, TeamColumn, TeamColumnInput } from './team-board'
 import type { AiAccount, AiAudience, AiSignIn, PlanProvider } from './ai-accounts'
@@ -122,6 +123,7 @@ export interface Api {
   threadMessages(p: { rootId: string }): Message[] // a thread whole: the message that started it and its replies
   stepOutput(p: { messageId: string; stepId: string }): { text: string } // the whole of what a step got back (Step.outputMore), for whoever the reply was for and for admins
   runSteps(p: { ids: string[] }): Record<string, Step[]> // finished replies' steps whole, by message id, for those that came in brief (src/shared/run-brief.ts)
+  fileChange: (p: ChangeQuery) => ChangeOffer | null
   artifactText(p: { id: string }): string | null // a text file an agent showed (Markdown, CSV, code), for the side panel
   // clientId: the page's own id for this send, up to 100 visible ASCII characters; asked again after a lost answer, the
   // same id writes nothing twice (src/core/postgres/message-receipts.ts). shareFiles: on PostgreSQL, send this

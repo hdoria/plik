@@ -1327,7 +1327,7 @@ function apply(e: CoreEvent): void {
           messagesRev,
           artifacts: files.size > 0 ? s.artifacts.filter((a) => !files.has(a.id)) : s.artifacts,
           lightbox: s.lightbox?.items.some((item) => item.artifact !== undefined && files.has(item.artifact.id)) === true ? null : s.lightbox,
-          panel: s.panel?.kind === 'artifact' && files.has(s.panel.id) ? null : s.panel
+          panel: (s.panel?.kind === 'artifact' || s.panel?.kind === 'picture') && files.has(s.panel.id) ? null : s.panel
         }
       }
       case 'agent': {
@@ -1416,7 +1416,7 @@ function apply(e: CoreEvent): void {
         const recents = s.recents.filter(id => id !== e.id)
         if (recents.length !== s.recents.length) writeSession('recent', JSON.stringify(recents))
         const files = new Set(s.artifacts.filter(a => a.conversationId === e.id).map(a => a.id))
-        const closes = (p: Panel | null) => here || (p?.kind === 'artifact' && files.has(p.id)) || (p?.kind === 'thread' && ids.includes(p.id))
+        const closes = (p: Panel | null) => here || ((p?.kind === 'artifact' || p?.kind === 'picture') && files.has(p.id)) || (p?.kind === 'thread' && ids.includes(p.id))
         const closesPanel = closes(s.panel)
         const closesDialog = s.dialog?.kind === 'search' ? s.dialog.conversationId === e.id :
           (s.dialog?.kind === 'members' || s.dialog?.kind === 'settings' || s.dialog?.kind === 'channel-people' || s.dialog?.kind === 'call') && s.dialog.id === e.id

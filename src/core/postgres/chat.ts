@@ -84,6 +84,7 @@ import { setAsideError } from './channel-keeping'
 import { activeMembers, historyLimit, threadSummaryColumn, openingFor, forReader, sees, toConversation, unreadCounts, type ConversationRow, type Opening } from './opening'
 import type { Arrival } from './push'
 import type { ChannelRevocation, Revocation, RevocationLog } from './revocations'
+import type { ChangeOffer, ChangeQuery } from '../../shared/file-change'
 import { transaction } from './transaction'
 import { Refusal } from './refusal'
 import { destination, takeRoutine } from './routine-dispatch'
@@ -125,6 +126,7 @@ export interface SentMessage {
 export interface ChatAgents {
   // Whether agents can answer on this server now; the opening says so.
   service(): AgentServiceState
+  fileChange?: (c: PoolClient, personId: string, query: ChangeQuery) => Promise<ChangeOffer | null>
   // Inside the transaction of a person's message, once it is written: throwing refuses the message (nothing is
   // written); what it writes commits with the message.
   sent(c: PoolClient, sent: SentMessage, now: number): Promise<void>
@@ -250,6 +252,10 @@ export class PostgresChat {
 
   async attachmentDetails(who: Pick<Person, 'id'>, id: string): Promise<AttachmentDetails | undefined> {
     return await attachmentDetails(this.pool, who, id)
+  }
+
+  async fileChange(who: Pick<Person, 'id'>, query: ChangeQuery): Promise<ChangeOffer | null> {
+    return await transaction(this.pool, async (c) => await this.options.agents?.fileChange?.(c, who.id, query) ?? null, 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY')
   }
 
   attachmentText(who: Pick<Person, 'id'>, id: string): Promise<string | null> {

@@ -103,7 +103,7 @@ export async function toPromptImage(url: string, title: string): Promise<PromptI
     return { name: imageFileName(title, url), mime: got.mime, data: got.data, url }
   }
   try {
-    const res = await fetch(url)
+    const res = await fetch(url, { signal: AbortSignal.timeout(15_000) })
     if (!res.ok) return null
     const blob = await res.blob()
     if (!blob.size || !blob.type.startsWith('image/')) return null

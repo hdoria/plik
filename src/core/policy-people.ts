@@ -84,6 +84,7 @@ export const NEEDS: Record<Method, Need> = {
   markRead: 'anyone',
   snapshot: 'anyone',
   artifactText: 'anyone',
+  fileChange: 'anyone',
   sendMessage: 'anyone',
   react: 'anyone',
   startCall: 'anyone',

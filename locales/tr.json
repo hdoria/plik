@@ -10531,5 +10531,10 @@
   "ui.whatsAppParts.everyGroupMessageAnsweredAlone": "Ajan gruptaki her mesajı okur ve sana sormadan yanıtlar. Gruptaki herkes görür.",
   "ui.whatsAppParts.group": "Grup",
   "ui.whatsAppParts.onlyWhenCalled": "Yalnızca çağrılınca",
-  "ui.whatsAppParts.whenItAnswersInTheGroup": "Grupta ne zaman yanıtlar"
+  "ui.whatsAppParts.whenItAnswersInTheGroup": "Grupta ne zaman yanıtlar",
+  "ui.fileChange.point": "Bir noktayı işaretlemek için ok tuşlarını ve Enter tuşunu kullanın veya resme tıklayın.",
+  "ui.fileChange.picture": "“{file}” dosyasını ve işaretli kopyasını yalnızca bu mesajla {name} adlı ajana gönder. Yapay zekâ hizmeti her iki resmi de alır.",
+  "ui.fileChange.source": "“{file}” dosyasını yalnızca bu mesajla {name} adlı ajana gönder. Yapay zekâ hizmeti tüm kodu okuyabilir.",
+  "ui.fileChange.unavailable": "Dosya bu ajan için hazırlanamadı. Sürümü ve boyutu kontrol edip yeniden deneyin.",
+  "ui.fileChange.unknown": "Gönderim doğrulanamadı. Kontrol etmek için tekrar deneyin."
 }

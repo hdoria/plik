@@ -1,0 +1,133 @@
+import { AGENT_FILES } from "../../shared/agent-files";
+import { L } from "../../shared/lang";
+import { decodedLength } from "../../shared/message-attachments";
+import type { Params } from "../../shared/rpc";
+import type { Artifact, ImageUpload } from "../../shared/types";
+import { digestOf } from "./digest";
+import type { PictureMark } from "./picture-marks";
+import { callWithTimeout } from "./rpc";
+import { FailedError, RpcRejection } from "./rpc-errors";
+import { sessionScope } from "./session";
+import { UnconfirmedRequests } from "./unconfirmed-requests";
+
+export type FileNote = PictureMark | { line: number; text: string };
+export interface Change {
+  agentId: string;
+  file: Artifact;
+  handle: string;
+  notes: FileNote[];
+  threadId?: string;
+  viewer: string;
+}
+
+export function requestText({ file, handle, notes }: Change): string {
+  const picture = file.kind === "image";
+  const title = picture
+    ? L("ui.work.aboutThePicture", {
+        title: file.name,
+        n: notes.length,
+        hasMarks: true,
+      })
+    : L("ui.work.changesInTheCode");
+  const lines = notes.map((note, i) => {
+    const where =
+      "line" in note
+        ? L("ui.work.lineOfFile", {
+            path: file.name,
+            line: note.line,
+            hasLine: true,
+            code: "",
+            hasCode: false,
+          })
+        : `(${Math.round(note.x * 100)}%, ${Math.round(note.y * 100)}%)`;
+    return `${i + 1}. ${where} ${note.text.trim()}`;
+  });
+  return `${handle ? `@${handle} ` : ""}${title}\n\n${lines.join("\n")}`;
+}
+
+export function changeMessage(
+  change: Change,
+  image?: ImageUpload
+): Params<"sendMessage"> | undefined {
+  const { agentId, file, notes, threadId } = change;
+  if (
+    !notes.length ||
+    notes.some((note) => !note.text.trim()) ||
+    (file.kind === "image") !== !!image ||
+    file.size > AGENT_FILES.bytes
+  ) {
+    return undefined;
+  }
+  if (image) {
+    const size = decodedLength(image.data);
+    if (
+      image.marks !== file.id ||
+      size <= 0 ||
+      size > AGENT_FILES.bytes ||
+      size + file.size > AGENT_FILES.total
+    ) {
+      return undefined;
+    }
+  }
+  return {
+    chosenFiles: [file.id],
+    conversationId: file.conversationId,
+    shareFilesWith: [agentId],
+    text: requestText(change),
+    threadId,
+    ...(image ? { images: [image], shareFiles: true } : {}),
+  };
+}
+
+const pending = new UnconfirmedRequests<string>();
+export const forgetChanges = (): void => {
+  pending.clear();
+};
+
+// Check the receipt before a retry and after a lost answer. Only the digest and
+// request id outlive this panel. A refusal ends the attempt.
+export async function sendChange(
+  change: Change,
+  image: ImageUpload | undefined,
+  current: () => boolean
+): Promise<string> {
+  const message = changeMessage(change, image);
+  const unavailable = L("ui.fileChange.unavailable");
+  if (!message) {
+    return unavailable;
+  }
+  const { id } = change.file;
+  const key = digestOf(
+    JSON.stringify([sessionScope(), change.viewer, message])
+  );
+  return await pending.send(key, async (clientId) => {
+    if (!current()) {
+      return unavailable;
+    }
+    const read = async () =>
+      await callWithTimeout(15_000, "fileChange", { id, clientId });
+    const offer = await read();
+    if (offer?.sent === true) {
+      return "";
+    }
+    if (
+      !current() ||
+      offer?.supported !== true ||
+      offer.agentId !== change.agentId
+    ) {
+      return unavailable;
+    }
+    try {
+      await callWithTimeout(120_000, "sendMessage", { ...message, clientId });
+    } catch (error) {
+      if (error instanceof RpcRejection && !(error instanceof FailedError)) {
+        return error.message;
+      }
+      const after = current() ? await read() : null;
+      if (after?.sent !== true) {
+        throw error;
+      }
+    }
+    return "";
+  });
+}
