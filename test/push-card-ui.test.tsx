@@ -5,9 +5,10 @@ import { act } from "react";
 import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { L } from "../src/shared/lang";
+import { L, setLang } from "../src/shared/lang";
 import type { PushLevel } from "../src/shared/push";
 import type { Params } from "../src/shared/rpc";
+import type { Role } from "../src/shared/types";
 import { keepFocus } from "./helpers/keep-focus";
 
 // The folder the page is in, and its server's.
@@ -157,6 +158,7 @@ const { createRoot } = await import("react-dom/client");
 const { PushCard } = await import("../src/renderer/src/components/PushCard");
 const { refreshPush } = await import("../src/renderer/src/push");
 const { setServed } = await import("../src/renderer/src/served");
+const { getState } = await import("../src/renderer/src/store");
 
 let root: Root;
 const serve = (...methods: ("setWebPush" | "webPush")[]): void => {
@@ -341,6 +343,36 @@ describe("what this device is told of", () => {
     expect(words()).toContain(L(`ui.pushCard.${why}`));
     expect(document.querySelector('[role="radio"]')).toBeNull();
   });
+
+  it.each([
+    ["en", "proposed wiki changes"],
+    ["pt", "propostas de mudança da wiki"],
+    ["tr", "wiki değişikliği önerileri"],
+  ] as const)(
+    "says what only whoever runs the installation is told of, and to nobody else: %s",
+    async (lang, proposals) => {
+      const { people, you } = getState();
+      const as = async (role: Role): Promise<string> => {
+        const ana = { about: "", id: "ana", name: "Ana", role };
+        Object.assign(getState(), { people: [ana], you: ana.id });
+        await show();
+        return words();
+      };
+      setLang(lang);
+      try {
+        await expect(as("owner")).resolves.toContain(proposals);
+        await expect(as("admin")).resolves.toContain(proposals);
+        // Someone who stops running it, with the card open.
+        const said = await as("member");
+        expect(said).toContain(L("ui.pushCard.mineIs"));
+        expect(said).not.toContain(L("ui.pushCard.adminsToo"));
+        expect(said).not.toContain("wiki");
+      } finally {
+        setLang("pt");
+        Object.assign(getState(), { people, you });
+      }
+    }
+  );
 
   it("isn't offered where it isn't served, nor in the desktop app", async () => {
     serve("webPush");
