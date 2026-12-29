@@ -403,6 +403,88 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(turn).not.toContain("can't open");
     }, 60_000);
 
+    it("offers a change only on the author's readable files and checks the real model again", async () => {
+      const { sent, service } = ai({ images: false, pdfs: false });
+      const s = await server(service);
+      const ana = await joins(s);
+      const c = await channel(s, [ana]);
+      const outsider = await joins(s);
+      const code = Buffer.from("def area(n):\n    return n * n");
+      const source = randomUUID();
+      const first = randomUUID();
+      const agentId = c.agent.id;
+      const offer = async (id: string, who = ana, clientId?: string) =>
+        await answerRpc(s.chat, { id: who }, "fileChange", {
+          id,
+          open: true,
+          clientId,
+        });
+      await c.asks(ana, []);
+      await s.settle();
+      await sql.query(
+        `INSERT INTO message_attachments (id,message_id,ordinal,kind,name,mime,size,data,created_at)
+         SELECT f.id,m.id,f.ordinal,f.kind,f.name,f.mime,octet_length(f.data),f.data,m.at
+         FROM messages m CROSS JOIN (VALUES
+          ($1::text,0,'image','chart.png','image/png',$2::bytea),
+          ($3::text,1,'text','area.py.txt','text/plain; charset=utf-8',$4::bytea)) AS f(id,ordinal,kind,name,mime,data)
+         WHERE m.conversation_id=$5 AND m.author_kind='agent'`,
+        [first, PNG, source, code, c.id]
+      );
+      await expect(offer(source, outsider)).resolves.toBeNull();
+      await expect(offer(randomUUID())).resolves.toBeNull();
+      await expect(offer(source, ana, "bad id")).resolves.toBeNull();
+      await expect(offer(first)).resolves.toMatchObject({
+        agentId,
+        supported: false,
+      });
+      await expect(offer(source)).resolves.toMatchObject({
+        agentId,
+        supported: true,
+        code: code.toString(),
+      });
+      const readThread = await sql.query<{ thread_id: string }>(
+        "SELECT thread_id FROM messages WHERE id=$1",
+        [await messageOf(source)]
+      );
+      const threadId = readThread.rows[0]?.thread_id;
+      const before = await written(c.id);
+      await expect(
+        c.asks(ana, [first], { threadId, images: [picture], shareFiles: true })
+      ).rejects.toThrow(L("core.ai.filesUnsupported", { name: c.agent.name }));
+      await expect(
+        c.asks(ana, [source], { threadId, shareFilesWith: [] })
+      ).rejects.toMatchObject({ code: FILES_OTHER_AGENTS });
+      await expect(written(c.id)).resolves.toBe(before);
+      const clientId = randomUUID();
+      const request = {
+        clientId,
+        threadId,
+        text: `@${c.agent.handle} area.py.txt line 1: rename\nline 2: multiply`,
+      };
+      await c.asks(ana, [source], request);
+      await c.asks(ana, [source], request);
+      await s.settle();
+      await expect(offer(source, ana, clientId)).resolves.toMatchObject({
+        sent: true,
+      });
+      expect(sent).toHaveLength(2);
+      const turn = lastTurn(sent.at(-1));
+      expect(turn).toContain("line 1: rename");
+      expect(turn).toContain("line 2: multiply");
+      expect(turn).toContain("def area(n)");
+      expect(turn).toContain("return n * n");
+      expect(turn).not.toContain(b64(PNG));
+      await s.chat.setChannelPeople(
+        { id: owner },
+        { id: c.id, people: [owner, ana, outsider] }
+      );
+      await expect(offer(first)).resolves.toBeNull();
+      await expect(c.asks(ana, [source], { threadId })).rejects.toMatchObject({
+        code: FILES_CHOSEN,
+      });
+      expect(sent).toHaveLength(2);
+    }, 60_000);
+
     it("lets an agent open again what it attached to an answer", async () => {
       const { sent, service } = ai();
       const s = await server(service);

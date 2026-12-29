@@ -15,6 +15,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { serve } from "../src/runner/serve.ts";
 import { builtServer, builtServerReady } from "./helpers/built-server";
 import type { BuiltServer } from "./helpers/built-server";
+import { changeInBrowser } from "./helpers/change-in-browser";
 import { FakeBox } from "./helpers/fake-box";
 import { firstNavigation } from "./helpers/first-navigation";
 import { withoutFirstSetup } from "./helpers/first-setup";
@@ -95,7 +96,7 @@ describe.skipIf(!ready)("the agents' computer, in the browser", () => {
     server = await builtServer("Pomar");
     server.command("owner", "Ana Prado");
     await server.start({
-      NODE_OPTIONS: `--import ${pathToFileURL(FAKE_AI).href}`,
+      NODE_OPTIONS: `--no-experimental-sqlite --import ${pathToFileURL(FAKE_AI).href}`,
       TUCANO_OPENAI_API_KEY: "fixture-only-not-a-key",
     });
     await withoutFirstSetup(server.admin);
@@ -213,6 +214,10 @@ describe.skipIf(!ready)("the agents' computer, in the browser", () => {
       for (const box of boxes) {
         box.makes.set("/work/Vendas por cidade.png", chart);
         box.makes.set(
+          "/work/somar.py.txt",
+          Buffer.from("def somar(valores):\n    return sum(valores)\n")
+        );
+        box.makes.set(
           "/work/Vendas por cidade.csv",
           Buffer.from("cidade,total\nExemplo,12\n")
         );
@@ -252,6 +257,15 @@ describe.skipIf(!ready)("the agents' computer, in the browser", () => {
       await page.setViewportSize({ height: 860, width: 1280 });
       await page.getByRole("button", { name: "Pessoas e papéis" }).click();
 
+      await page.locator(".sidebar").getByText("Lia").first().click();
+      const next = await sheet.screenshot();
+      for (const box of boxes) {
+        box.makes.set("/work/Vendas por cidade.png", next);
+      }
+      await field.fill("Some as vendas por cidade de novo");
+      await field.press("Enter");
+      await sheet.nth(1).waitFor();
+      await page.getByRole("button", { name: "Pessoas e papéis" }).click();
       await row.getByRole("button", { name: "Remover" }).click();
       await dialog.getByRole("button", { name: "Remover" }).click();
       await card.getByText("Nenhum computador está conectado").waitFor();
@@ -261,6 +275,9 @@ describe.skipIf(!ready)("the agents' computer, in the browser", () => {
         method: "POST",
       });
       expect(answer.status).toBe(401);
+      await page.locator(".sidebar").getByText("Lia").first().click();
+      await page.reload();
+      await changeInBrowser(page, server.admin, chart, SHOTS);
       expect(server.log()).not.toContain(key);
       expect(problems.flatMap((ofPage) => ofPage())).toStrictEqual([]);
     },
