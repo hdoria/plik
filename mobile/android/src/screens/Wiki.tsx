@@ -27,12 +27,14 @@ import {
   type WikiPage,
   type WikiPageInfo,
 } from '../core/Models';
+import { refused } from '../core/InviteDesk';
 import type { PageChanged, WikiHistory } from '../core/WikiDesk';
 import { inline, MarkdownView } from '../ui/Components';
 import { card, GroupLabel, Icon, IconTile, Icons, Pill, PillButton, type IconName } from '../ui/Design';
 import { t, tp } from '../ui/L10n';
 import { Over } from '../ui/Over';
 import { BarAction, Confirm, Screen, Sheet, WholeTitle } from '../ui/Scaffolds';
+import { useStanding } from '../ui/Standing';
 import { alpha, body, useTheme } from '../ui/Theme';
 import { When } from '../ui/When';
 import {
@@ -1101,8 +1103,11 @@ export function WikiVersionSheet({ title, version, seen, onDismiss, changed, res
 
 // MARK: the changes waiting (WikiReview.swift)
 
-/** What the curator wants to put in the wiki, waiting for a yes: swipe right to apply, left to discard. */
-export function WikiChangesScreen() {
+/**
+ * What the curator wants to put in the wiki, waiting for a yes: swipe right to apply, left to discard. `decided`: it is
+ * here in place of a change that somebody decided before this person got to it.
+ */
+export function WikiChangesScreen({ decided = false }: { decided?: boolean }) {
   const store = useStore();
   const nav = useNav();
   const T = useTheme();
@@ -1117,7 +1122,7 @@ export function WikiChangesScreen() {
   const load = async () => {
     const asked = stateNow.current;
     try {
-      const list = [...(await store.wikiChanges(asked))].sort((a, b) => b.at - a.at);
+      const list = asked === 'pending' ? await store.waitingWikiChanges() : [...(await store.wikiChanges(asked))].sort((a, b) => b.at - a.at);
       if (asked !== stateNow.current) return;
       setChanges(list);
       setFailed(null);
@@ -1125,9 +1130,10 @@ export function WikiChangesScreen() {
       if (!(e instanceof Refusal)) return;
       if (asked !== stateNow.current) return;
       setFailed(e.why);
+      if (refused(e)) setChanges(null); // they aren't this person's to see any more
     }
   };
-  useEffect(() => { void load(); }, [state, store.wikiRevision]);
+  useEffect(() => { void load(); }, [state, store.wikiRevision, store.isAdmin]);
 
   const without = (c: WikiChange) => setChanges((cs) => cs?.filter((x) => x.id !== c.id) ?? null);
   const apply = (c: WikiChange) => {
@@ -1191,7 +1197,7 @@ export function WikiChangesScreen() {
           keyOf={(c: WikiChange) => c.id}
           row={(c: WikiChange) => (
             <YouSwipeRow
-              start={new YouSwipe(t('Aplicar'), Icons.Check, T.good, () => apply(c))}
+              start={c.state === 'conflict' ? null : new YouSwipe(t('Aplicar'), Icons.Check, T.good, () => apply(c))}
               end={new YouSwipe(t('Descartar'), Icons.Close, T.danger, () => refuse(c))}
             >
               <WikiChangeRow change={c} onClick={() => nav.open(Route.WikiChange(c.id))} />
@@ -1218,6 +1224,7 @@ export function WikiChangesScreen() {
     <Screen title={t('Mudanças na wiki')} onBack={() => nav.back()}>
       <View style={{ flex: 1 }}>
         <YouList refresh={load}>
+          {decided ? <Text style={[body(15), { color: T.text2, paddingHorizontal: 24, paddingVertical: 8 }]}>{t('Essa mudança já foi decidida.')}</Text> : null}
           <View style={{ paddingHorizontal: 16, paddingVertical: 8 }}>
             <YouSegmented
               options={[['pending', t('Esperando')], ['applied', t('Aplicadas')], ['conflict', t('Em conflito')]]}
@@ -1253,6 +1260,7 @@ export function WikiChangeRow({ change, onClick }: { change: WikiChange; onClick
         <Text style={[body(12), { color: T.text3 }]}>{When.ago(change.at)}</Text>
       </View>
       <Text numberOfLines={2} style={[body(17, 'semibold'), { color: T.text }]}>{change.pages.join(', ')}</Text>
+      {change.state === 'conflict' ? <Text style={[body(13, 'semibold'), { color: T.warn }]}>{t('A página mudou depois')}</Text> : null}
       {change.reason != null && change.reason.length > 0 ? (
         <Text numberOfLines={3} style={[body(15), { color: T.text2 }]}>{change.reason}</Text>
       ) : null}
@@ -1279,51 +1287,82 @@ function opColor(T: ReturnType<typeof useTheme>, op: string): string {
   return op === 'replace' ? T.warn : op === 'create' ? T.good : T.accent;
 }
 
-/** One change, in full: each page it writes, what it adds, what it swaps (before and after). */
-export function WikiChangeScreen({ id }: { id: string }) {
+/**
+ * One change, in full: each page it writes, what it adds, what it swaps (before and after). `waiting`: opened from what
+ * needs this person, so once it is decided the ones that still wait take its place, on this same screen.
+ */
+export function WikiChangeScreen({ id, waiting = false }: { id: string; waiting?: boolean }) {
   const store = useStore();
   const nav = useNav();
   const T = useTheme();
   const success = rememberYouSuccess();
   const [change, setChange] = useState<WikiChange | null>(null);
+  const [over, setOver] = useState(false);
   const [busy, setBusy] = useState(false);
+  const deciding = useRef(false);
+  const [failed, setFailed] = useState<string | null>(null); // couldn't read it: says nothing of whether it still waits
   const [error, setError] = useState<string | null>(null);
+  const live = store.phase === 'live';
+  // The second tap of a double one on the change's line falls here, before anything was read.
+  const takes = useStanding(change === null ? '' : `${change.id} ${change.state}`);
 
+  const show = (c: WikiChange | null) => {
+    if (waiting && WikiChange.stillWaiting(c) === null) setOver(true);
+    else if (c === null) setFailed(t('Resposta vazia do servidor.'));
+    else setChange(c);
+  };
+  /** What it is now. While this person decides it, the answer to that is the one that counts. */
+  const read = async (alive: () => boolean) => {
+    try {
+      const c = await store.wikiChange(id);
+      if (alive() && !deciding.current) show(c);
+    } catch (e) {
+      if (!alive() || !(e instanceof Refusal)) return;
+      setFailed(e.why);
+      if (refused(e)) setChange(null); // it isn't this person's to see any more
+    }
+  };
+  // Someone else may decide it while it is open here, and this person may stop being who decides.
   useEffect(() => {
+    if (over) return;
     let alive = true;
-    void (async () => {
-      try {
-        const c = await store.request('wikiChange', { id }, WikiChange);
-        if (alive) setChange(c);
-      } catch (e) {
-        if (alive && e instanceof Refusal) setError(e.why);
-      }
-    })();
+    setError(null);
+    void read(() => alive);
     return () => { alive = false; };
-  }, [id]);
+  }, [id, store.wikiRevision, live, store.isAdmin]);
 
   const decide = (apply: boolean) => {
+    if (!takes()) return;
     setBusy(true);
+    setError(null);
+    deciding.current = true;
     store.launch(async () => {
       try {
         if (apply) {
           const done = await store.applyWikiChange(id);
-          setChange(done);
-          if (done.state === 'conflict') return;
+          if (done.state !== 'applied') { // in conflict, or somebody decided it first
+            deciding.current = false;
+            setBusy(false);
+            return show(done);
+          }
           success();
         } else {
           await store.refuseWikiChange(id);
         }
+        // Still `deciding`: while this screen goes away, what the wiki says of its own decision isn't news here.
         store.wikiRevision++;
-        nav.back();
+        nav.close(Route.WikiChange(id, waiting));
       } catch (e) {
         setError(youWords(e));
-      } finally {
+        // Refused because it is over, or with no answer at all: what it is now says which.
+        deciding.current = false;
+        await read(() => true);
         setBusy(false);
       }
     });
   };
 
+  if (over) return <WikiChangesScreen decided />;
   const c = change;
   let shown: ReactNode;
   if (c != null) {
@@ -1349,10 +1388,10 @@ export function WikiChangeScreen({ id }: { id: string }) {
         ) : null}
       </ScrollView>
     );
-  } else if (error != null) {
+  } else if (failed != null) {
     shown = (
       <View style={{ paddingTop: 40 }}>
-        <YouUnavailable title={t('Não consegui abrir')} icon={Icons.QuestionMark} detail={error} />
+        <YouUnavailable title={t('Não consegui abrir')} icon={Icons.QuestionMark} detail={failed} />
       </View>
     );
   } else {
@@ -1366,14 +1405,16 @@ export function WikiChangeScreen({ id }: { id: string }) {
   return (
     <Screen title={c?.pages[0] ?? t('Mudança')} onBack={() => nav.back()}>
       <View style={{ flex: 1, alignSelf: 'stretch' }}>{shown}</View>
-      {c?.state === 'pending' ? (
+      {WikiChange.stillWaiting(c) !== null ? (
         <View style={{ alignSelf: 'stretch', flexDirection: 'row', backgroundColor: T.panel, paddingHorizontal: 20, paddingVertical: 12, gap: 12 }}>
           <View style={{ flex: 1 }}>
             <YouHalfButton title={t('Descartar')} prominent={false} enabled={!busy} onClick={() => decide(false)} />
           </View>
-          <View style={{ flex: 1 }}>
-            <YouHalfButton title={t('Aplicar')} prominent enabled={!busy} onClick={() => decide(true)} />
-          </View>
+          {c?.state === 'pending' ? (
+            <View style={{ flex: 1 }}>
+              <YouHalfButton title={t('Aplicar')} prominent enabled={!busy} onClick={() => decide(true)} />
+            </View>
+          ) : null}
         </View>
       ) : null}
     </Screen>

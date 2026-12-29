@@ -66,6 +66,7 @@ import { Turns } from '../core/Turns'
 import { WikiDesk } from '../core/WikiDesk'
 import { WikiSourceDesk } from '../core/WikiSourceDesk'
 import { AgentAccess, type AgentsOff } from '../core/AgentAccess'
+import { type Need, countOf, needsOf } from '../core/Needs'
 import { OwnMemoryDesk } from '../core/OwnMemoryDesk'
 import { type AttachedFile, type FileLeave, type FileOffer, behind, calledBy, fileOffer, leaveParams, notSent, sameAgents } from '../core/AgentFiles'
 import type { MemoryShelf } from '../core/AgentMemories'
@@ -1095,8 +1096,11 @@ export class Store {
     return [...(this.inbox?.documents ?? [])].sort((a, b) => a.updatedAt - b.updatedAt)
   }
 
-  /** Everything that waits on this person. */
-  get waitingCount(): number { return this.asked.length + this.waitingDocuments.length + this.proposals().length }
+  /** Everything that waits on this person, in the order it is shown. */
+  get needs(): Need[] {
+    return needsOf({ asked: this.asked, proposals: this.proposals(), documents: this.waitingDocuments, wiki: this.inbox?.wiki ?? null })
+  }
+  get waitingCount(): number { return countOf(this.needs) }
 
   /** Who is at work on what this person asked. Without the line, nobody knows. */
   get working(): AtWork[] {
@@ -1883,6 +1887,17 @@ export class Store {
 
   // the wiki's pending changes
   wikiChanges(state = 'pending'): Promise<WikiChange[]> { return this.request('wikiChanges', { state }, WikiChange.list) }
+  /** The ones nobody decided yet, those in conflict too. */
+  async waitingWikiChanges(): Promise<WikiChange[]> { return WikiChange.waiting(...(await Promise.all([this.wikiChanges(), this.wikiChanges('conflict')]))) }
+  /** null: it is gone. */
+  async wikiChange(id: string): Promise<WikiChange | null> {
+    const json = await this.request('wikiChange', { id })
+    try {
+      return json === null ? null : WikiChange.decode(json)
+    } catch {
+      throw new Refusal(t('Resposta inesperada do servidor.'), false, 'failed')
+    }
+  }
   applyWikiChange(id: string): Promise<WikiChange> { return this.request('wikiApplyChange', { id }, WikiChange) }
   async refuseWikiChange(id: string): Promise<void> { await this.request('wikiRefuseChange', { id }) }
   saveWikiPage(title: string, body: string, kind: string | null, expectedHash: string | null): Promise<WikiPage> {

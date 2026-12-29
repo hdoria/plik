@@ -1559,6 +1559,17 @@ describe('what goes up', () => {
     ])
   })
 
+  test('the changes of the wiki that wait are asked for with those in conflict, and one that is gone is no error', async () => {
+    server.calls = []
+    server.answers.wikiChanges = []
+    server.answers.wikiChange = null
+    expect(await store.waitingWikiChanges()).toEqual([])
+    expect(await store.wikiChange('w1')).toBeNull()
+    expect(sent()).toEqual([['wikiChanges', { state: 'pending' }], ['wikiChanges', { state: 'conflict' }], ['wikiChange', { id: 'w1' }]])
+    server.answers.wikiChange = 'odd'
+    await expect(store.wikiChange('w1')).rejects.toMatchObject({ why: 'Resposta inesperada do servidor.' })
+  })
+
   test('what the wiki is made from, its pages and its review', async () => {
     server.calls = []
     await store.addWikiNote('Closed on Mondays', '')

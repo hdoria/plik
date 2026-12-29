@@ -43,8 +43,10 @@ A proposal waits for the owner and the administrators, and until one of them dec
 
 `inbox` answers `wiki: { total, newest }` to whoever decides (`src/core/postgres/wiki-waiting.ts`), read with their role in the same transaction. Anyone else gets no such field, not even empty. It never carries what a proposal writes, its reason or who asked for it. After each call that changes what waits, the server sends `inbox` to the owner and the administrators alone. The `wiki` event, which goes to everyone at each change of a page, doesn't read it again.
 
-The phone apps show them in the wiki, not in **For you** yet.
+The phone apps show the same in **Needs you**, on Today and in its whole list: one card with them all, after the questions, which hold an agent until they are answered. Each of them counts in the number. A touch opens a proposal and decides nothing, and if somebody decided it first, the ones that still wait are there in its place. In the wiki, **Waiting** lists the ones in conflict too, which can only be discarded there.
 
 ## Verification
 
 Run `npx vitest run test/postgres-wiki-changes-rules.test.ts` for operation validation, canonical keys, literal replacements and RPC arguments. With Docker available, `POSTGRES_PROOF=1 npx vitest run test/postgres-wiki-changes.test.ts test/postgres-drizzle-schema.test.ts` exercises the stores, access changes, transaction rollback, simultaneous approvals, conflict handling, source deletion, undo, installation isolation, the migrated schema and what waits **For you**. `test/postgres-push.test.ts` has the notices, and `test/wiki-waiting-ui.test.tsx` the page.
+
+The phone apps have the same cases in `WikiWaiting.test.ts`, in the core and the screens of `mobile/android`, and in `WikiWaitingTests.swift`, in the core of `mobile/ios`.

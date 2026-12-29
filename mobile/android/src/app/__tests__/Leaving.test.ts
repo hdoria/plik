@@ -823,6 +823,20 @@ describe('without managing agents any more', () => {
     expect(written()).not.toMatch(/Teo|words of t1/)
   })
 
+  test('the changes proposed to the wiki go at once from who may no longer decide them, and never to the phone’s copy', async () => {
+    const wiki = { total: 3, newest: [{ id: 'w1', at: 1, pages: ['Salaries'], source: 'Payroll' }] }
+    state = { ...state, inbox: { approvals: [], questions: [], wiki } }
+    await store.reload()
+    expect([store.waitingCount, store.needs.map((n) => n.kind)]).toEqual([3, ['wiki']])
+    const answers = held('inbox')
+    await news(access(false))
+    expect([store.waitingCount, store.needs]).toEqual([0, []])
+    answers[0]!({ approvals: [], questions: [] })
+    await settled()
+    expect(store.waitingCount).toBe(0)
+    expect(written()).not.toMatch(/Salaries|Payroll/)
+  })
+
   test('what an agent in test asked goes at once, with what it counted, even while the server is still to say', async () => {
     const asks = (id: string, agentId: string, conversationId: string): Json => ({ id, agentId, conversationId, messageId: null, text: `question ${id}`, options: [], context: null, status: 'open', createdAt: 1 })
     state = { ...state, inbox: { approvals: [], questions: [asks('q1', 't', 'dt'), asks('q2', 'a', 'da')] } }
