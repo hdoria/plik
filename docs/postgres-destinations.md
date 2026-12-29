@@ -30,9 +30,18 @@ Two people who change the list at the same time don't undo each other: the secon
 | A [web search](postgres-agents.md#searching-the-web) of an agent, and its key when it is put or checked | `api.exa.ai`, before the connection and as the search is handed over. A result at a place left out never reaches the agent, though nobody visits it |
 | What an agent runs in [its computer](agent-computers.md#the-network), in an answer whose [internet a person approved](agent-computers.md#ask-for-the-internet) | Every connection. Without a list, only on ports 80 and 443 |
 
-Agents on this server have no other way out: none opens a page nobody pointed to, and none sends an email or a message to an outside service on its own. There is no list of recipients because nothing here would use it. A new way out has to ask `blockedPlace` first, and has its line in this table.
+Agents on this server have no other way out. A new one has to ask `blockedPlace` first, and has its line in this table.
 
-These are the installation's own, set by whoever runs it, and the list doesn't change them: the AI provider and its program, the company's sign-in, the email of invites and codes, the notices to people's own phones and computers, and WhatsApp, which only brings messages in. The page where a person signs in to a service opens in their own browser.
+With one exception, none of them writes to someone outside unless a person approves it. A message can get there in two of these ways:
+
+- **A connector's tool that sends,** such as Gmail's or Slack's. A person [approves each call](postgres-connectors.md#approve-a-change), with its exact arguments on the card, and can usually change the address or the channel there. The exception is a tool that the service [wrongly says only reads](adr/0011-conectores-remotos.md#leitura-e-escrita), when its name doesn't give it away: it runs without a card, in a routine too.
+- **Code with the internet,** in an agent's computer. The code chooses [where it goes](agent-computers.md#where-it-may-go), within the list, and the approval is [for the whole answer](agent-computers.md#ask-for-the-internet), not for each thing it sends.
+
+The list looks only at the address a request goes to, never at who gets the message or at what a service does next. A reading in a connector needs no approval, and the service may open other pages to answer it.
+
+**There is no list of recipients.** Each service names the recipient its own way, so the server can't tell whom a call writes to. That list is [#1374](https://github.com/hdoria/popos/issues/1374), for when the server sends messages with a tool of its own.
+
+These are the installation's own, set by whoever runs it, and the list doesn't change them: the AI provider and its program, the company's sign-in, the email of invites and codes, the notices to people's own phones and computers, the service for [calls](postgres-calls.md), which also gives agents a voice, and WhatsApp, which only brings messages in. The page where a person signs in to a service opens in their own browser.
 
 The list says which names may be asked for. It doesn't replace [the check of the server's network](postgres-connectors.md#the-servers-network): an allowed name that leads inside is still refused.
 
