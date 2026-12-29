@@ -675,6 +675,8 @@ describe("someone's data, deleted", () => {
   it("is said once when the team hears of it after the reader", async () => {
     held.add("removedPeople");
     await purge("Noa");
+    // Not before the list says whose they were.
+    expect(said()).toStrictEqual([]);
     await people();
     expect(said()).toStrictEqual([]);
     await letGo("removedPeople");
@@ -795,6 +797,16 @@ describe("the keyboard", () => {
 
   it("goes back to what asks for older entries", async () => {
     older()?.focus();
+    await people();
+    expect(document.activeElement).toBe(older());
+  });
+
+  it("goes back there when the people change again before it is there", async () => {
+    older()?.focus();
+    held.add("activity");
+    await people();
+    expect(document.activeElement).toBe(place().parentElement);
+    held.clear();
     await people();
     expect(document.activeElement).toBe(older());
   });
