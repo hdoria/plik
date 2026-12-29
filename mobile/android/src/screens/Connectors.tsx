@@ -455,6 +455,7 @@ export function ServiceSheet({ again, onDismiss }: { again?: Connection; onDismi
       onDismiss={dismiss}
       onClosing={() => opening.leave()}
       title={targetTitle(target)}
+      titleScrolls={target !== null}
       cancel={waited !== null ? t('Fechar') : back ? t('Voltar') : undefined}
       onCancel={back ? () => { if (!busy) start(null); } : undefined}
       confirm={target !== null && waited === null ? t('Conectar') : null}
