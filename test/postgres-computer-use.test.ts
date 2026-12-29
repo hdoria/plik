@@ -24,7 +24,7 @@ import {
 import { z } from "zod";
 
 import { serviceFor } from "../src/core/ai/providers";
-import type { Transport } from "../src/core/ai/service";
+import type { AgentService, Transport } from "../src/core/ai/service";
 import { PostgresAdministration } from "../src/core/postgres/administration";
 import { agentChat } from "../src/core/postgres/agent-chat";
 import type { AttachmentRoom } from "../src/core/postgres/attachment-room";
@@ -200,6 +200,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
 
     const server = async (
       o: {
+        service?: AgentService;
         extract?: Extract;
         limits?: Partial<AgentLimits>;
         room?: AttachmentRoom;
@@ -244,7 +245,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           }),
         revocations: revocationsOf(alpha),
         search: o.search,
-        service,
+        service: o.service ?? service,
       });
       running.push(wired.replies, wired.tools);
       await wired.replies.start();
@@ -507,6 +508,43 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(s.sent[0]).not.toMatch(/withheld|notes\.zip/u);
       expect(box?.ran).toHaveLength(1);
       expect(s.sent[1]).toContain("No such file");
+    }, 60_000);
+
+    it("rechecks the ZIP and the other documents if the computer goes away while the call waits", async () => {
+      await connected();
+      const attempted: string[] = [];
+      const service: AgentService = {
+        model: "fake",
+        reply: async (request) => {
+          attempted.push(JSON.stringify(request.input));
+          if (attempted.length === 2) {
+            // A change to the earlier message requires the first round to start over.
+            await sql.query(
+              "UPDATE messages SET text = 'Updated', edited_at = at + 1 WHERE text = 'Revise this figure'"
+            );
+            await sql.query("DELETE FROM runners");
+            await door.close();
+          }
+          if ((await request.still?.()) !== true) {
+            return { ok: false, reason: "unavailable" };
+          }
+          return { ok: true, cut: false, text: "Done" };
+        },
+      };
+      const s = await server({ extract: extractAttachment, service });
+      const d = await desk(s);
+      await d.ask([], { text: "Revise this figure" });
+      const reply = await d.ask([], {
+        ...agreed,
+        shareZip: true,
+        shareFilesWith: [d.agent.id],
+        files: [{ name: "notes.zip", data: b64(await agentZip()) }, csv],
+      });
+      expect(attempted[1]).toContain("/work/sales.csv");
+      expect(attempted[2]).toContain("Updated");
+      expect(attempted[2]).toContain("cherry");
+      expect(attempted[2]).toContain("| Fictional | 1234 |");
+      expect(reply?.status).toBe("done");
     }, 60_000);
 
     it("puts nothing there that the person did not agree to send", async () => {

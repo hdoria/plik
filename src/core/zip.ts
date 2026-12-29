@@ -2,6 +2,7 @@
 // stored or deflated. Nothing is written to disk (extractZip, below, is the one that does). Each entry has a cap, checked before inflating, so a
 // small file that claims to unpack into gigabytes is refused. No ZIP64 (files over 4 GB), no encryption:
 // an encrypted file is never read, only named in `locked`.
+import { isUtf8 } from 'node:buffer'
 import { closeSync, fstatSync, mkdirSync, openSync, readSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join } from 'node:path'
 import { crc32, inflateRawSync } from 'node:zlib'
@@ -37,11 +38,24 @@ const broken = (): Error => new Error(L('core.zip.thatZipFileIsCorruptedOr'))
 
 const flagged = (flags: number, mask: number): boolean => (flags & mask) !== 0
 
+// Many ZIP producers omit the UTF-8 flag. Prefer valid UTF-8, then the Western DOS
+// code page used by Explorer. Apply the same decoding to both names before comparing.
+const DOS_HIGH = 'ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜø£Ø×ƒáíóúñÑªº¿®¬½¼¡«»░▒▓│┤ÁÂÀ©╣║╗╝¢¥┐└┴┬├─┼ãÃ╚╔╩╦╠═╬¤ðÐÊËÈıÍÎÏ┘┌█▄¦Ì▀ÓßÔÒõÕµþÞÚÛÙýÝ¯´\u00AD±‗¾¶§÷¸°¨·¹³²■\u00A0'
+function entryName(raw: Buffer, flags: number, attachment: boolean): string {
+  if (!attachment) {
+    return raw.toString(flagged(flags, 0x8_00) ? 'utf-8' : 'latin1')
+  }
+  if (flagged(flags, 0x8_00) || isUtf8(raw)) {
+    return raw.toString('utf-8')
+  }
+  return Array.from(raw, (byte) => byte < 128 ? String.fromCodePoint(byte) : DOS_HIGH.charAt(byte - 128)).join('')
+}
+
 // A ZIP sent for reading is untrusted. A local header must describe the very
 // entry selected from the directory, including the name that passed the path check.
 function checkLocal(z: ZipEntry, head: Buffer, at: At): void {
   const flags = head.readUInt16LE(6)
-  const local = at(z.offset + 30, head.readUInt16LE(26)).toString(flagged(flags, 0x8_00) ? 'utf-8' : 'latin1')
+  const local = entryName(at(z.offset + 30, head.readUInt16LE(26)), flags, true)
   if (z.special === true || local !== z.name || head.readUInt16LE(8) !== z.method) {
     throw broken()
   }
@@ -74,7 +88,7 @@ function directory(at: At, dirOffset: number, dirSize: number, count: number, st
     const commentLen = dir.readUInt16LE(p + 32)
     const offset = dir.readUInt32LE(p + 42)
     const rawName = dir.subarray(p + 46, p + 46 + nameLen)
-    const name = rawName.toString(flagged(flags, 0x8_00) ? 'utf-8' : 'latin1')
+    const name = entryName(rawName, flags, strict)
     const attributes = dir.readUInt32LE(p + 38)
     const type = attributes >>> 28
     const special = (type !== 0 && type !== 8) || flagged(attributes, 0x4_00)

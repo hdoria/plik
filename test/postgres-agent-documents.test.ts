@@ -319,6 +319,39 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(sent).toHaveLength(2);
     }, 60_000);
 
+    it("never treats a ZIP flag alone or an id from another conversation as consent", async () => {
+      const { sent, service } = ai();
+      const s = await server({ service, extract: extractAttachment });
+      const d = await desk(s);
+      await d.ask({
+        files: [file("different.zip", await agentZip())],
+        shareFilesWith: [d.agent.id],
+        shareZip: true,
+      });
+      await s.settle();
+      expect(sent).toHaveLength(1);
+      expect(lastTurn(sent[0])).not.toMatch(
+        /different\.zip|notes\.txt|cherry/u
+      );
+      const { rows } = await sql.query<{ id: string }>(
+        "SELECT id FROM message_attachments WHERE name = 'different.zip'"
+      );
+      expect(rows).toHaveLength(1);
+      const other = await agent(s);
+      const dm = await s.agents.openDm(d.id, other.id);
+      await expect(
+        refusal(
+          d.ask({
+            chosenFiles: rows.map(({ id }) => id),
+            conversationId: dm.id,
+            shareFilesWith: [other.id],
+            shareZip: true,
+          })
+        )
+      ).resolves.toBe(L("core.postgresAgentFiles.chosenGone"));
+      await expect(written(dm.id)).resolves.toBe(0);
+    }, 60_000);
+
     it("tells the agent when the ZIP reader stops, keeping its error private", async () => {
       const { sent, service } = ai();
       const s = await server({

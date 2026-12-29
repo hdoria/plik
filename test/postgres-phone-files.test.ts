@@ -18,7 +18,7 @@ import { openAiService } from "../src/core/postgres/openai-responses";
 import { PostgresPeople } from "../src/core/postgres/people";
 import { PostgresChatPages } from "../src/server/postgres-chat";
 import { L } from "../src/shared/lang";
-import { agentZip } from "./helpers/agent-zip";
+import { agentZip, oldNames } from "./helpers/agent-zip";
 import { phoneApp } from "./helpers/phone-app";
 import type { PhoneFile, PhoneMedia, PhoneStore } from "./helpers/phone-app";
 import {
@@ -254,7 +254,8 @@ describe.skipIf(!PROOF)("a file for the agent, from a phone", () => {
       "text/plain",
       Buffer.from("left on the phone")
     );
-    const media = { docs: [archive, other], images: [] };
+    const names = fileOf("names.zip", "application/zip", await oldNames());
+    const media = { docs: [archive, other, names], images: [] };
     const before = asked.length;
     const text = "Read the archive";
     const leave = await ticked(text, dm, media);
@@ -284,6 +285,9 @@ describe.skipIf(!PROOF)("a file for the agent, from a phone", () => {
     ]) {
       expect(sent).toContain(expected);
     }
+    expect(sent?.normalize("NFC")).toContain("Relatório não.txt");
+    expect(sent).toContain("preço café.txt");
+    expect(sent).toContain("peach");
     expect(sent).toMatch(/password-protected|protegido por senha/u);
     expect(sent).not.toMatch(
       /withheld|secret\.txt|private-title|left on the phone/u

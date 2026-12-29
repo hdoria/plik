@@ -2032,6 +2032,7 @@ export class AgentReplies implements ChatAgents {
           state.initial = undefined
           state.recalled = undefined
           state.computer = undefined
+          state.documents = undefined
           state.told = false
           state.named = undefined
         }

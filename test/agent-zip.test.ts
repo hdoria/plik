@@ -10,7 +10,7 @@ import {
   MAX_ZIP_READ,
 } from "../src/core/wiki-extract";
 import { L } from "../src/shared/lang";
-import { agentZip } from "./helpers/agent-zip";
+import { agentZip, oldNames } from "./helpers/agent-zip";
 import { wordFile } from "./helpers/word-file";
 
 vi.mock(import("node:zlib"), async (original) => {
@@ -30,6 +30,37 @@ const pack = async (zip: JSZip): Promise<Buffer> =>
 const read = async (data: Buffer): Promise<string> =>
   await extractAttachment("archive.ZIP", data);
 const directory = (data: Buffer): number => data.readUInt32LE(data.length - 6);
+
+test("recognizes UTF-8 and DOS names without the UTF-8 flag and safe relative paths", async () => {
+  const text = await read(await oldNames());
+  expect(text.normalize("NFC")).toContain("## Relatório não.txt\n\nalmond");
+  expect(text).toContain("## preço café.txt\n\npear");
+  expect(text).toContain("## ./current.txt\n\npeach");
+});
+
+test("distinguishes an unsupported compression method from a corrupt ZIP", async () => {
+  const bytes = await pack(new JSZip().file("notes.txt", "withheld"));
+  bytes.writeUInt16LE(12, 8);
+  bytes.writeUInt16LE(12, directory(bytes) + 10);
+  const text = await read(bytes);
+  expect(text).toContain(
+    L("core.zip.nameUsesACompressionTucano", { name: "notes.txt" })
+  );
+  expect(text).not.toContain("withheld");
+});
+
+test("preserves other files when a structured entry cannot fit the reader", async () => {
+  const zip = new JSZip().file("large.csv", "small");
+  const doc = await wordFile(["words"]);
+  doc.writeUInt32LE(17 * 1024 * 1024, directory(doc) + 24);
+  zip.file("large.docx", doc);
+  zip.file("notes.txt", "pear");
+  const bytes = await pack(zip);
+  bytes.writeUInt32LE(19 * 1024 * 1024, directory(bytes) + 24);
+  const text = await read(bytes);
+  expect(text.split(L("core.wikiExtract.zipSkipTotal"))).toHaveLength(3);
+  expect(text).toContain("## notes.txt\n\npear");
+});
 
 test("lists unsafe paths, links, executables, images and nested archives without reading them", async () => {
   const zip = new JSZip();

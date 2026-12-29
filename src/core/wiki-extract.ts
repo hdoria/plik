@@ -290,19 +290,24 @@ const IMAGES = new Set(['.svg', '.avif', '.png', '.jpg', '.jpeg', '.gif', '.webp
 const size = (n: number): string => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${Math.round(n / 1024)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`)
 
 const unsafePath = (path: string): boolean =>
-  /^[A-Za-z]:|\p{Cc}/u.test(path) || path.split('/').some((part) => part === '' || part === '.' || part === '..')
+  /\p{Cc}/u.test(path) || path.split('/').some((part) => part === '' || part === '..' || /^[A-Za-z]:/u.test(part))
+
+// A CSV or Office XML part can take many times its size in the reader's 192 MiB heap.
+// Leave room for the parser and for the rest of the archive if one is too big.
+const MAX_STRUCTURED = 12 * 1024 * 1024
 
 // Office parsers inflate ZIPs themselves, without a hard output limit. Give them only a new package
 // of checked XML parts. Count those against the same budget before reading even one of them.
 async function officeParts(bytes: Buffer, ext: string, budget: { used: number }): Promise<Buffer> {
   const zip = zipFromBuffer(bytes, MAX_ZIP_ENTRIES)
-  const main = ext === '.docx' ? 'word/document.xml' : 'xl/workbook.xml'
-  if (!zip.entries.has('[Content_Types].xml') || !zip.entries.has(main) || zip.locked.length > 0) {
+  // Word can name its main document through the package relationships.
+  const main = ext === '.docx' ? zip.entries.has('word/document.xml') || zip.entries.has('_rels/.rels') : zip.entries.has('xl/workbook.xml')
+  if (!zip.entries.has('[Content_Types].xml') || !main || zip.locked.length > 0) {
     throw new Error(L('core.zip.thatZipFileIsCorruptedOr'))
   }
-  const parts = [...zip.entries.values()].filter((part) => /\.(?:xml|rels)$/iu.test(part.name))
+  const parts = [...zip.entries.values()].filter((part) => /\.(?:xml|rels|vml)$/iu.test(part.name))
   const total = parts.reduce((sum, part) => sum + part.size, 0)
-  if (parts.some((part) => part.special === true || part.size > MAX_FILE || unsafePath(part.name.replaceAll('\\', '/'))) || budget.used + total > MAX_UNZIPPED) {
+  if (parts.some((part) => part.special === true || part.size > MAX_STRUCTURED || unsafePath(part.name.replaceAll('\\', '/'))) || budget.used + total > MAX_UNZIPPED) {
     throw new Error(L('core.wikiExtract.zipSkipTotal'))
   }
   const { default: JSZip } = await import('jszip')
@@ -358,7 +363,13 @@ export async function extractAttachment(name: string, data: Buffer): Promise<str
         return L('core.wikiExtract.zipSkipBinary')
       }
       if (IMAGES.has(ext)) return L('core.wikiExtract.zipSkipImage')
+      if (e.method !== 0 && e.method !== 8) {
+        return L('core.zip.nameUsesACompressionTucano', { name: path })
+      }
       if (e.size > MAX_FILE) return L('core.wikiExtract.fileIsOverMaxfileMb', { maxFile: MAX_FILE / 1024 / 1024 })
+      if (ext === '.csv' && e.size > MAX_STRUCTURED) {
+        return L('core.wikiExtract.zipSkipTotal')
+      }
       if (read >= MAX_ZIP_READ) return L('core.wikiExtract.zipSkipCount', { max: MAX_ZIP_READ })
       // One that was cut may have a character less than fits, so as not to end in half of one.
       if (budget.used + e.size > MAX_UNZIPPED || chars >= MAX_TEXT - 1) return L('core.wikiExtract.zipSkipTotal')
