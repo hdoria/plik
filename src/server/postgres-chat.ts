@@ -136,10 +136,11 @@ interface Line {
   next?: Asked
   // Whether the line ended.
   ended: boolean
-  // The bytes it has ready and not yet sent, how many of its calls run, and those that wait for some of it to leave
-  // (opening-room.ts: whenLess). `open`: whether its socket is.
+  // The bytes it has ready and not yet sent, how many of its calls run (`overdue`: for longer than they count), and
+  // those that wait for some of it to leave (opening-room.ts: whenLess). `open`: whether its socket is.
   unsent: () => number
   running: number
+  overdue: number
   less: (() => void)[]
   lessBytes: number
   open: () => boolean
@@ -783,7 +784,7 @@ export class PostgresChatPages {
       if (!closed) stream.write('event: reopen\ndata: \n\n')
       close()
     }
-    const line: Line = { person: person.id, ...(device !== undefined ? { device } : {}), muted: false, session, send, reopen, end: close, access: 0, waiting: true, word: 0, holding: 1, held: [], reading: false, ended: false, unsent: stream.unsent, running: 0, less: [], lessBytes: 0, open: () => !res.destroyed && res.socket?.destroyed === false, phone: !isPage(req.headers['user-agent']), former: '', manages: false }
+    const line: Line = { person: person.id, ...(device !== undefined ? { device } : {}), muted: false, session, send, reopen, end: close, access: 0, waiting: true, word: 0, holding: 1, held: [], reading: false, ended: false, unsent: stream.unsent, running: 0, overdue: 0, less: [], lessBytes: 0, open: () => !res.destroyed && res.socket?.destroyed === false, phone: !isPage(req.headers['user-agent']), former: '', manages: false }
     this.lines.set(id, line)
     stream.write(`event: hello\ndata: ${id}\n\n`)
     // A page that never asks for its opening (not the bridge): the events go out without it after a while.
@@ -840,12 +841,21 @@ export class PostgresChatPages {
               over()
               this.answered(line)
             }
+            const failed = (error: unknown): void => {
+              reply(line, { id, error: this.said(method, error), ...codeOf(error) }, done)
+            }
             void this.answer(person, method, call.params, line.device).then(
               (result) => {
-                reply(line, { id, result }, done, NEVER_WAITS.has(method))
+                // An answer that can't be written out is told as a failure too: the call must not keep its place, nor its
+                // page wait.
+                try {
+                  reply(line, { id, result }, done, NEVER_WAITS.has(method))
+                } catch (error) {
+                  failed(error)
+                }
               },
               (error: unknown) => {
-                reply(line, { id, error: this.said(method, error), ...codeOf(error) }, done)
+                failed(error)
               }
             )
           },
