@@ -2,6 +2,7 @@
 // backup, where the same agent may still be active or may never have existed.
 import { and, eq, isNull, sql } from 'drizzle-orm'
 import type { PoolClient } from 'pg'
+import { eraseDesk, eraseForGood } from './desk-homes'
 import { drizzleOn } from './drizzle'
 import { tellFreed } from './browser-holds'
 import { agentMemories, agents, browserSessions, computerAccess, connectorAccess, conversations, documentFolderAgentAccess, routines, tasks, teamAgents, toolApprovals } from './schema'
@@ -10,6 +11,8 @@ import { WhatsAppStore } from './whatsapp-store'
 
 export async function retireAgent(c: PoolClient, id: string, now: number) {
   const db = drizzleOn(c)
+  // Also of one the backup never had: a runner may still have its desktop's files.
+  await eraseForGood(c, id, now)
   const [changed] = await db.update(agents)
     .set({ deletedAt: now, archivedAt: sql`coalesce(${agents.archivedAt}, ${now})`, handle: null, role: '', instructions: '', wiki: 'none', web: false, webSearch: false, aiProvider: null, aiModel: null, aiAccount: null, updatedAt: now })
     .where(and(eq(agents.id, id), isNull(agents.deletedAt)))
@@ -28,6 +31,8 @@ export async function retireAgent(c: PoolClient, id: string, now: number) {
   await db.delete(documentFolderAgentAccess).where(eq(documentFolderAgentAccess.agentId, id))
   await db.delete(connectorAccess).where(eq(connectorAccess.agentId, id))
   await db.delete(computerAccess).where(eq(computerAccess.agentId, id))
+  // The files of its desktop go once their runner is there.
+  await eraseDesk(c, id, { at: now })
   // The words of what it proposed that was never made.
   await forgetWordsOf(c, [id])
   // What it kept of conversations, and what it proposed to keep.

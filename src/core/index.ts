@@ -5036,6 +5036,7 @@ const api: Handlers = {
   agentDesk: postgresOnly,
   openDesk: postgresOnly,
   changeDesk: postgresOnly,
+  eraseDesk: postgresOnly,
   addRunner: postgresOnly,
   checkRunner: postgresOnly,
   removeRunner: postgresOnly,
