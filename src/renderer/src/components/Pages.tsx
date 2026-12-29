@@ -3161,13 +3161,13 @@ export function useTab(page: string, tabs: TabList): string {
   return tabs.some(([id]) => id === kept) ? kept! : tabs[0]![0]
 }
 
-// `aside`: what shows at the bar's right end (an agent's "Salvando…" once its head scrolled away).
-export function Tabs({ page, tabs, aside }: { page: string; tabs: TabList; aside?: ReactNode }): ReactNode {
+// `aside`: what shows at the bar's right end (an agent's "Salvando…" once its head scrolled away). `openTab`: the open one's button.
+export function Tabs({ page, tabs, aside, openTab }: { page: string; tabs: TabList; aside?: ReactNode; openTab?: React.RefObject<HTMLButtonElement | null> }): ReactNode {
   const active = useTab(page, tabs)
   return (
     <div className="tabs" role="tablist">
       {tabs.map(([id, label]) => (
-        <button key={id} role="tab" aria-selected={active === id} className={active === id ? 'is-active' : ''} onClick={() => setTab(page, id)}>
+        <button key={id} ref={active === id ? openTab : undefined} role="tab" aria-selected={active === id} className={active === id ? 'is-active' : ''} onClick={() => setTab(page, id)}>
           {label}
         </button>
       ))}

@@ -691,8 +691,11 @@ export interface Api {
   // An agent's desktop (docs/adr/0021), PostgreSQL's: for whoever may see it and take it. Read again on 'agent_desks'.
   agentDesk: (p: { agentId: string }) => DeskView
   // Each answers once it is done, with how the desktop is then.
-  openDesk: (p: { agentId: string }) => DeskView
+  // files: chosen for one that asks, a copy's id or BEGIN_EMPTY (shared/desks.ts).
+  openDesk: (p: { agentId: string; files?: string }) => DeskView
   changeDesk: (p: { agentId: string; id: string; step: DeskStep; turn: number }) => DeskView
+  // Its files too, once the computer they are on is there. Open or not.
+  eraseDesk: (p: { agentId: string }) => DeskView
   setMyTheme(p: { theme: Theme }): void // my own, kept with my other preferences
   setMySkin: (p: { skin: Skin }) => void // my own look: its colors and the place over the sidebar (shared/skins.ts)
   setMyLanguage(p: { language: string }): void // the interface on my devices

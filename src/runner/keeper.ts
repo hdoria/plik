@@ -4,9 +4,9 @@
 // when one ends without that: the server may be gone.
 import { BoxError } from "./box-error.ts";
 import type { AnyBox } from "./boxes.ts";
-import type { Store } from "./store.ts";
+import type { Erased, Store } from "./store.ts";
 import { JobError } from "./wire.ts";
-import type { Copy, Files, Mark, SaveRequest } from "./wire.ts";
+import type { Copy, Files, Mark, Owner, SaveRequest } from "./wire.ts";
 
 interface Held {
   box: AnyBox | undefined;
@@ -66,6 +66,18 @@ export class Keeper {
     if (this.held.get(env)?.box === undefined) {
       this.held.delete(env);
     }
+  }
+
+  async find(owner: Owner): Promise<Copy | undefined> {
+    return await this.store.find(owner);
+  }
+
+  // Claimed before, so that no desktop has them or is still keeping them.
+  async erase(
+    env: string,
+    which: { ids: readonly string[]; spoiled: boolean }
+  ): Promise<Erased> {
+    return await this.store.erase(this.of(env).files, which);
   }
 
   // Before a box is opened for them: that the copy here is the one the server

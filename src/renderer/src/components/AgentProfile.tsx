@@ -1,8 +1,14 @@
 // What an agent's page changes (components/PostgresAgentPage.tsx): who it is,
 // at the top, what it does and the model it answers through. Nothing reaches
 // the server before the save, which sends only what changed here.
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { ReactNode, RefObject } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import type { ReactNode, RefCallback, RefObject } from "react";
 
 import { AGENT_LIMITS } from "../../../shared/agents";
 import {
@@ -47,6 +53,7 @@ import { call } from "../rpc";
 import { FailedError, NoAnswer, Refused } from "../rpc-errors";
 import { serves } from "../served";
 import { agentById, getState, navigate, openDialog, toast } from "../store";
+import { isPageBehind } from "../window-over";
 import { AgentAiField } from "./AgentAi";
 import { ChangedMeanwhile, FIELD_NAMES, useSeen } from "./AgentChanged";
 import { AgentHero } from "./AgentHero";
@@ -430,6 +437,41 @@ const Unsaved = ({ heldRef }: { heldRef: RefObject<boolean> }): ReactNode => {
   );
 };
 
+// The bar goes with the keyboard in it, which would be back at the start of the
+// page: `to` has it instead. `leaves` is for a save, `held` when its button had the
+// keyboard: it is off meanwhile, and leaves it on nothing.
+const useWayOut = (
+  saving: boolean,
+  to: RefObject<HTMLElement | null>
+): { barRef: RefCallback<HTMLElement>; leaves: (held: boolean) => void } => {
+  const heldRef = useRef(false);
+  useEffect(() => {
+    if (!saving) {
+      heldRef.current = false;
+    }
+  }, [saving]);
+  // React calls what this returns just before it takes the bar off the page.
+  const barRef = useCallback(
+    (bar: HTMLElement) => () => {
+      if (!heldRef.current && !bar.contains(document.activeElement)) {
+        return;
+      }
+      // After what came with this, which may have taken it (Kept).
+      queueMicrotask(() => {
+        const at = document.activeElement ?? document.body;
+        if (at.contains(to.current) && !isPageBehind()) {
+          to.current?.focus({ preventScroll: true });
+        }
+      });
+    },
+    [to]
+  );
+  const leaves = (held: boolean): void => {
+    heldRef.current = held;
+  };
+  return { barRef, leaves };
+};
+
 const saveWords = (saving: boolean, over: boolean): string => {
   if (saving) {
     return L("ui.pages.saving");
@@ -438,17 +480,23 @@ const saveWords = (saving: boolean, over: boolean): string => {
 };
 
 // Under every tab, while something here is not saved. `rows`: what a refused
-// channel, skill or service is called, unless that didn't come.
+// channel, skill or service is called, unless that didn't come. `openTab`: has the
+// keyboard once this goes with it.
 export const SaveEdits = ({
   agent,
   edits,
+  openTab,
   rows,
-}: Edited & { rows: AnyRow[] }): ReactNode => {
+}: Edited & {
+  openTab: RefObject<HTMLElement | null>;
+  rows: AnyRow[];
+}): ReactNode => {
   const saving = useSavingEdits(agent.id);
   const { refusal, wanted } = useRefusal(agent.id);
   const changed = useChangedFields(agent, edits);
   const seen = useSeen(changed);
   const place = usePlaceBack<HTMLSpanElement>(saving);
+  const { barRef, leaves } = useWayOut(saving, openTab);
   const heldRef = useRef(false);
   // Only for what came in its place, which took it by now.
   useEffect(() => {
@@ -464,7 +512,8 @@ export const SaveEdits = ({
     const row = rows.find((r) => r.key === key);
     return row === undefined ? why : `${row.name}: ${why}`;
   };
-  const save = async (): Promise<void> => {
+  // `held`: whether the button had the keyboard.
+  const save = async (held: boolean): Promise<void> => {
     if (edits.name?.trim() === "") {
       refuse(agent.id, L("ui.postgresAgents.nameNeeded"));
       return;
@@ -478,6 +527,7 @@ export const SaveEdits = ({
     const fields = editsWhere(edits, (field) => !isPick(field));
     const sent = asked(fields);
     const asking = { sent, was: wasOf(agent, sent) };
+    leaves(held);
     savingEdits(agent.id, edits);
     let saved: Agent | undefined;
     try {
@@ -531,7 +581,7 @@ export const SaveEdits = ({
     <>
       {kept !== undefined && <Kept kept={kept} />}
       {bar && (
-        <div className="agent-page__save">
+        <div className="agent-page__save" ref={barRef}>
           {changed.length > 0 && (
             <ChangedMeanwhile
               agent={agent}
@@ -574,8 +624,8 @@ export const SaveEdits = ({
             <button
               className="btn btn--primary btn--sm"
               disabled={saving || none}
-              onClick={() => {
-                void save();
+              onClick={({ currentTarget }) => {
+                void save(currentTarget === document.activeElement);
               }}
               type="button"
             >

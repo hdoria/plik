@@ -334,6 +334,7 @@ test('says what happened to connectors, browsers, computers, subscriptions and w
     ['desk.opened', { agent: 'Clio' }, L('ui.teamHistory.openedDesk', { agent: 'Clio' })],
     ['desk.watched', { agent: 'Clio' }, L('ui.teamHistory.watchedDesk', { agent: 'Clio' })],
     ['desk.taken', { agent: 'Clio' }, L('ui.teamHistory.tookDesk', { agent: 'Clio' })],
+    ['desk.erased', { agent: 'Clio' }, L('ui.teamHistory.erasedDesk', { agent: 'Clio' })],
     ['ai.account_connected', { name: 'Claude Ira' }, L('ui.teamHistory.connectedAiAccount', { name: 'Claude Ira' })],
     ['ai.account_signed_in', { name: 'Claude Ira' }, L('ui.teamHistory.signedInAiAccount', { name: 'Claude Ira' })],
     ['ai.account_sign_in_undone', { name: 'Claude Ira' }, L('ui.teamHistory.undoneAiAccount', { name: 'Claude Ira' })],

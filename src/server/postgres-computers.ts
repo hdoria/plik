@@ -17,7 +17,9 @@ export const reachesInternet = (env: NodeJS.ProcessEnv): boolean =>
 
 export function serveComputers(
   pages: Pick<PostgresChatPages, "computersChanged" | "register">,
-  computers: PostgresComputers
+  computers: PostgresComputers,
+  // Told when an agent may have one, or no longer.
+  chosen?: () => void
 ): void {
   const on = <M extends Method>(
     method: M,
@@ -57,6 +59,7 @@ export function serveComputers(
   });
   on("setComputerAccess", async (actorId, p) => {
     await computers.setAccess(actorId, p);
+    chosen?.();
     pages.computersChanged();
   });
 }
