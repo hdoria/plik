@@ -33,3 +33,7 @@ A missing offer cannot rule out an earlier send. Preserve its request id until t
 ## Identity and access while the panel is open
 
 Decision after review of 7d36f0bd9. Use stable person, conversation, thread, author and file identifiers plus the ordered positions and note text for an unconfirmed send. The author's handle, translated message and rendered PNG can change between attempts. Look up the earlier receipt before using a refreshed offer. The same identity keeps a draft when the author's profile changes. Refresh available versions on changes to the pictures in the conversation, retaining the original selection. Recheck required computer access both immediately before the outbound call and under the publication lock. Restore source whitespace using the same Unicode whitespace class that the reader trims.
+
+## When a refresh receives no answer
+
+Decision after review of 0121ef1de. A lost refresh cannot confirm that the person lost access. Keep the open draft for the same person and file, clear permission and block sending. After the bounded read retries, let the person explicitly retry the read without sending their notes. A successful read requires fresh consent. A refusal, missing file or loss of the current target still removes the editor.

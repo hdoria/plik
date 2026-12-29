@@ -10559,6 +10559,7 @@
   "ui.fileChange.point": "Bir noktayı işaretlemek için ok tuşlarını ve Enter tuşunu kullanın veya resme tıklayın.",
   "ui.fileChange.picture": "“{file}” dosyasını ve işaretli kopyasını yalnızca bu mesajla {name} adlı ajana gönder. Yapay zekâ hizmeti her iki resmi de alır.",
   "ui.fileChange.source": "“{file}” dosyasını yalnızca bu mesajla {name} adlı ajana gönder. Yapay zekâ hizmeti tüm kodu okuyabilir.",
+  "ui.fileChange.refreshLost": "Bu dosyaya erişim doğrulanamadı. Göndermeden önce tekrar kontrol edin.",
   "ui.fileChange.unavailable": "Dosya bu ajan için hazırlanamadı. Sürümü ve boyutu kontrol edip yeniden deneyin.",
   "ui.fileChange.unknown": "Gönderim doğrulanamadı. Kontrol etmek için tekrar deneyin."
 }

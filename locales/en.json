@@ -13144,6 +13144,7 @@
   "ui.fileChange.point": "Use the arrow keys and Enter or click the picture to mark a point.",
   "ui.fileChange.picture": "Send “{file}” and the marked copy to {name} with this message only. The AI service receives both pictures.",
   "ui.fileChange.source": "Send “{file}” to {name} with this message only. The AI service can read all the code.",
+  "ui.fileChange.refreshLost": "Could not check access to this file. Check again before sending.",
   "ui.fileChange.unavailable": "Could not prepare the file for this agent. Check the version and size and try again.",
   "ui.fileChange.unknown": "Could not confirm the send. Try again to check."
 }

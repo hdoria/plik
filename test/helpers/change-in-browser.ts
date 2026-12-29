@@ -4,9 +4,10 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 
 import type { Pool } from "pg";
-import type { Page } from "playwright";
+import type { Page, Route } from "playwright";
 import { expect } from "vitest";
 
+import { isRecord } from "../../src/core/ai/service";
 import { firstNavigation } from "./first-navigation";
 
 // Keep the original and its notes open while the agent answers in another tab.
@@ -26,17 +27,49 @@ export async function nextVersion(page: Page): Promise<void> {
   await note.waitFor();
   const compare = panel.getByRole("button", { name: "Comparar" });
   await expect(compare.count()).resolves.toBe(0);
+  const allow = panel.getByRole("checkbox");
+  await allow.check();
+  let missed = 0;
+  const missRefresh = async (route: Route): Promise<void> => {
+    const body: unknown = route.request().postDataJSON();
+    if (
+      isRecord(body) &&
+      body.method === "fileChange" &&
+      isRecord(body.params) &&
+      body.params.open === true
+    ) {
+      missed += 1;
+      await route.abort();
+    } else {
+      await route.fallback();
+    }
+  };
   const other = await page.context().newPage();
+  await page.route("**/rpc?*", missRefresh);
   try {
     await firstNavigation(other, page.url());
     await other.locator(".sidebar").getByText("Lia").first().click();
     const field = other.locator(".composer__field textarea").first();
     await field.fill("Some as vendas por cidade de novo");
     await field.press("Enter");
+    await expect.poll(() => missed, { timeout: 35_000 }).toBe(4);
+    const retry = panel.getByRole("button", { name: "Tentar de novo" });
+    await retry.waitFor();
+    await note.waitFor();
+    await expect(allow.isChecked()).resolves.toBe(false);
+    await expect(allow.isDisabled()).resolves.toBe(true);
+    const submit = panel.getByRole("button", { name: "Enviar", exact: true });
+    await expect(submit.isDisabled()).resolves.toBe(true);
+    await page.unroute("**/rpc?*", missRefresh);
+    await retry.press("Enter");
     await compare.waitFor();
     await note.waitFor();
+    await expect(allow.isChecked()).resolves.toBe(false);
+    await expect(allow.isEnabled()).resolves.toBe(true);
+    await expect(submit.isDisabled()).resolves.toBe(true);
     await panel.getByRole("button", { name: "Fechar" }).click();
   } finally {
+    await page.unroute("**/rpc?*", missRefresh);
     await other.close();
   }
 }

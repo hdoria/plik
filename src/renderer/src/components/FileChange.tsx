@@ -12,6 +12,7 @@ import type { FileNote } from "../file-change";
 import { markedPicture } from "../picture-marks";
 import { readAgain } from "../read-again";
 import { callWithTimeout } from "../rpc";
+import { FailedError, NoAnswer } from "../rpc-errors";
 import { onPostgres, serves } from "../served";
 import { sessionScope } from "../session";
 import {
@@ -109,10 +110,15 @@ function useOffer(target: Target | undefined, open: boolean) {
       .map((f) => f.id);
     return JSON.stringify([s.computersRev, pictures]);
   });
+  const [attempt, setAttempt] = useState(0);
+  const query = useMemo(
+    () => ({ attempt, revision, target }),
+    [attempt, revision, target]
+  );
   const [read, setRead] = useState<{
-    revision: string;
-    target: Target;
+    query: typeof query;
     offer: ChangeOffer | null;
+    lost?: boolean;
   }>();
   useEffect(() => {
     if (!target) {
@@ -128,25 +134,41 @@ function useOffer(target: Target | undefined, open: boolean) {
         }),
       (offer) => {
         setRead({
-          revision,
+          query,
           offer: offer?.agentId === target.agent.id ? offer : null,
-          target,
         });
       },
-      (again) => {
-        if (!again) {
-          setRead({ revision, offer: null, target });
+      (again, _lost, reason) => {
+        if (again) {
+          return;
+        }
+        if (
+          open &&
+          (reason instanceof NoAnswer || reason instanceof FailedError)
+        ) {
+          // The open panel is keyed by the person, author and file. Keep its
+          // editor through a lost read, but never authorize from an old offer.
+          setRead((before) => ({
+            query,
+            offer: before?.offer ?? null,
+            lost: true,
+          }));
+        } else {
+          setRead({ query, offer: null });
         }
       }
     );
-  }, [target, open, revision]);
-  const same =
-    read !== undefined &&
-    target !== undefined &&
-    draftKey(read.target) === draftKey(target);
+  }, [target, open, query]);
+  const fresh = read?.query === query;
+  const lost = fresh && read.lost === true;
   return {
-    offer: same ? read.offer : undefined,
-    checking: !same || read.target !== target || read.revision !== revision,
+    offer: open || fresh ? read?.offer : undefined,
+    checking: !fresh || lost,
+    retry: lost
+      ? () => {
+          setAttempt((n) => n + 1);
+        }
+      : undefined,
   };
 }
 
@@ -618,28 +640,34 @@ function Editor({
   );
 }
 
-export function FileChangePanel({ id }: { id: string }): ReactNode {
-  const target = useTarget(id);
-  const { offer, checking } = useOffer(target, true);
-  if (!target) {
-    return null;
-  }
+function OpenChange({ target }: { target: Target }): ReactNode {
+  const { offer, checking, retry } = useOffer(target, true);
   return (
     <div className="work-panel__body">
-      {offer?.supported === true ? (
-        <Editor
-          checking={checking}
-          key={draftKey(target)}
-          target={target}
-          offer={offer}
-        />
-      ) : (
-        <p className="empty" role="status">
-          {offer === undefined
-            ? L("ui.account.loading")
-            : L("ui.fileChange.unavailable")}
+      {retry && (
+        <p role="status">
+          {L("ui.fileChange.refreshLost")}{" "}
+          <button type="button" className="btn btn--sm" onClick={retry}>
+            {L("ui.conversation.tryAgain")}
+          </button>
         </p>
+      )}
+      {offer?.supported === true ? (
+        <Editor checking={checking} target={target} offer={offer} />
+      ) : (
+        !retry && (
+          <p className="empty" role="status">
+            {checking
+              ? L("ui.account.loading")
+              : L("ui.fileChange.unavailable")}
+          </p>
+        )
       )}
     </div>
   );
+}
+
+export function FileChangePanel({ id }: { id: string }): ReactNode {
+  const target = useTarget(id);
+  return target ? <OpenChange key={draftKey(target)} target={target} /> : null;
 }
