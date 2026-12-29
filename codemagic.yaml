@@ -1,0 +1,22 @@
+# Started by CI rerun via the API. No push or pull request triggers.
+workflows:
+  iphone-core:
+    name: iPhone (Core, Codemagic)
+    instance_type: mac_mini_m4
+    max_build_duration: 20
+    inputs:
+      sha:
+        description: GitHub commit awaiting iPhone checks
+        type: string
+    environment:
+      xcode: latest
+      vars:
+        EXPECTED_SHA: ${{ inputs.sha }}
+    scripts:
+      - name: Check the revision and run the Mobile iPhone steps
+        script: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          cd mobile/ios/Core
+          swift test
+          ../scripts/typecheck.sh
