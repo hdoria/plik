@@ -143,6 +143,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           methods.set(method, answer);
         },
         tell: (): void => {},
+        tellAdministrators: async (): Promise<void> => {
+          await Promise.resolve();
+        },
       };
       serveAgentDrafts(pages, pool, service);
       serveDocuments(pages, pool, { service });

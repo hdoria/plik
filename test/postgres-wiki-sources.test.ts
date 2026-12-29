@@ -103,7 +103,8 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('shared wiki sources on P
       tell(event) {
         events.push(event)
         committed.push(sql.query('SELECT id FROM wiki_sources WHERE url = $1', [url]).then(q => q.rowCount))
-      }
+      },
+      tellAdministrators: async () => { events.push('administrators') }
     }, pool, { readLink: async (address, _reach, _signal, who) => {
       expect(pool.totalCount - pool.idleCount).toBe(0)
       expect(who).toBe(member)
@@ -312,13 +313,15 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('shared wiki sources on P
     const methods = new Map<Method, PostgresMethod>()
     const events: unknown[] = []
     const committed: Promise<number>[] = []
+    let toAdministrators = 0
     serveWikiSources({
       onAccess: () => {},
       register: (m, action) => void methods.set(m, action),
       tell(event, to) {
         events.push([event, to])
         committed.push(sql.query('SELECT count(*)::int AS n FROM wiki_sources').then((q) => q.rows[0].n))
-      }
+      },
+      tellAdministrators: async () => { toAdministrators += 1 }
     }, pool)
     // A stale role on the page cannot grant access.
     const call = (id: string, method: Method, params: unknown) => methods.get(method)!({ person: { id, role: 'owner', name: id, about: '' }, params, now: 500 })
@@ -342,6 +345,8 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('shared wiki sources on P
     await call(owner, 'wikiSaveSchema', { text: 'Orientações.' })
     expect(await call(member, 'wikiSchema', {})).toBe('Orientações.')
     expect(events).toEqual(Array(3).fill([{ type: 'wiki' }, undefined]))
+    // Only the source removed may have had proposals waiting, which went with it.
+    expect(toAdministrators).toBe(1)
     await Promise.all(committed)
   })
 

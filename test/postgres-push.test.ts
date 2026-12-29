@@ -36,10 +36,13 @@ import { serveMessageEdits } from "../src/server/postgres-message-edits";
 import { servePeople } from "../src/server/postgres-people";
 import { servePush, startPush } from "../src/server/postgres-push";
 import type { Push } from "../src/server/postgres-push";
+import { serveWikiChanges } from "../src/server/postgres-wiki-changes";
+import { serveWikiSources } from "../src/server/postgres-wiki-sources";
 import type { LimitWarning } from "../src/shared/ai-limit";
 import type { Doc, DocFolder, FolderAccess } from "../src/shared/docs";
 import { L } from "../src/shared/lang";
 import type { PushLevel } from "../src/shared/push";
+import type { Inbox, WikiSource } from "../src/shared/types";
 import { openPage } from "./helpers/postgres-page";
 import type { Page } from "./helpers/postgres-page";
 import {
@@ -107,6 +110,13 @@ interface Device {
 
 const levelOn = async ({ page }: Device): Promise<unknown> =>
   await page.call("webPush", {});
+
+const inboxNews = (device: Device): number =>
+  device.page.events().filter((e) => e.type === "inbox").length;
+const wikiWaiting = async ({ page }: Device): Promise<Inbox["wiki"]> => {
+  const inbox = await page.call<Inbox>("inbox");
+  return inbox.wiki;
+};
 
 describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
   "told while the app is closed",
@@ -226,6 +236,25 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         [conversationId]
       );
       return rows[0]?.id ?? "";
+    };
+    const lastChange = async (): Promise<string> => {
+      const { rows } = await sql.query<{ id: string }>(
+        "SELECT id FROM wiki_changes ORDER BY seq DESC LIMIT 1"
+      );
+      return rows[0]?.id ?? "";
+    };
+    const conflicts = async (): Promise<void> => {
+      await sql.query("UPDATE wiki_changes SET state = 'conflict'");
+    };
+    // What an administrator asks the AI for, from a source of the team's.
+    const proposes = async (from: Device): Promise<string> => {
+      const n = fresh();
+      const { id } = await from.page.call<WikiSource>("wikiAddNote", {
+        text: `Overtime ${n}`,
+        title: `Payroll-${n}`,
+      });
+      await from.page.call("wikiIngestAgain", { id });
+      return await lastChange();
     };
     // What each of these was told until now, by its words; and it counts for
     // nothing after.
@@ -387,6 +416,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     const DOCUMENT = "A document is waiting for your approval.";
     const LIMIT = "A monthly AI limit is almost used up.";
     const ROOM = "The room for files is almost used up.";
+    const WIKI = "A wiki change is waiting for your decision.";
 
     beforeAll(async () => {
       root = path.join(mkdtempSync(path.join(tmpdir(), "pg-push-")), "proof");
@@ -445,6 +475,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         phone: "",
       }));
       servePush(pages, push);
+      serveWikiSources(pages, pool, {
+        proposed: push.proposed,
+        ...(ai ? { service: ai } : {}),
+      });
+      serveWikiChanges(pages, pool);
       await pages.start();
       http = createServer((req, res) => {
         void serve(req, res);
@@ -1089,6 +1124,219 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           ["push: could not read whom a notice is for"],
         ]);
         expect(logged).toStrictEqual([]);
+      });
+    });
+
+    describe("a change proposed to the wiki", () => {
+      beforeEach(async () => {
+        await sql.query("DELETE FROM push_devices");
+        await sql.query("TRUNCATE wiki_changes, wiki_sources");
+        respond = () => said("Salary table");
+      });
+
+      it("tells who else decides it, on both levels, and nobody else", async () => {
+        const [bia, caio, dora] = [
+          await newcomer(),
+          await admin(),
+          await admin(),
+        ];
+        await boss.subscribe("mine");
+        const other = await on(caio, "all");
+        const none = await on(dora, "off");
+        const member = await on(bia, "all");
+        const heard = async (): Promise<string[][]> =>
+          await told(boss, other, none, member);
+        const first = await proposes(boss);
+        await expect(heard()).resolves.toStrictEqual([[], [WIKI], [], []]);
+        await proposes(other);
+        await expect(heard()).resolves.toStrictEqual([[WIKI], [], [], []]);
+        // Moving on under it is no news. Asked again, there is one more, and only
+        // of the new one.
+        await conflicts();
+        await boss.page.call("wikiRedoChange", { id: first });
+        await expect(heard()).resolves.toStrictEqual([[], [WIKI], [], []]);
+        const last = await lastChange();
+        await other.page.call("wikiRefuseChange", { id: last });
+        await expect(heard()).resolves.toStrictEqual([[], [], [], []]);
+      });
+
+      it("says nothing of it but where it opens, in the language of the device", async () => {
+        await boss.subscribe("all", { lang: "pt" });
+        const other = await on(await admin(), "off");
+        const changeId = await proposes(other);
+        await settle();
+        expect(got).toStrictEqual([
+          {
+            endpoint: boss.endpoint,
+            note: {
+              again: false,
+              body: "Uma mudança na wiki espera a sua decisão.",
+              changeId,
+              tag: "wiki",
+              title: "Pomar",
+            },
+          },
+        ]);
+      });
+
+      it("is For you of whoever decides, on the pages open there too, until one of them does", async () => {
+        const [bia, caio] = [await newcomer(), await admin()];
+        const other = await on(caio, "off");
+        const member = await on(bia, "off");
+        const id = await proposes(other);
+        await vi.waitFor(() => {
+          expect([inboxNews(boss), inboxNews(other)]).toStrictEqual([1, 1]);
+        });
+        const one = { newest: [{ id }], total: 1 };
+        await expect(wikiWaiting(boss)).resolves.toMatchObject(one);
+        await expect(wikiWaiting(other)).resolves.toMatchObject(one);
+        await expect(member.page.call("inbox")).resolves.not.toHaveProperty(
+          "wiki"
+        );
+        await other.page.call("wikiApplyChange", { id });
+        await vi.waitFor(() => {
+          expect([inboxNews(boss), inboxNews(other)]).toStrictEqual([2, 2]);
+        });
+        await expect(wikiWaiting(boss)).resolves.toBeUndefined();
+        expect(inboxNews(member)).toBe(0);
+      });
+
+      it("has one place for many, which opens the last", async () => {
+        const other = await on(await admin(), "off");
+        await boss.subscribe("mine");
+        const line = new EventTarget();
+        let free = false;
+        service = async () => {
+          if (!free) {
+            await once(line, "free");
+          }
+          return new Response(null, { status: 201 });
+        };
+        const sent = [await proposes(other)];
+        await vi.waitFor(() => {
+          expect(got).toHaveLength(1);
+        });
+        for (let i = 0; i < 4; i += 1) {
+          sent.push(await proposes(other));
+        }
+        free = true;
+        line.dispatchEvent(new Event("free"));
+        await settle();
+        expect(notesOf(boss)).toMatchObject([
+          { changeId: sent[0], tag: "wiki" },
+          { changeId: sent[4], tag: "wiki" },
+        ]);
+      });
+
+      it.each<
+        [
+          string,
+          number,
+          (w: {
+            change: string;
+            id: string;
+            phone: Device;
+          }) => Promise<unknown>,
+        ]
+      >([
+        ["nothing changed", 3, async () => await Promise.resolve("")],
+        ["a page changed under it", 3, conflicts],
+        [
+          "it was approved",
+          1,
+          async ({ change }) =>
+            await boss.page.call("wikiApplyChange", { id: change }),
+        ],
+        [
+          "it was approved with the others",
+          1,
+          async ({ change }) =>
+            await boss.page.call("wikiApplyWaiting", { ids: [change] }),
+        ],
+        [
+          "it was refused",
+          1,
+          async ({ change }) =>
+            await boss.page.call("wikiRefuseChange", { id: change }),
+        ],
+        [
+          "its source was removed",
+          1,
+          async ({ change }) => {
+            const { rows } = await sql.query<{ id: string }>(
+              "SELECT source_id AS id FROM wiki_changes WHERE id = $1",
+              [change]
+            );
+            await boss.page.call("wikiRemoveSource", { id: rows[0]?.id });
+          },
+        ],
+        [
+          "they are no longer an administrator",
+          1,
+          async ({ id }) =>
+            await boss.page.call("setRole", { id, role: "member" }),
+        ],
+        [
+          "they were suspended",
+          1,
+          async ({ id }) => await boss.page.call("suspendPerson", { id }),
+        ],
+        [
+          "they turned the device off",
+          1,
+          async ({ phone }) => await phone.subscribe("off"),
+        ],
+        [
+          "the browser gave the device another address",
+          1,
+          async ({ phone }) =>
+            await phone.subscribe("mine", { endpoint: `${HOST}/${fresh()}` }),
+        ],
+      ])(
+        "waits for another try and %s: leaves %i times",
+        async (_, times, change) => {
+          const id = await admin();
+          const phone = await on(id, "mine");
+          const went = meanwhile(phone, async () => {
+            await change({ change: await lastChange(), id, phone });
+          });
+          await proposes(boss);
+          await expect(told(phone)).resolves.toStrictEqual([
+            Array.from({ length: times }, () => WIKI),
+          ]);
+          expect(went()).toBe("ok");
+        }
+      );
+
+      it("is kept whatever becomes of the notice, and says so without a name", async () => {
+        const other = await on(await admin(), "off");
+        await boss.subscribe("mine");
+        const lines = vi.spyOn(console, "error").mockImplementation(() => {});
+        service = async () =>
+          await Promise.resolve(new Response("bad key", { status: 403 }));
+        const changeId = await proposes(other);
+        await settle();
+        const gone = new Pool(connection(alpha, "admin"));
+        await gone.end();
+        const blind = startPush(gone, {
+          brand: "Pomar",
+          installationId: "one",
+          key: Buffer.alloc(32, 7),
+          request,
+          site: "https://a.example",
+        });
+        blind.proposed(changeId);
+        await blind.idle();
+        await blind.stop();
+        const written = [...lines.mock.calls];
+        lines.mockRestore();
+        await expect(
+          boss.page.call("wikiChange", { id: changeId })
+        ).resolves.toMatchObject({ state: "pending" });
+        expect(written).toStrictEqual([
+          ["push: a service refused a notice (403)"],
+          ["push: could not read whom a notice is for"],
+        ]);
       });
     });
 

@@ -197,6 +197,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         tell: (event: unknown): void => {
           heard.push(event);
         },
+        tellAdministrators: async (): Promise<void> => {
+          await Promise.resolve();
+        },
       };
       serveWikiSources(pages, pool, { extract });
       serveDocuments(pages, pool, { extract });

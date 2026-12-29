@@ -167,6 +167,33 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('curating an explicit wik
     expect(await changes.changes(member)).toMatchObject([{ state: 'pending', source: { id: source.id } }])
   })
 
+  it('tells of each proposal once it is written, and of nothing that was not', async () => {
+    const told: string[] = []
+    const seen: Promise<string | undefined>[] = []
+    const proposed = (id: string) => {
+      told.push(id)
+      seen.push(sql.query<{ state: string }>('SELECT state FROM wiki_changes WHERE id = $1', [id]).then((q) => q.rows[0]?.state))
+    }
+    const failing = async (result: ReplyOutcome) => {
+      await new PostgresWikiCuration(pool, fake(result).service, { proposed }).generate(owner, source.id)
+    }
+    await expect(failing({ ok: false, reason: 'timeout' })).rejects.toBeInstanceOf(Refusal)
+    await expect(failing({ ok: true, text: markdown, cut: true })).rejects.toBeInstanceOf(Refusal)
+    const curator = new PostgresWikiCuration(pool, fake().service, { proposed })
+    await expect(curator.generate(member, source.id)).rejects.toBeInstanceOf(Refusal)
+    expect(told).toStrictEqual([])
+    await curator.generate(owner, source.id)
+    const [first] = await changes.changes(owner, 'pending')
+    expect(told).toStrictEqual([first!.id])
+    // Asked again after a conflict, the new one alone is news. The old one is refused with it.
+    await changes.save(member, { title, body: 'Escrito pela equipe.' })
+    await changes.applyChange(owner, first!.id)
+    await curator.redo(owner, first!.id)
+    const [second] = await changes.changes(owner, 'pending')
+    expect(told).toStrictEqual([first!.id, second!.id])
+    await expect(Promise.all(seen)).resolves.toStrictEqual(['pending', 'pending'])
+  })
+
   it.each(['page', 'instructions', 'source', 'removed', 'demoted'])('discards a late result after a change to %s', async (what) => {
     const { code } = await admin.createInvite(owner, { role: 'admin' })
     const joined = await new PostgresPeople(pool).join(code, `Fictícia ${what}`)

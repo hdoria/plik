@@ -998,7 +998,7 @@ function WikiShell({ view }: { view: WikiViewState }): ReactNode {
   if (view.tab === 'pending' && curated) {
     if (!admin) curating = <AdminOnly>{L('ui.wiki.onlyAnAdminDecidesTheCurators')}</AdminOnly>
     else if (pendingError) curating = <p className="field__error" role="alert">{pendingError}</p>
-    else if (pendingLoaded) curating = <WikiPending list={pending} />
+    else if (pendingLoaded) curating = <WikiPending list={pending} change={view.change} />
   }
   const content = view.source && sourced ? <WikiSourceView key={view.source} id={view.source} /> : view.title ? <WikiPageView key={view.title} title={view.title} data={data} /> : view.tab === 'sources' && sourced ? <WikiSources errors={dropError} requests={requests} /> : curating
 
@@ -1826,7 +1826,18 @@ function PaneHead({ icon, title, lede, children }: { icon: IconName; title: stri
   )
 }
 
-function WikiPending({ list }: { list: WikiChange[] }): ReactNode {
+function WikiPending({ list, change }: { list: WikiChange[]; change: string | undefined }): ReactNode {
+  // The one a notice or "For you" led to is on top, and in sight also when the list was already open further down. One
+  // decided meanwhile is no longer here: the others are.
+  const asked = list.find((c) => c.id === change)
+  const shown = asked ? [asked, ...list.filter((c) => c !== asked)] : list
+  const found = asked?.id
+  const pane = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (found !== undefined) {
+      pane.current?.scrollIntoView?.({ block: 'start' })
+    }
+  }, [found])
   const rev = useStore((s) => s.wikiRev)
   const [recent, setRecent] = useState<WikiChange[]>([])
   const [showRecent, setShowRecent] = useState(false)
@@ -1848,7 +1859,7 @@ function WikiPending({ list }: { list: WikiChange[] }): ReactNode {
     ).finally(() => setBusy(false))
   }
   return (
-    <div className="wk-pane">
+    <div className="wk-pane" ref={pane}>
       <PaneHead icon="hand" title={L('ui.wiki.waitingForYou')} lede={onPostgres() ? L('ui.wiki.reviewProposals') : L('ui.wiki.reviewProposedEditsToExisting')}>
         {batch.length > 1 && (!onPostgres() || batch.length <= 200) && serves('wikiApplyWaiting') && (
           <button className="btn btn--primary btn--sm" disabled={busy} onClick={approveAll}>
@@ -1863,7 +1874,7 @@ function WikiPending({ list }: { list: WikiChange[] }): ReactNode {
           <span>{L('ui.wiki.nothingWaitingForYou')}</span>
         </div>
       ) : (
-        list.map((c) => <ChangeCard key={c.id} change={c} />)
+        shown.map((c) => <ChangeCard key={c.id} change={c} />)
       )}
       {recent.length > 0 && (
         <>
