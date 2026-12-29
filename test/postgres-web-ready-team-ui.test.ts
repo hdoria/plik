@@ -29,7 +29,7 @@ import type { Browser, Locator, Page } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { READY_TEAM_FILE } from "../src/server/ready-team-file";
-import { firstNavigation } from "./helpers/first-navigation";
+import { firstNavigation, reloadToPrepare } from "./helpers/first-navigation";
 import { keptFirstSetup } from "./helpers/first-setup";
 import { pageErrors } from "./helpers/page-errors";
 import { pastTheEdge } from "./helpers/past-the-edge";
@@ -341,7 +341,7 @@ describe.skipIf(!ready)("the team that came with it, in the browser", () => {
 
     // Another file is another team. Put off, it is still there on the other device.
     expect(leave(TEAM)).toContain("2 agents, 1 skill, 1 channel, 1 routine");
-    await owner.reload();
+    await reloadToPrepare(owner);
     await title(owner, WAITS).waitFor();
     for (const text of ["Zoe", "Lia", "semana", "#pedidos", "Manhã"]) {
       await setup(owner).getByText(text, { exact: true }).first().waitFor();
@@ -350,10 +350,10 @@ describe.skipIf(!ready)("the team that came with it, in the browser", () => {
     await press(owner, "Pular");
     await owner.locator(FIELD).waitFor();
     await keptFirstSetup(admin, "later");
-    await owner.reload();
+    await reloadToPrepare(owner);
     await owner.locator(FIELD).waitFor();
     await expect(setup(owner).count()).resolves.toBe(0);
-    await phone.reload();
+    await reloadToPrepare(phone);
     await phone.locator(FIELD).waitFor();
     await notice(phone, CAME)
       .getByRole("button", { name: "Continuar" })
@@ -361,7 +361,7 @@ describe.skipIf(!ready)("the team that came with it, in the browser", () => {
     await title(phone, WAITS).waitFor();
     // Taken up again on one device, it is what opens on the other too.
     await keptFirstSetup(admin, "started");
-    await owner.reload();
+    await reloadToPrepare(owner);
     await title(owner, WAITS).waitFor();
     await expect(brought()).resolves.toStrictEqual(NOTHING);
 
@@ -397,7 +397,7 @@ describe.skipIf(!ready)("the team that came with it, in the browser", () => {
     expect(rows.map(({ id }) => `${url()}/#/c/${id}`)).toContain(owner.url());
 
     // Nothing asks again, and an installation that has agents takes no file.
-    await owner.reload();
+    await reloadToPrepare(owner);
     await owner.locator(FIELD).waitFor();
     await expect(owner.locator(".email-banner").count()).resolves.toBe(0);
     expect(leave(OTHER)).toContain("has an agent, or had one");

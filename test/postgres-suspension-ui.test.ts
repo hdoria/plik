@@ -12,7 +12,7 @@ import { type Browser, type BrowserContext, chromium, type Page } from 'playwrig
 import pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PostgresPeople } from '../src/core/postgres/people'
-import { firstNavigation } from './helpers/first-navigation'
+import { firstNavigation, reloadToPrepare } from './helpers/first-navigation'
 import { skipFirstSetup } from './helpers/first-setup'
 import { pageErrors } from './helpers/page-errors'
 import { pastTheEdge } from './helpers/past-the-edge'
@@ -171,7 +171,7 @@ describe.skipIf(!ready)('suspending an account in the browser on PostgreSQL', ()
     expect(await wrote.innerText()).toContain('Bruno Ficticio')
     await owner.getByRole('button', { name: 'Pessoas e papéis' }).click()
     // A reload of the old tab stays outside.
-    await second.reload()
+    await reloadToPrepare(second)
     expect(await second.locator(FIELD).count()).toBe(0)
 
     // Not to be put in a team or a channel, or called.
@@ -182,7 +182,7 @@ describe.skipIf(!ready)('suspending an account in the browser on PostgreSQL', ()
     const add = owner.locator('.team-dialog').getByRole('button', { name: 'Adicionar pessoas' })
     if (await add.isVisible() && (await add.isEnabled())) await add.click()
     expect(await owner.locator('.team-dialog').innerText()).not.toContain('Bruno')
-    await owner.reload()
+    await reloadToPrepare(owner)
     await owner.locator('.sidebar button[title^="Novo canal"]').click()
     await owner.locator('.modal').getByText('Quem lê', { exact: true }).waitFor()
     expect(await owner.locator('.modal').innerText()).not.toContain('Bruno')
@@ -215,7 +215,7 @@ describe.skipIf(!ready)('suspending an account in the browser on PostgreSQL', ()
     await expect.poll(() => card(owner, 'Atividade').innerText()).toMatch(/reativou a conta/)
 
     // The old browser stays out until its own link, which works once.
-    await member.reload()
+    await reloadToPrepare(member)
     expect(await member.locator(FIELD).count()).toBe(0)
     const device = await context()
     await pairWith(device, link)

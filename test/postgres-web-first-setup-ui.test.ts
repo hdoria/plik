@@ -23,10 +23,11 @@ import type { Browser, Locator, Page } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { PostgresPeople } from "../src/core/postgres/people";
-import { firstNavigation } from "./helpers/first-navigation";
+import { firstNavigation, reloadToPrepare } from "./helpers/first-navigation";
 import { keptFirstSetup } from "./helpers/first-setup";
 import { pageErrors } from "./helpers/page-errors";
 import { pastTheEdge } from "./helpers/past-the-edge";
+import type { Measure } from "./helpers/past-the-edge";
 import {
   cleanProof,
   connection,
@@ -93,14 +94,13 @@ const OPENING_TRIES = "tucano:opening-tries";
 const JOB = "Oi, Ana. O que o primeiro agente vai fazer?";
 const AI = "Quem vai falar com Nina?";
 
-// Nothing goes past the side of the window, and no button touches it. `lostStyles`:
-// the ones that the test loses.
+// Nothing goes past the side of the window, and no button touches it.
 const fits = async (
   page: Page,
   name: string,
-  lostStyles?: RegExp
+  measure?: Measure
 ): Promise<void> => {
-  const past = await pastTheEdge(page, { lost: lostStyles });
+  const past = await pastTheEdge(page, measure);
   expect({ name, past }).toStrictEqual({ name, past: [] });
   await expect(
     page.evaluate(() =>
@@ -118,14 +118,14 @@ const fits = async (
 const shots = async (
   page: Page,
   name: string,
-  lostStyles?: RegExp
+  measure?: Measure
 ): Promise<void> => {
   const size = page.viewportSize() ?? DESKTOP;
   for (const viewport of [DESKTOP, PHONE]) {
     for (const colorScheme of ["light", "dark"] as const) {
       await page.setViewportSize(viewport);
       await page.emulateMedia({ colorScheme });
-      await fits(page, `${name} ${colorScheme}`, lostStyles);
+      await fits(page, `${name} ${colorScheme}`, measure);
       if (SHOTS !== "") {
         await page.screenshot({
           animations: "disabled",
@@ -334,7 +334,7 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
     await notice(owner, "Falta criar o primeiro agente.").waitFor();
     await shots(owner, "2-skipped");
     await keptFirstSetup(admin, "later");
-    await owner.reload();
+    await reloadToPrepare(owner);
     await owner.locator(FIELD).waitFor();
     await expect(setup(owner).count()).resolves.toBe(0);
     await notice(owner, "Falta criar")
@@ -379,8 +379,8 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
     await expect(agents()).resolves.toStrictEqual(["Nina"]);
 
     // Both go on from the same place after a reload, with the same agent.
-    await owner.reload();
-    await phone.reload();
+    await reloadToPrepare(owner);
+    await reloadToPrepare(phone);
     await title(phone, AI).waitFor();
     await title(owner, AI).waitFor();
     // What a subscription doesn't do is on the screen before the choice.
@@ -506,7 +506,7 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
         return rows[0]?.landed;
       })
       .toBe(true);
-    await other.reload();
+    await reloadToPrepare(other);
     await other.locator(FIELD).waitFor();
     await expect(received.count()).resolves.toBe(0);
 
@@ -534,7 +534,7 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
     await member.getByText("Claude (claude-sonnet-5-6) leu:").waitFor();
     await channel();
     await expect(card.count()).resolves.toBe(0);
-    await member.reload();
+    await reloadToPrepare(member);
     await member.locator(FIELD).waitFor();
     await expect(card.count()).resolves.toBe(0);
 
@@ -590,7 +590,7 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
     // Over for good: the agent and the key may go, and it doesn't come back.
     await expect(agents()).resolves.toStrictEqual(["Nina"]);
     await admin.query("UPDATE agents SET archived_at = 1");
-    await owner.reload();
+    await reloadToPrepare(owner);
     await owner.locator(".sidebar").waitFor();
     await expect(setup(owner).count()).resolves.toBe(0);
     expect(thrown()).toStrictEqual([]);
@@ -663,7 +663,8 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
       .getByRole("alert")
       .filter({ hasText: "Não deu pra abrir a página." });
     await message.waitFor();
-    await shots(page, "15-lost-app");
+    // Without that file none of the app runs.
+    await shots(page, "15-lost-app", { held: true });
     bringBack();
     await page.keyboard.press("Tab");
     await expect(
@@ -688,7 +689,7 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
       const bringBack = await lose(page, file);
       await people.click();
       await lost(page).waitFor();
-      await shots(page, `13-lost-${kind}`, file);
+      await shots(page, `13-lost-${kind}`, { lost: file });
       // The rest still works, and the way back to the page is the same.
       const channel = page
         .locator(".sidebar")
@@ -703,7 +704,7 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
       await lost(page).getByRole("button", { name: "Recarregar" }).click();
       const waiting = page.getByText("Esperando o servidor responder.");
       await waiting.waitFor();
-      await shots(page, `14-waiting-${kind}`, file);
+      await shots(page, `14-waiting-${kind}`, { lost: file });
       await channel.click();
       await page.locator(FIELD).waitFor();
       await expect(waiting.count()).resolves.toBe(1);

@@ -20,6 +20,7 @@ import { withoutFirstSetup } from "./helpers/first-setup";
 import { Gate } from "./helpers/gate";
 import { pageErrors } from "./helpers/page-errors";
 import { pastTheEdge } from "./helpers/past-the-edge";
+import type { Measure } from "./helpers/past-the-edge";
 
 const LATE = 60_000;
 const SHOTS = process.env.LANGUAGE_SHOTS ?? "";
@@ -118,8 +119,12 @@ async function device(width = 1280): Promise<{
   };
 }
 
-const shot = async (page: Page, name: string): Promise<void> => {
-  const past = await pastTheEdge(page);
+const shot = async (
+  page: Page,
+  name: string,
+  measure?: Measure
+): Promise<void> => {
+  const past = await pastTheEdge(page, measure);
   expect({ name, past }).toStrictEqual({ name, past: [] });
   if (SHOTS !== "") {
     await page.screenshot({
@@ -206,7 +211,7 @@ describe.skipIf(!builtServerReady)("the page in each one's language", () => {
       await expect(page.locator("html").getAttribute("lang")).resolves.toBe(
         TAGS[code]
       );
-      await shot(page, `opening-${code}-${width}`);
+      await shot(page, `opening-${code}-${width}`, { held: true });
       comes.open();
       await composer(page).waitFor();
       await shot(page, `chat-${code}-${width}`);

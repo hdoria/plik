@@ -35,6 +35,7 @@ import {
   voiceImage,
   worked,
 } from "./helpers/calls-host";
+import { reloadToPrepare } from "./helpers/first-navigation";
 import { skipFirstSetup } from "./helpers/first-setup";
 import { freePort } from "./helpers/postgres-proof";
 
@@ -243,7 +244,7 @@ describe.skipIf(
       { mode: 0o600 }
     );
     await newClient();
-    await page.reload();
+    await reloadToPrepare(page);
     await button("Reunião").waitFor();
   }, 600_000);
 

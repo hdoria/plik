@@ -24,7 +24,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { PostgresPeople } from "../src/core/postgres/people";
 import { sendAgainIfCut } from "./helpers/cut-request";
-import { firstNavigation } from "./helpers/first-navigation";
+import { firstNavigation, reloadToPrepare } from "./helpers/first-navigation";
 import { skipFirstSetup } from "./helpers/first-setup";
 import { makeAgent } from "./helpers/make-agent";
 import { pageErrors } from "./helpers/page-errors";
@@ -449,7 +449,7 @@ describe.skipIf(!ready)("AI providers in the browser on PostgreSQL", () => {
     await pickModel(owner, "gemini gemini-3.8-flash");
     await row(owner, "gemini").getByText("1 agente escolheu").waitFor();
     await member.goto(channel);
-    await member.reload();
+    await reloadToPrepare(member);
     await member.locator(FIELD).waitFor();
     await ask(member, "segunda pergunta");
     await member.getByText("Gemini (gemini-3.8-flash) leu:").waitFor();
@@ -460,7 +460,7 @@ describe.skipIf(!ready)("AI providers in the browser on PostgreSQL", () => {
     await expect(effort.inputValue()).resolves.toBe("low");
     await effort.selectOption({ label: "Alto" });
     await saveAgent(owner);
-    await owner.reload();
+    await reloadToPrepare(owner);
     await expect(effort.inputValue()).resolves.toBe("high");
     for (const width of [1280, 390]) {
       await owner.setViewportSize({ height: 860, width });
@@ -569,7 +569,7 @@ describe.skipIf(!ready)("AI providers in the browser on PostgreSQL", () => {
     await stop();
     await start();
     await startedOver;
-    await member.reload();
+    await reloadToPrepare(member);
     await member.locator(FIELD).waitFor();
     await ask(member, "quarta pergunta");
     await expect
@@ -581,12 +581,12 @@ describe.skipIf(!ready)("AI providers in the browser on PostgreSQL", () => {
 
     // An administrator sees the providers, and loses them, with the key being
     // typed, as soon as they are a member again.
-    await owner.reload();
+    await reloadToPrepare(owner);
     await openPeople(owner);
     // With no default left, as when the server's own key goes away, the page
     // says who stops answering until one is picked.
     await admin.query("DELETE FROM ai_default");
-    await owner.reload();
+    await reloadToPrepare(owner);
     await openPeople(owner);
     const missing = providers(owner).getByText("Nenhum modelo padrão foi");
     await missing.scrollIntoViewIfNeeded();
