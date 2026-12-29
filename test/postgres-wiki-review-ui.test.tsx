@@ -108,31 +108,33 @@ test.each([
   expect(host.querySelector('.wk-pane .field__error')?.textContent).toBe('Refusal from server')
 })
 
-test.each<[string, Error]>([
-  ['the server does not answer', new NoAnswer(L('ui.rpc.notAnswered'))],
-  ['the server fails', new FailedError(L('ui.rpc.notAnswered'))]
-])('keeps the proposals on screen when %s, says so until they come, and drops them on a refusal', async (_how, lost) => {
+// The ones that wait and the ones already decided are read apart, and either reading may be lost by itself.
+test.each<[string, Error, (state?: string) => boolean]>([
+  ['the server does not answer', new NoAnswer(L('ui.rpc.notAnswered')), () => true],
+  ['the server fails for the ones that wait', new FailedError(L('ui.rpc.notAnswered')), (state) => state !== undefined],
+  ['only the ones already decided are lost', new NoAnswer(L('ui.rpc.notAnswered')), (state) => state === undefined]
+])('keeps the proposals on screen when %s, says so until they come, and drops them on a refusal', async (_how, lost, which) => {
   available(...WIKI_CHANGE_METHODS)
   const pane = { kind: 'wiki', tab: 'pending' } as const
   await render(pane)
   const answers = rpc.getMockImplementation()!
-  const lose = (error: Error): void => {
-    rpc.mockImplementation(async (method: Method, params: unknown): Promise<unknown> => {
-      if (method === 'wikiChanges') {
+  const lose = (error: Error, reading: (state?: string) => boolean): void => {
+    rpc.mockImplementation(async (method: Method, params: { state?: string }): Promise<unknown> => {
+      if (method === 'wikiChanges' && reading(params.state)) {
         throw error
       }
       return await answers(method, params)
     })
   }
   const said = () => [...host.querySelectorAll('.field__error')].map((p) => p.textContent)
-  lose(lost)
+  lose(lost, which)
   await render(pane, 'owner', 1)
   expect(host.querySelectorAll('.wiki-change')).toHaveLength(3)
   expect(said()).toContain(L('ui.rpc.notAnswered'))
   rpc.mockImplementation(answers)
   await render(pane, 'owner', 2)
   expect(host.textContent).not.toContain(L('ui.rpc.notAnswered'))
-  lose(new Error('Not yours to see'))
+  lose(new Error('Not yours to see'), () => true)
   await render(pane, 'owner', 3)
   expect(host.querySelectorAll('.wiki-change')).toHaveLength(0)
   expect(host.textContent).toContain('Not yours to see')
