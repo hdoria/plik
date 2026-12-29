@@ -55,10 +55,9 @@ function backFrom(before: Element | null, below: OpenWindow | undefined): HTMLEl
   return from?.isConnected && from !== document.body ? from : below?.back
 }
 
-// For what is over the page as a window is, and isn't one: the search ("Go to"), and the wiki's. It has the keyboard, in
+// For what is over the page as a window is, and isn't one: the search ("Go to") and the wiki's. It has the keyboard, in
 // `field`, and gives it back. Wherever the keyboard is, Esc closes it and goes no further. A window that opened over it
-// since is on top, and has its own: it keeps the keyboard when what is under it closes, and gives it back in its place.
-// Returns what to call as it closes.
+// since is on top, and has its own. Returns what to call as it closes.
 export function takeKeyboard(field: HTMLElement | null, close: () => void): () => void {
   const me: OpenWindow = {}
   const below = openModals.at(-1)
@@ -73,12 +72,9 @@ export function takeKeyboard(field: HTMLElement | null, close: () => void): () =
   field?.focus()
   return () => {
     window.removeEventListener('keydown', onKey, true)
-    const onTop = openModals.at(-1) === me
     openModals.splice(openModals.indexOf(me), 1)
     me.back = backFrom(before, below)
-    if (onTop) {
-      me.back?.focus({ preventScroll: true })
-    }
+    me.back?.focus({ preventScroll: true })
   }
 }
 
