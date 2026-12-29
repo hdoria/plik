@@ -6,8 +6,9 @@ import { L } from '../../../shared/lang'
 import type { WhatsAppNumber, WhatsAppTemplate } from '../../../shared/whatsapp'
 import { call } from '../rpc'
 import { toast } from '../store'
+import { LoadFailed } from './agent-answer'
 import { Card } from './Pages'
-import { errText, phoneText, StatusTag } from './WhatsAppParts'
+import { errText, inBox, phoneText, StatusTag } from './WhatsAppParts'
 import { Icon } from './ui'
 
 function CopyField({ label, value, secret }: { label: string; value: string; secret?: boolean }): ReactNode {
@@ -161,17 +162,22 @@ const keyOf = (t: WhatsAppTemplate): string => `${t.name}/${t.language}`
 function Templates({ numberId }: { numberId: string }): ReactNode {
   const [templates, setTemplates] = useState<WhatsAppTemplate[] | null>(null)
   const [error, setError] = useState('')
+  const [reading, setReading] = useState(true)
   const [q, setQ] = useState('')
   const [open, setOpen] = useState('')
   const seq = useRef(0)
   const load = async (fresh = false): Promise<void> => {
     const mine = ++seq.current
     setError('')
+    setReading(true)
     try {
       const list = await call('whatsappTemplates', { id: numberId, ...(fresh ? { fresh: true } : {}) })
       if (mine === seq.current) setTemplates(list)
     } catch (e) {
       if (mine === seq.current) setError(errText(e))
+    }
+    if (mine === seq.current) {
+      setReading(false)
     }
   }
   useEffect(() => {
@@ -198,12 +204,8 @@ function Templates({ numberId }: { numberId: string }): ReactNode {
           <Icon name="retry" size={14} />
         </button>
       </div>
-      {error ? (
-        <div className="note note--error">
-          <p>{error}</p>
-          <button className="btn btn--sm" onClick={() => void load(true)}>{L('ui.whatsAppCloud.tryAgain')}</button>
-        </div>
-      ) : templates === null ? (
+      <LoadFailed buttonClassName="btn btn--sm" lost={error ? 1 : 0} name={L('ui.whatsAppCloud.approvedTemplates')} retry={() => void load(true)} render={inBox} text={error} tryAgain={L('ui.whatsAppCloud.tryAgain')} waits={reading} />
+      {error ? null : templates === null ? (
         <p className="muted small"><span className="spinner wa-inline-spinner" />{L('ui.whatsAppCloud.fetchingFromMeta')}</p>
       ) : all.length === 0 ? (
         <p className="muted small">{L('ui.whatsAppCloud.noApprovedTemplateYetCreate')}</p>

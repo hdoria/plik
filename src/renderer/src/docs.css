@@ -271,7 +271,8 @@
 .dc-src > .dc-row { flex: 1; min-width: 0; }
 .dc-src__n { flex: none; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--active); color: var(--text-2); font-size: 11px; font-weight: 600; }
 .dc-src.is-lit { background: var(--accent-soft); }
-.dc-askdoc { margin-top: 26px; }
+/* Positioned, so what it says only to a screen reader scrolls with the file. */
+.dc-askdoc { position: relative; margin-top: 26px; }
 .dc-askdoc .dc-eyebrow { margin-top: 0; }
 .dc-askdoc .dc-search { margin-top: 12px; }
 .dc-askdoc .dc-reading, .dc-askdoc .dc-answer { margin-top: 0; }
