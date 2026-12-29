@@ -281,6 +281,13 @@ struct LiveReadAgainTests {
         let here = history.joinThread(chat, root, asked: asked, thread)
         #expect(here)
 
+        try await link.call(.archiveThread(root, archived: true))
+        let shelved = try await link.call(.threadMessages(root), as: [Message].self)
+        #expect(shelved.first?.threadArchivedAt != nil)
+        #expect(shelved.count == thread.count)
+        try await link.call(.archiveThread(root, archived: false))
+        let restored = try await link.call(.threadMessages(root), as: [Message].self)
+        #expect(restored == thread)
         try await link.call("editMessage", ["messageId": .string(root), "text": .string("changed far back")])
         asked = history.asking()
         history.open(try await link.call("snapshot", as: Snapshot.self), asked: asked, keep: true, openInTabs: [chat])

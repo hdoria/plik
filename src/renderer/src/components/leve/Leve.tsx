@@ -34,7 +34,7 @@ import { useNeeds, useNow } from './hooks'
 import { newRequest } from './Home'
 import { shortAgo } from './leve-data'
 import { Talks } from './team/Talks'
-import { GroupTalk } from './team/Group'
+import { GroupTalk, Replies } from './team/Group'
 import { TeamPage } from './team/Team'
 import { PeoplePage } from './team/People'
 import { WaitingPage } from './team/Waiting'
@@ -74,7 +74,7 @@ const SOLO: View['kind'][] = ['decide', 'espera', 'pergunta']
 function Talk({ id, focus }: { id: string; focus?: string }): ReactNode {
   // Alone, a channel (a seeded or imported one) is a request as before: groups are a team's.
   const between = useStore((s) => teamMode(s) && s.conversations.find((c) => c.id === id)?.kind === 'channel')
-  return between ? <GroupTalk id={id} focus={focus} /> : <LeveConversation id={id} focus={focus} />
+  return between ? <GroupTalk id={id} focus={focus} /> : <LeveConversation id={id} focus={focus} Replies={Replies} />
 }
 
 // Each screen of the app, as Leve shows it. Completo's screens that Leve has no face for land

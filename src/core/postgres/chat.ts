@@ -84,6 +84,7 @@ import { setAsideError } from './channel-keeping'
 import { activeMembers, historyLimit, threadSummaryColumn, openingFor, forReader, sees, toConversation, unreadCounts, type ConversationRow, type Opening } from './opening'
 import type { Arrival } from './push'
 import type { ChannelRevocation, Revocation, RevocationLog } from './revocations'
+import { markThread } from './thread-archive'
 import { transaction } from './transaction'
 import { Refusal } from './refusal'
 import { destination, takeRoutine } from './routine-dispatch'
@@ -135,6 +136,8 @@ export interface ChatAgents {
 // Whether an agent's message may still go where it was asked for, decided inside its transaction after the
 // conversation's row is locked; and what to record with it once written.
 export interface AgentGate {
+  // A normal completion of an earlier attempt leaves its thread as the readers put it.
+  keepArchivedSince?: number
   notify?: ReadonlySet<string>
   // The addresses of the web pages to show under it, as `allowed` leaves them.
   webPages?: readonly string[]
@@ -199,6 +202,29 @@ interface SentBefore {
 export type SendParams = SentContent & { conversationId: string; clientId?: string; shareFilesWith?: readonly string[] | undefined }
 
 type Lock = 'FOR UPDATE' | 'FOR NO KEY UPDATE' | 'FOR SHARE'
+
+export async function conversationAt(c: PoolClient, id: string, lock?: Lock): Promise<Conversation | undefined> {
+  const row = (await c.query<Omit<ConversationRow, 'people'>>(`SELECT ${CONVERSATION_COLUMNS} FROM conversations WHERE id = $1 ${lock ?? ''}`, [id])).rows[0]
+  if (!row) return undefined
+  const people = (await c.query<ChannelPerson>('SELECT person_id AS id, joined_at AS since FROM conversation_people WHERE conversation_id = $1 ORDER BY joined_at, person_id', [id])).rows
+  return toConversation({ ...row, people })
+}
+
+// The people with access now and the conversation, its row locked first so what follows reads it as it is
+// once no other change to it is in progress. The caller, and whose DM it is, come with all they see; the others only with
+// whether they see this conversation and which agents pinned in it (access_in in 0053_teams.sql): a send asks nothing else.
+export async function place(c: PoolClient, personId: string, conversationId: string, lock: Lock): Promise<Place> {
+  const conversation = await conversationAt(c, conversationId, lock)
+  const everyone = (await c.query<{ id: string; name: string; role: Role; about: string; access: PersonAccess | null }>(`SELECT id, name, role, about, CASE WHEN id = ANY($1) THEN effective_access(id, access) ELSE access_in(id, access, $2) END AS access FROM people WHERE active`, [[personId, conversation?.owner ?? ''], conversationId])).rows.map(
+    (r): Person => ({ id: r.id, name: r.name, role: r.role, about: r.about, ...(r.access ? { access: r.access } : {}) })
+  )
+  const person = everyone.find((q) => q.id === personId)
+  return { ...(person ? { person } : {}), everyone, ownerId: everyone.find((q) => q.role === 'owner')?.id ?? '', ...(conversation ? { conversation } : {}) }
+}
+
+function threadGone(): never {
+  throw new Refusal(L('core.messageEdits.gone'))
+}
 
 export class PostgresChat {
   // The conversation each person has open on a page, as the SQLite core keeps it: what arrives there is read
@@ -479,6 +505,24 @@ export class PostgresChat {
     })
   }
 
+  // As in reachMessage, being able to read the root is enough. Only its immutable
+  // location is looked up before the conversation's turn.
+  async archiveThread(who: Pick<Person, 'id'>, { rootId, archived }: { rootId: string; archived: boolean }): Promise<void> {
+    if (!rootId || rootId.length > 200 || rootId.includes('\0')) { return threadGone() }
+    const { rows } = await this.pool.query<{ conversation_id: string }>('SELECT conversation_id FROM messages WHERE id = $1', [rootId])
+    const id = rows[0]?.conversation_id ?? threadGone()
+    await this.changeChannel(id, async (c) => {
+      await shareAdministration(c)
+      const at = await place(c, who.id, id, 'FOR NO KEY UPDATE')
+      const { person, conversation } = at
+      if (!person || !conversation || !sees(person, conversation, at.ownerId)) { return threadGone() }
+      const root = await storedMessage(c, rootId)
+      const limit = await historyLimit(c)
+      if (!root || root.conversationId !== id || root.threadId !== null || !visibleAt(person, conversation, root.at, limit)) { return threadGone() }
+      return await markThread(c, conversation, readers(at, conversation), limit, rootId, archived ? Date.now() : null)
+    })
+  }
+
   refreshThreadSummary(id: string, rootId: string): Promise<void> {
     // A removal that commits before this turn must be reflected in its audience. Read the
     // current version here too, in case two saves finished before the first notification.
@@ -737,6 +781,10 @@ export class PostgresChat {
           if (!queued.rowCount) throw new Refusal(L('core.index.thatRoutineNoLongerExists'))
         } else await w.gate.written(c, message)
         const events = to.shown.map((q): ChatDelivery => ({ to: q.id, event: { type: 'message', message } }))
+        if (message.threadId !== undefined) {
+          const onlyBefore = w.by === 'agent' ? w.gate.keepArchivedSince : undefined
+          events.push(...await markThread(c, conv, audience, limit, message.threadId, null, onlyBefore))
+        }
         // Someone's count went up: everyone it is shown to gets the conversation with their own count.
         if (w.by === 'routine') {
           for (const p of w.shared ? to.shown : [w.person]) events.push({ to: p.id, event: { type: 'routines_changed' } })
@@ -814,25 +862,6 @@ async function revoke(c: PoolClient, log: RevocationLog, revocation: Revocation)
     await c.query('INSERT INTO channel_revocations (id, conversation_id, at) VALUES ($1, $2, $3)', [revocation.id, revocation.conversationId, revocation.at])
   }
   log.record(revocation)
-}
-
-// The people with access now and the conversation, its row locked first so what follows reads it as it is
-// once no other change to it is in progress. The caller, and whose DM it is, come with all they see; the others only with
-// whether they see this conversation and which agents pinned in it (access_in in 0053_teams.sql): a send asks nothing else.
-export async function place(c: PoolClient, personId: string, conversationId: string, lock: Lock): Promise<Place> {
-  const conversation = await conversationAt(c, conversationId, lock)
-  const everyone = (await c.query<{ id: string; name: string; role: Role; about: string; access: PersonAccess | null }>(`SELECT id, name, role, about, CASE WHEN id = ANY($1) THEN effective_access(id, access) ELSE access_in(id, access, $2) END AS access FROM people WHERE active`, [[personId, conversation?.owner ?? ''], conversationId])).rows.map(
-    (r): Person => ({ id: r.id, name: r.name, role: r.role, about: r.about, ...(r.access ? { access: r.access } : {}) })
-  )
-  const person = everyone.find((q) => q.id === personId)
-  return { ...(person ? { person } : {}), everyone, ownerId: everyone.find((q) => q.role === 'owner')?.id ?? '', ...(conversation ? { conversation } : {}) }
-}
-
-export async function conversationAt(c: PoolClient, id: string, lock?: Lock): Promise<Conversation | undefined> {
-  const row = (await c.query<Omit<ConversationRow, 'people'>>(`SELECT ${CONVERSATION_COLUMNS} FROM conversations WHERE id = $1 ${lock ?? ''}`, [id])).rows[0]
-  if (!row) return undefined
-  const people = (await c.query<ChannelPerson>('SELECT person_id AS id, joined_at AS since FROM conversation_people WHERE conversation_id = $1 ORDER BY joined_at, person_id', [id])).rows
-  return toConversation({ ...row, people })
 }
 
 // The caller, while they have access.
