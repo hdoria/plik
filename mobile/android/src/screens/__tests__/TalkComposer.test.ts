@@ -7,10 +7,9 @@ import { Composer } from '../TalkComposer'
 import { clearScreen, onScreen, type Piece } from './onScreen'
 
 /** The field with a file attached: when the option to send it to the agents shows, and what its answer lasts for. */
-const phone = vi.hoisted(() => ({ store: {} as Record<string, unknown>, asks: [] as unknown[][], copied: [] as string[], stops: 0 }))
+const phone = vi.hoisted(() => ({ store: {} as Record<string, unknown>, copied: [] as string[], stops: 0 }))
 vi.mock('react', async (original) => ({ ...(await original<object>()), ...(await import('./onScreen')).hooks }))
 vi.mock('react-native', () => ({
-  Alert: { alert: (...asked: unknown[]) => phone.asks.push(asked) },
   Animated: { View: 'Animated.View', Value: class { setValue() {} }, loop: () => ({ start() {}, stop() {} }), sequence: () => null, timing: () => null },
   Easing: { bezier: () => null }, Pressable: 'Pressable', ScrollView: 'ScrollView', Text: 'Text', TextInput: 'TextInput', View: 'View',
 }))
@@ -27,6 +26,7 @@ vi.mock('../../app/Store', () => ({ Refusal: class {}, useStore: () => phone.sto
 vi.mock('../../ui/Components', () => ({ AgentFace: 'AgentFace', PersonFace: 'PersonFace' }))
 vi.mock('../../ui/Design', () => ({ Field: 'Field', Icon: 'Icon', Icons: { AutoMirrored: { Rounded: {} }, Rounded: {} } }))
 vi.mock('../../ui/L10n', () => ({ t: (x: string, ...args: unknown[]) => args.reduce<string>((text, a) => text.replace(/%@|%lld/, String(a)), x) }))
+vi.mock('../../ui/Scaffolds', () => ({ Confirm: 'Confirm' }))
 vi.mock('../../ui/Theme', () => ({ alpha: () => '', body: () => ({}), useTheme: () => ({}) }))
 vi.mock('../Chat', () => ({
   AnimatedVisibility: 'AnimatedVisibility', DropdownMenu: 'DropdownMenu', MenuItem: 'MenuItem', Spinner: 'Spinner',
@@ -72,6 +72,15 @@ const said = (all = draw()) => all.filter((p) => p.type === 'Text').map((p) => p
 const type = (text: string, ...where: Parameters<typeof draw>) => draw(...where).find((p) => p.type === 'Field')!.props.onValueChange!(text)
 const labelled = (label: string, all = draw()) => all.find((p) => (p.props as { accessibilityLabel?: string }).accessibilityLabel === label)!.props
 
+/** What the person is asked, over the screen. */
+const asks = (all = draw()): (string | undefined)[][] => all.filter((p) => p.type === 'Confirm').map(({ props }) => [props.title, props.message, props.action])
+/** Answers it: it goes, and a yes does what it asks about. */
+const answer = (yes: boolean, all = draw()): void => {
+  const { onConfirm, onDismiss } = all.find((p) => p.type === 'Confirm')!.props
+  onDismiss!()
+  if (yes) onConfirm!()
+}
+
 const ONE = 'Enviar imagens e PDFs para Lia'
 const CLEARED = 'Mudou quem receberia os arquivos ou o que pode ir, e a opção de enviar os arquivos foi desmarcada.'
 const HINT = 'Vão para o serviço de IA só com esta mensagem, nunca com as anteriores.'
@@ -86,10 +95,8 @@ describe('a message that didn’t go', () => {
     const button = draw().filter((p) => p.props.onPress).find((p) => draw().some((x) => x.props.children === words && x.within.at(-1)?.props.onPress?.toString() === p.props.onPress!.toString()))
     button!.props.onPress!()
   }
-  const agree = (words = 'Editar'): void => (phone.asks[0]![2] as { text: string; onPress?: () => void }[]).find((b) => b.text === words)!.onPress!()
   beforeEach(() => {
     docs = []
-    phone.asks = []
     item = { id: 'p', conversation: 'c', thread: null, text: 'read', images: [], docs: [PDF], created: 1, state: 'failed' }
     phone.store.offline = { draft: () => ({ images: [], docs }), pending: [item] }
     removePending.mockReset()
@@ -101,7 +108,7 @@ describe('a message that didn’t go', () => {
   test('goes back to the field at once when it certainly didn’t', () => {
     expect(said()).toContain('Não enviado')
     tap('Editar')
-    expect([phone.asks, field()]).toEqual([[], 'read'])
+    expect([asks(), field()]).toEqual([[], 'read'])
     expect(removePending).toHaveBeenCalledWith(item)
   })
 
@@ -110,10 +117,10 @@ describe('a message that didn’t go', () => {
     expect(said()).toContain('Sem confirmação')
     expect(said()).not.toContain('Não enviado')
     tap('Editar')
-    expect(phone.asks.map(([title, text]) => [title, text])).toEqual([['Esta mensagem pode já estar na conversa', 'Confira a conversa antes. Editada, ela vai como outra mensagem.']])
+    expect(asks()).toEqual([['Esta mensagem pode já estar na conversa', 'Confira a conversa antes. Editada, ela vai como outra mensagem.', 'Editar']])
     expect([field(), removePending.mock.calls]).toEqual(['', []])
-    agree()
-    expect(field()).toBe('read')
+    answer(true)
+    expect([asks(), field()]).toEqual([[], 'read'])
     expect(removePending).toHaveBeenCalledWith(item)
   })
 
@@ -121,12 +128,12 @@ describe('a message that didn’t go', () => {
     tap('Tentar novamente')
     Object.assign(item, { doubt: true, created: Date.now() })
     tap('Tentar novamente')
-    expect([phone.asks, retryPending.mock.calls]).toEqual([[], [[item], [item]]])
+    expect([asks(), retryPending.mock.calls]).toEqual([[], [[item], [item]]])
     item.created -= 7 * 24 * 60 * 60_000
     tap('Tentar novamente')
     expect(retryPending).toHaveBeenCalledTimes(2)
-    expect(phone.asks.map(([title, text]) => [title, text])).toEqual([['Esta mensagem pode já estar na conversa', 'Confira a conversa antes. Enviada de novo agora, ela pode aparecer duas vezes.']])
-    agree('Tentar novamente')
+    expect(asks()).toEqual([['Esta mensagem pode já estar na conversa', 'Confira a conversa antes. Enviada de novo agora, ela pode aparecer duas vezes.', 'Tentar novamente']])
+    answer(true)
     expect(retryPending).toHaveBeenLastCalledWith(item, true)
   })
 
@@ -135,7 +142,7 @@ describe('a message that didn’t go', () => {
     tap('Editar')
     type('something else')
     draw()
-    agree()
+    answer(true)
     expect([field(), removePending.mock.calls]).toEqual(['something else', []])
   })
 
@@ -146,8 +153,18 @@ describe('a message that didn’t go', () => {
     item.doubt = true
     tap('Editar')
     meanwhile()
-    agree()
+    answer(true)
     expect([field(), removePending.mock.calls]).toEqual(['', []])
+  })
+
+  test('is thrown away only once the person said so', () => {
+    tap('Descartar')
+    expect(asks()).toEqual([['Descartar mensagem?', undefined, 'Descartar']])
+    answer(false)
+    expect([asks(), removePending.mock.calls]).toEqual([[], []])
+    tap('Descartar')
+    answer(true)
+    expect([asks(), removePending.mock.calls]).toEqual([[], [[item]]])
   })
 })
 
@@ -357,7 +374,6 @@ describe('what was being written in a thread whose first message went', () => {
     standing = 'here'
     kept = { text: '', docs: [] }
     phone.copied = []
-    phone.asks = []
     phone.store.keepDraft = (text: string) => { kept.text = text }
     phone.store.keepMedia = (_c: string, _t: string, media: { docs: { name: string }[] }) => { kept.docs = media.docs.map((d) => d.name) }
     field().find((p) => p.type === 'Field')!.props.onValueChange!('half a reply')
@@ -382,7 +398,8 @@ describe('what was being written in a thread whose first message went', () => {
     button('Descartar')!()
     field()
     expect(kept.text).toBe('half a reply')
-    ;(phone.asks[0]![2] as { text: string; onPress?: () => void }[]).find((b) => b.text === 'Descartar')!.onPress!()
+    expect(asks(field())).toEqual([['Descartar mensagem?', undefined, 'Descartar']])
+    answer(true, field())
     field()
     expect(said(field())).toEqual([])
     expect(kept).toEqual({ text: '', docs: [] })

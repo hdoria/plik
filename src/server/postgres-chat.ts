@@ -484,7 +484,8 @@ export class PostgresChatPages {
   }
 
   // What is "For you" for whoever runs the installation changed: a month's limit on AI use or the room for files is
-  // near, or some of that room was freed. A page not told reads it when it opens.
+  // near, some of that room was freed, or a change proposed to the wiki waits or was decided. A page not told reads it
+  // when it opens.
   async tellAdministrators(): Promise<void> {
     try {
       for (const id of await administratorIds(this.pool)) {

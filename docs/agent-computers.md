@@ -432,7 +432,7 @@ What the server hears when it can't be done:
 
 **The files are erased when somebody erases the desktop or deletes the agent.** The owner and administrators may erase it, also once the agent may use no computer, and the history has it. If the runner is away, it erases them when it is back, even with another key. Taking the computer from an agent, or archiving it, closes the desktop at once and leaves the files for when it is given back.
 
-> Removing the runner in PopOS leaves the files on its machine: `down --volumes` [deletes them](#remove-it), with those of every agent. The page can't choose a copy or erase a desktop yet. The server already answers `openDesk` and `eraseDesk`.
+> Removing a runner in PopOS can leave the files on its machine. [Remove it](#remove-it) says how to erase them, from the page or there.
 
 ### Who sees it and takes it
 
@@ -461,11 +461,32 @@ Whoever is in control clicks the screen to use the keyboard there, and `Ctrl+Alt
 - **It never starts with a button held.** A page that opens, or goes on after something wasn't confirmed, first lets go of every mouse button and held key there. Otherwise, the pointer could drag what it goes over.
 - **It warns before anything is lost.** Closing the programs, or the desktop, loses what wasn't saved, and somebody who has just asked to save should wait until it finishes.
 
+**When the files aren't the last ones known, the page asks before it opens.** It says what it found, and somebody who may use the desktop chooses:
+
+| What it found | What it offers |
+| --- | --- |
+| Another copy than the last one known, and when it was kept | To use it, to try again, or to begin empty |
+| No files, though there were some | To try again, once they are back on the machine or the machine is connected, or to begin empty |
+| Damaged files that the server didn't know of | To try again, once they are repaired, or to begin empty |
+
+When the last copy that the server knows is the damaged one, the desktop stays closed and says so. Erasing its files lets it begin again.
+
+**When the last changes can't be kept, the desktop stays open** and the page says so. Closing it tries again, and **Close without keeping** gives up on what changed since the last copy.
+
+**Erase the files** is there for the owner and administrators while the desktop is closed, also for an archived agent and for one that may use no computer now. If the runner is away, the page says that they aren't erased yet.
+
+Beginning empty, closing without keeping and erasing each ask first and say what is lost. **Cancel** has the focus. If what was asked about changed meanwhile, nothing is done, and the page shows what there is now.
+
 Leaving the page is not giving it back: control ends in two minutes, and the screen stays hidden.
 
 ## Remove it
 
-**Remove** on the page ends the key and what is running there. Then stop the program on its machine. This deletes the files kept of the agents' desktops too:
+**Remove** on the page ends the key and what is running there. If the runner has files of agents' desktops, the page first lists the agents, as far as this server knows, and asks what to do with them:
+
+- **Erase the files and remove** erases them there first. It needs the runner connected, and nobody in control of one of those desktops. If another agent has files there by then, the server erases nothing, and the page shows the list again. If anything isn't erased, the runner isn't removed.
+- **Remove and leave the files** keeps them on the machine. Connect it again, even with another key, and each desktop asks whether to open with them.
+
+Then stop the program on its machine. This deletes every file kept there of the agents' desktops too, and is the way to erase them when the runner can't be connected:
 
 ```sh
 docker compose --profile network --profile desk --file deploy/runner.yaml down --volumes
@@ -552,6 +573,7 @@ On the server:
 | `src/core/runners/desk-*.ts` | The server's end of the lines to a desktop |
 | `src/server/postgres-desks.ts` | A desktop's picture and hands, as a page asks for them |
 | `src/renderer/src/components/AgentDesk.tsx`, `DeskScreen.tsx` | A desktop on its agent's page, and its screen |
+| `src/renderer/src/desk-page.ts` | What that page says and offers at each point, and what it asks before anything is lost |
 | `src/renderer/src/desk-*.ts` | What the page sends of a mouse and a keyboard, and how it asks for pictures |
 | `src/shared/agent-computer-tools.ts` | The tool the model calls, and where the files go |
 | `src/shared/tool-approvals.ts`, `src/core/postgres/tool-approvals.ts` | The request for the internet, and what the person decides |

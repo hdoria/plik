@@ -15,6 +15,8 @@ describe('the screen in a browser page address', () => {
     { kind: 'missions' },
     { kind: 'wiki' },
     { kind: 'wiki', tab: 'sources' },
+    { kind: 'wiki', tab: 'pending' },
+    { kind: 'wiki', tab: 'pending', change: 'w 1/x' },
     { kind: 'wiki', title: 'Plano de ação/2026' },
     { kind: 'wiki', source: 'fontes/relatório.pdf' }
   ]
@@ -31,6 +33,7 @@ describe('the screen in a browser page address', () => {
   it('ignores hashes that are not a screen', () => {
     for (const h of ['', '#', '#wiki/Page', '#abrir/conectores', '#/nope', '#/c', '#/settings/x', '#/c/%E0%A4%A']) expect(hashToView(h)).toBeUndefined()
     expect(hashToView('#/wiki/tab/bogus')).toEqual({ kind: 'wiki' })
+    expect(hashToView('#/wiki/change')).toStrictEqual({ kind: 'wiki' })
   })
 
   it('opens the thread a notice was about, beside its conversation', () => {

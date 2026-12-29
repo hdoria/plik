@@ -126,7 +126,7 @@ export type View =
   | { kind: 'connectors'; mine?: boolean } // mine: in Leve, the reader's own accounts (Ajustes › Suas contas)
   | { kind: 'vault'; tab?: 'keys' | 'logins' | 'sessions' | 'log' } // the Cofre (components/Vault.tsx); in Leve, Logins guardados, and Onde você entrou for 'sessions'
   | { kind: 'memory' }
-  | { kind: 'wiki'; title?: string; edit?: boolean; tab?: 'pages' | 'pending' | 'sources' | 'review'; source?: string } // the wiki's home (a tab), a page (being edited), or a source
+  | { kind: 'wiki'; title?: string; edit?: boolean; tab?: 'pages' | 'pending' | 'sources' | 'review'; source?: string; change?: string } // the wiki's home (a tab), a page (being edited), a source, or one of the proposals of the "pending" tab
   // agent: only that one's routines, at first. id: that skill open, at first.
   | { kind: 'routines'; agent?: string }
   | { kind: 'skills'; id?: string }
@@ -1611,6 +1611,13 @@ export async function start(): Promise<void> {
       navigate(view)
     }
   })
+  // One decided meanwhile opens on the ones that still wait (Wiki.tsx).
+  window.tucano.onNavigateWikiChange?.((change) => {
+    const view: View = { kind: 'wiki', tab: 'pending', change }
+    if (!state.ready || stillThere(view, state)) {
+      navigate(view)
+    }
+  })
   window.tucano.onCoreDown?.(() => {
     disconnect()
     set((s) => ({ ...s, coreDown: true }))
@@ -1880,7 +1887,9 @@ export const docsWaitingCount = (s: Pick<State, 'inbox'>): number => (s.inbox.do
 export const limitsNearCount = (s: Pick<State, 'inbox'>): number => s.inbox.limits?.length ?? 0
 // Their room for files, nearly full, in the same way.
 export const roomNearCount = (s: Pick<State, 'inbox'>): number => (s.inbox.fileRoom === undefined ? 0 : 1)
-export const inboxCount = (s: Pick<State, 'inbox'>): number => s.inbox.approvals.length + (s.inbox.toolProposals?.length ?? 0) + s.inbox.questions.length + (s.inbox.proposals?.length ?? 0) + (s.inbox.documents?.length ?? 0) + (s.inbox.docDates?.length ?? 0) + limitsNearCount(s) + roomNearCount(s)
+// The changes proposed to the wiki that wait for whoever decides there: also the ones past the few that are listed.
+export const wikiWaitingCount = (s: Pick<State, 'inbox'>): number => s.inbox.wiki?.total ?? 0
+export const inboxCount = (s: Pick<State, 'inbox'>): number => s.inbox.approvals.length + (s.inbox.toolProposals?.length ?? 0) + s.inbox.questions.length + (s.inbox.proposals?.length ?? 0) + (s.inbox.documents?.length ?? 0) + (s.inbox.docDates?.length ?? 0) + wikiWaitingCount(s) + limitsNearCount(s) + roomNearCount(s)
 // The messages "For you" with nothing to decide: apart from the count above, which only what waits on me raises. One in
 // the thread open beside its conversation is being read.
 export const noticesToRead = (s: Pick<State, 'inbox' | 'conversations' | 'view' | 'panel'>): InboxNotice[] =>

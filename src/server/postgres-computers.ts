@@ -3,6 +3,7 @@
 // the sign-in found, which decides who may do what. What a runner's link asks
 // comes in by a door of its own (runner-door.ts).
 import type { PostgresComputers } from "../core/postgres/computers";
+import type { PostgresDesks } from "../core/postgres/desks";
 import { Refusal } from "../core/postgres/refusal";
 import { AdministrationRefusal } from "../shared/administration";
 import type { Method, Params, Result } from "../shared/rpc";
@@ -18,8 +19,7 @@ export const reachesInternet = (env: NodeJS.ProcessEnv): boolean =>
 export function serveComputers(
   pages: Pick<PostgresChatPages, "computersChanged" | "register">,
   computers: PostgresComputers,
-  // Told when an agent may have one, or no longer.
-  chosen?: () => void
+  desks: Pick<PostgresDesks, "eraseOn" | "recheck">
 ): void {
   const on = <M extends Method>(
     method: M,
@@ -54,12 +54,16 @@ export function serveComputers(
     await computers.check(actorId, p.id);
   });
   on("removeRunner", async (actorId, p) => {
+    // The agents whose files the person agreed to lose. Unset: they stay there.
+    if (p.erase !== undefined) {
+      await desks.eraseOn(actorId, p.id, p.erase);
+    }
     await computers.remove(actorId, p.id);
     pages.computersChanged();
   });
   on("setComputerAccess", async (actorId, p) => {
     await computers.setAccess(actorId, p);
-    chosen?.();
+    desks.recheck();
     pages.computersChanged();
   });
 }

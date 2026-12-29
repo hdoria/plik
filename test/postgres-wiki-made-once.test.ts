@@ -121,9 +121,12 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
             methods.set(method, answer);
           },
           tell,
+          tellAdministrators: async () => {
+            await Promise.resolve();
+          },
         },
         pool,
-        { extract, readLink }
+        { extract, proposed: () => {}, readLink }
       );
       const call = async (
         who: string,

@@ -5,7 +5,13 @@ export const COMPUTER_LIMITS = { name: 40, runners: 5 } as const;
 
 export interface RunnerView {
   connected: boolean;
+  // The agents whose desktops have files there, as far as this server knows.
+  // Unset: none.
+  holds?: { id: string; name: string }[];
   id: string;
+  // The names of those whose files it was asked to erase and hasn't yet. Unset:
+  // none.
+  leaving?: string[];
   name: string;
   // It had the internet and lost it. Only where a person may approve it.
   offline?: true;

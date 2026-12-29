@@ -989,10 +989,12 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
   let toConversation = () => {}
   let toPage = () => {}
   let toDocument = () => {}
+  let toWikiChange = () => {}
   const desktop = window.tucanoDesktop
   // A notice that came with the app closed, touched with this page open (push-worker.ts).
   const openPush = (to) => {
     if (to && to.documentId) toDocument(to.folderId, to.documentId)
+    else if (to && to.changeId) toWikiChange(to.changeId)
     else if (to && to.page === 'approvals') toPage(to.page)
     else if (to && to.conversationId) toConversation(to.conversationId, to.threadId || undefined)
   }
@@ -1116,6 +1118,7 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
     onNavigate: (cb) => (toConversation = cb),
     onNavigatePage: (cb) => (toPage = cb),
     onNavigateDocument: (cb) => (toDocument = cb),
+    onNavigateWikiChange: (cb) => (toWikiChange = cb),
     viewing: (id) => {
       looking = typeof id === 'string' ? id : null
       tellViewing()
@@ -1222,7 +1225,7 @@ try {
     computers?.look()
     desks?.sweep()
   }
-  serveComputers(postgresChat, computers, () => desks?.recheck())
+  serveComputers(postgresChat, computers, desks)
   serveDesks(postgresChat, desks)
   await postgresChat.start()
   serveChannels(postgresChat, pool)
@@ -1280,7 +1283,7 @@ try {
   serveKnowledge(postgresChat, pool, service)
   serveWiki(postgresChat, pool)
   serveWikiMessages(postgresChat, pool)
-  serveWikiSources(postgresChat, pool, { extract: postgresChat.extractDocument, service })
+  serveWikiSources(postgresChat, pool, { extract: postgresChat.extractDocument, proposed: push.proposed, service })
   serveWikiChanges(postgresChat, pool)
   serveWikiReview(postgresChat, pool)
   if (voice) {

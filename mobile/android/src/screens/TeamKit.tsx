@@ -16,7 +16,6 @@ import {
 import {
   ActivityIndicator,
   Animated,
-  Modal,
   Platform,
   Pressable,
   RefreshControl,
@@ -38,6 +37,7 @@ import { Field, GroupLabel, Icon, Icons, type Capitalization, type IconName, typ
 import { Confirm, Sheet } from '../ui/Scaffolds';
 import { alpha, body, useTheme, type Color } from '../ui/Theme';
 import { t } from '../ui/L10n';
+import { Over } from '../ui/Over';
 
 // The pieces group C's screens share: the iPhone's Form (sections on the paper, rows of fields,
 // toggles and pickers), a sheet whose changes aren't lost by a swipe (Forms.swift), pull to
@@ -386,7 +386,7 @@ export function DropdownMenu({
     <>
       <View ref={probe} collapsable={false} pointerEvents="none" style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0 }} />
       {expanded ? (
-        <Modal visible transparent animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={onDismissRequest}>
+        <Over visible transparent animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={onDismissRequest}>
           <Pressable style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0 }} onPress={onDismissRequest} accessible={false} />
           {anchor != null ? (
             <View
@@ -416,7 +416,7 @@ export function DropdownMenu({
               <ScrollView bounces={false} style={{ flexGrow: 0 }}>{children}</ScrollView>
             </View>
           ) : null}
-        </Modal>
+        </Over>
       ) : null}
     </>
   );
