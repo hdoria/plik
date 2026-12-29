@@ -32,7 +32,7 @@ import {
   QUIET_MS,
   readingRequest,
 } from "./wiki-reading-rules";
-import { clip, pageKey } from "./wiki-rules";
+import { cleanBody, clip, pageKey, WIKI_LIMITS } from "./wiki-rules";
 import { wikiPages } from "./wiki-schema";
 import { lockWiki, wikiInstructionsFor } from "./wiki-sources";
 
@@ -212,27 +212,41 @@ async function unchanged(
 // Under the wiki lock, leave a page already awaiting approval to its reviewer.
 // Two decisions must be independently approvable, in either order. Never edit
 // another proposal or append to an unrelated page with a numbered title.
-async function destination(c: PoolClient, initial: Reading) {
+async function destination(c: PoolClient, initial: Reading, text: string) {
   const { title, page } = initial;
+  const key = pageKey(title);
   const pending = await c.query(
     "SELECT 1 FROM wiki_changes WHERE state='pending' AND base ? $1 LIMIT 1",
-    [pageKey(title)]
+    [key]
   );
   if (pending.rowCount === 0) {
-    return {
-      op: page === undefined ? "create" : "append",
-      page: title,
-    } as const;
+    if (page === undefined) {
+      return { op: "create", page: title } as const;
+    }
+    const {
+      rows: [current],
+    } = await c.query<{ body: string }>(
+      "SELECT body FROM wiki_pages WHERE key=$1",
+      [key]
+    );
+    // Leave room for the same paragraph break and final newline as an append.
+    if (
+      current !== undefined &&
+      cleanBody(`${current.body.trimEnd()}\n\n${text}`).length <=
+        WIKI_LIMITS.body
+    ) {
+      return { op: "append", page: title } as const;
+    }
   }
   // Reserve room for a space, parentheses and the decimal suffix.
-  const stem = clip(pageKey(title), NAME_CHARACTERS - 14, NAME_BYTES - 14);
+  const stem = clip(key, NAME_CHARACTERS - 14, NAME_BYTES - 14);
   const { rows } = await c.query<{ key: string }>(
     `SELECT key FROM wiki_pages WHERE starts_with(key, $1)
      UNION SELECT k FROM wiki_changes CROSS JOIN LATERAL jsonb_object_keys(base) AS k
      WHERE state='pending' AND starts_with(k, $1)`,
     [stem]
   );
-  const occupied = new Set(rows.map(({ key }) => key));
+  const occupied = new Set(rows.map((row) => row.key));
   let n = 2;
   while (occupied.has(pageKey(`${stem} (${n})`))) {
     n += 1;
@@ -286,7 +300,7 @@ async function finish(
     return undefined;
   }
   return await proposeWikiChange(db, initial.actor, {
-    ops: [{ ...(await destination(c, initial)), text }],
+    ops: [{ ...(await destination(c, initial, text)), text }],
   });
 }
 

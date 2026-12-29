@@ -20,8 +20,10 @@ import { PostgresAdministration } from "../src/core/postgres/administration";
 import { PostgresAiConnections } from "../src/core/postgres/ai-connections";
 import { aiKeys } from "../src/core/postgres/ai-keys";
 import { PostgresReports } from "../src/core/postgres/operations-reports";
+import { PostgresWiki } from "../src/core/postgres/wiki";
 import { due, proposedText } from "../src/core/postgres/wiki-reading-rules";
 import { readForWiki } from "../src/core/postgres/wiki-readings";
+import { WIKI_LIMITS } from "../src/core/postgres/wiki-rules";
 import { PostgresChatPages } from "../src/server/postgres-chat";
 import { serveWikiCapture } from "../src/server/postgres-wiki-capture";
 import { serveWikiChanges } from "../src/server/postgres-wiki-changes";
@@ -415,6 +417,23 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await approve(last);
       await approve(next);
       expect(calls).toHaveLength(5);
+    });
+
+    it("proposes a numbered page when the channel page cannot fit the decision", async () => {
+      await stopClock();
+      await toggle(true);
+      const title = `#${alpha.name}-general`;
+      await new PostgresWiki(pool).save(owner, {
+        body: "x".repeat(WIKI_LIMITS.body - 8),
+        title,
+      });
+      const proposal = await suggest("Set the release date.");
+      expect(proposal.ops).toMatchObject([
+        { op: "create", page: `${title} (2)` },
+      ]);
+      await expect(pending()).resolves.toBe(0);
+      await approve(proposal);
+      expect(calls).toHaveLength(1);
     });
 
     it("checks all readers again before sending and before saving", async () => {
