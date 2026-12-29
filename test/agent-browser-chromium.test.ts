@@ -19,6 +19,7 @@ import type { Step, View } from "../src/runner/browser/browser.ts";
 import { RefusalError } from "../src/runner/browser/refusal.ts";
 import { openBrowser, openSite } from "./helpers/agent-browser.ts";
 import type { Opened, Site } from "./helpers/agent-browser.ts";
+import { keptAt, longAt } from "./helpers/cuts.ts";
 
 // Only where it is asked for, as the PostgreSQL proofs: it takes minutes, and
 // Chromium being on a machine says nothing about wanting this.
@@ -548,16 +549,66 @@ describe.skipIf(NOT_ASKED)("the agents' browser", { timeout: 60_000 }, () => {
     }
   });
 
-  it("hides it where the page's words were cut in the middle", async () => {
+  // The second one is cut in the middle of its emoji, in the title and the text.
+  it.each(["hunter2xyz", "hunter😀xyz9"])(
+    "hides %s where the page's words were cut in the middle",
+    async (typed) => {
+      await open("/login-plain");
+      await take();
+      await write(typed);
+      await handBack();
+      const page = await open(
+        `/welcome-cut?password=${encodeURIComponent(typed)}`
+      );
+      expect(page.title).toBe("-••••");
+      expect(page.elements).toMatchObject([{ label: "-••••" }]);
+      expect(page.text).toMatch(/^-••••/u);
+      expect(JSON.stringify(page)).not.toContain("hun");
+    }
+  );
+
+  // The page cuts its words before what was typed is hidden in them. Hidden, it
+  // takes less room, and that end comes into sight.
+  it("has no half of an emoji where the page's words were cut", async () => {
     await open("/login-plain");
     await take();
     await write("hunter2xyz");
     await handBack();
-    const page = await open("/welcome-cut?password=hunter2xyz");
-    expect(page.title).toBe("-••••");
-    expect(page.elements).toMatchObject([{ label: "-••••" }]);
-    expect(page.text).toMatch(/^-••••/u);
-    expect(JSON.stringify(page)).not.toContain("hun");
+    const pages: View[] = [];
+    for (const end of longAt(20)) {
+      pages.push(
+        // oxlint-disable-next-line no-await-in-loop -- one after the other
+        await open(`/cut-after?end=${encodeURIComponent(end)}`)
+      );
+    }
+    const kept = keptAt(20).map((end) => `••••${end}`);
+    const all = pages.map(({ elements: [one], text, title }) => ({
+      label: one?.label,
+      role: one?.role,
+      text,
+      title,
+      value: one?.value,
+    }));
+    expect(all).toStrictEqual(
+      kept.map((end) => ({
+        label: end,
+        role: end,
+        text: end,
+        title: end,
+        value: end,
+      }))
+    );
+  });
+
+  // What the field holds is taken in up to 500, here in the middle of an emoji.
+  it("hides the whole emoji a password of any size was taken in up to", async () => {
+    const long = `${"Cedar94sug".repeat(50).slice(0, 499)}😀`;
+    await open(`/suggest?password=${encodeURIComponent(long)}`);
+    await take();
+    await point(100, 80);
+    await handBack();
+    const page = await open(`/welcome?password=${encodeURIComponent(long)}`);
+    expect(page.title).toBe("Hi ••••");
   });
 
   it("never goes back to the page a person was on", async () => {
