@@ -75,8 +75,6 @@ Object.assign(window.HTMLElement.prototype, {
   blur: () => {
     document.body.focus();
   },
-  // It draws nothing.
-  getClientRects: () => [],
   select: vi.fn<() => void>(),
   // Nor does it know of what is selected in a field, which React puts back.
   selectionEnd: 0,

@@ -4,7 +4,7 @@ import { useLayoutEffect } from "react";
 import type { RefObject } from "react";
 
 // What asked for the change, when it was a click: `detail` is 0 for one made with
-// the keyboard or by a screen reader.
+// the keyboard.
 export interface Click {
   detail: number;
 }
@@ -28,12 +28,14 @@ export const focusPage = (): void => {
   page.focus({ preventScroll: true });
 };
 
+// In a narrow window the sidebar is a drawer, and closed it waits beside the page.
 const isOnScreen = (el: HTMLElement): boolean =>
-  el.getClientRects().length > 0 &&
+  el.getBoundingClientRect().right > 0 &&
   getComputedStyle(el).visibility === "visible";
 
 // The buttons that bring the sidebar out and take it back. One of them at least is
-// on the screen, unless the page is a conversation that is gone or failed to open.
+// on the screen, unless the window is that narrow, or the page is a conversation
+// that is gone or failed to open.
 const SIDEBAR_BUTTONS = [
   ".rail__expand",
   ".sidebar .workspace__actions button",
@@ -53,9 +55,10 @@ export const underKeyboard = (click?: Click): HTMLElement | undefined => {
 };
 
 // The button just pressed, or a row of the list, may go with the sidebar or with
-// focus mode. The keyboard goes on from the button that is there now, so that
-// pressing again undoes it. `beforeRef`: what was under the keyboard as either was
-// about to change. Once the page is drawn, the focus moves only if that went.
+// focus mode. The keyboard goes on from the sidebar's button that is there now, so
+// that whoever hid it, or showed it, undoes that by pressing again. `beforeRef`:
+// what was under the keyboard as either was about to change. Once the page is
+// drawn, the focus moves only if that went.
 export const useKeepKeyboard = (
   beforeRef: RefObject<HTMLElement | undefined>
 ): void => {

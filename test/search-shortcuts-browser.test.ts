@@ -146,6 +146,10 @@ const state = async (): Promise<Layout & { over: boolean }> => ({
   ...(await layout()),
   over: await isOver(),
 });
+// With whether the browser left the focus nowhere, which it does once the page is drawn.
+const stateAndLost = async (): Promise<
+  Layout & { lost: boolean; over: boolean }
+> => ({ ...(await state()), lost: await hasFocus("body") });
 // Where the keyboard is, and that whoever uses it sees it there.
 const expectKeyboardOn = async (what: string): Promise<void> => {
   await expect
@@ -1212,50 +1216,60 @@ describe.skipIf(!browser).each(COMPUTERS)("on $which", ({ key, platform }) => {
       }
     });
 
-    // What the mouse did, and whether the browser left the focus nowhere once it was drawn.
-    const click = async (
-      what: string
-    ): Promise<Layout & { lost: boolean; over: boolean }> => {
+    it("stays in the message once it goes there, however the page is drawn again", async () => {
+      await open("c/sales", MESSAGE);
+      await goTo(IN_SIDEBAR);
+      await page.keyboard.press("Enter");
+      await expectKeyboardOn(IN_RAIL);
+      await page.locator(MESSAGE).focus();
+      await page.setViewportSize({ height: 900, width: 1000 });
+      await page.waitForTimeout(150);
+      await expect(hasFocus(MESSAGE)).resolves.toBeTruthy();
+    });
+
+    it("goes to the page itself in a window so narrow that the sidebar is a drawer", async () => {
+      await open("c/sales", MESSAGE);
+      await page.setViewportSize({ height: 900, width: 700 });
+      await focusMode();
+      await goTo(OVER_CONVERSATION);
+      await press("Shift+F");
+      await expect.poll(async () => await hasFocus("main")).toBeTruthy();
+      await expect(state()).resolves.toStrictEqual(AS_IT_OPENS);
+    });
+
+    const click = async (what: string): Promise<void> => {
       // Beside the sidebar, for what is under all of the page.
       await page
         .locator(what)
         .click(what === SHADE ? { position: { x: 900, y: 500 } } : {});
-      await page.waitForTimeout(150);
-      return { ...(await state()), lost: await hasFocus("body") };
     };
 
     it("isn't brought to a button by the mouse, not even from the one that is clicked", async () => {
       await open("board", ".bd-wrap");
       const lost = true;
-      await expect(click(IN_SIDEBAR)).resolves.toStrictEqual({
-        ...HIDDEN,
-        lost,
-      });
-      await expect(click(IN_RAIL)).resolves.toStrictEqual({
-        ...AS_IT_OPENS,
-        lost,
-      });
-      await goTo(IN_SIDEBAR);
-      await expect(click(IN_SIDEBAR)).resolves.toStrictEqual({
-        ...HIDDEN,
-        lost,
-      });
-      await goTo(IN_RAIL);
-      await expect(click(IN_RAIL)).resolves.toStrictEqual({
-        ...AS_IT_OPENS,
-        lost,
-      });
-      await focusMode();
-      for (const what of [IN_SIDEBAR, SHADE]) {
+      for (const isUnderKeyboard of [false, true]) {
         // oxlint-disable eslint/no-await-in-loop -- one after the other
-        await expect(click(CORNER)).resolves.toMatchObject({ over: true });
-        await expect(click(what)).resolves.toStrictEqual({ ...IN_FOCUS, lost });
+        for (const { after, button } of [
+          { after: HIDDEN, button: IN_SIDEBAR },
+          { after: AS_IT_OPENS, button: IN_RAIL },
+        ]) {
+          if (isUnderKeyboard) {
+            await goTo(button);
+          }
+          await click(button);
+          await expect.poll(stateAndLost).toStrictEqual({ ...after, lost });
+        }
+      }
+      await focusMode();
+      for (const button of [IN_SIDEBAR, SHADE]) {
+        await click(CORNER);
+        await expect.poll(isOver).toBeTruthy();
+        await click(button);
+        await expect.poll(stateAndLost).toStrictEqual({ ...IN_FOCUS, lost });
         // oxlint-enable eslint/no-await-in-loop
       }
-      await expect(click(LEAVE)).resolves.toStrictEqual({
-        ...AS_IT_OPENS,
-        lost,
-      });
+      await click(LEAVE);
+      await expect.poll(stateAndLost).toStrictEqual({ ...AS_IT_OPENS, lost });
     });
 
     it("isn't brought to one as the mouse picks another page in the sidebar", async () => {
@@ -1266,8 +1280,9 @@ describe.skipIf(!browser).each(COMPUTERS)("on $which", ({ key, platform }) => {
       await page.waitForTimeout(150);
       await expect(hasFocus(IN_SIDEBAR)).resolves.toBeFalsy();
       await focusMode();
-      await expect(click(CORNER)).resolves.toMatchObject({ over: true });
-      await inRail("Wiki").click();
+      await click(CORNER);
+      await expect.poll(isOver).toBeTruthy();
+      await inRail("Knowledge").click();
       await expect.poll(state).toStrictEqual(IN_FOCUS);
       await page.waitForTimeout(150);
       await expect(hasFocus(CORNER)).resolves.toBeFalsy();
