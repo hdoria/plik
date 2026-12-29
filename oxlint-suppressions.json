@@ -20052,7 +20052,7 @@
       "count": 1
     },
     "typescript/strict-boolean-expressions": {
-      "count": 50
+      "count": 49
     },
     "typescript/strict-void-return": {
       "count": 2
@@ -23050,7 +23050,7 @@
       "count": 2
     },
     "no-void": {
-      "count": 32
+      "count": 30
     },
     "prefer-destructuring": {
       "count": 3
@@ -28078,7 +28078,7 @@
       "count": 5
     },
     "typescript/promise-function-async": {
-      "count": 155
+      "count": 154
     },
     "typescript/return-await": {
       "count": 1
