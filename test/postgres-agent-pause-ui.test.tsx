@@ -279,6 +279,22 @@ test.each(["owner", "admin"] as const)(
   }
 );
 
+test("a current read repairs a missed pause event but an older read cannot undo newer news", async () => {
+  await show({ paused: true, role: "member" });
+  const paused = store.getState().pauseRev;
+  act(() => {
+    store.reconcileAgentPause(paused, false);
+  });
+  expect(banner()).toBeNull();
+  const active = store.getState().pauseRev;
+  await news({ paused: true, type: "agents_paused" });
+  act(() => {
+    store.reconcileAgentPause(active, false);
+  });
+  expect(banner()?.disabled).toBeTruthy();
+  expect(asked()).toStrictEqual([]);
+});
+
 test("a member sees the pause and cannot change it", async () => {
   await show({ paused: true, role: "member" });
   expect(banner()?.disabled).toBeTruthy();

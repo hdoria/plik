@@ -53,6 +53,7 @@ const image = {
 const offer = {
   agentId: "one",
   computer: false,
+  paused: false,
   pauseRevision: 8,
   sent: false,
   supported: true,
@@ -246,6 +247,18 @@ describe("an explicit change request", () => {
       unchanged: () => open,
     });
     expect(editor.refresh).not.toHaveBeenCalled();
+  });
+
+  it("refreshes instead of writing after a missed pause", async () => {
+    rpc.mockResolvedValueOnce({
+      ...offer,
+      paused: true,
+      pauseRevision: 9,
+      supported: false,
+    });
+    await expect(send()).resolves.not.toBe("");
+    expect(editor.refresh).toHaveBeenCalledOnce();
+    expect(rpc).toHaveBeenCalledOnce();
   });
 
   it("checks a confirmed receipt before rejecting an outdated pause revision", async () => {

@@ -443,6 +443,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           L("core.agentPause.paused")
         );
         await expect(read()).resolves.toMatchObject({
+          paused: true,
+          pauseRevision: 1,
           sent: false,
           supported: false,
         });
@@ -453,6 +455,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       }
       await expect(written(conversationId)).resolves.toBe(before + 1);
       await expect(read()).resolves.toMatchObject({
+        paused: false,
         pauseRevision: 2,
         sent: false,
         supported: true,

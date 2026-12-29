@@ -156,6 +156,7 @@ export async function fileChange(
     agentId,
     computer: (await computers?.available(c, { agentId, personId })) === true,
     ...(open === true && code !== undefined ? { code } : {}),
+    paused,
     pauseRevision,
     sent:
       clientId !== undefined &&

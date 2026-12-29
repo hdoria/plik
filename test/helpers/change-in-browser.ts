@@ -666,6 +666,34 @@ async function pauseDuringChange(page: Page, db: Pool): Promise<void> {
     await page.unroute("**/rpc?*", hold);
     await expect(requests()).resolves.toStrictEqual([]);
     await ready();
+    // The editor heard the pause but missed only the resume. An unrelated
+    // computer refresh and an explicit recheck must each restore the draft.
+    const missResume = async () => {
+      observer = page;
+      await allow.check();
+      await pause();
+      await expect(allow.isDisabled()).resolves.toBe(true);
+      await page.evaluate(() => {
+        document.documentElement.dataset.dropPauses = "0";
+      });
+      observer = admin;
+      await resume();
+      await page.locator('html[data-drop-pauses="1"]').waitFor();
+      await page.evaluate(() => {
+        delete document.documentElement.dataset.dropPauses;
+      });
+    };
+    await missResume();
+    await registerElsewhere(page);
+    await panel.locator('.work-panel__body[aria-busy="false"]').waitFor();
+    await expect(allow.isEnabled()).resolves.toBe(true);
+    await expect(page.locator(".paused-banner").count()).resolves.toBe(0);
+    await ready();
+    await missResume();
+    await panel.getByRole("button", { name: "Tentar de novo" }).press("Enter");
+    await ready();
+    await expect(page.locator(".paused-banner").count()).resolves.toBe(0);
+    await expect(requests()).resolves.toStrictEqual([]);
     // This time only the admin sees the two events. The refusal itself
     // must trigger a fresh offer before the person confirms once more.
     observer = admin;

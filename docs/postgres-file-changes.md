@@ -65,3 +65,7 @@ Decision after review of c543851d3. The editor requires an unchanged offer to st
 ## A missed change of destination
 
 Decision after review of d983240b9. A tab can miss a computer grant or revocation. After checking for an existing receipt, refresh a stale offer when the last read disagrees with the editor or when the server refuses the chosen files at write time. Keep the notes if access still holds, display the new destination and require fresh consent. The refresh cannot send anything.
+
+## Losing just the resume event
+
+Decision after review of 3d353b955. A fresh offer reports whether the installation is paused separately from whether the model accepts a file. A read for the current draft may reconcile a missed pause or resume only if no newer pause notification or session change intervened. This changes the local display and never calls the administrative pause operation. While blocked, let the person check again without writing, losing notes or restoring earlier permission.

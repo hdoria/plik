@@ -120,6 +120,7 @@ function checkOffer(
     );
   }
   if (!offer.supported) {
+    refresh();
     throw new OfferUnavailableError();
   }
   if (offer.pauseRevision !== change.pauseRevision) {

@@ -214,6 +214,8 @@ export interface State {
   wikiRev: number // goes up when a wiki page changes: the wiki screens read again
   // Goes up when the AI providers or the default change (PostgreSQL): what shows them reads again.
   aiRev: number
+  // Local ordering of pause events and replacement snapshots, independent of the server revision.
+  pauseRev: number
   connectionsRev: number
   // What is connected, for an agent's page (PostgreSQL): null until one of an owner or admin asks (loadServices).
   services: ConnectionView[] | null
@@ -308,6 +310,7 @@ let state: State = {
   reportsRev: 0,
   wikiRev: 0,
   aiRev: 0,
+  pauseRev: 0,
   connectionsRev: 0,
   services: null,
   computersRev: 0,
@@ -1186,6 +1189,25 @@ export function reportAdmin(s: Pick<State, 'people' | 'you'>): boolean {
   return role === 'owner' || role === 'admin'
 }
 
+function withAgentPause(s: State, paused: boolean): State {
+  const settings = { ...s.settings }
+  if (paused) {
+    settings.paused = true
+  } else {
+    delete settings.paused
+  }
+  return { ...s, settings, pauseRev: s.pauseRev + 1 }
+}
+
+// A server read may repair a missed event. It cannot override news received
+// since it started or change the pause on the server.
+export function reconcileAgentPause(readAt: number, paused: boolean): void {
+  if (!onPostgres() || state.pauseRev !== readAt || (state.settings.paused === true) === paused || window.tucano?.isSignedOut?.() === true) {
+    return
+  }
+  set((s) => withAgentPause(s, paused))
+}
+
 function apply(e: CoreEvent): void {
   // Streamed words and the browser's screen come many times a second: they wake only what shows them.
   if (e.type === 'delta') return stream(e.id, e.text)
@@ -1383,13 +1405,7 @@ function apply(e: CoreEvent): void {
         return { ...s, settings }
       }
       case 'agents_paused': {
-        const settings = { ...s.settings }
-        if (e.paused) {
-          settings.paused = true
-        } else {
-          delete settings.paused
-        }
-        return { ...s, settings }
+        return withAgentPause(s, e.paused)
       }
       case 'settings': {
         // On PostgreSQL a personal change never includes what is the installation's: its picture, and the agents' pause.
@@ -1722,6 +1738,7 @@ export async function start(): Promise<void> {
     return recheckReports({
       ...withSettings({ ...s, you: snap.you, people: snap.people }, withTexts(snap.settings)),
       ready: true,
+      pauseRev: s.pauseRev + 1,
       tasks: null,
       services: null,
       recents: restoredIds('recent', snap.conversations),

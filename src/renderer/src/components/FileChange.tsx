@@ -23,6 +23,7 @@ import {
   isLeve,
   messageById,
   openPanel,
+  reconcileAgentPause,
   useStore,
 } from "../store";
 import { Diff } from "./Diff";
@@ -99,6 +100,7 @@ function draftKey({ scope, viewer, agent, file, threadId }: Target): string {
 
 function useOffer(target: Target | undefined, open: boolean) {
   const ai = useStore((s) => s.aiRev);
+  const pauseRev = useStore((s) => s.pauseRev);
   // Only the open picture needs to refresh its list of versions.
   const revision = useStore((s) => {
     if (!open || target?.file.kind !== "image") {
@@ -114,8 +116,8 @@ function useOffer(target: Target | undefined, open: boolean) {
   });
   const [attempt, setAttempt] = useState(0);
   const query = useMemo(
-    () => ({ ai, attempt, revision, target }),
-    [ai, attempt, revision, target]
+    () => ({ ai, attempt, pauseRev, revision, target }),
+    [ai, attempt, pauseRev, revision, target]
   );
   const [read, setRead] = useState<{
     query: typeof query;
@@ -123,7 +125,7 @@ function useOffer(target: Target | undefined, open: boolean) {
     lost?: boolean;
   }>();
   useEffect(() => {
-    if (!target || (!open && target.off !== undefined)) {
+    if (!target) {
       return () => {
         /* No read to cancel. */
       };
@@ -134,11 +136,24 @@ function useOffer(target: Target | undefined, open: boolean) {
           id: target.file.id,
           open,
         }),
-      (offer) => {
-        setRead({
-          query,
-          offer: offer?.agentId === target.agent.id ? offer : null,
-        });
+      (answer) => {
+        const offer = answer?.agentId === target.agent.id ? answer : null;
+        setRead({ query, offer });
+        if (
+          open &&
+          offer &&
+          typeof offer.paused === "boolean" &&
+          target.scope === sessionScope()
+        ) {
+          const s = getState();
+          if (
+            s.you === target.viewer &&
+            s.panel?.kind === "picture" &&
+            s.panel.id === target.file.id
+          ) {
+            reconcileAgentPause(query.pauseRev, offer.paused);
+          }
+        }
       },
       (again, _lost, reason) => {
         if (again) {
@@ -183,7 +198,7 @@ export function ChangeButton({
 }): ReactNode {
   const target = useTarget(id);
   const { offer, checking } = useOffer(target, false);
-  if (target?.off !== undefined || checking || offer?.supported !== true) {
+  if (checking || offer?.supported !== true) {
     return null;
   }
   return (
@@ -385,9 +400,9 @@ function hint(picture: boolean, n: number): string {
 }
 function usePermission(target: Target, offer: ChangeOffer, checking: boolean) {
   const [consent, setConsent] = useState<ChangeOffer>();
-  const blocked =
-    target.off ??
-    (offer.supported ? undefined : L("ui.fileChange.unavailable"));
+  const blocked = offer.supported
+    ? undefined
+    : (target.off ?? L("ui.fileChange.unavailable"));
   const ready = !checking && blocked === undefined;
   const allowed = ready && consent === offer;
   // A refresh during drawing or the final read invalidates that permission.
@@ -688,6 +703,11 @@ function Editor({
       {here && (
         <div className="picture__foot">
           {feedback}
+          {!checking && !offer.supported && (
+            <button type="button" className="btn btn--sm" onClick={refresh}>
+              {L("ui.conversation.tryAgain")}
+            </button>
+          )}
           <p>{hint(picture, notes.length)}</p>
           {kept.length > 0 && (
             <>
