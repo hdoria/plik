@@ -409,9 +409,8 @@ describe("a connection link from outside", () => {
       button("Cancelar")();
       await settles();
       expect(question()).toStrictEqual([]);
-      expect((invite()?.props.pairing as Pairing).origin).toBe(
-        "https://third.example"
-      );
+      const { pairing } = invite()?.props as { pairing?: Pairing };
+      expect(pairing?.origin).toBe("https://third.example");
     });
 
     it("still waits after a service's way back, which is read at once and leaves the question open", async () => {
