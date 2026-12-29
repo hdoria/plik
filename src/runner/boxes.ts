@@ -53,6 +53,10 @@ export class Box {
           // to close this one. Or it says what nobody asked for.
           link.once("end", stop).on("data", stop);
         },
+        // One that is ending hangs up on whoever had just come, and is on its
+        // way back. Whatever it did open ended with this connection (holder.ts),
+        // so asking again never leaves two.
+        unanswered: "away",
       }
     );
   }
