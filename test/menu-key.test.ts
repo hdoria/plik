@@ -447,6 +447,16 @@ describe("the menu's items that ask something", () => {
     expect(messages()).toHaveLength(2);
   });
 
+  it("say once that nothing copied connects, if Esc closed that", async () => {
+    copied = "something else";
+    choose(servers(), CONNECTS.item, BY_KEY);
+    await passes(FIRST);
+    await givesUp();
+    expect(listeners()).toBe(0);
+    await passes(MOST);
+    expect(messages()).toHaveLength(1);
+  });
+
   it("say once that a link no longer connects, after a yes", async () => {
     vi.stubGlobal(
       "fetch",

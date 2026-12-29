@@ -189,12 +189,14 @@ and Windows that no doesn't count (`src/main/menu-key.ts`): the question comes b
 - Chromium doesn't tell the app that an Enter was let go when it went down in the menu. What the app hears is the key repeating
   on a page of any of its windows, once the question is gone: within 0.2 s of the answer, it is the menu's key. An Enter
   pressed anew takes longer than that to repeat, so its no counts. On Windows the time is 0.45 s: at its slowest, a key there
-  repeats each 0.4 s.
+  repeats each 0.4 s. Windows comes with a wait of 0.5 s before the first repeat. With the shortest one, 0.25 s, a no from an
+  Enter held down that long brings the question back too.
 - On Linux a button counts 0.25 s after its key goes down, so a key let go right after its first repeat answers and is then
   heard nowhere. There, the first no that a button gives in the first second of the question brings it back too. Esc counts at
   once: Linux tells it apart from the button. On Windows a key let go between its first two repeats, 0.03 s apart as it comes,
   still answers.
-- Until that time goes by with no repeat, the page gets none of them, or they would press whatever has the focus there.
+- From the answer until that time goes by with no repeat, the page gets none of them, or they would press whatever has the
+  focus there.
 - A key that is never let go ends the question 10 s after it chose the item.
 - The notice that what was copied is not a link comes back too.
 - A click doesn't go through any of this. Nor does a Mac, where Enter doesn't press a button that is also the one to cancel.

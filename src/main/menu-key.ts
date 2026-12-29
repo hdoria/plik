@@ -9,8 +9,8 @@ import { webContents } from "electron";
 import type { Event, Input, KeyboardEvent } from "electron";
 
 // A key held down repeats more often than this. One pressed anew takes longer
-// to repeat for the first time. At its slowest, Windows lets 0.4 s go by between
-// two repeats.
+// to repeat for the first time, as the systems come. At its slowest, Windows
+// lets 0.4 s go by between two repeats.
 const REPEATS_MS = 200;
 const REPEATS_ON_WINDOWS_MS = 450;
 // On Linux a button counts 0.25 s after its key goes down, so a key let go in
