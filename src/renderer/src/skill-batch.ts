@@ -74,7 +74,9 @@ export type PendingSkillImports = Map<
 export const skillUploadDigest = async (file: SkillUpload): Promise<string> =>
   await digestOf(batchContent([file], []));
 
-type Answer = { results: SkillOutcome[] } | { error: string };
+type Answer =
+  | { results: SkillOutcome[] }
+  | { error: string; uncertain: boolean };
 
 // Only digests and ids survive closing the review. Reopening it and asking for
 // the same files first looks for a receipt, even if the library has changed.
@@ -82,10 +84,9 @@ export async function sendBatch(
   files: SkillUpload[],
   agents: string[],
   pending: PendingSkillImports,
-  current: () => boolean,
-  receiptOnly = false
+  current: () => boolean
 ): Promise<Answer> {
-  const unknown = { error: L("ui.skills.batch.unknown") };
+  const unknown = { error: L("ui.skills.batch.unknown"), uncertain: true };
   const [key, fileDigests] = await Promise.all([
     digestOf(batchContent(files, agents)),
     Promise.all(files.map(skillUploadDigest)),
@@ -118,7 +119,7 @@ export async function sendBatch(
       return { results };
     }
   }
-  if (receiptOnly || !current()) {
+  if (!current()) {
     return unknown;
   }
   pending.set(key, { clientId: batch.clientId, fileDigests });
@@ -128,7 +129,7 @@ export async function sendBatch(
   } catch (error) {
     if (error instanceof RpcRejection && !(error instanceof FailedError)) {
       pending.delete(key);
-      return { error: error.message };
+      return { error: error.message, uncertain: false };
     }
     results = current() ? await lookup().catch(() => null) : null;
   }

@@ -64,14 +64,21 @@ function review(
   activeNames: Set<string>,
   pending: Set<string>
 ): Row[] {
+  const canCheckReceipt = (row: Row) =>
+    row.digest !== undefined && pending.has(row.digest);
+  const pendingNames = new Set(
+    rows.filter(canCheckReceipt).map((row) => row.name)
+  );
   const seen = new Set<string>();
   return rows.map((row) => {
     if (!row.file) {
       return row;
     }
-    const active = activeNames.has(row.name);
-    const canCheckReceipt = row.digest !== undefined && pending.has(row.digest);
-    if (seen.has(row.name) || (active && !canCheckReceipt)) {
+    if (
+      seen.has(row.name) ||
+      (!canCheckReceipt(row) &&
+        (activeNames.has(row.name) || pendingNames.has(row.name)))
+    ) {
       return {
         ...row,
         file: undefined,
@@ -193,14 +200,14 @@ function Review({
       chosen,
       agents,
       session.pending,
-      current,
-      rows.some((row) => selection.has(row.label) && activeNames.has(row.name))
-    ).catch(() => ({ error: L("ui.skills.batch.unknown") }));
+      current
+    ).catch(() => ({ error: L("ui.skills.batch.unknown"), uncertain: true }));
     if (!current()) {
       return;
     }
     setBusy(false);
     if ("error" in answer) {
+      setSubmitted(answer.uncertain);
       setError(answer.error);
       return;
     }
