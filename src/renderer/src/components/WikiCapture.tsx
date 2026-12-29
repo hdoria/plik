@@ -60,7 +60,9 @@ export function WikiCapture({ id }: { id: string }): ReactNode {
       ) {
         return;
       }
-      if (current()) {
+      // A live update can change the setting and change it back while the
+      // confirmation is open. Only send from the channel version shown then.
+      if (current() && getState().conversations.includes(conv)) {
         await callWithTimeout(15_000, "setWikiCapture", {
           conversationId: id,
           on: !on,

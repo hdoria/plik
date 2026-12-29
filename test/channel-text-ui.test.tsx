@@ -668,7 +668,12 @@ describe("the automatic wiki notice beside the field", () => {
     const { WikiCapture } =
       await import("../src/renderer/src/components/WikiCapture");
     await settle(() => {
-      root.render(<WikiCapture id="c" />);
+      root.render(
+        <>
+          <WikiCapture id="c" />
+          <Dialogs />
+        </>
+      );
     });
   });
   afterEach(close);
@@ -684,6 +689,21 @@ describe("the automatic wiki notice beside the field", () => {
     expect(at.querySelector("button")).toBeNull();
     await someoneElse({ wikiCapture: false });
     expect(at.textContent).toBe("");
+  });
+
+  it("asks again after another administrator has enabled and disabled capture", async () => {
+    await click(L("ui.wiki.enable"));
+    await someoneElse({ wikiCapture: true });
+    await someoneElse({ wikiCapture: false });
+    await click(L("ui.wiki.captureConfirm"));
+    expect(timed).not.toHaveBeenCalled();
+
+    timed.mockResolvedValueOnce(undefined);
+    await click(L("ui.wiki.enable"));
+    await click(L("ui.wiki.captureConfirm"));
+    expect(timed.mock.calls).toStrictEqual([
+      [15_000, "setWikiCapture", { conversationId: "c", on: true }],
+    ]);
   });
 
   it("discards a late snapshot after sign-out", async () => {
