@@ -56,6 +56,7 @@ vi.mock(import("../src/renderer/src/rpc"), async (original) => {
   const real = await original();
   return {
     ...real,
+    callWithTimeout: vi.fn<() => Promise<never>>(),
     // oxlint-disable-next-line no-unsafe-type-assertion -- answers as the test says
     call: (async (method: string, params: Asked) =>
       await rpc(method, params)) as typeof real.call,
@@ -68,6 +69,8 @@ vi.mock(import("../src/renderer/src/rpc"), async (original) => {
 });
 
 const { createRoot } = await import("react-dom/client");
+const rpcModule = await import("../src/renderer/src/rpc");
+const timed = vi.mocked(rpcModule.callWithTimeout);
 const store = await import("../src/renderer/src/store");
 const { setServed } = await import("../src/renderer/src/served");
 const { Dialogs } = await import("../src/renderer/src/components/Dialogs");
@@ -656,3 +659,81 @@ describe.each<{ methods?: Method[]; offered: boolean; where: string }>([
     });
   }
 );
+
+describe("the automatic wiki notice beside the field", () => {
+  beforeAll(start);
+  beforeEach(async () => {
+    await begin(["snapshot", "setWikiCapture"]);
+    timed.mockReset();
+    const { WikiCapture } =
+      await import("../src/renderer/src/components/WikiCapture");
+    await settle(() => {
+      root.render(<WikiCapture id="c" />);
+    });
+  });
+  afterEach(close);
+
+  it("tells readers without giving them the switch and follows live changes", async () => {
+    expect(at.textContent).toContain(L("ui.wiki.enable"));
+    await settle(() => {
+      emit({ people: [{ ...ana, role: "member" }, bruno], type: "people" });
+    });
+    expect(at.textContent).toBe("");
+    await someoneElse({ wikiCapture: true });
+    expect(at.textContent).toBe(L("ui.wiki.capture"));
+    expect(at.querySelector("button")).toBeNull();
+    await someoneElse({ wikiCapture: false });
+    expect(at.textContent).toBe("");
+  });
+
+  it("discards a late snapshot after sign-out", async () => {
+    await someoneElse({ wikiCapture: true });
+    let release = nothing;
+    const reading = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    timed.mockRejectedValueOnce(new Error("lost")).mockReturnValueOnce(
+      reading.then(() => ({
+        ...store.getState(),
+        conversations: [{ ...team, wikiCapture: false }],
+      }))
+    );
+    await click(L("ui.wiki.disable"));
+    expect(timed).toHaveBeenCalledTimes(2);
+    Object.assign(window.tucano, { isSignedOut: () => true });
+    try {
+      await settle(() => {
+        release();
+      });
+      expect(at.textContent).toContain(L("ui.wiki.capture"));
+    } finally {
+      Object.assign(window.tucano, { isSignedOut: () => false });
+    }
+  });
+
+  it("rereads a lost answer and never undoes a more recent event", async () => {
+    await someoneElse({ wikiCapture: true });
+    let release = nothing;
+    const reading = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    timed.mockRejectedValueOnce(new Error("lost")).mockReturnValueOnce(
+      reading.then(() => ({
+        ...store.getState(),
+        conversations: [{ ...team, wikiCapture: true }],
+      }))
+    );
+    await click(L("ui.wiki.disable"));
+    expect(timed.mock.calls).toStrictEqual([
+      [15_000, "setWikiCapture", { conversationId: "c", on: false }],
+      [15_000, "snapshot"],
+    ]);
+    expect(at.querySelector("button")?.disabled).toBeTruthy();
+    await someoneElse({ wikiCapture: false });
+    await settle(() => {
+      release();
+    });
+    expect(at.textContent).toBe(L("ui.wiki.enable"));
+    expect(at.querySelector("button")?.disabled).toBeFalsy();
+  });
+});

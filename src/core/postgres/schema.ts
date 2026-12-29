@@ -1248,3 +1248,19 @@ export { skills, skillVersions } from './skills-schema'
 export { teamCardComments, teamCards, teamColumns } from './team-board-schema'
 export { browserSessionTeams, inviteTeams, sharedInviteTeams, teams, teamPeople, teamAgents, teamChannels } from './teams-schema'
 export { whatsappNumbers, whatsappChats, whatsappAccess, whatsappMessages, whatsappEvents } from './whatsapp-schema'
+
+// 0117: one standing instruction per channel and the messages it may still read.
+export const wikiCaptures = pgTable('wiki_captures', {
+  conversationId: text('conversation_id').primaryKey().references(() => conversations.id, { onDelete: 'cascade' }),
+  authorizedBy: text('authorized_by').notNull().references(() => people.id, { onDelete: 'cascade' }),
+  retryAt: int8('retry_at').notNull().default(0)
+})
+
+export const wikiReadings = pgTable('wiki_readings', {
+  messageId: text('message_id').primaryKey().references(() => messages.id, { onDelete: 'cascade' }),
+  conversationId: text('conversation_id').notNull().references(() => wikiCaptures.conversationId, { onDelete: 'cascade' }),
+  queuedAt: int8('queued_at').notNull(),
+  batch: text('batch'),
+  dispatched: boolean('dispatched').notNull().default(false),
+  retried: boolean('retried').notNull().default(false)
+}, (t) => [index('wiki_readings_by_channel').on(t.conversationId, t.batch, t.queuedAt)])

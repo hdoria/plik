@@ -12084,12 +12084,9 @@
   },
   "src/core/postgres/wiki-messages.ts": {
     "curly": {
-      "count": 8
+      "count": 5
     },
     "require-await": {
-      "count": 1
-    },
-    "typescript/consistent-type-definitions": {
       "count": 1
     },
     "typescript/parameter-properties": {

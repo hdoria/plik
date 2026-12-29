@@ -2541,6 +2541,23 @@ export const deleteConversation = (id: string): Promise<void> => fire(L('ui.stor
 // A conversation just left (or set aside) may still be on screen for a moment: nothing to mark then.
 export const markRead = (id: string): void => { void call('markRead', { conversationId: id }).catch(() => undefined) }
 
+// A lost answer to setWikiCapture. Replace only this flag, only on the same
+// channel in the same session, and never replace a newer channel event.
+export async function rereadWikiCapture(id: string): Promise<boolean | undefined> {
+  const revision = conversationRevision(id)
+  const before = state.conversations.find((c) => c.id === id)
+  const { you } = state
+  const team = await callWithTimeout(15_000, 'snapshot')
+  if (!before || state.coreDown || window.tucano.isSignedOut?.() === true || revision !== conversationRevision(id) || state.you !== you || !reportAdmin(state)) { return undefined }
+  const current = state.conversations.find((c) => c.id === id)
+  if (current !== before) { return current && current.wikiCapture === true }
+  const found = team.conversations.find((c) => c.id === id)
+  if (!found) { return undefined }
+  const on = found.wikiCapture === true
+  set((s) => ({ ...s, conversations: s.conversations.map((c) => c === before ? { ...c, wikiCapture: on } : c) }))
+  return on
+}
+
 // Who answers here, as the server has it now: what this page missed comes in as news. The answer keeps its place among
 // the events of the line, so nothing newer is undone. Not read, the page stays as it was.
 const readTeam = async (): Promise<void> => {

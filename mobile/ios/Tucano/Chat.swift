@@ -44,6 +44,9 @@ struct ChatScreen: View {
                     PausedOver(conversationId: conversationId, thread: threadRootId)
                     ReplyAttempts(conversationId: conversationId, thread: threadRootId)
                 }
+                if store.conversation(conversationId)?.wikiCapture == true {
+                    Text("A IA lê as mensagens deste canal para propor mudanças na wiki.").font(.footnote).foregroundStyle(.secondary).padding(.horizontal).padding(.vertical, 6)
+                }
                 Composer(conversationId: conversationId, thread: threadRootId, draft: store.draft(conversationId, thread: threadRootId), standing: standing)
             }
         }
