@@ -8,20 +8,7 @@ import { personHandles } from "./people-rules";
 // A call to the whole channel must stand on its own. In particular, don't alert
 // everyone for a URL, email, or the start of a longer name with an accent.
 const WHOLE_HANDLE =
-  /(?:^|[\s([{"'“‘*>~,:;!?—–\p{Extended_Pictographic}])@(?<handle>[a-z]+)(?![\p{L}\p{N}\p{M}_@/-]|\.[\p{L}\p{N}])/giu;
-
-export function mentionsChannel(text: string): boolean {
-  if (!text.includes("@")) {
-    return false;
-  }
-  const plain = text.replaceAll(CODE_SPANS, " ");
-  for (const [, handle = ""] of plain.matchAll(WHOLE_HANDLE)) {
-    if (isChannelMention(handle)) {
-      return true;
-    }
-  }
-  return false;
-}
+  /(?<before>^|[\s([{"'“‘*>~,:;!?—–\p{Extended_Pictographic}])@(?<handle>[a-z]+)(?![\p{L}\p{N}\p{M}_@/-]|\.[\p{L}\p{N}])/giu;
 
 // How much of what follows an @ is read for a whole name.
 const NAME_ROOM = 200;
@@ -50,30 +37,24 @@ const fold = (s: string): string =>
 // may have hundreds of thousands of them, so its text is folded once, and not
 // again for each. Folding neither adds nor takes an @: the nth of one text is the
 // nth of the other.
-function callsIn(text: string): Call[] {
+function* callsIn(text: string, pattern = MENTION): Generator<Call> {
   const plain = text.replaceAll(CODE_SPANS, " ");
   const folded = fold(plain).replaceAll(/[ \t]+/gu, " ");
   // Just past the same @ in each text.
   let here = 0;
   let there = 0;
-  const calls: Call[] = [];
-  for (const m of plain.matchAll(MENTION)) {
+  for (const m of plain.matchAll(pattern)) {
     const [, before = "", handle = ""] = m;
-    // Even when the sender cannot notify the channel, these never name a person.
-    if (isChannelMention(handle)) {
-      continue;
-    }
     const start = m.index + before.length + 1;
     while (here < start) {
       here = plain.indexOf("@", here) + 1;
       there = folded.indexOf("@", there) + 1;
     }
-    calls.push({
+    yield {
       after: folded.slice(there, there + NAME_ROOM),
       handle: handle.toLowerCase(),
-    });
+    };
   }
-  return calls;
 }
 
 const named = <P extends Pick<Person, "name">>(person: P): Named<P> => {
@@ -84,6 +65,35 @@ const named = <P extends Pick<Person, "name">>(person: P): Named<P> => {
     spelled: words.length > 1 ? words.join(" ") : "",
   };
 };
+
+const spells = (after: string, name: string): boolean =>
+  name !== "" &&
+  after.startsWith(name) &&
+  !/[a-z0-9_-]/u.test(after.charAt(name.length));
+
+// A spelled name such as "@All Lima" addresses that person. A separate
+// "@all" in the same message still reaches the channel.
+export function mentionsChannel(
+  text: string,
+  people: Pick<Person, "name">[] = []
+): boolean {
+  if (!text.includes("@")) {
+    return false;
+  }
+  let names: string[] | undefined;
+  for (const { after, handle } of callsIn(text, WHOLE_HANDLE)) {
+    if (isChannelMention(handle)) {
+      names ??= people
+        .map(named)
+        .filter((x) => x.spelled !== "" && isChannelMention(x.first))
+        .map((x) => x.spelled);
+      if (!names.some((name) => spells(after, name))) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
 
 const firstWord = (s: string): string => s.split(" ", 1)[0] ?? "";
 
@@ -134,11 +144,10 @@ export function mentionedPeople(
     }
     const spelled = names
       .get(firstWord(after))
-      ?.find(
-        (x) =>
-          after.startsWith(x.spelled) &&
-          !/[a-z0-9_-]/u.test(after.charAt(x.spelled.length))
-      );
+      ?.find((x) => spells(after, x.spelled));
+    if (!spelled && isChannelMention(handle)) {
+      continue;
+    }
     // A handle two people share (names from before they had to differ) calls
     // neither: no guessing.
     const shared = fulls.get(handle) ?? firsts.get(handle) ?? [];
@@ -159,7 +168,7 @@ export function toPeopleOnly(
   agents: Pick<Agent, "handle">[]
 ): boolean {
   const taken = handlesOf(agents);
-  const calls = callsIn(text);
+  const calls = [...callsIn(text)];
   if (calls.some(({ handle }) => taken.has(handle))) {
     return false;
   }
@@ -167,9 +176,8 @@ export function toPeopleOnly(
   return calls.some(({ after, handle }) =>
     all.some(
       (x) =>
-        x.first === handle ||
-        x.full === handle ||
-        (x.spelled !== "" && after.startsWith(x.spelled))
+        spells(after, x.spelled) ||
+        (!isChannelMention(handle) && (x.first === handle || x.full === handle))
     )
   );
 }

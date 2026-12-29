@@ -25,6 +25,24 @@ const called = (text: string): string[] =>
   mentionedPeople(text, everyone, []).map(({ id }) => id);
 
 describe("the people a message calls", () => {
+  it.each(["All", "Everyone"])(
+    "recognizes a full name starting with %s",
+    (first) => {
+      const short = person("one", `${first} Lima`);
+      const long = person("two", `${first} Lima Santos`);
+      const people = [short, long];
+      const text = `@${first.toUpperCase()}  Líma Santos, please`;
+      expect(mentionedPeople(text, people, [])).toStrictEqual([long]);
+      expect(toPeopleOnly(text, people, [])).toBeTruthy();
+      expect(mentionsChannel(text, people)).toBeFalsy();
+      expect(mentionsChannel(`${text} @all`, people)).toBeTruthy();
+      expect(mentionedPeople(`@${first} Limas`, people, [])).toStrictEqual([]);
+      expect(toPeopleOnly(`@${first} Limas`, people, [])).toBeFalsy();
+      expect(mentionsChannel(`@${first} Limas`, people)).toBeTruthy();
+      expect(mentionedPeople(`\`${text}\``, people, [])).toStrictEqual([]);
+    }
+  );
+
   it("keeps channel handles out of individual name lookups", () => {
     const people = [person("a", "All Lima"), person("b", "Everyone")];
     expect(mentionedPeople("@ALL @everyone", people, [])).toStrictEqual([]);

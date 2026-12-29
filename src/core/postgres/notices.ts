@@ -77,7 +77,8 @@ export async function insertNotices(
   }
   // Only a person can call the whole channel. The readers already include
   // every eligible follower, even when someone also named them individually.
-  const channel = author.kind === "person" && mentionsChannel(message.text);
+  const channel =
+    author.kind === "person" && mentionsChannel(message.text, to.everyone);
   const named = channel ? [] : await calledBy(c, message.text, to.everyone);
   const called = channel ? [...shown] : named.filter((id) => shown.has(id));
   const all =

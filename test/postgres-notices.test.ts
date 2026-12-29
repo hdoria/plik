@@ -305,6 +305,17 @@ describe.skipIf(!PROOF)("messages to read on PostgreSQL", () => {
     await expect(said(reader)).resolves.toStrictEqual([`mention ${reader.at}`]);
   });
 
+  it("keeps a person's full name distinct from a separate channel mention", async () => {
+    const ana = await newcomer();
+    const reader = await newcomer("member", "Everyone Souza");
+    const id = await room([ana, reader]);
+    await say(ana, id, "@Everyone Souza, hi");
+    expect(told()).toStrictEqual([reader.id]);
+    await quiet();
+    await say(ana, id, "@Everyone Souza, hi @all");
+    expect(told()).toStrictEqual([owner.id, reader.id].toSorted());
+  });
+
   it("does not send a channel mention on behalf of an agent", async () => {
     const bia = await newcomer();
     const all = await newcomer("member", "All Lima");
@@ -312,6 +323,9 @@ describe.skipIf(!PROOF)("messages to read on PostgreSQL", () => {
     const id = await room([bia, all, everyone]);
     await answer(id, "You can type @all or @everyone");
     expect(told()).toStrictEqual([]);
+    await answer(id, "Hi @All Lima");
+    expect(told()).toStrictEqual([all.id]);
+    await quiet();
     await answer(id, `@ALL @everyone ${bia.at} ${all.at}`);
     expect(told()).toStrictEqual([all.id, bia.id].toSorted());
     await expect(kept(everyone)).resolves.toBe(0);

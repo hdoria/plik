@@ -16,6 +16,7 @@ Segue uma thread quem escreveu a primeira mensagem, quem escreveu nela e quem fo
 
 - Ninguém recebe aviso do que escreveu. Quem é chamado numa thread que já segue recebe um aviso só, o de menção.
 - No menu de `@`, escolha **Pessoas do canal**. Os dois atalhos aceitam maiúsculas e minúsculas e valem fora de código. Usar os dois ou marcar alguém também pelo nome gera um único aviso por pessoa.
+- Se alguém se chama All Lima, tanto `@All Lima` quanto `@alllima` chamam só essa pessoa. Para avisar o canal também, acrescente um `@all` separado. A mesma regra vale para nomes que começam com Everyone.
 - Para um agente responder, chame-o pelo nome na mesma mensagem, como em `@all @lia pode resumir?`. Uma resposta de agente pode chamar pessoas pelo nome, mas não aciona a menção coletiva.
 - `@nome` segue as regras do resto do chat (`src/core/person-mentions.ts`): vale o primeiro nome, o nome inteiro ou o nome sem espaços, fora de trechos de código. O nome de duas pessoas, ou o que um agente usa, não chama ninguém.
 - Um agente também chama e responde. Se a resposta dele avisa só algumas pessoas, só elas recebem.
