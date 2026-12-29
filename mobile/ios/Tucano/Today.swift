@@ -75,7 +75,7 @@ struct TodayScreen: View {
 
     private var hello: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(Date.now.formatted(.dateTime.weekday(.wide).day().month(.wide)).firstCapitalized)
+            Text(Date.now.said(.dateTime.weekday(.wide).day().month(.wide)).firstCapitalized)
                 .textStyle(.detail, .semibold).foregroundStyle(Theme.text3)
             Text(greeting).titleStyle(.screen).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)

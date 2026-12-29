@@ -216,7 +216,7 @@ struct SkillEditor: View {
                 Section("A receita (Markdown)") {
                     TextEditor(text: $desk.form.body).font(.callout.monospaced()).foregroundStyle(ink).frame(minHeight: 220)
                     if form.excess > 0 {
-                        Text("Receita longa: \(form.length.formatted()) caracteres, \(form.excess.formatted()) acima do recomendado de \(SkillForm.recommended.formatted()). Recomendamos encurtar; a receita inteira será mantida.")
+                        Text("Receita longa: \(form.length.said()) caracteres, \(form.excess.said()) acima do recomendado de \(SkillForm.recommended.said()). Recomendamos encurtar; a receita inteira será mantida.")
                             .font(.footnote).foregroundStyle(Theme.warn)
                     }
                 }

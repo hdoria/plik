@@ -1067,7 +1067,7 @@ private struct SendFiles: View {
     }
 
     private var title: Text {
-        let names = offer.agents.map(\.name).formatted(.list(type: .and))
+        let names = offer.agents.map(\.name).said()
         if offer.takesTurns { return Text("Enviar os arquivos para \(names). Só um por vez roda código") }
         return Text(offer.any ? "Enviar os arquivos para \(names)" : "Enviar imagens e PDFs para \(names)")
     }

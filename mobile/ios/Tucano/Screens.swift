@@ -424,7 +424,7 @@ struct UsageBar: View {
 
     // 190k, 20,2 mi, 20 bi: the way the desktop says it (20.2M in English).
     static func tokens(_ n: Double) -> String {
-        func one(_ v: Double) -> String { v.formatted(.number.precision(.fractionLength(0...1))) }
+        func one(_ v: Double) -> String { v.said(.number.precision(.fractionLength(0...1))) }
         if n >= 1_000_000_000 { return String(localized: "\(one(n / 1_000_000_000)) bi") }
         if n >= 1_000_000 { return String(localized: "\(one(n / 1_000_000)) mi") }
         if n >= 1000 { return "\(Int(n / 1000))k" }
