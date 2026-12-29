@@ -236,15 +236,20 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         },
       };
     };
-    // Asked for, and past the first look at who asks, each in its turn: only
-    // then is another one asked for the same thing waited for.
-    const inTurn = async <T>(asked: (() => Promise<T>)[]) => {
+    // The first one is with the service, held by `lists`, and the others wait
+    // for it, each in its turn: past its own look at who asks. The first gives
+    // several connections back on its way, and none once it is there. So only
+    // from then on is the next one given back that of whoever just asked.
+    const inTurn = async <T>(
+      lists: ReturnType<typeof holdLists>,
+      asked: (() => Promise<T>)[]
+    ) => {
       const going: Promise<T>[] = [];
       for (const ask of asked) {
         const looked = once(pool, "release");
         going.push(ask());
         // oxlint-disable-next-line no-await-in-loop -- one behind the other, on purpose
-        await looked;
+        await (going.length === 1 ? lists.here(1) : looked);
       }
       return going;
     };
@@ -444,10 +449,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     it("is one when both arrive together, and the service is asked by one", async () => {
       const s = serving();
       const lists = holdLists();
-      const both = await inTurn([
-        async () => await s.connect("lost"),
-        async () => await s.connect("lost"),
-      ]);
+      const both = [s.connect("lost"), s.connect("lost")];
       await lists.here(1);
       lists.release();
       const [first, second] = await Promise.all(both);
@@ -468,31 +470,61 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(written()).resolves.toStrictEqual(["connector.connected"]);
     }, 60_000);
 
-    it("tries by itself when the one it waited for got a no", async () => {
-      const s = serving();
-      const lists = holdLists();
-      const all = await inTurn([
-        async () => await refusal(s.connect("lost")),
-        async () => await refusal(s.connect("lost")),
-        async () => await refusal(s.connect("lost", { token: OTHER_TOKEN })),
-      ]);
-      await lists.here(1);
-      lists.release(true);
-      await expect(Promise.all(all)).resolves.toStrictEqual([
-        { message: L("core.remote.unreachable") },
-        { message: "ok" },
-        CONFLICT,
-      ]);
-      await expect(s.names()).resolves.toStrictEqual(["Tracker"]);
-    }, 60_000);
+    // Any of those waiting may try next. Whichever it is, the service is asked
+    // about that one, and no more than one is connected. Here they go in the
+    // order they asked, which is how each case picks the next one.
+    it.each<
+      [what: string, next: Asked, then: Asked, answers: unknown[], left: string]
+    >([
+      [
+        "the same one",
+        {},
+        { token: OTHER_TOKEN },
+        [{ message: "ok" }, CONFLICT],
+        "Tracker",
+      ],
+      [
+        "one with another key, that the service refuses",
+        { token: OTHER_TOKEN },
+        {},
+        [WRONG_KEY, { message: "ok" }],
+        "Tracker",
+      ],
+      [
+        "one with another name, that the service takes",
+        { name: "Support desk" },
+        {},
+        [{ message: "ok" }, CONFLICT],
+        "Support desk",
+      ],
+    ])(
+      "tries by itself when the one it waited for got a no: %s",
+      async (_what, next, then, answers, left) => {
+        const s = serving();
+        const lists = holdLists();
+        const all = await inTurn(
+          lists,
+          [{}, next, then].map(
+            (other) => async () => await refusal(s.connect("lost", other))
+          )
+        );
+        lists.release(true);
+        await expect(Promise.all(all)).resolves.toStrictEqual([
+          { message: L("core.remote.unreachable") },
+          ...answers,
+        ]);
+        await expect(s.names()).resolves.toStrictEqual([left]);
+        await expect(written()).resolves.toStrictEqual(["connector.connected"]);
+      },
+      60_000
+    );
 
     it("tells nothing to who lost access while it waited", async () => {
       const s = serving();
       const person = await joins("admin");
       const lists = holdLists();
       const lose = async () => await refusal(s.connect("lost", {}, person));
-      const both = await inTurn([lose, lose]);
-      await lists.here(1);
+      const both = await inTurn(lists, [lose, lose]);
       await admin.suspendPerson(owner, person);
       await admin.reactivatePerson(owner, person);
       lists.release();
