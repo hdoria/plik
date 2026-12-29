@@ -41,7 +41,7 @@ import { serveWikiSources } from "../src/server/postgres-wiki-sources";
 import type { LimitWarning } from "../src/shared/ai-limit";
 import type { Doc, DocFolder, FolderAccess } from "../src/shared/docs";
 import { L } from "../src/shared/lang";
-import type { PushLevel } from "../src/shared/push";
+import type { PushLevel, PushNote } from "../src/shared/push";
 import type { Inbox, WikiSource } from "../src/shared/types";
 import { openPage } from "./helpers/postgres-page";
 import type { Page } from "./helpers/postgres-page";
@@ -95,6 +95,8 @@ interface Device {
   id: string;
   keys: { auth: string; p256dh: string };
   page: Page;
+  // Its page again, on another line.
+  reopen: () => Promise<Page>;
   subscribe: (
     level: PushLevel,
     more?: Record<string, unknown>
@@ -110,6 +112,14 @@ interface Device {
 
 const levelOn = async ({ page }: Device): Promise<unknown> =>
   await page.call("webPush", {});
+
+// The desktop app on that device, told of this much down its own page.
+const pick = async (
+  { page }: Device,
+  level: PushLevel,
+  lang = "en"
+): Promise<unknown> =>
+  await page.call("setWebPush", { desktop: true, lang, level });
 
 const inboxNews = (device: Device): number =>
   device.page.events().filter((e) => e.type === "inbox").length;
@@ -181,6 +191,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         id: deviceIdOf(key) ?? "",
         keys: browser.keys,
         page,
+        reopen: async () => {
+          const next = await openPage(base, { cookie: `tucano=${key}` });
+          opened.push(next);
+          return next;
+        },
         subscribe: async (level, more = {}) =>
           await page.call(
             "setWebPush",
@@ -402,6 +417,36 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     const freeFiles = async (): Promise<void> => {
       await sql.query("DELETE FROM message_attachments");
     };
+    const inApp = async (personId: string): Promise<Device> => {
+      const device = await enter(personId);
+      await pick(device, "all");
+      return device;
+    };
+    // What a page was handed until now. What it asks is answered on the same
+    // line, after all that went down it before.
+    const handed = async (page: Page): Promise<PushNote[]> => {
+      await settle();
+      await page.call("webPush", {});
+      return page
+        .events()
+        .flatMap((event) => (event.type === "notice" ? [event.note] : []));
+    };
+    const bodies = async ({ page }: Device): Promise<string[]> => {
+      const notes = await handed(page);
+      return notes.map(({ body }) => body);
+    };
+
+    // Its line ends here a moment after the page closes it.
+    const missed = async (app: Device, channel: string): Promise<string> => {
+      app.page.close();
+      let message = "";
+      await vi.waitFor(async () => {
+        message = await say(boss, channel, "one");
+        expect(push.desktop.waiting(app.id)).toBe(1);
+      });
+      return message;
+    };
+
     const notesOf = (device: Device): unknown[] =>
       got
         .filter(({ endpoint }) => endpoint === device.endpoint)
@@ -1555,28 +1600,24 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
     });
 
-    describe("a device signed out of here", () => {
-      const WAYS: [string, (device: Device, id: string) => Promise<unknown>][] =
-        [
-          ["turned off", async (one) => await one.subscribe("off")],
-          [
-            "disconnected",
-            async (one) => await one.page.call("removeDevice", { id: one.id }),
-          ],
-          [
-            "suspended",
-            async (_, id) => await boss.page.call("suspendPerson", { id }),
-          ],
-          [
-            "removed",
-            async (_, id) => await boss.page.call("removePerson", { id }),
-          ],
-          [
-            "gone on their own",
-            async (one) => await one.page.call("leave", {}),
-          ],
-        ];
+    const WAYS: [string, (device: Device, id: string) => Promise<unknown>][] = [
+      ["turned off", async (one) => await one.subscribe("off")],
+      [
+        "disconnected",
+        async (one) => await one.page.call("removeDevice", { id: one.id }),
+      ],
+      [
+        "suspended",
+        async (_, id) => await boss.page.call("suspendPerson", { id }),
+      ],
+      [
+        "removed",
+        async (_, id) => await boss.page.call("removePerson", { id }),
+      ],
+      ["gone on their own", async (one) => await one.page.call("leave", {})],
+    ];
 
+    describe("a device signed out of here", () => {
       it.each(WAYS)(
         "is told nothing more, not even what was waiting: %s",
         async (_, end) => {
@@ -1596,6 +1637,163 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           ]);
         }
       );
+    });
+
+    describe("the desktop app", () => {
+      beforeEach(async () => {
+        await sql.query("DELETE FROM push_devices");
+      });
+
+      it("is told of the same, down its own page alone, and no push service hears of it", async () => {
+        const [bia, caio] = [await newcomer(), await newcomer()];
+        const [all, mine] = [await inApp(bia), await inApp(bia)];
+        const [browser, other] = [await enter(bia), await inApp(caio)];
+        await pick(mine, "mine");
+        await expect(levelOn(mine)).resolves.toMatchObject({ level: "mine" });
+        await expect(levelOn(browser)).resolves.toMatchObject({ level: "off" });
+        const channel = await room(bia);
+        await say(boss, channel, "good morning");
+        await say(boss, channel, `@${nameOf(bia)} look at this`);
+        const pair = await boss.page.call<string>("openPair", {
+          personId: bia,
+        });
+        await say(boss, pair, "just the two of us");
+        await expect(bodies(all)).resolves.toStrictEqual([NEW, NAMED, DIRECT]);
+        await expect(bodies(mine)).resolves.toStrictEqual([NAMED, DIRECT]);
+        // Neither someone else's app nor her browser, which never asked.
+        await expect(bodies(other)).resolves.toStrictEqual([]);
+        await expect(bodies(browser)).resolves.toStrictEqual([]);
+        expect(got).toStrictEqual([]);
+      });
+
+      it("says only that something came, in the language of the device", async () => {
+        const bia = await newcomer();
+        const app = await enter(bia);
+        await pick(app, "all", "pt");
+        const channel = await room(bia);
+        await say(boss, channel, `@${nameOf(bia)} the secret is 42`);
+        await expect(handed(app.page)).resolves.toStrictEqual([
+          {
+            again: true,
+            body: "Mencionaram você.",
+            conversationId: channel,
+            tag: `mention:${channel}`,
+            title: "Pomar",
+          },
+        ]);
+      });
+
+      it("isn't told of the conversation in sight, and is once the window is behind another", async () => {
+        const bia = await newcomer();
+        const app = await inApp(bia);
+        const channel = await room(bia);
+        await app.view(channel);
+        await say(boss, channel, "one");
+        await expect(bodies(app)).resolves.toStrictEqual([]);
+        // Minimized, closed or behind another, its page says that it is out of sight.
+        await app.view(channel, true);
+        await say(boss, channel, "two");
+        await expect(bodies(app)).resolves.toStrictEqual([NEW]);
+      });
+
+      it.each(WAYS)("is told nothing more, once it was %s", async (_, end) => {
+        const [bia, caio] = [await newcomer(), await newcomer()];
+        const [app, other] = [await inApp(bia), await inApp(caio)];
+        const channel = await room(bia, caio);
+        await say(boss, channel, "one");
+        await expect(bodies(app)).resolves.toStrictEqual([NEW]);
+        await end(app, bia);
+        const { rows } = await sql.query(
+          "SELECT 1 FROM push_devices d JOIN person_keys k ON k.hash = d.key_hash WHERE k.person_id = $1",
+          [bia]
+        );
+        expect(rows).toStrictEqual([]);
+        await say(boss, channel, "two");
+        await expect(bodies(other)).resolves.toStrictEqual([NEW, NEW]);
+        expect(
+          app.page.events().filter(({ type }) => type === "notice")
+        ).toHaveLength(1);
+      });
+
+      it("is told of nothing for whoever signs in there next, until they choose", async () => {
+        const [bia, caio] = [await newcomer(), await newcomer()];
+        const first = await inApp(bia);
+        await first.page.call("removeDevice", { id: first.id });
+        const next = await enter(caio);
+        await expect(levelOn(next)).resolves.toMatchObject({ level: "off" });
+        const channel = await room(bia, caio);
+        await say(boss, channel, "for both");
+        await expect(bodies(next)).resolves.toStrictEqual([]);
+      });
+
+      it("gets what came while it was away once its page is back, a few at most", async () => {
+        const bia = await newcomer();
+        const app = await inApp(bia);
+        const rooms = [
+          await room(bia),
+          await room(bia),
+          await room(bia),
+          await room(bia),
+        ];
+        await missed(app, rooms[0] ?? "");
+        await say(boss, rooms[1] ?? "", "two");
+        await say(boss, rooms[2] ?? "", "two");
+        await say(boss, rooms[3] ?? "", `@${nameOf(bia)} two`);
+        const page = await app.reopen();
+        const back = await handed(page);
+        expect(back.map(({ body }) => body)).toStrictEqual([NAMED, NEW, NEW]);
+      });
+
+      const MEANWHILE: [
+        string,
+        (reader: Device, channel: string) => Promise<unknown>,
+      ][] = [
+        [
+          "read it on another device",
+          async ({ page }, conversationId) =>
+            await page.call("markRead", { conversationId }),
+        ],
+        [
+          "left the channel",
+          async ({ page }, id) => await page.call("leaveChannel", { id }),
+        ],
+        [
+          "turned it off",
+          async () => await sql.query("DELETE FROM push_devices"),
+        ],
+      ];
+
+      it.each(MEANWHILE)(
+        "is told of nothing on its return when its person %s",
+        async (_, change) => {
+          const bia = await newcomer();
+          const [app, reader] = [await inApp(bia), await enter(bia)];
+          const channel = await room(bia);
+          await missed(app, channel);
+          await change(reader, channel);
+          await settle();
+          const page = await app.reopen();
+          await expect(handed(page)).resolves.toStrictEqual([]);
+        }
+      );
+
+      it("isn't handed again what its own page said it took", async () => {
+        const bia = await newcomer();
+        const app = await inApp(bia);
+        const channel = await room(bia);
+        await say(boss, channel, "one");
+        await handed(app.page);
+        const [id] = app.page
+          .events()
+          .flatMap((event) => (event.type === "notice" ? [event.id] : []));
+        // Somebody else's page can't say it for this one.
+        await boss.page.call("noticeTaken", { id });
+        expect(push.desktop.waiting(app.id)).toBe(1);
+        await app.page.call("noticeTaken", { id });
+        expect(push.desktop.waiting(app.id)).toBe(0);
+        const page = await app.reopen();
+        await expect(handed(page)).resolves.toStrictEqual([]);
+      });
     });
 
     describe("a notice that waits for another try", () => {

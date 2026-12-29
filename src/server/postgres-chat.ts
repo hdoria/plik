@@ -69,6 +69,7 @@ import { AgentRefusal, type AgentLimits } from '../shared/agents'
 import { guestOf } from '../shared/arrival'
 import { AdministrationRefusal } from '../shared/administration'
 import { L } from '../shared/lang'
+import type { PushNote } from '../shared/push'
 import { isPersonalFold, isTheme } from '../shared/people-view'
 import { isPersonPictureContent } from '../shared/person-picture'
 import { isVersion } from '../shared/release-notes'
@@ -298,6 +299,8 @@ export class PostgresChatPages {
   private readonly watching = new Set<() => void>()
   // Told of each conversation where a reply was queued, began or ended (onReplies).
   private readonly followingReplies = new Set<(conversationId: string) => void>()
+  // Told of each device that opened a line (onLine).
+  private readonly opening = new Set<(device: string) => void>()
   private agentVoice = false
   private accessRevision = 0
   // The latest news of access and of teams on their way out, so the older of the two never arrives last.
@@ -707,7 +710,29 @@ export class PostgresChatPages {
   // An event for every open page, or only for one person's, after the events they already had: a change another
   // module committed (an invite made or taken back, a person's own settings).
   tell(event: CoreEvent, personId?: string): void {
-    for (const line of this.lines.values()) if (!personId || line.person === personId) tell(line, event)
+    PostgresChatPages.tellLines([...this.lines.values()].filter((line) => !personId || line.person === personId), event)
+  }
+
+  private static tellLines(lines: Line[], event: CoreEvent): void {
+    for (const line of lines) {
+      tell(line, event)
+    }
+  }
+
+  // A notice for the desktop app, down the latest line of that device alone, once its opening went out. False when it
+  // has none: signed out, disconnected, or away.
+  giveNotice(device: string, id: string, note: PushNote): boolean {
+    const line = [...this.lines.values()].findLast((l) => l.device === device && !l.muted && !l.phone)
+    if (line === undefined) {
+      return false
+    }
+    PostgresChatPages.tellLines([line], { type: 'notice', id, note })
+    return true
+  }
+
+  // `fn` hears of each device whose page opened a line.
+  onLine(fn: (device: string) => void): void {
+    this.opening.add(fn)
   }
 
   // This person's settings changed (their theme): each of their pages hears them as an opening would read them from
@@ -799,6 +824,11 @@ export class PostgresChatPages {
     }
     const line: Line = { person: person.id, ...(device !== undefined ? { device } : {}), muted: false, session, send, reopen, end: close, access: 0, waiting: true, word: 0, holding: 1, held: [], reading: false, ended: false, unsent: stream.unsent, running: 0, overdue: 0, less: [], lessBytes: 0, more: 0, gone: new AbortController(), open: () => !res.destroyed && res.socket?.destroyed === false, phone: !isPage(req.headers['user-agent']), former: '', manages: false }
     this.lines.set(id, line)
+    if (device !== undefined) {
+      for (const fn of this.opening) {
+        fn(device)
+      }
+    }
     stream.write(`event: hello\ndata: ${id}\n\n`)
     // A page that never asks for its opening (not the bridge): the events go out without it after a while.
     const letGo = setTimeout(() => {

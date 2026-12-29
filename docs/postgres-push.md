@@ -10,7 +10,7 @@ A escolha fica em **Pessoas e papéis**, no cartão **Avisos com o app fechado**
 | O que é para mim | Pedido de aprovação, pergunta de um agente, menção, resposta em thread que ela acompanha, o que lhe escrevem numa conversa direta, seja pessoa ou agente, documento que espera a aprovação dela e, para quem administra, proposta de mudança da wiki e limite mensal de IA perto do fim. |
 | Nada | Nenhum aviso. É como todo aparelho começa. |
 
-O navegador só pergunta se pode avisar quando a pessoa escolhe uma das duas primeiras.
+O navegador só pergunta se pode avisar quando a pessoa escolhe uma das duas primeiras. O app de mesa não tem o que perguntar: mostra um aviso de amostra, que também diz se o computador deixa.
 
 ## Onde funciona
 
@@ -19,7 +19,7 @@ O navegador só pergunta se pode avisar quando a pessoa escolhe uma das duas pri
 - No iPhone e no iPad, só depois de pôr a página na Tela de Início, que é uma regra da Apple. O cartão explica como.
 - Só com o endereço em HTTPS. `localhost` também serve, para testar.
 - A Apple recusa o aviso de um servidor cujo `TUCANO_URL` tem nome só da rede interna, como `https://chat.internal`: o Safari não é avisado.
-- O app de mesa ainda não mostra o cartão nem estes avisos.
+- No [app de mesa](desktop-client.md), no Mac, no Windows e no Linux, com a janela fechada, minimizada ou atrás de outra. [Como funciona](#no-app-de-mesa).
 
 Não é preciso conta, chave nem variável nova. O servidor precisa alcançar por HTTPS o serviço de avisos de cada navegador: `fcm.googleapis.com`, `*.push.services.mozilla.com`, `*.notify.windows.com` e `*.push.apple.com`.
 
@@ -37,7 +37,7 @@ A chave com que o servidor se identifica (RFC 8292) sai da chave do próprio ser
 
 - Só quem ficou com a mensagem por ler. Quem não lê a conversa, ou não lê aquele trecho do histórico, não é avisado.
 - A mensagem de uma rotina que não avisa a pessoa só chega se houver nela uma aprovação ou uma pergunta para ela.
-- Não é avisado quem está com a conversa aberta na tela. Outra aba na frente ou o celular bloqueado não contam como tela: o que chega nessa hora fica por ler, e o aparelho avisa.
+- Não é avisado quem está com a conversa aberta na tela. Outra aba na frente ou o celular bloqueado não contam como tela: o que chega nessa hora fica por ler, e o aparelho avisa. No app de mesa, conta só a janela em uso: atrás de outra, minimizada ou com outro servidor na frente, a conversa não está na tela.
 - Mensagem repetida ou que não gravou não avisa ninguém.
 - A nota de uma [rotina que falhou](postgres-routines.md#dispatch-and-recovery) é uma mensagem do agente e avisa como as outras. Na conversa direta com ele, avisa o dono da rotina nas duas opções. Num canal, avisa quem acompanha a rotina, ou o dono, se ela é só dele, e só em "Tudo".
 
@@ -76,6 +76,18 @@ Quando os arquivos das conversas passam de 80% do [espaço da equipe](server.md#
 - Avisa uma vez a cada subida, e não a cada arquivo. Se alguém abriu espaço e ele voltou a passar de 80%, avisa de novo.
 - O aviso não diz de quem são os arquivos nem quanto já foi usado. O toque abre **Pra você**, que diz quanto e leva a **Uso**, onde se libera espaço.
 
+## No app de mesa
+
+Nenhum serviço de avisos chega ao app de mesa. Quem entrega é o próprio servidor, pela ligação que a página dele já mantém, e o app mostra o aviso do sistema. A janela fechada não encerra a página: só **Sair**, no menu do app, encerra.
+
+- A escolha é daquele app, naquele computador e naquele servidor. Quem também liga os avisos no navegador do mesmo computador recebe dois, um de cada, porque são dois aparelhos.
+- O aviso, quem o recebe e quando ele para são os mesmos do navegador. Ele só desce pela ligação do aparelho que o escolheu, e a frase nunca passa por um serviço de fora.
+- O toque traz a janela de volta, no servidor que avisou e na conversa, no documento, na proposta ou na página. Com mais de um servidor no app, o título leva também o endereço de cada um.
+- Se o computador não deixa o app avisar, a escolha não é aceita, e o cartão diz onde liberar. O Mac e o Windows contam a recusa; o Linux não conta.
+- A página confirma cada aviso que recebeu. O que não foi confirmado em 10 segundos, ou chegou com o app sem ligação, como num computador dormindo, espera até 24 horas. Na volta, cada um é conferido de novo, e saem no máximo 3: primeiro os que pedem algo da pessoa, depois os mais novos. O resto continua por ler no app.
+- São no máximo 20 avisos por minuto de cada servidor.
+- Um app de antes desta versão não sabe mostrar estes avisos, e o cartão pede para atualizá-lo.
+
 ## Quando para
 
 O registro do aparelho fica em `push_devices`, preso à chave com que ele entrou. O registro some na mesma transação em que a pessoa sai, [desconecta o aparelho](postgres-devices.md), é [suspensa](postgres-suspension.md) ou removida, e quando uma cópia é restaurada. Antes de cada envio, também numa nova tentativa, o servidor confere de novo se o registro ainda vale, se a mensagem continua lá e por ler e se a pessoa ainda lê a conversa. De um documento, confere se aquela versão continua à espera naquela pasta e se a pessoa ainda decide ali: decidido, na lixeira, apagado, com outra versão ou em outra pasta, o aviso não sai, e o que passou a esperar de novo tem o seu. De uma proposta da wiki, confere se ela ainda espera, também em conflito, e se a pessoa ainda decide: aprovada, recusada ou com a fonte removida, o aviso não sai. De um limite, confere se a pessoa ainda administra, se não o dispensou e se ele ainda é o mesmo, no mesmo mês. Do espaço dos arquivos, confere se ela ainda administra, se não dispensou o aviso e se ele continua acima de 80%. O motivo também é o da hora: se o pedido de aprovação já foi decidido e a mensagem segue por ler, o aviso sai como o de uma mensagem comum. O que já foi entregue ao serviço do navegador não volta.
@@ -88,7 +100,7 @@ O envio acontece depois que a mensagem, com os arquivos dela, o documento, a pro
 
 São no máximo 8 envios ao mesmo tempo, na instalação toda, e 3 para o mesmo serviço. O que responde em até 2 segundos pode ter mais, até 6, enquanto sobrarem 2 vagas para os outros; se demora ou falha, volta a 3. Assim, um serviço que para de responder atrasa os próprios avisos, não os dos outros.
 
-A fila fica na memória. Se o servidor parar, perde-se o que ainda não tinha saído. O aparelho que estiver sem rede recebe quando voltar, até 24 horas depois.
+A fila fica na memória, e nela o que espera a volta de um app de mesa. Se o servidor parar, perde-se o que ainda não tinha saído. O aparelho que estiver sem rede recebe quando voltar, até 24 horas depois.
 
 O log diz só que um serviço recusou, com o código da resposta. O endereço do aparelho e as chaves nunca entram nele.
 
@@ -97,13 +109,15 @@ O log diz só que um serviço recusou, com o código da resposta. O endereço do
 - `src/shared/push.ts`: as opções, os motivos e o que chega ao aparelho.
 - `src/core/web-push/`: a cifra, a identidade do servidor, o envio e a fila. Não conhecem o banco.
 - `src/core/postgres/push-devices.ts` e `push.ts`: os aparelhos, quem é avisado e por quê.
-- `src/server/postgres-push.ts`: `webPush`, com a escolha do aparelho e a chave pública, e `setWebPush`, que a troca. Valem só para o aparelho que fez o pedido.
+- `src/server/postgres-push.ts`: `webPush`, com a escolha do aparelho e a chave pública, `setWebPush`, que a troca, e `noticeTaken`, com que o app de mesa confirma um aviso. Valem só para o aparelho que fez o pedido.
 - `src/server/push-worker.ts`: `/sw.js`, o que o navegador acorda quando um aviso chega. Ele não atende pedido nenhum da página.
-- `src/renderer/src/push.ts` e `components/PushCard.tsx`: a inscrição e o cartão.
+- `src/renderer/src/push.ts` e `components/PushCard.tsx`: a inscrição, o cartão e, no app de mesa, o aviso que chega à página.
+- `src/core/desktop-notices.ts`: o que desce para o app de mesa, a confirmação e o que espera a volta. O registro dele em `push_devices` é `desktop:` com o código do aparelho, sem chaves.
+- `src/main/server-notices.ts`: o aviso do sistema, no app de mesa. `src/main/servers.ts` diz a cada página se ela é a que está em uso.
 
 ## O que ainda não avisa
 
-O aplicativo nativo do celular e o app de mesa não recebem estes avisos.
+O aplicativo nativo do celular não recebe estes avisos. O app de mesa encerrado, por **Sair** ou com o computador desligado, só avisa ao abrir de novo.
 
 ## Testes
 
@@ -114,4 +128,6 @@ O aplicativo nativo do celular e o app de mesa não recebem estes avisos.
 - `test/postgres-wiki-curation.test.ts`: de que proposta se avisa, só depois de gravada.
 - `test/postgres-ai-limit.test.ts`: de que limite se avisa, quando e uma vez só, também com chamadas ao mesmo tempo, e quem o vê e o dispensa. `test/postgres-limits-near-server.test.ts`: o mesmo no servidor montado.
 - `test/postgres-attachment-room-near.test.ts`: quando se avisa do espaço dos arquivos, uma vez a cada subida, e quem o vê e o dispensa.
-- `test/push-card-ui.test.tsx`: o cartão e o que a página faz ao abrir.
+- `test/push-card-ui.test.tsx`: o cartão e o que a página faz ao abrir, no navegador e no app de mesa.
+- `test/desktop-notices.test.ts`: a confirmação, a espera e a volta de um app de mesa, sem banco. O resto dele está em `test/postgres-push.test.ts`.
+- `test/server-notices.test.ts` e `test/desktop-in-use.test.ts`: o aviso do sistema, a janela em uso e aonde o toque leva, com um Electron de mentira.

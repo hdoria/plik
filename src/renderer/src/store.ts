@@ -100,7 +100,7 @@ import type { PeopleChange } from './channel-choice'
 import { FailedError, NoAnswer, Refused } from './rpc-errors'
 import { addMemoryOnce } from './made-once'
 import { onPostgres, serves, setServed } from './served'
-import { refreshPush } from './push'
+import { noticeArrived, refreshPush } from './push'
 import { heardMessage, heardTyping } from './typists'
 import { heardCall, lostConversation, openedCalls } from './call-room'
 import { TYPING } from '../../shared/typing'
@@ -1193,6 +1193,10 @@ function apply(e: CoreEvent): void {
   if (e.type === 'tasks') return void (e.for === state.you && (state.tasks || state.view?.kind === 'board') && loadTasks())
   if (e.type === 'typing') {
     heardTyping(e, messagesIn(state, e.conversationId))
+    return
+  }
+  if (e.type === 'notice') {
+    void noticeArrived(e, state.view?.kind === 'conversation' ? state.view.id : undefined).catch(() => null)
     return
   }
   if (e.type === 'message') {

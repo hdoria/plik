@@ -19,6 +19,7 @@ import { Door } from './door'
 import { doorAction, markOf, sealsSafely, thisDoor } from './door-parts'
 import { chosenServer } from './server-setting'
 import { keepNoCameraList } from './camera-off'
+import { ServerNotices } from './server-notices'
 import { BUTTONS_IN_BAR, Servers } from './servers'
 import { updateNote } from './update-note'
 import { Updates } from './updates'
@@ -221,10 +222,28 @@ function createWindow(): BrowserWindow {
   mainWindow = win
   // A server on screen keeps the window's size (servers.ts), and comes back in a window made again.
   win.on('resize', () => servers.place())
+  // The pages hear whether they are the one in use, once the window has settled on it.
+  const front = (): void => {
+    setImmediate(() => {
+      servers.tellFront()
+      for (const { id } of servers.list()) {
+        if (servers.front(id)) {
+          notices.seen(id)
+        }
+      }
+    })
+  }
+  win.on('focus', front)
+  win.on('blur', front)
+  win.on('show', front)
+  win.on('hide', front)
+  win.on('minimize', front)
+  win.on('restore', front)
   win.webContents.once('did-finish-load', () => servers.place())
   win.on('closed', () => {
     if (mainWindow === win) mainWindow = null
     servers.windowClosed()
+    servers.tellFront()
     stillOpen()
   })
   // The window only ever shows the connection page: web and mail links go to the system, anything else nowhere.
@@ -271,6 +290,7 @@ const servers = new Servers({
     setMenu()
     tellPage()
     tellPlaces()
+    servers.tellFront()
   },
   window: () => (mainWindow && !mainWindow.isDestroyed() ? mainWindow : null),
   showLocal: () => showWindow(),
@@ -360,22 +380,44 @@ ipcMain.on('servers:local', (e) => fromApp(e) && servers.showLocal())
 ipcMain.handle('connect:forget', (e, id: unknown) => (fromApp(e) && typeof id === 'string' ? servers.forget(id, true) : false))
 
 // A server's page hands its notifications here (src/preload/server.ts): the app shows them as its own,
-// and a click puts that server, and what it's about, on screen. No more than a few a minute.
-const serverNotes = new Map<string, number[]>()
+// and a click puts that server, and what it's about, on screen.
+const notices = new ServerNotices({
+  chirp: ({ kind, sound }) => {
+    const plays = chirpOf(kind, sound)
+    if (plays) {
+      chirp(plays)
+    }
+  },
+  icon: noteIcon,
+  open: async (id, note) => {
+    await servers.openNote(id, note)
+  },
+  // Two servers may go by the same name: with more than one here, its address, which the app knows, says which.
+  title: (id, title) => {
+    const all = servers.summary()
+    const name = all.find((s) => s.id === id)?.name
+    return all.length > 1 && name !== undefined ? `${title} · ${name}` : title
+  }
+})
+// The server whose page asks, from its main frame, with what it asked to be shown.
+function noteFrom(e: IpcMainEvent | IpcMainInvokeEvent, raw: unknown): Parameters<ServerNotices['show']> | undefined {
+  const id = fromServer(e) ? servers.serverOf(e.sender, e.senderFrame?.url) : undefined
+  const note = id === undefined ? null : serverNote(raw)
+  return id === undefined || note === null ? undefined : [id, note]
+}
 ipcMain.on('server:notify', (e, raw: unknown) => {
-  const frame = e.senderFrame
-  const id = frame && frame === e.sender.mainFrame ? servers.serverOf(e.sender, frame.url) : undefined
-  const note = id ? serverNote(raw) : null
-  if (!id || !note || !Notification.isSupported()) return
-  const now = Date.now()
-  const recent = (serverNotes.get(id) ?? []).filter((t) => now - t < 60_000)
-  if (recent.length >= 20) return
-  serverNotes.set(id, [...recent, now])
-  const sound = chirpOf(note.kind, note.sound)
-  if (sound) chirp(sound)
-  const n = new Notification({ title: note.title, body: note.body, silent: true, ...noteIcon() })
-  n.on('click', () => void servers.openNote(id, note).catch(console.error))
-  n.show()
+  const from = noteFrom(e, raw)
+  if (from) {
+    void notices.show(...from)
+  }
+})
+ipcMain.handle('server:tell', async (e, raw: unknown) => {
+  const from = noteFrom(e, raw)
+  return from ? await notices.show(...from) : 'unknown'
+})
+ipcMain.handle('server:front', (e) => {
+  const id = fromServer(e) ? servers.serverOf(e.sender, e.senderFrame?.url) : undefined
+  return id !== undefined && servers.front(id)
 })
 
 // A popos://connect or popos://sign-in-return link: on a Mac the system hands it over by open-url; on Windows and
