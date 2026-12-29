@@ -66,7 +66,7 @@ beforeEach(() => {
   const keep = (all: Map<string, OwnTexts>) => (id: string, texts: OwnTexts | null) => void (texts === null ? all.delete(id) : all.set(id, texts))
   phone.store = {
     agent: () => null, isDeciding: () => false, serverZone: 'UTC',
-    proposals: () => waiting, endedProposal: () => null,
+    proposals: () => waiting, endedProposal: () => null, showsEnds: () => () => {}, sawProposal: () => {},
     wordsOver: (id: string) => used.get(id) ?? null, writeOver: keep(used),
     wordsTyped: (id: string) => typed.get(id) ?? null, typeOver: keep(typed),
     decideProposal: decided,

@@ -1,5 +1,6 @@
-import { useState } from 'react';
-import { Platform, ScrollView, Text, View, useWindowDimensions } from 'react-native';
+import { useEffect, useState } from 'react';
+import { AccessibilityInfo, Platform, ScrollView, Text, View, useWindowDimensions } from 'react-native';
+import { useTabShown } from '../app/Nav';
 import { Refusal, useStore, type Store } from '../app/Store';
 import {
   type CardField, type CardNote, type EditableText, type OwnTexts, type ProposalCard, type TextKind, type ToolProposal,
@@ -135,9 +136,8 @@ function asWritten(store: Store, p: ToolProposal): { shown: ToolProposal; texts:
  * while it says what it said when it was opened. `wholeOf`: those words, in the sheet that shows them.
  * `among`: what it is in a list with, so a tap meant for the one that was in its place decides nothing. Empty when it is alone.
  * `place`: where the card is, when what is under it moves it (Standing.ts).
- * `staysToTell`: whether the card it was decided on stays to say how it ended.
  */
-export function Proposal({ reply, wholeOf = null, among, place, staysToTell, onDecided }: { reply: AgentReply; wholeOf?: string | null; among: string; place?: Standing; staysToTell?: () => boolean; onDecided?: () => void }) {
+export function Proposal({ reply, wholeOf = null, among, place, onDecided }: { reply: AgentReply; wholeOf?: string | null; among: string; place?: Standing; onDecided?: () => void }) {
   const store = useStore();
   const T = useTheme();
   const haptics = rememberHaptics();
@@ -145,7 +145,11 @@ export function Proposal({ reply, wholeOf = null, among, place, staysToTell, onD
   const [editing, setEditing] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
   const takes = useStanding(among, place);
+  const shownNow = useTabShown();
   const p = reply.proposal;
+  useEffect(() => {
+    if (shownNow && p !== null) store.sawProposal(p);
+  }, [store, shownNow, p?.id, p?.ending]); // eslint-disable-line react-hooks/exhaustive-deps
   if (p === null) return null;
   const agent = store.agent(reply.agentId);
   const name = agent?.name ?? t('O agente');
@@ -168,17 +172,16 @@ export function Proposal({ reply, wholeOf = null, among, place, staysToTell, onD
       try {
         const ended = await store.decideProposal(reply, approve, texts);
         if (ended === null) return;
-        const ending = ended === 'unconfirmed' ? null : ended.ending;
-        const words = ending === null ? t('Sua decisão foi enviada, mas não consegui ver como terminou. Confira antes de pedir de novo.') : endingWords(ending);
-        const well = ending !== null && endsWell(ending);
-        if (well && approve) haptics.success();
-        if (ending === null || staysToTell?.() !== true) {
-          store.tell(words, well);
+        if (ended === 'unconfirmed' || ended.ending === null) {
+          store.tell(t('Sua decisão foi enviada, mas não consegui ver como terminou. Confira antes de pedir de novo.'), false);
+        } else {
+          if (approve && endsWell(ended.ending)) haptics.success();
+          store.sayEnd(ended);
         }
         onDecided?.();
       } catch (e) {
         if (!(e instanceof Refusal)) throw e;
-        // Said here too: the notice may be under this sheet.
+        // Written here too, and said only by the bar: it is over this sheet, and goes by itself.
         if (wholeOf !== null) setRefused(e.why);
         store.tell(e.why, false);
       }
@@ -202,9 +205,10 @@ export function Proposal({ reply, wholeOf = null, among, place, staysToTell, onD
       {!p.waits && p.edited ? <Text style={[body(13), { color: T.text2 }]}>{t('Você mudou o texto antes de aprovar.')}</Text> : null}
       {cut ? null : card?.notes.map((n) => <Text key={n} style={[body(13), { color: T.text2 }]}>{noteWords(n, name)}</Text>)}
       {p.ending !== null ? (
-        <Text accessibilityLiveRegion="polite" style={[body(14, 'semibold'), { color: endsWell(p.ending) ? T.text : T.danger }]}>{endingWords(p.ending)}</Text>
+        // Not a live region: this may be scrolled away, or be in a sheet and under it at once. `sayEnd` says it.
+        <Text style={[body(14, 'semibold'), { color: endsWell(p.ending) ? T.text : T.danger }]}>{endingWords(p.ending)}</Text>
       ) : null}
-      {refused !== null ? <Text accessibilityLiveRegion="polite" style={[body(14), { color: T.danger }]}>{refused}</Text> : null}
+      {refused !== null ? <Text style={[body(14), { color: T.danger }]}>{refused}</Text> : null}
       {p.decidable && card !== null ? (
         <>
           <View style={{ flexDirection: 'row', gap: 8 }}>
@@ -224,7 +228,7 @@ export function Proposal({ reply, wholeOf = null, among, place, staysToTell, onD
       {opened !== null && opened === card?.words ? (
         <Sheet onDismiss={() => setOpened(null)} cancel={t('Fechar')}>
           <ScrollView contentContainerStyle={{ padding: 20, paddingBottom: 40 }}>
-            <Proposal reply={reply} wholeOf={opened} among="" staysToTell={staysToTell} onDecided={() => setOpened(null)} />
+            <Proposal reply={reply} wholeOf={opened} among="" onDecided={() => setOpened(null)} />
           </ScrollView>
         </Sheet>
       ) : null}
@@ -304,12 +308,20 @@ export function ChatProposal({ conversationId, threadRootId }: { conversationId:
   const T = useTheme();
   const { height } = useWindowDimensions();
   const { place, onLayout } = usePlace();
+  const shownNow = useTabShown();
+  useEffect(() => {
+    if (!shownNow) return;
+    return store.showsEnds((proposalId, words) => {
+      // The next one waiting takes the place of the one just decided.
+      if (store.proposals(conversationId, threadRootId).length > 0 || store.endedProposal(conversationId, threadRootId)?.proposal?.id !== proposalId) return false;
+      AccessibilityInfo.announceForAccessibility(words);
+      return true;
+    });
+  }, [store, conversationId, threadRootId, shownNow]);
   const waiting = store.proposals(conversationId, threadRootId)[0];
   const reply = waiting ?? store.endedProposal(conversationId, threadRootId);
   if (reply == null) return null;
   const id = reply.proposal?.id ?? '';
-  // The next one waiting takes the place of the one just decided.
-  const staysToTell = () => store.proposals(conversationId, threadRootId).length === 0 && store.endedProposal(conversationId, threadRootId)?.id === reply.id;
   return (
     <ScrollView
       key={reply.id}
@@ -318,7 +330,7 @@ export function ChatProposal({ conversationId, threadRootId }: { conversationId:
       style={{ flexGrow: 0, flexShrink: 0, maxHeight: height * 0.45, marginHorizontal: 12, marginBottom: 8, backgroundColor: T.panel, borderRadius: 20 }}
       contentContainerStyle={{ padding: 14 }}
     >
-      <Proposal reply={reply} among="" place={place} staysToTell={staysToTell} />
+      <Proposal reply={reply} among="" place={place} />
       {waiting === undefined ? <QuietButton title={t('Fechar')} onClick={() => store.closeProposal(id)} /> : null}
     </ScrollView>
   );
