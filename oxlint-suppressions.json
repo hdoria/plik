@@ -17381,7 +17381,7 @@
   },
   "src/renderer/src/components/Attachments.tsx": {
     "curly": {
-      "count": 28
+      "count": 26
     },
     "import/consistent-type-specifier-style": {
       "count": 4
@@ -17426,7 +17426,7 @@
       "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 10
+      "count": 9
     },
     "typescript/no-non-null-assertion": {
       "count": 3
@@ -17561,7 +17561,7 @@
       "count": 6
     },
     "no-void": {
-      "count": 13
+      "count": 12
     },
     "prefer-destructuring": {
       "count": 1
@@ -17579,7 +17579,7 @@
       "count": 39
     },
     "react/exhaustive-effect-dependencies": {
-      "count": 2
+      "count": 1
     },
     "react/immutability": {
       "count": 2
@@ -17591,7 +17591,7 @@
       "count": 1
     },
     "react/set-state-in-effect": {
-      "count": 3
+      "count": 2
     },
     "react/todo": {
       "count": 1
@@ -17609,7 +17609,7 @@
       "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 75
+      "count": 74
     },
     "typescript/no-floating-promises": {
       "count": 1
@@ -17621,7 +17621,7 @@
       "count": 2
     },
     "typescript/no-non-null-assertion": {
-      "count": 30
+      "count": 29
     },
     "typescript/no-unsafe-type-assertion": {
       "count": 8
@@ -17645,7 +17645,7 @@
       "count": 2
     },
     "unicorn/consistent-function-scoping": {
-      "count": 6
+      "count": 5
     },
     "unicorn/explicit-timer-delay": {
       "count": 1
@@ -23052,7 +23052,7 @@
       "count": 5
     },
     "curly": {
-      "count": 152
+      "count": 150
     },
     "import/consistent-type-specifier-style": {
       "count": 15
@@ -27477,9 +27477,6 @@
     },
     "typescript/no-unsafe-type-assertion": {
       "count": 1
-    },
-    "typescript/strict-boolean-expressions": {
-      "count": 2
     }
   },
   "src/renderer/src/connector-icon.ts": {

@@ -853,7 +853,7 @@ describe("the channels and skills on an agent's page", () => {
       "setChannelMembers",
       "setChannelMembers",
     ]);
-    expect(why()).toBe(`#money: ${L("ui.rpc.noConfirmation")}`);
+    expect(why()).toBe(`#money: ${L("ui.rpc.changeNotConfirmed")}`);
     expect(editsOf("desk")).toStrictEqual({
       "channel:money": true,
       "skill:report": true,
@@ -872,7 +872,7 @@ describe("the channels and skills on an agent's page", () => {
     await flip("#money");
     await flip("report");
     await save();
-    const both = `#buying: Not yours to change #money: ${L("ui.rpc.noConfirmation")}`;
+    const both = `#buying: Not yours to change #money: ${L("ui.rpc.changeNotConfirmed")}`;
     expect(why()).toBe(both);
     expect(editsOf("desk")).toStrictEqual({
       "channel:buying": false,
@@ -990,12 +990,12 @@ describe("the channels and skills on an agent's page", () => {
       await save();
       await flip(name);
       await arrive();
-      expect(why()).toBe(`${name}: ${L("ui.rpc.noConfirmation")}`);
+      expect(why()).toBe(`${name}: ${L("ui.rpc.changeNotConfirmed")}`);
       expect(saidSaved()).toBeFalsy();
       expect(switches()[name]).toBe(!on);
       // Without the network it is still to save, and doesn't pass for saved.
       await save();
-      expect(why()).toBe(`${name}: ${L("ui.rpc.noConfirmation")}`);
+      expect(why()).toBe(`${name}: ${L("ui.rpc.changeNotConfirmed")}`);
       lost.clear();
       await save();
       expect(sent.map(([asked]) => asked)).toStrictEqual([
@@ -1018,7 +1018,7 @@ describe("the channels and skills on an agent's page", () => {
       await flip(name);
       await save();
       expect(has(name)).toBe(on);
-      expect(why()).toBe(`${name}: ${L("ui.rpc.noConfirmation")}`);
+      expect(why()).toBe(`${name}: ${L("ui.rpc.changeNotConfirmed")}`);
       await flip(name);
       expect(unsaved()).toBeTruthy();
       unheard.clear();
@@ -1119,7 +1119,7 @@ describe("the channels and skills on an agent's page", () => {
     await flip("report");
     await arrive();
     expect(sent.map(([method]) => method)).toStrictEqual(["updateAgent"]);
-    expect(why()).toBe(L("ui.rpc.noConfirmation"));
+    expect(why()).toBe(L("ui.rpc.changeNotConfirmed"));
     expect(saidSaved()).toBeFalsy();
     expect(editsOf("desk")).toStrictEqual({
       "channel:money": true,
@@ -1478,7 +1478,7 @@ describe("the channels and skills on an agent's page", () => {
       await pick("Shop", "read");
       await save();
       expect(sent).toStrictEqual([gives("crm", "none")]);
-      expect(why()).toBe(`CRM: ${L("ui.rpc.noConfirmation")}`);
+      expect(why()).toBe(`CRM: ${L("ui.rpc.changeNotConfirmed")}`);
       expect(editsOf("desk")).toStrictEqual({
         "service:crm": "none",
         "service:shop": "read",

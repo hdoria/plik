@@ -109,19 +109,23 @@ function appendAttachment(items: Attached[], item: Attached, limits?: typeof MES
 // A draft owns outstanding reads, uploads and the send acknowledgement. Keeping these together
 // lets a completion update its original conversation even after the field has been unmounted.
 // `refusal`: why the server refused the choice of who gets these files, until the person chooses again or changes them.
-type DraftState = { text: string; items: Attached[]; pending: number; note: string; refusal: string; sending: boolean }
-const empty = (): DraftState => ({ text: '', items: [], pending: 0, note: '', refusal: '', sending: false })
+// `lost`: how many attachments the page's last reload took from it, until the person attaches something, sends it,
+// erases what was written or closes the notice.
+type DraftState = { text: string; items: Attached[]; pending: number; note: string; refusal: string; lost: number; sending: boolean }
+const empty = (): DraftState => ({ text: '', items: [], pending: 0, note: '', refusal: '', lost: 0, sending: false })
 // Remember a send across a reconnect without persisting the names or bytes of the files.
 // Reselecting the same files may produce new objects and blob URLs.
 // `personalDocs`: the attempt carried the person's leave to read their personal Documents, so the same request asked
 // again is the same only with the same choice. `searchWeb`: the same, of having the agents search the web. `chosen`: of
 // letting them open files of the conversation, which files and which agents, by their ids.
-export type KeptDraft = { text: string; clientId?: string; uploadHash?: string; personalDocs?: true; searchWeb?: true; chosen?: string }
-type Attempt = KeptDraft & { clientId: string }
+type Asked = { text: string; clientId?: string; uploadHash?: string; personalDocs?: true; searchWeb?: true; chosen?: string }
+type Attempt = Asked & { clientId: string }
+// `lost`: how many attachments go with the page, for the field to say so when it comes back. Never part of the request.
+export type KeptDraft = Asked & { lost?: number }
 interface Choices { chosen: ChosenLeave | undefined; personalDocs: boolean; searchWeb: boolean }
-const requestOf = (text: string, hash: string | undefined, { chosen, personalDocs, searchWeb }: Choices): KeptDraft =>
+const requestOf = (text: string, hash: string | undefined, { chosen, personalDocs, searchWeb }: Choices): Asked =>
   ({ text, ...(hash ? { uploadHash: hash } : {}), ...(personalDocs ? { personalDocs } : {}), ...(searchWeb ? { searchWeb } : {}), ...(chosen ? { chosen: JSON.stringify([chosen.files, chosen.to]) } : {}) })
-const sameRequest = (a: KeptDraft, b: KeptDraft): boolean =>
+const sameRequest = (a: Asked, b: Asked): boolean =>
   a.text === b.text && a.uploadHash === b.uploadHash && a.personalDocs === b.personalDocs && a.searchWeb === b.searchWeb && a.chosen === b.chosen
 
 async function uploadHash(uploads: ReturnType<typeof uploadsOf>, leave: FilesLeave | undefined): Promise<string> {
@@ -138,6 +142,8 @@ export class MessageDraft {
   // else, or anything after a send that went, is a new send with a new id, even with the same words. Nothing here
   // sends again by itself.
   private attempt: Attempt | undefined
+  // Files being read, or on their way to the server's disk: in no list yet, and a reload takes them too.
+  private readonly arriving = new Set<File>()
   read = (): DraftState => this.state
   // The person changed a choice that travels with the send (their personal Documents): whatever follows is a new
   // request, with an id of its own, even if they change it back.
@@ -150,8 +156,17 @@ export class MessageDraft {
     this.state = { ...this.state, ...patch }
     this.listeners.forEach((fn) => fn())
   }
-  setText = (text: SetStateAction<string>): void => this.update({ text: typeof text === 'function' ? text(this.state.text) : text })
-  setItems = (items: SetStateAction<Attached[]>): void => this.update({ items: typeof items === 'function' ? items(this.state.items) : items, refusal: '' })
+  setText = (to: SetStateAction<string>): void => {
+    const was = this.state.text
+    const text = typeof to === 'function' ? to(was) : to
+    this.update({ text, ...(was.trim() && !text.trim() ? { lost: 0 } : {}) })
+  }
+  setItems = (to: SetStateAction<Attached[]>): void => {
+    const was = this.state.items
+    const items = typeof to === 'function' ? to(was) : to
+    this.update({ items, refusal: '', ...(items.length > was.length ? { lost: 0 } : {}) })
+  }
+  setLost = (lost: number): void => this.update({ lost })
   setNote = (note: string): void => this.update({ note })
   // Whether a field shows this draft now, to say it there.
   setRefusal = (refusal: string): boolean => {
@@ -177,6 +192,7 @@ export class MessageDraft {
         text: this.state.text === text ? '' : this.state.text,
         items: this.state.items.filter((a) => !items.includes(a)),
         refusal: '',
+        lost: 0,
         ...(this.state.pending ? {} : { note: '' })
       })
       return true
@@ -186,13 +202,23 @@ export class MessageDraft {
   }
 
   kept(): KeptDraft {
-    const { text } = this.state
-    return this.attempt?.text === text ? { ...this.attempt } : { text }
+    const { text, items } = this.state
+    // What an earlier reload took still counts while the field says so.
+    const lost = Math.max(this.state.lost, items.length + this.arriving.size)
+    return { ...(this.attempt?.text === text ? this.attempt : { text }), ...(lost > 0 ? { lost } : {}) }
   }
 
-  restore(kept: KeptDraft): void {
-    this.attempt = kept.clientId ? { ...kept, clientId: kept.clientId } : undefined
-    this.setText(kept.text)
+  restore({ lost = 0, ...request }: KeptDraft): void {
+    this.attempt = request.clientId ? { ...request, clientId: request.clientId } : undefined
+    this.update({ text: request.text, lost })
+  }
+
+  private arrived(files: File[], except: File[] = []): void {
+    for (const file of files) {
+      if (!except.includes(file)) {
+        this.arriving.delete(file)
+      }
+    }
   }
 
   // The picker, paste and a drop on a channel use the same limits and destination.
@@ -206,7 +232,8 @@ export class MessageDraft {
     const before = items.length
     const limits = onPostgres() ? MESSAGE_ATTACHMENTS : undefined
     const errors = images.map((image) => appendAttachment(items, image, limits)).filter(Boolean)
-    this.update({ items, note: [...new Set(errors)].join(' '), refusal: '' })
+    this.setItems(items)
+    this.setNote([...new Set(errors)].join(' '))
     return items.length - before
   }
 
@@ -224,10 +251,11 @@ export class MessageDraft {
       }
       const fits = upload ? withMessage(files.map((f) => ({ size: f.type.startsWith('image/') ? 0 : f.size, type: f.type }))) : undefined
       const prepared = await Promise.all(files.map(async (file, i) => {
-        if (file.type.startsWith('image/')) return prepareImage(file)
-        if (fits && !fits[i]) return null
-        if (limits && file.size > limits.bytes) return L('ui.attachments.nameIsOverMaxfilebytesMb', { name: file.name, maxFileBytes: limits.bytes / 1024 / 1024 })
-        return prepareFile(file)
+        const picture = file.type.startsWith('image/')
+        if (limits && !picture && file.size > limits.bytes) return L('ui.attachments.nameIsOverMaxfilebytesMb', { name: file.name, maxFileBytes: limits.bytes / 1024 / 1024 })
+        this.arriving.add(file)
+        if (picture) return prepareImage(file)
+        return fits && !fits[i] ? null : prepareFile(file)
       }))
       // Commit the reservation before awaiting any upload. Another batch sees the new total.
       const items = [...this.state.items]
@@ -241,6 +269,7 @@ export class MessageDraft {
         const error = appendAttachment(items, item, limits)
         if (error) errors.push(error)
       }
+      this.arrived(files, remote)
       this.setItems(items)
       if (upload && remote.length) {
         const sent = await Promise.allSettled(remote.map(async (f) => upload(f, 'message')))
@@ -249,9 +278,13 @@ export class MessageDraft {
           if (r.status === 'fulfilled') lines.push(L('ui.attachments.fileSentP', { p: r.value }))
           else errors.push(r.reason instanceof Error ? r.reason.message : String(r.reason))
         }
-        if (lines.length) this.setText((text) => [...(text.trim() ? [text.trimEnd()] : []), ...lines].join('\n'))
+        if (lines.length) {
+          this.setText((text) => [...(text.trim() ? [text.trimEnd()] : []), ...lines].join('\n'))
+          this.setLost(0)
+        }
       }
     } finally {
+      this.arrived(files)
       this.update({ pending: this.state.pending - 1, note: [this.state.note, ...new Set(errors)].filter(Boolean).join(' ') })
     }
   }
@@ -268,7 +301,7 @@ export function useAttachments(focus: () => void, draft: MessageDraft) {
   }, [draft, focus])
   return {
     ...state, note: state.pending ? L('ui.attachments.preparing') : state.note,
-    setText: draft.setText, setItems: draft.setItems, setNote: draft.setNote, add,
+    setText: draft.setText, setItems: draft.setItems, setNote: draft.setNote, setLost: draft.setLost, add,
     uploading: state.pending > 0 || state.sending
   }
 }
@@ -377,6 +410,34 @@ export function AttachedList({ items, onRemove }: { items: Attached[]; onRemove:
           </div>
         )
       )}
+    </div>
+  )
+}
+
+// Where the attachments were, that a reload took them: said there until the person does something about it. The words
+// come a moment after the place they are in, or a screen reader says nothing of what it finds already written, and only
+// with the tab in front: a server often restarts while the person is in another one, where nobody would hear them.
+export function LostAttachments({ count, onClose }: { count: number; onClose: () => void }): ReactNode {
+  const [said, setSaid] = useState(false)
+  useEffect(() => {
+    let soon: ReturnType<typeof setTimeout> | undefined
+    const say = (): void => {
+      clearTimeout(soon)
+      soon = document.hidden ? undefined : setTimeout(() => { setSaid(true) }, 100)
+    }
+    say()
+    document.addEventListener('visibilitychange', say)
+    return () => {
+      clearTimeout(soon)
+      document.removeEventListener('visibilitychange', say)
+    }
+  }, [])
+  return (
+    <div className="composer__lost">
+      <p role="status">{said && L('ui.attachments.lostOnReload', { count })}</p>
+      <button type="button" className="icon-btn" title={L('ui.docs.docUi.closeNotice')} onClick={onClose}>
+        <Icon name="x" size={12} />
+      </button>
     </div>
   )
 }

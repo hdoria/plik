@@ -877,6 +877,22 @@ describe("a search that was picked from", () => {
     });
   });
 
+  it("isn't opened again in the wiki by the Enter that picked, nor by the rest of it", async () => {
+    await show(
+      <Page>{(close) => <WikiSearch pages={PAGES} onClose={close} />}</Page>
+    );
+    await pressOn("abre");
+    await letGo();
+    await enter();
+    expect(viewed()).toBe("Marcos");
+    expect(active()).toBe(button("abre"));
+    await holdOn();
+    expect(document.querySelector("input")).toBeNull();
+    await letGo();
+    await enter();
+    expect(active()).toBe(field());
+  });
+
   it("ticks a skill once, however long Enter is held", async () => {
     await show(<Page>{() => <AddFromTerminal onClose={stay} />}</Page>);
     await pressOn("abre");

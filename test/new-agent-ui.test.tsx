@@ -268,7 +268,7 @@ const loseAnswer = async (): Promise<void> => {
   await toJob();
   await type(find("textarea"), "Mine.");
   await submit();
-  expect(alert()).toBe(L("ui.rpc.noConfirmation"));
+  expect(alert()).toBe(L("ui.rpc.changeNotConfirmed"));
   expect(toast).not.toHaveBeenCalled();
   lost = false;
 };

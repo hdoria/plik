@@ -626,27 +626,28 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await change(open, "take");
 
       await expect(listed(one.id)).resolves.toMatchObject({
-        holds: [first.name, second.name],
+        holds: [first, second],
       });
       await expect(listed(other.id)).resolves.toMatchObject({
-        holds: [third.name],
+        holds: [third],
       });
-      await expect(outcome(desks.eraseOn(member, one.id))).resolves.toBe(
+      const both = [closed, open];
+      await expect(outcome(desks.eraseOn(member, one.id, both))).resolves.toBe(
         "not-allowed"
       );
       // None goes while somebody is in control of one of them.
-      await expect(outcome(desks.eraseOn(boss, one.id))).resolves.toBe(
+      await expect(outcome(desks.eraseOn(boss, one.id, both))).resolves.toBe(
         L("core.desks.busy")
       );
       await expect(kept(one, closed)).resolves.toBeDefined();
 
-      await desks.eraseOn(owner, one.id);
+      await desks.eraseOn(owner, one.id, [...both, away]);
       await expect(kept(one, closed)).resolves.toBeUndefined();
       await expect(kept(one, open)).resolves.toBeUndefined();
       // Nor is what the other one has to be erased when it is back.
       await expect(kept(other, away)).resolves.toBeDefined();
       const theirs = await listed(other.id);
-      expect(theirs).toMatchObject({ holds: [third.name] });
+      expect(theirs).toMatchObject({ holds: [third] });
       expect(theirs).not.toHaveProperty("leaving");
       const left = await listed(one.id);
       expect(left).not.toHaveProperty("holds");
@@ -658,18 +659,45 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const agentId = await agent();
       await leaves(one, agentId, "a letter");
       await gone(one);
-      await expect(outcome(desks.eraseOn(owner, one.id))).resolves.toBe(
-        L("core.desks.notErased")
-      );
+      await expect(
+        outcome(desks.eraseOn(owner, one.id, [agentId]))
+      ).resolves.toBe(L("core.desks.notErased"));
       await expect(kept(one, agentId)).resolves.toBeDefined();
       const left = await listed(one.id);
       expect(left).not.toHaveProperty("holds");
       expect(left).toHaveProperty("leaving");
       // Asked again once it is back, it does.
       await links(one);
-      await desks.eraseOn(owner, one.id);
+      await desks.eraseOn(owner, one.id, []);
       await expect(kept(one, agentId)).resolves.toBeUndefined();
       await expect(listed(one.id)).resolves.not.toHaveProperty("leaving");
+    }, 60_000);
+
+    it("aren't erased before a removal for an agent that nobody agreed to", async () => {
+      const one = await machine();
+      const [said, later] = [await agent(), await agent()];
+      await leaves(one, said, "a letter");
+      const before = await listed(one.id);
+      const agreed = (before?.holds ?? []).map(({ id }) => id);
+      expect(agreed).toStrictEqual([said]);
+      // Between the list and the answer to it, another one closes there.
+      await leaves(one, later, "a list");
+      const copies = [await kept(one, said), await kept(one, later)];
+      expect(copies).not.toContain(undefined);
+      await expect(outcome(desks.eraseOn(owner, one.id, agreed))).resolves.toBe(
+        L("core.desks.others")
+      );
+      // Not even of the one that was agreed to.
+      await expect(
+        Promise.all([kept(one, said), kept(one, later)])
+      ).resolves.toStrictEqual(copies);
+      const after = await listed(one.id);
+      expect(after).not.toHaveProperty("leaving");
+      await desks.eraseOn(owner, one.id, [said, later]);
+      expect([await kept(one, said), await kept(one, later)]).toStrictEqual([
+        undefined,
+        undefined,
+      ]);
     }, 60_000);
 
     it("are erased when their runner comes, and are nobody's until then", async () => {

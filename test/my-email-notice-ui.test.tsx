@@ -863,7 +863,7 @@ describe("a code that could not be sent", () => {
     expect(alert()).toBe("refused");
   });
 
-  const offline = L("ui.rpc.noConfirmation");
+  const offline = L("ui.rpc.changeNotConfirmed");
   const confirm = L("ui.myEmail.confirm");
   const over = { result: { status: "gone" } };
   // Another code is asked for in the form of the first.
