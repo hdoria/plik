@@ -189,7 +189,8 @@ const answers: Partial<Record<Method, (params: never) => unknown>> = {
   wiki,
   wikiChanges: () => [],
   wikiHistory: () => [],
-  wikiPage: () => prices,
+  wikiPage: ({ title }: Params<"wikiPage">) =>
+    title === prices.title ? prices : null,
   wikiSearch: () => [],
   wikiSources: () => [],
 };

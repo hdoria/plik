@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Animated, Modal, PanResponder, PixelRatio, Pressable, Text, View, type ImageStyle, type StyleProp, type ViewStyle } from 'react-native';
+import { ActivityIndicator, Animated, PanResponder, PixelRatio, Pressable, Text, View, type ImageStyle, type StyleProp, type ViewStyle } from 'react-native';
 import { Image, type ImageContentFit } from 'expo-image';
 import { File } from 'expo-file-system';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -11,6 +11,7 @@ import { NotSaved, openFile } from '../core/OpenFile';
 import { parseURI } from '../core/URI';
 import { Icon, IconTile, Icons, type IconName } from '../ui/Design';
 import { L10n, t } from '../ui/L10n';
+import { Over } from '../ui/Over';
 import { Sheet } from '../ui/Scaffolds';
 import { ThemeProvider, alpha, body, useTheme } from '../ui/Theme';
 import { ServerWebView, shareFiles } from './WebView';
@@ -321,11 +322,11 @@ function urlDecoderDecode(s: string): string | null {
 /** A picture, full screen: pinch to zoom, share. Always dark, as the iPhone's. */
 export function ImageViewer({ path, title, onDismiss }: { path: string; title: string; onDismiss: () => void }) {
   return (
-    <Modal visible transparent={false} animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={onDismiss}>
+    <Over visible transparent={false} animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={onDismiss}>
       <ThemeProvider appearance="dark">
         <ImageViewerContent path={path} title={title} onDismiss={onDismiss} />
       </ThemeProvider>
-    </Modal>
+    </Over>
   );
 }
 

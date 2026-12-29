@@ -1,5 +1,6 @@
 import { useCallback, useRef } from 'react';
-import { Modal, View } from 'react-native';
+import { View } from 'react-native';
+import { Over } from '../ui/Over';
 import { useTheme } from '../ui/Theme';
 import { WikiAddMenu, WikiScreen } from './Wiki';
 import { FirstAgentBack, FirstAgentFlow } from './StartFirstAgent';
@@ -25,12 +26,12 @@ export function TeamMeeting({ done }: { done: () => void }) {
     birthBack.current = b;
   }, []);
   return (
-    <Modal visible transparent={false} animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={() => (birthBack.current ?? done)()}>
+    <Over visible transparent={false} animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={() => (birthBack.current ?? done)()}>
       <View style={{ flex: 1, backgroundColor: T.bg }}>
         <FirstAgentBack.Provider value={handBack}>
           <FirstAgentFlow done={done} />
         </FirstAgentBack.Provider>
       </View>
-    </Modal>
+    </Over>
   );
 }

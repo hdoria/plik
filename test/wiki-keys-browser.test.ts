@@ -17,7 +17,14 @@ import {
   vi,
 } from "vitest";
 
+import type { HeldEsc } from "./fixtures/held-esc";
 import { FIXTURE_PAGE, fixturePage, untilReady } from "./helpers/fixture-page";
+
+declare global {
+  interface Window {
+    heldEsc?: HeldEsc;
+  }
+}
 
 const FIXTURE = "test/fixtures/held-esc.ts";
 const launch = async (): Promise<Browser | undefined> => {
@@ -41,6 +48,11 @@ const QUESTION = '[role="dialog"][aria-modal="true"]';
 const SETTINGS = ".wk-settings:not(.wk-import)";
 const IMPORT = ".wk-import";
 const MENU = '[role="menu"]';
+const WIDE = ".wk-panel.is-wide";
+const PALETTE = ".wk-palette";
+const FIELD = `${PALETTE} input`;
+const ROW = `${PALETTE} .wk-palette__row`;
+const SEARCH_BUTTON = ".wk-search-btn";
 
 let serve: Awaited<ReturnType<typeof fixturePage>>;
 let page: Page;
@@ -100,6 +112,12 @@ const gone = async (what: string): Promise<void> => {
   await page.locator(what).waitFor({ state: "detached" });
 };
 
+const hasFocus = async (what: string): Promise<boolean> =>
+  await page.evaluate(
+    (selector) => document.activeElement?.matches(selector) ?? false,
+    what
+  );
+
 const PLACES = [
   {
     go: async (): Promise<void> => {
@@ -107,6 +125,8 @@ const PLACES = [
     },
     // There is no page to edit there.
     keys: { "/": SEARCH, E: NOTHING, N: NEW_PAGE, e: NOTHING, n: NEW_PAGE },
+    next: { page: 0, wide: 0 },
+    there: { page: 0, wide: 0 },
     where: "on the map",
   },
   {
@@ -114,18 +134,59 @@ const PLACES = [
       await open("wiki/page/Prices", PAGE);
     },
     keys: { "/": SEARCH, E: THIS_PAGE, N: NEW_PAGE, e: THIS_PAGE, n: NEW_PAGE },
+    next: { page: 0, wide: 0 },
+    there: { page: 1, wide: 0 },
     where: "on a page",
   },
   {
     go: async (): Promise<void> => {
       await open("wiki/page/Prices", PAGE);
       await page.locator(".wk-panel").getByTitle("Expand").click();
-      await page.locator(".wk-panel.is-wide").waitFor();
+      await page.locator(WIDE).waitFor();
     },
     keys: { "/": SEARCH, E: THIS_PAGE, N: NEW_PAGE, e: THIS_PAGE, n: NEW_PAGE },
+    next: { page: 1, wide: 0 },
+    there: { page: 1, wide: 1 },
     where: "on a page in the whole width",
   },
 ];
+// What of the wiki is open: `there` in each of the places, and `next` once Esc is pressed there.
+const shown = async (): Promise<{ page: number; wide: number }> => ({
+  page: await page.locator(PAGE).count(),
+  wide: await page.locator(WIDE).count(),
+});
+// Where the keyboard is as Esc is pressed in the search of the wiki.
+const KEYBOARD = [
+  {
+    leave: async (): Promise<void> => {
+      await page.locator(`${FIELD}:focus`).waitFor();
+    },
+    out: "in the field",
+  },
+  {
+    // A click on what takes no focus.
+    leave: async (): Promise<void> => {
+      await page.locator(`${FIELD}:focus`).waitFor();
+      await page.locator(`${PALETTE} kbd`).click();
+      await expect.poll(async () => await hasFocus(FIELD)).toBeFalsy();
+    },
+    out: "out of the field by a click",
+  },
+  {
+    leave: async (): Promise<void> => {
+      await page.locator(`${FIELD}:focus`).waitFor();
+      await page.keyboard.press("Tab");
+      await page.locator(`${ROW}:focus`).waitFor();
+    },
+    out: "in the list by Tab",
+  },
+];
+const askOver = async (): Promise<void> => {
+  await page.evaluate(() => {
+    window.heldEsc?.ask();
+  });
+  await page.locator(QUESTION).waitFor();
+};
 
 const closeMenu = async (): Promise<void> => {
   await page.keyboard.press("Escape");
@@ -348,6 +409,123 @@ describe.skipIf(!browser)("the keys of the wiki", () => {
       });
     }
   );
+
+  describe.each(KEYBOARD)(
+    "esc in the search, with the keyboard $out",
+    ({ leave }) => {
+      it.each(PLACES)(
+        "closes it alone $where, held down too, and then what is there",
+        async ({ go, next, there }) => {
+          await go();
+          await page.keyboard.press("/");
+          await leave();
+          await hold("Escape");
+          await gone(PALETTE);
+          await expect(shown()).resolves.toStrictEqual(there);
+          // Nor does what is behind everything on the page hear it.
+          await expect(
+            page.evaluate(() => window.heldEsc?.heard)
+          ).resolves.toBe(0);
+          await page.keyboard.up("Escape");
+          await press("Escape");
+          await expect.poll(shown).toStrictEqual(next);
+        }
+      );
+
+      it("gives the keyboard back to where it was", async () => {
+        await open("wiki/page/Prices", PAGE);
+        await page.locator(SEARCH_BUTTON).click();
+        await leave();
+        await page.keyboard.press("Escape");
+        await gone(PALETTE);
+        await expect(hasFocus(SEARCH_BUTTON)).resolves.toBeTruthy();
+      });
+
+      it("is of a question that comes up over it, and then of the search", async () => {
+        await open("wiki/page/Prices", PAGE);
+        await page.keyboard.press("/");
+        await leave();
+        await askOver();
+        await page.keyboard.press("Escape");
+        await gone(QUESTION);
+        await expect(opened()).resolves.toStrictEqual(SEARCH);
+        await page.keyboard.press("Escape");
+        await gone(PALETTE);
+        await expect(shown()).resolves.toStrictEqual({ page: 1, wide: 0 });
+      });
+    }
+  );
+
+  describe("the search, as it closes", () => {
+    const PICKS = [
+      {
+        how: "a click",
+        pick: async (): Promise<void> => {
+          await page.locator(ROW).last().click();
+        },
+      },
+      {
+        how: "an Enter held down",
+        pick: async (): Promise<void> => {
+          await hold("Enter");
+          await page.keyboard.up("Enter");
+        },
+      },
+    ];
+
+    it.each(PICKS)("gives way to the page picked by $how", async (one) => {
+      await open("wiki", ".wk-stage");
+      await page.locator(SEARCH_BUTTON).click();
+      await page.locator(`${FIELD}:focus`).waitFor();
+      await one.pick();
+      await page.locator(PAGE).waitFor();
+      await page.waitForTimeout(150);
+      await expect(opened()).resolves.toStrictEqual(NOTHING);
+      await expect(press("e")).resolves.toBeTruthy();
+      await expect.poll(opened).toStrictEqual(THIS_PAGE);
+    });
+
+    it.each(PICKS)("gives way to the new page picked by $how", async (one) => {
+      await open("wiki/page/Prices", PAGE);
+      await page.locator(SEARCH_BUTTON).click();
+      await page.locator(FIELD).fill("Harvest");
+      await page.locator(ROW).last().waitFor();
+      await one.pick();
+      await page.locator(".wiki-editor").waitFor();
+      await page.waitForTimeout(150);
+      await expect(opened()).resolves.toStrictEqual({
+        search: false,
+        writing: "Harvest",
+      });
+      await expect(hasFocus("body")).resolves.toBeTruthy();
+    });
+
+    // The tab goes to the map, and would close the page.
+    it("gives way to the page picked by Enter with the keyboard on the tab of the wiki before", async () => {
+      await open("wiki", ".wk-stage");
+      await page.locator('.hub__tab[data-tab="wiki"]').focus();
+      await page.keyboard.press("/");
+      await page.locator(`${FIELD}:focus`).waitFor();
+      await page.keyboard.press("Enter");
+      await page.locator(PAGE).waitFor();
+      await page.waitForTimeout(150);
+      await expect(shown()).resolves.toStrictEqual({ page: 1, wide: 0 });
+      await expect(opened()).resolves.toStrictEqual(NOTHING);
+    });
+
+    it("leaves the keyboard in a question over it, which then gives it back", async () => {
+      await open("wiki/page/Prices", PAGE);
+      await page.locator(SEARCH_BUTTON).click();
+      await page.locator(`${FIELD}:focus`).waitFor();
+      await askOver();
+      await page.keyboard.press("Control+k");
+      await gone(PALETTE);
+      await expect(hasFocus(`${QUESTION} *`)).resolves.toBeTruthy();
+      await page.keyboard.press("Escape");
+      await gone(QUESTION);
+      await expect(hasFocus(SEARCH_BUTTON)).resolves.toBeTruthy();
+    });
+  });
 
   describe.each(WINDOWS)("under $what", ({ close, show, there }) => {
     it.each([
