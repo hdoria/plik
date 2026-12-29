@@ -41,3 +41,5 @@ Decision after review of 0121ef1de. A lost refresh cannot confirm that the perso
 ## Removing a picture while comparing versions
 
 Decision after review of 99ce5f324. A comparison or preview belongs to the visible set of picture versions. When that set changes, return to the selected original with its draft and require consent again. If the selected file itself is removed, close the editor as before.
+
+Decision after review of 152b9e10e. The server finds versions across the full conversation. A message deletion or file removal in that conversation must invalidate the open preview even when the affected message is outside the loaded history. Use the history change events, which also cover unloaded messages. Keep other conversations and ordinary text edits out of this refresh.

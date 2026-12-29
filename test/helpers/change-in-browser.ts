@@ -302,10 +302,11 @@ export async function changeInBrowser(
 // A picture delivered after that report stays in the channel.
 export async function releaseComparedPicture(
   page: Page,
-  db: Pool
+  db: Pool,
+  gap: number
 ): Promise<void> {
   await db.query(
-    "INSERT INTO agents (id, name, handle, instructions, created_at, updated_at) VALUES ('artist', 'Artista', 'artista', '', 1, 1)"
+    "INSERT INTO agents (id, name, handle, instructions, created_at, updated_at) VALUES ('artist', 'Artista', 'artista', '', 1, 1) ON CONFLICT (id) DO NOTHING"
   );
   const attach = async (id: string, revised: boolean): Promise<void> => {
     const data = await salesChart(page, revised);
@@ -331,13 +332,24 @@ export async function releaseComparedPicture(
   await free.click();
   const confirm = page.getByRole("button", { name: "Apagar arquivos" });
   await confirm.waitFor();
+  // The server can compare a version that the new tabs never loaded in chat.
+  await db.query(
+    `INSERT INTO messages (id, conversation_id, author_kind, author_id, text, at)
+     SELECT gen_random_uuid(), id, 'agent', 'artist', 'Relatório ' || n, $1
+     FROM conversations CROSS JOIN generate_series(1, $2::int) AS n
+     WHERE kind = 'channel' AND name = 'geral'`,
+    [Date.now(), gap]
+  );
   await attach(latest, true);
   const preview = async (label: string) => {
     const tab = await page.context().newPage();
     tab.setDefaultTimeout(15_000);
     await firstNavigation(tab, new URL(page.url()).origin);
     await tab.locator(".sidebar").getByText("geral", { exact: true }).click();
-    await tab.locator(".artifact-image__show").nth(1).press("Enter");
+    const images = tab.locator(".artifact-image__show");
+    await images.last().waitFor();
+    await expect(images.count()).resolves.toBe(gap > 0 ? 1 : 2);
+    await images.last().press("Enter");
     await tab
       .locator(".lightbox")
       .getByRole("button", { name: "Pedir uma mudança" })

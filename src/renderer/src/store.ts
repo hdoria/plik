@@ -228,6 +228,8 @@ export interface State {
   whatsappRev: number // goes up when a WhatsApp number changes: its screen reads again
   // Goes up when a message is edited or deleted: an open search asks again.
   messagesRev: number
+  // A picture comparison can include files from outside the loaded history.
+  pictureRev: number
   docsRev: number // goes up when a folder or a document changes: Documentos reads again
   invitesRev: number // goes up when an invite is made, taken back, renewed or used: useInvites reads again (admins)
   browserSessionsRev: number // goes up when where the agents' browsers are signed in changes: whoever lists it reads again
@@ -315,6 +317,7 @@ let state: State = {
   companySignInRev: 0,
   whatsappRev: 0,
   messagesRev: 0,
+  pictureRev: 0,
   docsRev: 0,
   invitesRev: 0,
   browserSessionsRev: 0,
@@ -1332,15 +1335,18 @@ function apply(e: CoreEvent): void {
         const { message } = e
         const id = message.conversationId
         const messagesRev = s.messagesRev + 1
+        const removed = message.deletedAt !== undefined || message.filesRemoved !== undefined
+        const pictureRev = removed && s.view?.kind === 'conversation' && s.view.id === id ? messagesRev : s.pictureRev
         if (!messageById(s, message.id, id)) {
-          return { ...s, messagesRev }
+          return { ...s, messagesRev, pictureRev }
         }
         const messages = messagesIn(s, id).map((m) => (m.id === message.id ? visibleSummary(s, message) : m))
-        const files = new Set(message.deletedAt === undefined && message.filesRemoved === undefined ? [] : s.artifacts.filter((a) => a.messageId === message.id).map((a) => a.id))
+        const files = new Set(removed ? s.artifacts.filter((a) => a.messageId === message.id).map((a) => a.id) : [])
         return {
           ...s,
           messages: { ...s.messages, [id]: messages },
           messagesRev,
+          pictureRev,
           artifacts: files.size > 0 ? s.artifacts.filter((a) => !files.has(a.id)) : s.artifacts,
           lightbox: s.lightbox?.items.some((item) => item.artifact !== undefined && files.has(item.artifact.id)) === true ? null : s.lightbox,
           panel: (s.panel?.kind === 'artifact' || s.panel?.kind === 'picture') && files.has(s.panel.id) ? null : s.panel

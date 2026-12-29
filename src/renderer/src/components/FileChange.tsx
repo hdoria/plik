@@ -108,7 +108,7 @@ function useOffer(target: Target | undefined, open: boolean) {
           f.kind === "image" && f.conversationId === target.file.conversationId
       )
       .map((f) => f.id);
-    return JSON.stringify([s.computersRev, pictures]);
+    return JSON.stringify([s.computersRev, s.pictureRev, pictures]);
   });
   const [attempt, setAttempt] = useState(0);
   const query = useMemo(

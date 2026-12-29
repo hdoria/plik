@@ -288,9 +288,9 @@ describe.skipIf(!ready)("the agents' computer, in the browser", () => {
     LATE
   );
 
-  it(
-    "returns to the annotated picture when the team releases another version",
-    async () => {
+  it.each([0, 150])(
+    "returns to the annotated picture after releasing another version with %i messages between them",
+    async (gap) => {
       const context = await browser.newContext({
         locale: "pt-BR",
         serviceWorkers: "block",
@@ -306,7 +306,7 @@ describe.skipIf(!ready)("the agents' computer, in the browser", () => {
         );
         await page.locator("form button").first().click();
         await page.locator(FIELD).waitFor();
-        await releaseComparedPicture(page, server.admin);
+        await releaseComparedPicture(page, server.admin, gap);
         expect(errors()).toStrictEqual([]);
       } finally {
         await context.close();
