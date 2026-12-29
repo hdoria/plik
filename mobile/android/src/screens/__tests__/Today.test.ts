@@ -22,7 +22,7 @@ vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({})
 vi.mock('expo-application', () => ({}))
 vi.mock('expo-haptics', () => ({ performAndroidHapticsAsync: async () => {}, AndroidHaptics: {} }))
 vi.mock('expo-notifications', () => ({}))
-vi.mock('../../app/Nav', () => ({ Route: {}, useNav: () => ({ back: () => {} }) }))
+vi.mock('../../app/Nav', () => ({ useTabShown: () => true, Route: {}, useNav: () => ({ back: () => {} }) }))
 vi.mock('../../app/Notifications', () => ({ Notifications: {} }))
 vi.mock('../../app/Store', () => ({ Refusal: class {}, useStore: () => phone.store, useStoreRef: () => phone.store }))
 vi.mock('../../app/TabBar', () => ({ Emphasized: 'Emphasized', emphasized: (x: string) => x, markdownSafe: (x: string) => x }))
@@ -67,7 +67,7 @@ beforeEach(() => {
   vi.spyOn(performance, 'now').mockImplementation(() => now)
   phone.store = {
     agent: () => null, conversation: () => null, isDeciding: () => false, serverZone: 'UTC', wordsOver: () => null, wordsTyped: () => null,
-    proposals: () => waits.proposals,
+    proposals: () => waits.proposals, sawProposal: () => {},
     tell: (...said: unknown[]) => void told.push(said),
     get asked() { return waits.asked },
     get waitingDocuments() { return waits.documents },
