@@ -72,25 +72,33 @@ export async function allowStreamLoss(page: Page): Promise<void> {
   });
 }
 
-async function loseImageAnswer(page: Page, submit: Locator): Promise<void> {
-  const reads: string[] = [];
-  const track = async (route: Route): Promise<void> => {
+function loseFirstWrite(page: Page, reads: string[], writes: string[]) {
+  return async (route: Route): Promise<void> => {
     const body: unknown = route.request().postDataJSON();
-    if (isRecord(body) && isRecord(body.params)) {
+    if (
+      isRecord(body) &&
+      isRecord(body.params) &&
+      typeof body.params.clientId === "string"
+    ) {
       if (body.method === "sendMessage" && typeof body.id === "number") {
-        await page.evaluate((id) => {
-          document.documentElement.dataset.loseAnswer = String(id);
-        }, body.id);
-      }
-      if (
-        body.method === "fileChange" &&
-        typeof body.params.clientId === "string"
-      ) {
+        writes.push(body.params.clientId);
+        if (writes.length === 1) {
+          await page.evaluate((id) => {
+            document.documentElement.dataset.loseAnswer = String(id);
+          }, body.id);
+        }
+      } else if (body.method === "fileChange") {
         reads.push(body.params.clientId);
       }
     }
     await route.fallback();
   };
+}
+
+async function loseImageAnswer(page: Page, submit: Locator): Promise<void> {
+  const reads: string[] = [];
+  const writes: string[] = [];
+  const track = loseFirstWrite(page, reads, writes);
   await page.route("**/rpc?*", track);
   try {
     await submit.press("Enter");
@@ -104,6 +112,7 @@ async function loseImageAnswer(page: Page, submit: Locator): Promise<void> {
       .waitFor();
     expect(reads).toHaveLength(2);
     expect(reads[1]).toBe(reads[0]);
+    expect(writes).toStrictEqual([reads[0]]);
   } finally {
     await page.unroute("**/rpc?*", track);
   }
@@ -568,6 +577,43 @@ export async function releaseComparedPicture(
   await older.waitFor({ state: "detached" });
 }
 
+async function refusedAfterRefresh(page: Page): Promise<void> {
+  const panel = page.locator(".side-panel--work");
+  const note = panel.getByText("Somar os valores");
+  const field = panel.locator("textarea");
+  const allow = panel.getByRole("checkbox");
+  const refresh = async (route: Route) => {
+    const body: unknown = route.request().postDataJSON();
+    if (isRecord(body) && body.method === "sendMessage") {
+      await registerElsewhere(page);
+      await panel.locator('.work-panel__body[aria-busy="false"]').waitFor();
+    }
+    await route.fallback();
+  };
+  await note.press("Enter");
+  await field.fill("Somar os valores @outro");
+  await field.press("Enter");
+  await page.route("**/rpc?*", refresh);
+  try {
+    await allow.check();
+    await panel
+      .getByRole("button", { name: "Enviar", exact: true })
+      .press("Enter");
+    await panel.locator("input[type=checkbox]:enabled:not(:checked)").waitFor();
+    expect
+      .soft(
+        await panel.getByText(/chama agentes que você não escolheu/u).count()
+      )
+      .toBe(1);
+  } finally {
+    await page.unroute("**/rpc?*", refresh);
+  }
+  await note.press("Enter");
+  await field.fill("Somar os valores");
+  await field.press("Enter");
+  await expect(panel.getByRole("status").count()).resolves.toBe(0);
+}
+
 // The send is held only on the way to the server. The owner pauses through
 // another real page, and the transaction itself must refuse the stale send.
 async function pauseDuringChange(page: Page, db: Pool): Promise<void> {
@@ -576,6 +622,9 @@ async function pauseDuringChange(page: Page, db: Pool): Promise<void> {
   const note = panel.getByText("Somar os valores");
   const allow = panel.getByRole("checkbox");
   const send = panel.getByRole("button", { name: "Enviar", exact: true });
+  const reads: string[] = [];
+  const writes: string[] = [];
+  const track = loseFirstWrite(page, reads, writes);
   let observer = page;
   const pause = async () => {
     await admin.locator(".workspace-picker__button").click();
@@ -778,12 +827,34 @@ async function pauseDuringChange(page: Page, db: Pool): Promise<void> {
     await panel.getByRole("button", { name: "Tentar de novo" }).press("Enter");
     await ready();
     await expect(panel.getByRole("status").count()).resolves.toBe(0);
+    // This time both the pause event and the write refusal are lost.
+    // A missing receipt keeps the request ID but must not leave consent on.
+    refreshDuringWrite = false;
+    await page.route("**/rpc?*", track);
+    await page.route("**/rpc?*", hold);
+    await allow.check();
+    await send.press("Enter");
+    await page.locator('html[data-answer-lost="true"]').waitFor();
+    await page.unroute("**/rpc?*", hold);
+    await page.evaluate(() => window.dispatchEvent(new Event("lost-answer")));
+    await panel.getByText(/Não deu pra confirmar/u).waitFor();
+    await page.locator(".paused-banner").waitFor();
+    await expect(allow.isDisabled()).resolves.toBe(true);
+    expect(reads).toHaveLength(2);
+    expect(writes).toStrictEqual([reads[0]]);
+    await resume();
+    await page.locator('html[data-drop-pauses="10"]').waitFor();
+    await panel.getByRole("button", { name: "Tentar de novo" }).press("Enter");
+    await ready();
     await expect(requests()).resolves.toStrictEqual([]);
     await allow.press("Space");
     await send.press("Enter");
     await panel.getByText("Enviado pra Escritor").waitFor();
     await expect(requests()).resolves.toStrictEqual(["string"]);
+    expect(writes).toStrictEqual([reads[0], reads[0]]);
+    expect(reads).toStrictEqual([reads[0], reads[0], reads[0]]);
   } finally {
+    await page.unroute("**/rpc?*", track);
     await page.unroute("**/rpc?*", lateRead);
     await page.unroute("**/rpc?*", hold);
     await admin.close();
@@ -793,7 +864,7 @@ async function pauseDuringChange(page: Page, db: Pool): Promise<void> {
 export async function noteOnLongFile(page: Page, db: Pool): Promise<void> {
   await page.setViewportSize({ height: 720, width: 1280 });
   await db.query(
-    "INSERT INTO agents (id, name, handle, instructions, created_at, updated_at) VALUES ('writer', 'Escritor', 'escritor', '', 1, 1)"
+    "INSERT INTO agents (id, name, handle, instructions, created_at, updated_at) VALUES ('writer', 'Escritor', 'escritor', '', 1, 1), ('other', 'Outro', 'outro', '', 1, 1)"
   );
   await db.query(
     `WITH sent AS (
@@ -840,5 +911,6 @@ export async function noteOnLongFile(page: Page, db: Pool): Promise<void> {
     .toBe(true);
   await page.keyboard.press("Enter");
   await panel.getByText("Somar os valores").waitFor();
+  await refusedAfterRefresh(page);
   await pauseDuringChange(page, db);
 }

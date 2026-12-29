@@ -520,6 +520,7 @@ function Editor({
     if (sending || !selected || i === active) {
       return;
     }
+    setNotice(undefined);
     setNotes(kept);
     setActive(kept.indexOf(selected));
   };
@@ -586,7 +587,6 @@ function Editor({
       if (!current()) {
         return;
       }
-      let forOffer: ChangeOffer | "paused" | undefined = offer;
       const why = await sendChange(
         {
           ...target,
@@ -596,26 +596,17 @@ function Editor({
           notes: kept,
         },
         image,
-        {
-          current,
-          unchanged,
-          refresh: (reason) => {
-            // A file warning belongs to the original offer. A pause
-            // refusal explains the pause even after a fresh read.
-            if (reason === "consent") {
-              forOffer = undefined;
-            } else if (reason === "paused") {
-              forOffer = "paused";
-            }
-            refresh();
-          },
-        }
+        { current, unchanged, refresh }
       );
       if (!current()) {
         return;
       }
       if (why) {
-        setNotice({ text: why, forOffer });
+        const forOffer = why.scope === "offer" ? offer : undefined;
+        setNotice({
+          text: why.text,
+          forOffer: why.scope === "paused" ? "paused" : forOffer,
+        });
       } else {
         setNotes([]);
         setNotice({

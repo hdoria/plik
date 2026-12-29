@@ -1,5 +1,5 @@
-import { AGENT_FILES, FILES_CHOSEN } from "../../shared/agent-files";
-import { CHANGE_PAUSED, CHANGE_RESUMED } from "../../shared/file-change";
+import { AGENT_FILES } from "../../shared/agent-files";
+import { CHANGE_PAUSED } from "../../shared/file-change";
 import type { ChangeOffer } from "../../shared/file-change";
 import { L } from "../../shared/lang";
 import { decodedLength } from "../../shared/message-attachments";
@@ -85,11 +85,22 @@ export function changeMessage(
   };
 }
 
-class OfferUnavailableError extends Error {
-  override name = "OfferUnavailableError";
+interface ChangeProblem {
+  scope: "offer" | "draft" | "paused";
+  text: string;
 }
 
-const pending = new UnconfirmedRequests<string>();
+class OfferUnavailableError extends Error {
+  override name = "OfferUnavailableError";
+  readonly scope: "offer" | "draft";
+
+  constructor(message = "", scope: "offer" | "draft" = "offer") {
+    super(message);
+    this.scope = scope;
+  }
+}
+
+const pending = new UnconfirmedRequests<ChangeProblem | null>();
 export const forgetChanges = (): void => {
   pending.clear();
 };
@@ -99,35 +110,29 @@ interface ChangeEditor {
   // itself cause that change before its receipt arrives.
   current: () => boolean;
   unchanged: () => boolean;
-  refresh: (reason: "availability" | "consent" | "paused") => void;
+  refresh: () => void;
 }
 
-// The view can miss a notification. Re-read the full offer before asking
-// for fresh permission, without using this last check to send anything.
-function checkOffer(
-  change: Change,
-  offer: ChangeOffer | null,
-  refresh: ChangeEditor["refresh"]
-): void {
+// A failed preflight is not a refusal of the write. An earlier attempt
+// might still need this request ID, so leave it pending.
+function checkOffer(change: Change, offer: ChangeOffer | null): void {
   if (!offer || offer.agentId !== change.agentId) {
-    refresh("availability");
     throw new OfferUnavailableError();
   }
   if (offer.paused) {
-    refresh("availability");
     throw new OfferUnavailableError(L("ui.postgresAgents.paused"));
   }
   if (offer.computer !== change.computer) {
-    refresh("consent");
-    throw new OfferUnavailableError(L("shared.fileChange.computerChanged"));
+    throw new OfferUnavailableError(
+      L("shared.fileChange.computerChanged"),
+      "draft"
+    );
   }
   if (!offer.supported) {
-    refresh("availability");
     throw new OfferUnavailableError();
   }
   if (offer.pauseRevision !== change.pauseRevision) {
-    refresh("consent");
-    throw new OfferUnavailableError(L("shared.fileChange.resumed"));
+    throw new OfferUnavailableError(L("shared.fileChange.resumed"), "draft");
   }
 }
 
@@ -137,11 +142,11 @@ export async function sendChange(
   change: Change,
   image: ImageUpload | undefined,
   { current, unchanged, refresh }: ChangeEditor
-): Promise<string> {
+): Promise<ChangeProblem | null> {
   const message = changeMessage(change, image);
   const unavailable = L("ui.fileChange.unavailable");
   if (!message) {
-    return unavailable;
+    return { scope: "offer", text: unavailable };
   }
   const { id } = change.file;
   // The same notes can render differently after a rename, language change or
@@ -161,55 +166,64 @@ export async function sendChange(
       ),
     ])
   );
+  let confirmed = false;
   try {
-    return await pending.send(key, async (clientId) => {
-      if (!unchanged()) {
-        throw new OfferUnavailableError();
-      }
-      const read = async () =>
-        await callWithTimeout(15_000, "fileChange", { id, clientId });
-      const offer = await read();
-      if (offer?.sent === true) {
-        return "";
-      }
-      if (!unchanged()) {
-        // A newer offer might itself predate a missed change. Do not
-        // write with either permission, even when the draft is still here.
-        if (current()) {
-          refresh("availability");
+    const problem = await pending.send(
+      key,
+      async (clientId): Promise<ChangeProblem | null> => {
+        if (!unchanged()) {
+          throw new OfferUnavailableError();
         }
-        throw new OfferUnavailableError();
-      }
-      checkOffer(change, offer, refresh);
-      try {
-        await callWithTimeout(120_000, "sendMessage", { ...message, clientId });
-      } catch (error) {
-        if (error instanceof RpcRejection && !(error instanceof FailedError)) {
-          // A refresh while the write was in flight invalidated permission,
-          // but the refusal still concerns the same open draft.
-          if (error instanceof Refused && current()) {
-            if (error.code === CHANGE_PAUSED) {
-              refresh("paused");
-            } else if (
-              error.code === CHANGE_RESUMED ||
-              error.code === FILES_CHOSEN
-            ) {
-              refresh("consent");
-            }
+        const read = async () =>
+          await callWithTimeout(15_000, "fileChange", { id, clientId });
+        const offer = await read();
+        if (offer?.sent === true) {
+          return null;
+        }
+        if (!unchanged()) {
+          throw new OfferUnavailableError();
+        }
+        checkOffer(change, offer);
+        try {
+          await callWithTimeout(120_000, "sendMessage", {
+            ...message,
+            clientId,
+          });
+        } catch (error) {
+          if (
+            error instanceof RpcRejection &&
+            !(error instanceof FailedError)
+          ) {
+            // The server refused these notes, even if a new offer arrived
+            // in the meantime. Only a pause explanation ends with the pause.
+            return {
+              scope:
+                error instanceof Refused && error.code === CHANGE_PAUSED
+                  ? "paused"
+                  : "draft",
+              text: error.message,
+            };
           }
-          return error.message;
+          const after = current() ? await read() : null;
+          if (after?.sent !== true) {
+            throw error;
+          }
         }
-        const after = current() ? await read() : null;
-        if (after?.sent !== true) {
-          throw error;
-        }
+        return null;
       }
-      return "";
-    });
+    );
+    confirmed = problem === null;
+    return problem;
   } catch (error) {
     if (error instanceof OfferUnavailableError) {
-      return error.message || unavailable;
+      return { scope: error.scope, text: error.message || unavailable };
     }
     throw error;
+  } finally {
+    // Even the receipt lookup can discover a missed pause or lose its
+    // response. Refresh only the open draft, never repeat the write.
+    if (!confirmed && current()) {
+      refresh();
+    }
   }
 }

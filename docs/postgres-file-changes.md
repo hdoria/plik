@@ -77,3 +77,7 @@ Decision after review of c127c0a8a. A tab may miss the pause while a request is 
 ## An offer replaced during a request
 
 Decision after review of 4bc521596. Only the exact offer the person approved can start a write. Once a write has been refused, the same open draft can recheck availability even if a different offer arrived in the meantime. A check cannot authorize or repeat a send. A warning about preparing a file belongs to the offer that started that check. A refusal during a pause can explain who may resume the agents while they remain paused.
+
+## A missing receipt and a refusal about the notes
+
+Decision after review of 690f133af. Keep the outcome of an attempted send separate from the offer that describes the file. A refusal about the submitted notes belongs to the open draft. It remains visible across availability changes. Only local preparation warnings expire with the initiating offer. After an unconfirmed attempt, retain the request ID and check availability again for the same open draft, including when the receipt read reports a pause or cannot finish. None of these reads can repeat a write or grant consent.

@@ -14,7 +14,11 @@ import {
   Refused,
   RpcRejection,
 } from "../src/renderer/src/rpc-errors";
-import { AGENT_FILES, FILES_CHOSEN } from "../src/shared/agent-files";
+import {
+  AGENT_FILES,
+  FILES_CHOSEN,
+  FILES_OTHER_AGENTS,
+} from "../src/shared/agent-files";
 import { L, setLang } from "../src/shared/lang";
 
 vi.mock(import("../src/renderer/src/rpc"));
@@ -62,7 +66,7 @@ const offer = {
 const editor = {
   current: () => true,
   unchanged: () => true,
-  refresh: vi.fn<(reason: "availability" | "consent" | "paused") => void>(),
+  refresh: vi.fn<() => void>(),
 };
 const send = async () => await sendChange(change, image, editor);
 beforeEach(() => {
@@ -143,7 +147,7 @@ describe("an explicit change request", () => {
       .mockResolvedValueOnce(offer)
       .mockRejectedValueOnce(new NoAnswer())
       .mockResolvedValueOnce({ ...offer, sent: true });
-    await expect(send()).resolves.toBe("");
+    await expect(send()).resolves.toBeNull();
     expect(rpc.mock.calls.map(([, m]) => m)).toStrictEqual([
       "fileChange",
       "sendMessage",
@@ -151,6 +155,33 @@ describe("an explicit change request", () => {
     ]);
     expect(rpc.mock.calls[2]?.[2]).toStrictEqual(rpc.mock.calls[0]?.[2]);
   });
+
+  it.each([true, false])(
+    "rechecks an uncertain write only on the same open draft (%s) and keeps its ID",
+    async (open) => {
+      let current = true;
+      rpc
+        .mockResolvedValueOnce(offer)
+        .mockRejectedValueOnce(new NoAnswer())
+        .mockImplementationOnce(async () => {
+          current = open;
+          return await Promise.resolve({
+            ...offer,
+            supported: false,
+            paused: true,
+          });
+        });
+      await expect(
+        sendChange(change, image, { ...editor, current: () => current })
+      ).rejects.toBeInstanceOf(NoAnswer);
+      expect(editor.refresh).toHaveBeenCalledTimes(Number(open));
+      expect(rpc).toHaveBeenCalledTimes(3);
+      rpc.mockResolvedValueOnce({ ...offer, sent: true });
+      await send();
+      expect(rpc.mock.calls[3]?.[2]).toStrictEqual(rpc.mock.calls[0]?.[2]);
+      expect(rpc).toHaveBeenCalledTimes(4);
+    }
+  );
 
   it("still reads the receipt after the marked copy changes the offer", async () => {
     let unchanged = true;
@@ -163,7 +194,7 @@ describe("an explicit change request", () => {
       .mockResolvedValueOnce({ ...offer, sent: true });
     await expect(
       sendChange(change, image, { ...editor, unchanged: () => unchanged })
-    ).resolves.toBe("");
+    ).resolves.toBeNull();
     expect(rpc.mock.calls[2]?.[2]).toStrictEqual(rpc.mock.calls[0]?.[2]);
   });
 
@@ -181,7 +212,7 @@ describe("an explicit change request", () => {
           current: () => open || unchanged,
           unchanged: () => unchanged,
         })
-      ).resolves.not.toBe("");
+      ).resolves.toMatchObject({ scope: "offer" });
       expect(editor.refresh).toHaveBeenCalledTimes(Number(open));
       expect(rpc).toHaveBeenCalledOnce();
     }
@@ -206,7 +237,10 @@ describe("an explicit change request", () => {
       .mockImplementationOnce(
         closeWith(new Refused("Expired", "change-resumed"))
       );
-    await expect(sendChange(change, image, draft)).resolves.toBe("Expired");
+    await expect(sendChange(change, image, draft)).resolves.toStrictEqual({
+      scope: "draft",
+      text: "Expired",
+    });
     expect(editor.refresh).not.toHaveBeenCalled();
     expect(rpc.mock.calls.map(([, method]) => method)).toStrictEqual([
       "fileChange",
@@ -220,8 +254,11 @@ describe("an explicit change request", () => {
     rpc
       .mockResolvedValueOnce(offer)
       .mockRejectedValueOnce(new Refused("Expired", "change-resumed"));
-    await expect(send()).resolves.toBe("Expired");
-    expect(editor.refresh).toHaveBeenCalledExactlyOnceWith("consent");
+    await expect(send()).resolves.toStrictEqual({
+      scope: "draft",
+      text: "Expired",
+    });
+    expect(editor.refresh).toHaveBeenCalledOnce();
     expect(rpc).toHaveBeenCalledTimes(2);
   });
 
@@ -229,18 +266,22 @@ describe("an explicit change request", () => {
     rpc
       .mockResolvedValueOnce(offer)
       .mockRejectedValueOnce(new Refused("Paused", "change-paused"));
-    await expect(send()).resolves.toBe("Paused");
-    expect(editor.refresh).toHaveBeenCalledExactlyOnceWith("paused");
+    await expect(send()).resolves.toStrictEqual({
+      scope: "paused",
+      text: "Paused",
+    });
+    expect(editor.refresh).toHaveBeenCalledOnce();
     expect(rpc).toHaveBeenCalledTimes(2);
   });
 
   it.each([
     ["change-paused", "paused"],
-    ["change-resumed", "consent"],
-    [FILES_CHOSEN, "consent"],
+    ["change-resumed", "draft"],
+    [FILES_OTHER_AGENTS, "draft"],
+    [FILES_CHOSEN, "draft"],
   ] as const)(
     "rechecks %s on the same draft even after an intervening offer",
-    async (code, reason) => {
+    async (code, scope) => {
       let unchanged = true;
       rpc.mockResolvedValueOnce(offer).mockImplementationOnce(async () => {
         unchanged = false;
@@ -248,8 +289,8 @@ describe("an explicit change request", () => {
       });
       await expect(
         sendChange(change, image, { ...editor, unchanged: () => unchanged })
-      ).resolves.toBe("Review");
-      expect(editor.refresh).toHaveBeenCalledExactlyOnceWith(reason);
+      ).resolves.toStrictEqual({ scope, text: "Review" });
+      expect(editor.refresh).toHaveBeenCalledOnce();
       expect(rpc).toHaveBeenCalledTimes(2);
     }
   );
@@ -262,11 +303,12 @@ describe("an explicit change request", () => {
       rpc
         .mockResolvedValueOnce(changed)
         .mockResolvedValueOnce({ ...changed, sent: true });
-      await expect(sendChange(draft, image, editor)).resolves.toBe(
-        L("shared.fileChange.computerChanged")
-      );
+      await expect(sendChange(draft, image, editor)).resolves.toStrictEqual({
+        scope: "draft",
+        text: L("shared.fileChange.computerChanged"),
+      });
       expect(editor.refresh).toHaveBeenCalledOnce();
-      await expect(sendChange(draft, image, editor)).resolves.toBe("");
+      await expect(sendChange(draft, image, editor)).resolves.toBeNull();
       expect(editor.refresh).toHaveBeenCalledOnce();
       expect(rpc.mock.calls.map(([, method]) => method)).toStrictEqual([
         "fileChange",
@@ -279,7 +321,10 @@ describe("an explicit change request", () => {
     rpc
       .mockResolvedValueOnce(offer)
       .mockRejectedValueOnce(new Refused("Choose again", FILES_CHOSEN));
-    await expect(send()).resolves.toBe("Choose again");
+    await expect(send()).resolves.toStrictEqual({
+      scope: "draft",
+      text: "Choose again",
+    });
     expect(editor.refresh).toHaveBeenCalledOnce();
     expect(rpc).toHaveBeenCalledTimes(2);
   });
@@ -305,8 +350,11 @@ describe("an explicit change request", () => {
       pauseRevision: 9,
       supported: false,
     });
-    await expect(send()).resolves.toBe(L("ui.postgresAgents.paused"));
-    expect(editor.refresh).toHaveBeenCalledExactlyOnceWith("availability");
+    await expect(send()).resolves.toStrictEqual({
+      scope: "offer",
+      text: L("ui.postgresAgents.paused"),
+    });
+    expect(editor.refresh).toHaveBeenCalledOnce();
     expect(rpc).toHaveBeenCalledOnce();
   });
 
@@ -318,9 +366,12 @@ describe("an explicit change request", () => {
     const refresh = vi.fn<() => void>();
     const attempt = async () =>
       await sendChange(change, image, { ...editor, refresh });
-    await expect(attempt()).resolves.toBe(L("shared.fileChange.resumed"));
+    await expect(attempt()).resolves.toStrictEqual({
+      scope: "draft",
+      text: L("shared.fileChange.resumed"),
+    });
     expect(refresh).toHaveBeenCalledOnce();
-    await expect(attempt()).resolves.toBe("");
+    await expect(attempt()).resolves.toBeNull();
     expect(refresh).toHaveBeenCalledOnce();
     expect(rpc.mock.calls.map(([, method]) => method)).toStrictEqual([
       "fileChange",
@@ -334,8 +385,9 @@ describe("an explicit change request", () => {
       .mockRejectedValueOnce(new NoAnswer())
       .mockRejectedValueOnce(new NoAnswer());
     await expect(send()).rejects.toBeInstanceOf(NoAnswer);
+    expect(editor.refresh).toHaveBeenCalledOnce();
     rpc.mockResolvedValueOnce(null);
-    await expect(send()).resolves.not.toBe("");
+    await expect(send()).resolves.toMatchObject({ scope: "offer" });
     rpc.mockResolvedValueOnce({ ...offer, computer: true, sent: true });
     await expect(
       sendChange(
@@ -343,7 +395,7 @@ describe("an explicit change request", () => {
         { ...image, data: "Yg==" },
         editor
       )
-    ).resolves.toBe("");
+    ).resolves.toBeNull();
     const reads = rpc.mock.calls.filter(
       ([, method]) => method === "fileChange"
     );
@@ -378,7 +430,10 @@ describe("an explicit change request", () => {
     rpc
       .mockResolvedValueOnce(offer)
       .mockRejectedValueOnce(new RpcRejection("choose again"));
-    await expect(send()).resolves.toBe("choose again");
+    await expect(send()).resolves.toStrictEqual({
+      scope: "draft",
+      text: "choose again",
+    });
     rpc.mockResolvedValueOnce(offer).mockResolvedValueOnce(undefined);
     await send();
     expect(rpc.mock.calls[3]?.[2]).toStrictEqual(rpc.mock.calls[0]?.[2]);
