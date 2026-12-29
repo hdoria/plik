@@ -1707,8 +1707,11 @@ a.btn {
 .empty {
   text-align: center;
   color: var(--text-2);
-  max-width: 380px;
+  /* On a phone, the sides that the message field keeps (.composer-wrap). Of the window, and not of what holds it: a
+     panel with sides of its own doesn't get these too, and a computer's window is never that narrow. */
+  max-width: min(380px, 100vw - 56px);
   margin: 0 auto;
+  overflow-wrap: anywhere;
 }
 .empty p {
   margin: 6px 0 0;
@@ -1748,7 +1751,7 @@ a.btn {
   }
 }
 .group-start {
-  max-width: 440px;
+  max-width: min(440px, 100vw - 56px);
 }
 .group-start__at {
   width: 44px;

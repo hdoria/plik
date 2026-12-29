@@ -1,0 +1,144 @@
+// What a channel with nothing said yet says, laid out in a real browser and in the app itself
+// (test/fixtures/conversation-files.ts): on a phone it keeps the sides of the message field under it, in every
+// language, and on a computer it stays as it was. Playwright's Chromium when this machine has it, otherwise the Chrome
+// installed; with neither, skipped.
+import { existsSync } from "node:fs";
+
+import { chromium } from "playwright";
+import type { Browser, Page } from "playwright";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+
+import { FIXTURE_PAGE, fixturePage, untilReady } from "./helpers/fixture-page";
+import { untilStill } from "./helpers/still-page";
+
+const launch = async (): Promise<Browser | undefined> => {
+  try {
+    return await chromium.launch(
+      existsSync(chromium.executablePath()) ? {} : { channel: "chrome" }
+    );
+  } catch {
+    return undefined;
+  }
+};
+const browser = await launch();
+vi.setConfig({ hookTimeout: 120_000, testTimeout: 120_000 });
+
+let serve: Awaited<ReturnType<typeof fixturePage>>;
+
+const NO_AGENTS = "recepcao";
+const WITH_AGENTS = "compras";
+// Its message has a word that no line of a phone holds.
+const LONG_NAME = "desenvolvimentoorganizacionaleatendimento";
+const MESSAGE = ".messages--empty > .empty";
+
+const visit = async (
+  channel: string,
+  lang: string,
+  check: (page: Page) => Promise<void>
+): Promise<void> => {
+  const page = await browser!.newPage({ reducedMotion: "reduce" });
+  page.setDefaultTimeout(60_000);
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  try {
+    await serve(page.context());
+    await untilReady(page, "channel with nothing said yet", async () => {
+      await page.goto(`${FIXTURE_PAGE}?lang=${lang}#/c/${channel}`);
+      await page.locator(MESSAGE).waitFor();
+      await page.locator(".composer").waitFor();
+    });
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+    });
+    await check(page);
+    expect(errors).toStrictEqual([]);
+  } finally {
+    await page.close();
+  }
+};
+
+interface Sides {
+  left: number;
+  right: number;
+}
+// Where the message, with every word of it, and the message field begin and end in a window this wide.
+const sides = async (
+  page: Page,
+  width: number
+): Promise<{ field: Sides; message: Sides }> => {
+  await page.setViewportSize({ height: 800, width });
+  await untilStill(page);
+  return await page.evaluate((what) => {
+    const message = document.querySelector(what)!;
+    const words = document.createRange();
+    words.selectNodeContents(message);
+    const all = [message.getBoundingClientRect(), ...words.getClientRects()];
+    const field = document.querySelector(".composer")!.getBoundingClientRect();
+    return {
+      field: { left: Math.round(field.left), right: Math.round(field.right) },
+      message: {
+        left: Math.round(Math.min(...all.map(({ left }) => left))),
+        right: Math.round(Math.max(...all.map(({ right }) => right))),
+      },
+    };
+  }, MESSAGE);
+};
+
+describe.skipIf(!browser)("what a channel with nothing said yet says", () => {
+  beforeAll(async () => {
+    serve = await fixturePage(
+      "test/fixtures/conversation-files.ts",
+      (code) =>
+        `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><div id="root"></div>${code}</body></html>`
+    );
+  });
+
+  afterAll(async () => {
+    await browser?.close();
+  });
+
+  it.each(
+    [NO_AGENTS, WITH_AGENTS, LONG_NAME].flatMap((channel) =>
+      ["en", "pt", "tr"].map((lang) => [channel, lang])
+    )
+  )(
+    "keeps the sides of the message field on a phone: %s, %s",
+    async (channel, lang) => {
+      await visit(channel, lang, async (page) => {
+        const wider = await sides(page, 390);
+        expect(wider.message.left).toBeGreaterThanOrEqual(wider.field.left);
+        expect(wider.message.right).toBeLessThanOrEqual(wider.field.right);
+        // Here no language says it in one line: it takes all the room there is, and no less.
+        const narrower = await sides(page, 320);
+        expect(narrower.message).toStrictEqual(narrower.field);
+      });
+    }
+  );
+
+  it("stays as it was on a computer, also in a narrow panel", async () => {
+    await visit(NO_AGENTS, "en", async (page) => {
+      for (const width of [1280, 900]) {
+        // oxlint-disable-next-line no-await-in-loop -- one width at a time
+        const { message } = await sides(page, width);
+        expect(message.right - message.left).toBe(380);
+      }
+      // A panel beside the conversation leaves each less than that, and both fill what they have.
+      const room = await page.evaluate((what) => {
+        const said = document.querySelector(what)!;
+        const panel = document.createElement("aside");
+        panel.className = "side-panel side-panel--artifact";
+        panel.innerHTML = `<div class="side-panel__body"><p class="empty">${"This file no longer exists. ".repeat(4)}</p></div>`;
+        document.querySelector(".split")!.append(panel);
+        const inPanel = panel.querySelector(".empty")!;
+        return [said, inPanel].map((el) => ({
+          has: el.parentElement!.clientWidth,
+          takes: Math.round(el.getBoundingClientRect().width),
+        }));
+      }, MESSAGE);
+      expect(room.map(({ has }) => has < 380)).toStrictEqual([true, true]);
+      expect(room.map(({ takes }) => takes)).toStrictEqual(
+        room.map(({ has }) => has)
+      );
+    });
+  });
+});
