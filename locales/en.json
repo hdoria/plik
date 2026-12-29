@@ -13116,5 +13116,19 @@
   "ui.decisions.choose": "Choose",
   "ui.decisions.chooseLabel": "Choose {label}",
   "ui.decisions.seeItLarge": "See it large",
-  "ui.lightbox.askForAChange": "Ask for a change"
+  "ui.lightbox.askForAChange": "Ask for a change",
+  "shared.skills.batchLimit": "Choose up to 64 files totaling at most 4 MiB.",
+  "ui.skills.batch.ignored": "Skipped files with names other than SKILL.md ({n})",
+  "ui.skills.batch.unavailable": "Choose another agent. {name} is no longer available.",
+  "ui.skills.batch.imported": "Imported",
+  "ui.skills.batch.folder": "Import folder",
+  "ui.skills.batch.search": "Search selected files",
+  "ui.skills.batch.unknown": "Could not confirm the import. Try again to check the same request.",
+  "ui.skills.batch.confirm": "Import and activate ({n})",
+  "ui.skills.batch.reading": "Reading files…",
+  "ui.skills.batch.invalid": "Use a nonempty UTF-8 file named SKILL.md up to 256 KiB.",
+  "ui.skills.batch.name": "Give the skill a name.",
+  "ui.skills.batch.description": "Say when to use it.",
+  "ui.skills.batch.body": "Write the recipe.",
+  "ui.skills.batch.duplicate": "There's already a skill called {name}."
 }
