@@ -17381,7 +17381,7 @@
   },
   "src/renderer/src/components/Attachments.tsx": {
     "curly": {
-      "count": 28
+      "count": 26
     },
     "import/consistent-type-specifier-style": {
       "count": 4
@@ -17426,7 +17426,7 @@
       "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 10
+      "count": 9
     },
     "typescript/no-non-null-assertion": {
       "count": 3
@@ -27477,9 +27477,6 @@
     },
     "typescript/no-unsafe-type-assertion": {
       "count": 1
-    },
-    "typescript/strict-boolean-expressions": {
-      "count": 2
     }
   },
   "src/renderer/src/connector-icon.ts": {
