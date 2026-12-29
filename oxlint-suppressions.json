@@ -18110,10 +18110,10 @@
       "count": 1
     },
     "react/set-state-in-effect": {
-      "count": 2
+      "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 4
+      "count": 3
     }
   },
   "src/renderer/src/components/Dialogs.tsx": {
