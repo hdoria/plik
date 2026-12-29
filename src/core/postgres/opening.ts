@@ -384,15 +384,32 @@ async function pagedMessages(db: PoolClient, pages: PageRow[], page: number, lim
          JOIN messages m ON m.conversation_id = r.conversation_id AND m.id IN (r.request_id, r.answer_id)
         WHERE r.requested_by = $6 AND r.conversation_id = ANY($1)
      ),
+     routine_messages AS (
+       SELECT id, conversation_id FROM asks
+       UNION SELECT id, conversation_id FROM answers WHERE id IS NOT NULL
+     ),
+     -- Work and routine messages may bring a reply from a thread outside both opening cuts.
+     -- A flat DM needs its archived root to fold that reply in place.
+     archived_roots AS (
+       SELECT root.id, root.conversation_id
+         FROM (SELECT id, conversation_id FROM work UNION SELECT id, conversation_id FROM routine_messages) kept
+         JOIN conversations c ON c.id = kept.conversation_id AND c.kind = 'dm'
+         JOIN messages reply ON reply.id = kept.id AND reply.conversation_id = kept.conversation_id
+         JOIN messages root ON root.id = reply.thread_id AND root.conversation_id = reply.conversation_id
+        WHERE root.thread_archived_at IS NOT NULL
+     ),
      roots AS (
        SELECT id, conversation_id FROM timeline
        UNION SELECT id, conversation_id FROM threads
-       UNION SELECT id, conversation_id FROM asks
-       UNION SELECT id, conversation_id FROM answers WHERE id IS NOT NULL
+       UNION SELECT id, conversation_id FROM routine_messages
      ),
      picked AS (
        SELECT m.id, m.conversation_id, m.author_kind, m.author_id, m.text, m.at, m.thread_id, m.thread_archived_at, m.seq, m.routine_run, m.edited_at, m.deleted_at, m.picked, m.picked_why, m.web_pages, m.web_searches, m.files_removed, ${KIND_COLUMNS}, ${threadSummaryColumn('$6', '$5')} FROM messages m
-        WHERE (m.id, m.conversation_id) IN (SELECT id, conversation_id FROM roots UNION SELECT id, conversation_id FROM work)
+        WHERE (m.id, m.conversation_id) IN (
+          SELECT id, conversation_id FROM roots
+          UNION SELECT id, conversation_id FROM work
+          UNION SELECT id, conversation_id FROM archived_roots
+        )
        UNION
        SELECT m.id, m.conversation_id, m.author_kind, m.author_id, m.text, m.at, m.thread_id, m.thread_archived_at, m.seq, m.routine_run, m.edited_at, m.deleted_at, m.picked, m.picked_why, m.web_pages, m.web_searches, m.files_removed, ${KIND_COLUMNS}, ${threadSummaryColumn('$6', '$5')} FROM messages m
         WHERE (m.thread_id, m.conversation_id) IN (SELECT id, conversation_id FROM roots)

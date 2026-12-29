@@ -845,7 +845,7 @@ function ArchivedThread({ text, openThread }: { text: string; openThread: () => 
 }
 
 /** One message: who, when, what. A long press: copy it, keep it in the wiki, report it. */
-function MessageRow({ message, grouped, tail, inThread, openThread }: { message: Message; grouped: boolean; tail: boolean; inThread: boolean; openThread: () => void }) {
+export function MessageRow({ message, grouped, tail, inThread, openThread }: { message: Message; grouped: boolean; tail: boolean; inThread: boolean; openThread: () => void }) {
   const store = useStore();
   const T = useTheme();
   const haptic = useHapticFeedback();
@@ -857,7 +857,8 @@ function MessageRow({ message, grouped, tail, inThread, openThread }: { message:
   const reportable: string | null = mine ? null : agentId != null ? (store.agent(agentId)?.name ?? t('Agente')) : personId != null ? store.name(personId) : null;
   const hasMenu = message.id.length > 0;
   const [menu, setMenu] = useState(false);
-  const [at, setAt] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [at, setAt] = useState<{ x: number; y: number } | null>(null);
+  const menuAnchor = useRef<ComponentRef<typeof View>>(null);
   const copy = t('Copiar');
 
   if (!inThread && message.threadArchivedAt != null) {
@@ -865,6 +866,8 @@ function MessageRow({ message, grouped, tail, inThread, openThread }: { message:
     return <ArchivedThread text={about} openThread={openThread} />;
   }
 
+  const canArchiveThread = !inThread && message.threadId == null && store.conversation(message.conversationId)?.isChannel === false
+    && store.serves('archiveThread') && store.replies(message.id) > 0;
   let content: ReactNode;
   const author = message.author;
   switch (author.kind) {
@@ -897,9 +900,28 @@ function MessageRow({ message, grouped, tail, inThread, openThread }: { message:
       style={{ alignSelf: 'stretch' }}
     >
       {content}
-      <DropdownMenu expanded={menu} onDismissRequest={() => setMenu(false)} at={at} corner={16}>
+      {canArchiveThread ? (
+        <View ref={menuAnchor} collapsable={false} style={{ alignSelf: 'flex-end', marginRight: 16 }}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={t('Mais opções')}
+            onPress={() => { setAt(null); setMenu(true); }}
+            android_ripple={{ color: alpha(T.text, 0.12), borderless: true }}
+            style={{ width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' }}
+          >
+            <Icon name={Icons.MoreHoriz} size={20} color={T.text3} />
+          </Pressable>
+        </View>
+      ) : null}
+      <DropdownMenu expanded={menu} onDismissRequest={() => setMenu(false)} anchor={menuAnchor} at={at} corner={16}>
         <MenuItem title={store.isFavorite(message.conversationId, message.id) ? t('Remover dos favoritos') : t('Salvar nos favoritos')}
           icon={Icons.CollectionsBookmark} onClick={() => { setMenu(false); store.toggleFavorite(message.conversationId, message.id); }} />
+        {canArchiveThread ? (
+          <>
+            <MenuItem title={t('Abrir a thread')} icon={Icons.Forum} onClick={() => { setMenu(false); openThread(); }} />
+            <MenuItem title={t('Arquivar thread')} icon={Icons.Archive} onClick={() => { setMenu(false); store.launch(() => store.archiveThread(message, true)); }} />
+          </>
+        ) : null}
         {text.length > 0 ? (
           <>
             <MenuItem
@@ -1100,9 +1122,9 @@ function SourceChips({ text }: { text: string }) {
 function ThreadChip({ message, inThread, openThread }: { message: Message; inThread: boolean; openThread: () => void }) {
   const store = useStore();
   const T = useTheme();
-  // In a direct conversation replies also read in line until archived.
+  // Direct conversations show open replies in line.
   const inChannel = store.conversation(message.conversationId)?.isChannel === true;
-  const n = inThread || (!inChannel && !store.serves('archiveThread')) ? 0 : store.replies(message.id);
+  const n = inThread || !inChannel ? 0 : store.replies(message.id);
   const last = n > 0 ? store.lastReply(message.id) : null;
   if (last != null) {
     const who = store.agent(Author.agentId(last.author));

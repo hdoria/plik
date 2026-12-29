@@ -567,6 +567,7 @@ export const agentReplies = pgTable(
     // 0108: whose limit ended it, when not the installation's (ai-limit.ts).
     limitOf: text('limit_of', { enum: ['agent', 'person'] }),
     createdAt: int8('created_at').notNull(),
+    threadArchiveOrder: int8('thread_archive_order'),
     startedAt: int8('started_at'),
     finishedAt: int8('finished_at')
   },
