@@ -54,8 +54,9 @@ export function serveComputers(
     await computers.check(actorId, p.id);
   });
   on("removeRunner", async (actorId, p) => {
-    if (p.erase === true) {
-      await desks.eraseOn(actorId, p.id);
+    // The agents whose files the person agreed to lose. Unset: they stay there.
+    if (p.erase !== undefined) {
+      await desks.eraseOn(actorId, p.id, p.erase);
     }
     await computers.remove(actorId, p.id);
     pages.computersChanged();

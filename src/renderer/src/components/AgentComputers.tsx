@@ -79,7 +79,10 @@ function RemoveDialog({
   };
   const said = [
     L("ui.computers.removeBody"),
-    ...whose("ui.computers.holds", holds),
+    ...whose(
+      "ui.computers.holds",
+      holds?.map((one) => one.name)
+    ),
     ...whose("ui.computers.leaving", leaving),
     L(connected ? "ui.computers.holdsOn" : "ui.computers.holdsOff"),
   ];
@@ -136,17 +139,20 @@ function Row({ runner: r }: { runner: RunnerView }): ReactNode {
     }
     setBusy(null);
   };
-  const remove = async (erase: boolean): Promise<void> => {
+  const remove = async (erase?: string[]): Promise<boolean> => {
     setBusy("remove");
+    let done = true;
     try {
       await callWithTimeout(REMOVE_MS, "removeRunner", {
         id: r.id,
-        ...(erase ? { erase } : {}),
+        ...(erase === undefined ? {} : { erase }),
       });
     } catch (error) {
       failed(error);
+      done = false;
     }
     setBusy(null);
+    return done;
   };
   // A desktop that closed since this list was read has files there now.
   const readNow = async (): Promise<RunnerView | undefined> => {
@@ -158,18 +164,17 @@ function Row({ runner: r }: { runner: RunnerView }): ReactNode {
       return undefined;
     }
   };
-  // Only the files of whom the list said.
+  // Only the files of whom the list said: the server refuses when there is
+  // somebody else, and the list is shown again with them.
   const eraseAndRemove = async (asked: RunnerView): Promise<void> => {
+    const agreed = (asked.holds ?? []).map(({ id }) => id);
+    if (await remove(agreed)) {
+      return;
+    }
     const now = await readNow();
-    if (now === undefined) {
-      return;
+    if (now?.holds?.some(({ id }) => !agreed.includes(id)) === true) {
+      setLeaves(now);
     }
-    if (String(now.holds) === String(asked.holds)) {
-      await remove(true);
-      return;
-    }
-    toast(L("ui.computers.changedMeanwhile"));
-    setLeaves(now);
   };
   const askToRemove = async (): Promise<void> => {
     if (reading.current) {
@@ -192,7 +197,7 @@ function Row({ runner: r }: { runner: RunnerView }): ReactNode {
       title: L("ui.computers.removeTitle", { name: r.name }),
     });
     if (sure) {
-      await remove(false);
+      await remove();
     }
   };
   return (
@@ -237,7 +242,7 @@ function Row({ runner: r }: { runner: RunnerView }): ReactNode {
             setLeaves(undefined);
           }}
           onPick={(erase) => {
-            void (erase ? eraseAndRemove(leaves) : remove(false));
+            void (erase ? eraseAndRemove(leaves) : remove());
           }}
           runner={leaves}
         />
