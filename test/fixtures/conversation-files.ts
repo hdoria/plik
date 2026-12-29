@@ -1,7 +1,7 @@
 // The app itself, from its entry (src/renderer/src/main.tsx), over a core that answers from a list, in a channel where
 // people and an agent sent files: for a browser to lay out the ones a person chooses for an agent
 // (test/conversation-files-browser.test.ts), and to reload with files in the message field
-// (test/lost-attachments-browser.test.ts). Nothing was said in the other channels, one of them without agents
+// (test/lost-attachments-browser.test.ts). Nothing was said in the others, one of them a channel without agents
 // (test/empty-channel-browser.test.ts). `?lang=` says in which language, and `?sqlite` is an installation without
 // PostgreSQL. Made-up people, agents and files.
 import { getState } from "../../src/renderer/src/store";
@@ -74,7 +74,11 @@ const messages = [
 ];
 const METHODS: Method[] = ["agentsWithComputer", "sendMessage", "snapshot"];
 const snapshot = (): Snapshot => ({
-  agents: [agentOf("lia", "Lia"), agentOf("rex", "Rex")],
+  agents: [
+    agentOf("lia", "Lia"),
+    agentOf("rex", "Rex"),
+    agentOf("care", "Assistente de Atendimento ao Cliente"),
+  ],
   approvals: [],
   artifacts: [],
   browsers: [],
@@ -99,10 +103,10 @@ const snapshot = (): Snapshot => ({
     },
     {
       createdAt: 1,
-      id: "lia-direct",
+      id: "care-direct",
       kind: "dm",
-      members: ["lia"],
-      name: "lia",
+      members: ["care"],
+      name: "care",
       unread: 0,
     },
     {

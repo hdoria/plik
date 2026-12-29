@@ -29,7 +29,8 @@ const NO_AGENTS = "front-desk";
 const WITH_AGENTS = "buying";
 // Its message has a word that no line of a phone holds.
 const LONG_NAME = "growth";
-const WITH_AN_AGENT = "lia-direct";
+// The conversation with an agent, whose first steps say its long name.
+const WITH_AN_AGENT = "care-direct";
 const MESSAGE = ".messages--empty > .empty";
 const FIRST_STEPS = ".messages--empty > .agent-first";
 
@@ -118,32 +119,40 @@ describe.skipIf(!browser)("what a channel with nothing said yet says", () => {
   });
 
   it.each(
-    [NO_AGENTS, WITH_AGENTS, LONG_NAME].flatMap((channel) =>
-      ["en", "pt", "tr"].map((lang) => [channel, lang])
+    [
+      [NO_AGENTS, MESSAGE],
+      [WITH_AGENTS, MESSAGE],
+      [LONG_NAME, MESSAGE],
+      [WITH_AN_AGENT, MESSAGE],
+      [WITH_AN_AGENT, FIRST_STEPS],
+    ].flatMap(([where, what]) =>
+      ["en", "pt", "tr"].map((lang) => [where, what, lang])
     )
   )(
-    "keeps the sides of the message field on a phone: %s, %s",
-    async (channel, lang) => {
-      await visit(channel, lang, async (page) => {
-        const wider = await sides(page, 390);
-        expect(wider.message.left).toBeGreaterThanOrEqual(wider.field.left);
-        expect(wider.message.right).toBeLessThanOrEqual(wider.field.right);
-        // Here no language says it in one line: it takes all the room there is, and no less.
-        const narrower = await sides(page, 320);
-        expect(narrower.message).toStrictEqual(narrower.field);
+    "keeps the sides of the message field on a phone: %s, %s, %s",
+    async (where, what, lang) => {
+      await visit(where, lang, async (page) => {
+        const wider = await sides(page, 390, what);
+        const narrower = await sides(page, 320, what);
+        for (const { field, message } of [wider, narrower]) {
+          expect(message.left).toBeGreaterThanOrEqual(field.left);
+          expect(message.right).toBeLessThanOrEqual(field.right);
+        }
       });
     }
   );
 
-  it.each(["en", "pt", "tr"])(
-    "keeps them for an agent's first steps too: %s",
-    async (lang) => {
-      await visit(WITH_AN_AGENT, lang, async (page) => {
-        const steps = await sides(page, 320, FIRST_STEPS);
-        expect(steps.message).toStrictEqual(steps.field);
-      });
-    }
-  );
+  // Each of these goes on to a second line in the letters of any system, so it takes all the room there is.
+  it.each([
+    [WITH_AGENTS, MESSAGE],
+    [LONG_NAME, MESSAGE],
+    [WITH_AN_AGENT, FIRST_STEPS],
+  ])("takes all the room between them: %s, %s", async (where, what) => {
+    await visit(where, "en", async (page) => {
+      const { field, message } = await sides(page, 320, what);
+      expect(message).toStrictEqual(field);
+    });
+  });
 
   it("is as wide as on a computer where a narrow window has the room", async () => {
     await visit(WITH_AGENTS, "en", async (page) => {
@@ -190,6 +199,13 @@ describe.skipIf(!browser)("what a channel with nothing said yet says", () => {
     [WITH_AGENTS, 440],
   ])("stays as it was on a computer: %s", async (channel, wide) => {
     await visit(channel, "en", async (page) => {
+      // Said twice, it fills its width in the letters of any system.
+      await page
+        .locator(`${MESSAGE} > p`)
+        .last()
+        .evaluate((p) => {
+          p.textContent = `${p.textContent} ${p.textContent}`;
+        });
       const { message } = await sides(page, 1280);
       expect(message.right - message.left).toBe(wide);
       const list = page.locator(".messages--empty");
