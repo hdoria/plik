@@ -14,7 +14,8 @@ const NETWORK_CHANGED = "net::ERR_NETWORK_CHANGED";
 
 export interface Measure {
   // The test holds the app back, and only the app asks again for a style that
-  // the network lost: it is asked for here, once.
+  // the network lost: it is asked for here, once. Playwright says why one was
+  // lost only on a page whose losses are heard, as pageErrors does.
   held?: boolean;
   // Styles that the test loses on purpose, and that never come.
   lost?: RegExp;

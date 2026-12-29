@@ -663,8 +663,9 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
       .getByRole("alert")
       .filter({ hasText: "Não deu pra abrir a página." });
     await message.waitFor();
-    // Without that file none of the app runs.
-    await shots(page, "15-lost-app", { held: true });
+    // Without that file none of the app runs. The message is over the page, and
+    // makes it no wider.
+    await shots(page, "15-lost-app", { held: true, parts: "[role=alert] *" });
     bringBack();
     await page.keyboard.press("Tab");
     await expect(

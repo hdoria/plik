@@ -507,7 +507,7 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     await profile.getByText('Quem vê este agente e pode chamá-lo.').waitFor()
     await profile.locator('.agent-page__people li').first().waitFor()
     expect(new URL(owner.url()).hash).toMatch(/^#\/agent\//u)
-    await reloadToPrepare(owner)
+    await owner.reload()
     await owner.getByRole('tab', { name: 'Pessoas' }).click()
     await profile.locator('.agent-page__people li').first().waitFor()
     await shot(owner, 'owner-agent-page-people-1280')

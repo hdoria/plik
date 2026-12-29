@@ -244,6 +244,14 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
       await expect(
         page.evaluate(() => sessionStorage.getItem("draft"))
       ).resolves.toBe("Half a word");
+      // Why a test that measures the reload itself doesn't come this way.
+      await expect(
+        page.evaluate(() =>
+          performance
+            .getEntriesByType("navigation")
+            .map((e) => e instanceof PerformanceNavigationTiming && e.type)
+        )
+      ).resolves.toStrictEqual(["navigate"]);
     });
 
     it("isn't reloaded a third time", async () => {

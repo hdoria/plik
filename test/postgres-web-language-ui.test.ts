@@ -211,7 +211,11 @@ describe.skipIf(!builtServerReady)("the page in each one's language", () => {
       await expect(page.locator("html").getAttribute("lang")).resolves.toBe(
         TAGS[code]
       );
-      await shot(page, `opening-${code}-${width}`, { held: true });
+      // It is over the page, and makes it no wider.
+      await shot(page, `opening-${code}-${width}`, {
+        held: true,
+        parts: ".boot-wait *",
+      });
       comes.open();
       await composer(page).waitFor();
       await shot(page, `chat-${code}-${width}`);

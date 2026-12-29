@@ -370,8 +370,11 @@ describe.skipIf(!ready)("the files of a desktop, in the browser", () => {
   // and each case goes on from what the one before left in it. After one that
   // fails, the others would only say again that it did.
   let failed = "";
-  beforeEach(({ skip }) => {
-    skip(failed !== "", `goes on from "${failed}", which failed`);
+  beforeEach(({ skip, task }) => {
+    skip(
+      failed !== "" && failed !== task.name,
+      `goes on from "${failed}", which failed`
+    );
   });
   afterEach(({ task }) => {
     if (task.result?.state === "fail") {
