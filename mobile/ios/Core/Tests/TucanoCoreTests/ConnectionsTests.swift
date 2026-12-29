@@ -551,11 +551,19 @@ private func catalog(_ language: ServiceCatalog.Language = .en) throws -> Servic
     @Test func isKeptWhileTheAppIsAtSomethingElse() {
         let pairing = "tucano://connect?url=https%3A%2F%2Fana.example.com&code=c"
         for link in [good, pairing] {
-            #expect(LinkTurn(link, pairing: false, covered: false) == .now && LinkTurn(link, pairing: false, covered: true) == .after)
+            #expect(LinkTurn(link, pairing: false, asking: false, covered: false) == .now)
+            #expect(LinkTurn(link, pairing: false, asking: false, covered: true) == .after)
+        }
+        // With the question about an earlier link open, it stays as it is, and one more waits for the answer.
+        for covered in [false, true] {
+            #expect(LinkTurn(pairing, pairing: false, asking: true, covered: covered) == .next)
+            #expect(LinkTurn("tucano://nothing", pairing: false, asking: true, covered: covered) == .next)
+            #expect(LinkTurn(good, pairing: false, asking: true, covered: covered) == (covered ? .after : .now))
         }
         // During a pairing, one more code is let go: it would be refused as used.
-        for covered in [false, true] {
-            #expect(LinkTurn(good, pairing: true, covered: covered) == .after && LinkTurn(pairing, pairing: true, covered: covered) == .never)
+        for (covered, asking) in [(false, false), (true, false), (false, true)] {
+            #expect(LinkTurn(good, pairing: true, asking: asking, covered: covered) == .after)
+            #expect(LinkTurn(pairing, pairing: true, asking: asking, covered: covered) == .never)
         }
     }
 
