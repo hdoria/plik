@@ -1,7 +1,7 @@
 // The board (Quadro) in the app's real page on the built server (out/), on PostgreSQL, in Chromium: the owner opens it
-// from the sidebar, writes a to-do for an agent with @, starts it (startTask), and it leaves the list for good: it is
-// posted once, as their own message in the agent's DM, and asks the agent for exactly one reply. That reply is slow,
-// and the stop button ends it. The owner retries with a note, then continues the incomplete reply. The server's AI
+// from the sidebar, writes a to-do for an agent with @, reloads the page with something of it not saved yet, starts it
+// (startTask), and it leaves the list for good: it is posted once, as their own message in the agent's DM, and asks the
+// agent for exactly one reply. That reply is slow, and the stop button ends it. The owner retries with a note, then continues the incomplete reply. The server's AI
 // service is answered inside the server process by test/helpers/fake-openai.mjs, which refuses anything leaving the
 // machine and holds a reply whose request says "devagar" until the test releases it after cancellation.
 // Same harness as test/postgres-web-agents-ui.test.ts. Needs `npm run build`, Chromium (Playwright) and Docker: runs
@@ -151,6 +151,25 @@ describe.skipIf(!ready)('the board on PostgreSQL in the browser', () => {
     const saved = (await admin.query<{ id: string; title: string; agent_id: string | null; owner: string }>('SELECT id, title, agent_id, owner FROM tasks')).rows
     expect(saved).toEqual([{ id: expect.any(String), title: TITLE, agent_id: agentId, owner: ownerId }])
     await shot('board-todo-1280')
+
+    // What is written in it and not saved yet is saved once the page is back from starting over by itself, as it does to
+    // reconnect.
+    const notes = page.locator('.bd-side textarea')
+    const notesKept = async (): Promise<string> => {
+      const { rows } = await admin.query<{ notes: string | null }>('SELECT notes FROM tasks')
+      return rows.map((t) => t.notes ?? '').join('|')
+    }
+    await card.click()
+    await notes.fill('Só o térreo.')
+    await expect(notesKept()).resolves.toBe('')
+    await page.evaluate(() => { window.tucano.reload?.() })
+    await expect.poll(notesKept, { timeout: 20_000 }).toBe('Só o térreo.')
+    await openBoard()
+    await card.click()
+    await expect.poll(async () => await notes.inputValue()).toBe('Só o térreo.')
+    await notes.fill('')
+    await page.locator('.bd-side').getByRole('button', { name: 'Fechar' }).click()
+    await expect.poll(notesKept).toBe('')
 
     // The DM opens with exactly the to-do that left the board.
     await card.locator('.bd-go').click()

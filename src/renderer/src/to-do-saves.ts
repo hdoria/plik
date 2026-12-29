@@ -1,0 +1,625 @@
+// What is changed in a to-do of the board (components/Board.tsx) and not saved yet. A to-do's changes go to the server
+// one at a time, so that the last one made is the one that stays: the others wait their turn here, and so does what is
+// being written in the open one (use-to-do-words.ts).
+//
+// The page may go before they are saved, also by itself, to reconnect (src/server's bridge). So all of it is also kept
+// in this tab, for the account that made it, until the server answers. With each field goes what this person knows of
+// it. Once the page is back, a field that still says something they know of is saved, and one that another device
+// changed meanwhile stays as that device left it: they are told, and what they had written there is shown to them in
+// the to-do (components/LeftWords.tsx).
+import { useMemo, useSyncExternalStore } from "react";
+
+import { L } from "../../shared/lang";
+import { TAB_TEXTS } from "../../shared/tab-texts";
+import { MAX_TASK_NOTES, MAX_TASK_TITLE } from "../../shared/types";
+import type { Conversation, Task, TaskInput } from "../../shared/types";
+import { saveTaskOnce } from "./made-once";
+import { NoAnswer } from "./rpc-errors";
+import { onPostgres, serves } from "./served";
+import { sessionScope } from "./session";
+import {
+  getState,
+  loadTasks,
+  subscribe as onStore,
+  toast,
+  useStore,
+  windowless,
+} from "./store";
+
+const FIELDS = [
+  "title",
+  "notes",
+  "agentId",
+  "conversationId",
+  "dueAt",
+  "position",
+] as const;
+type Field = (typeof FIELDS)[number];
+// The fields that a change gives a to-do, and nothing of the others.
+export type Wants = Partial<Pick<Task, Field>>;
+export type ToDoTexts = Pick<Wants, "notes" | "title">;
+
+// One change, from the moment it is made until the server answers.
+interface Ask {
+  // The answer never came: it may be saved or not, and the next list says which.
+  isLost: boolean;
+  readonly wants: Wants;
+}
+// What this person knows of each field that isn't saved: what it said when they changed it, and what they sent, which
+// the server may have. Anything else there came from another device.
+type Known = Partial<Record<Field, unknown[]>>;
+interface Line {
+  asks: Ask[];
+  // It came back with the page, and wasn't compared with the list yet.
+  isBack: boolean;
+  known: Known;
+  // Not asked for yet: what is being written, or what came back with the page.
+  rest: Wants;
+  task: Task;
+  // The last one that goes to the server, or went.
+  turn: Promise<unknown> | undefined;
+}
+interface Held {
+  account: string;
+  // What they wrote and couldn't be saved, by to-do, until they say what to do with it.
+  aside: ReadonlyMap<string, ToDoTexts>;
+  lines: Map<string, Line>;
+}
+
+const KEY = TAB_TEXTS.toDoSaves;
+const NOTHING: ToDoTexts = {};
+const NO_TASKS: Task[] = [];
+
+const isObject = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+const fieldsOf = (wants: Wants): Field[] =>
+  FIELDS.filter((field) => wants[field] !== undefined);
+const only = (wants: Wants, keeps: (field: Field) => boolean): Wants => {
+  const left = { ...wants };
+  for (const field of FIELDS) {
+    if (!keeps(field)) {
+      Reflect.deleteProperty(left, field);
+    }
+  }
+  return left;
+};
+const isText = (field: Field): boolean =>
+  field === "notes" || field === "title";
+const textsOf = (wants: Wants): ToDoTexts => only(wants, isText);
+
+// As the server keeps it (cleanText in src/core/postgres/tasks.ts), to know a value when it comes back. An empty field
+// comes back without one.
+const asKept = (field: Field, value: unknown): unknown => {
+  if (typeof value !== "string") {
+    return value === undefined || value === null || value === 0 ? "" : value;
+  }
+  const text = value
+    // oxlint-disable-next-line no-control-regex -- what the server takes out
+    .replaceAll(/[\u0000-\u0009\u000B-\u001F\u007F]/gu, "")
+    .trim();
+  return field === "title"
+    ? text.replaceAll(/\s+/gu, " ").slice(0, MAX_TASK_TITLE)
+    : text.slice(0, MAX_TASK_NOTES);
+};
+const same = (field: Field, a: unknown, b: unknown): boolean =>
+  asKept(field, a) === asKept(field, b);
+
+// Whether a to-do may go to this conversation: a channel (not between two people, not set aside) its agent is in.
+export const takesTask = (
+  c: Conversation | undefined,
+  agentId: string | undefined
+): c is Conversation =>
+  c?.kind === "channel" &&
+  c.pair !== true &&
+  c.archived !== true &&
+  (agentId === undefined || agentId === "" || c.members.includes(agentId));
+
+// What a to-do is saved with: the server asks for its title every time, so the one it has by then goes along. A new
+// agent that isn't in its channel takes it to their DM, unless this person had lost the channel already.
+const inputOf = (now: Task, wants: Wants): TaskInput => {
+  const to = { id: now.id, title: now.title, ...wants };
+  const place = wants.conversationId ?? now.conversationId;
+  if (wants.agentId === undefined || place === undefined || place === "") {
+    return to;
+  }
+  const channel = getState().conversations.find((c) => c.id === place);
+  const before = wants.conversationId === undefined ? now.agentId : undefined;
+  const wasLost = onPostgres() && !takesTask(channel, before);
+  return wasLost || takesTask(channel, wants.agentId)
+    ? to
+    : { ...to, conversationId: "" };
+};
+
+// ---------- the to-dos, as they are by now ----------
+
+// One saved from here is as the server answered it at once: the list on screen doesn't say so until it comes back, and
+// what is saved next, which always takes the title along, would put the old one over the new.
+interface Answers {
+  list: Task[] | null;
+  tasks: Map<string, Task>;
+}
+let answers: Answers = { list: null, tasks: new Map() };
+const listeners = new Set<() => void>();
+const listen = (heard: () => void): (() => void) => {
+  listeners.add(heard);
+  return () => {
+    listeners.delete(heard);
+  };
+};
+const changed = (): void => {
+  for (const heard of listeners) {
+    heard();
+  }
+};
+// Only over the list that was here when they came: a newer one knows better, also what another device wrote.
+const withAnswers = (list: Task[] | null, known: Answers): Task[] =>
+  list && list === known.list
+    ? list.map((t) => known.tasks.get(t.id) ?? t)
+    : (list ?? NO_TASKS);
+const answered = (task: Task): void => {
+  const { tasks: list } = getState();
+  const before = answers.list === list ? answers.tasks : [];
+  answers = { list, tasks: new Map([...before, [task.id, task]]) };
+  changed();
+};
+
+export const useToDos = (): Task[] => {
+  const list = useStore((s) => s.tasks);
+  const known = useSyncExternalStore(
+    listen,
+    () => answers,
+    () => answers
+  );
+  return useMemo(() => withAnswers(list, known), [known, list]);
+};
+
+// One that is gone stays as it was: the server says so when asked for it.
+export const latestToDo = (t: Task): Task =>
+  withAnswers(getState().tasks, answers).find(({ id }) => id === t.id) ?? t;
+
+// ---------- what isn't saved, kept in the tab ----------
+
+let mine: Held = { account: "", aside: new Map(), lines: new Map() };
+// Until this page goes, which is a moment after it hears that this device was signed out. Signing in again opens
+// another page, which starts without this.
+let signedOut = false;
+
+const wantsOf = ({ asks, rest }: Line): Wants => {
+  const all: Wants = {};
+  for (const { wants } of asks) {
+    Object.assign(all, wants);
+  }
+  return { ...all, ...rest };
+};
+
+// The browser asks before the tab closes with something still to be saved. In the app's own window that would only stop
+// it from closing, without a word.
+const askFirst = (event: Event): void => {
+  event.preventDefault();
+};
+let isAsking = false;
+// The page starts over by itself, and what it keeps comes back with it: nothing to ask.
+let isStartingOver = false;
+const askBeforeClosing = (waits: boolean): void => {
+  const asks =
+    waits && !isStartingOver && windowless() && !("tucanoDesktop" in window);
+  if (asks === isAsking) {
+    return;
+  }
+  isAsking = asks;
+  if (asks) {
+    window.addEventListener("beforeunload", askFirst);
+  } else {
+    window.removeEventListener("beforeunload", askFirst);
+  }
+};
+const startsOver = (): void => {
+  isStartingOver = true;
+  askBeforeClosing(false);
+};
+
+// At every change, since the page may go at any moment.
+const store = (): void => {
+  const { account, aside, lines } = mine;
+  const unsaved: Record<string, unknown> = {};
+  let waits = false;
+  for (const [id, line] of lines) {
+    const wants = wantsOf(line);
+    if (fieldsOf(wants).length === 0) {
+      lines.delete(id);
+    } else {
+      for (const field of FIELDS) {
+        if (wants[field] === undefined) {
+          Reflect.deleteProperty(line.known, field);
+        }
+      }
+      const { title } = latestToDo(line.task);
+      unsaved[id] = { known: line.known, title, wants };
+      waits ||=
+        fieldsOf(line.rest).length > 0 || line.asks.some((a) => !a.isLost);
+    }
+  }
+  askBeforeClosing(waits && !signedOut);
+  if (signedOut || getState().you === "") {
+    return;
+  }
+  try {
+    if (lines.size === 0 && aside.size === 0) {
+      sessionStorage.removeItem(KEY);
+    } else {
+      sessionStorage.setItem(
+        KEY,
+        JSON.stringify({ account, aside: Object.fromEntries(aside), unsaved })
+      );
+    }
+  } catch {
+    // Storage is off or full: there is nowhere to keep them through a reload.
+  }
+};
+
+// An earlier version of the page may have written what this one reads.
+const readWants = (v: unknown): Wants => {
+  if (!isObject(v)) {
+    return NOTHING;
+  }
+  const { agentId, conversationId, dueAt, notes, position, title } = v;
+  return {
+    ...(typeof agentId === "string" ? { agentId } : {}),
+    ...(typeof conversationId === "string" ? { conversationId } : {}),
+    ...(typeof dueAt === "number" ? { dueAt } : {}),
+    ...(typeof notes === "string" ? { notes } : {}),
+    ...(typeof position === "number" ? { position } : {}),
+    ...(typeof title === "string" ? { title } : {}),
+  };
+};
+const readKnown = (v: unknown): Known => {
+  const known: Known = {};
+  for (const field of FIELDS) {
+    const values: unknown = isObject(v) ? v[field] : undefined;
+    if (Array.isArray(values)) {
+      known[field] = values;
+    }
+  }
+  return known;
+};
+const readLine = (id: string, v: unknown): Line => {
+  const { known, title, wants } = isObject(v) ? v : {};
+  return {
+    asks: [],
+    isBack: true,
+    known: readKnown(known),
+    rest: readWants(wants),
+    task: {
+      createdAt: 0,
+      id,
+      owner: "",
+      position: 0,
+      title: typeof title === "string" ? title : "",
+    },
+    turn: undefined,
+  };
+};
+// Someone else's goes unread.
+const readTab = (account: string): Held => {
+  const none = { account, aside: new Map(), lines: new Map() };
+  try {
+    const kept: unknown = JSON.parse(sessionStorage.getItem(KEY) ?? "null");
+    if (!isObject(kept) || kept.account !== account) {
+      return none;
+    }
+    const aside = isObject(kept.aside) ? Object.entries(kept.aside) : [];
+    const unsaved = isObject(kept.unsaved) ? Object.entries(kept.unsaved) : [];
+    return {
+      account,
+      aside: new Map(aside.map(([id, v]) => [id, textsOf(readWants(v))])),
+      lines: new Map(unsaved.map(([id, v]) => [id, readLine(id, v)])),
+    };
+  } catch {
+    return none;
+  }
+};
+
+// Of the account this page has now: a window may go to another one.
+const held = (): Held => {
+  const { you } = getState();
+  const account = JSON.stringify([sessionScope(), you]);
+  if (mine.account !== account) {
+    const none = { account, aside: new Map(), lines: new Map() };
+    mine = you === "" || signedOut ? none : readTab(account);
+    store();
+  }
+  return mine;
+};
+// Whether what goes on after a wait is still for this page to say: not once the account was left.
+const isHeld = (line: Line): boolean =>
+  !signedOut && held().lines.get(line.task.id) === line;
+
+const lineOf = (t: Task): Line => {
+  const { lines } = held();
+  const line = lines.get(t.id) ?? {
+    asks: [],
+    isBack: false,
+    known: {},
+    rest: {},
+    task: t,
+    turn: undefined,
+  };
+  lines.set(t.id, line);
+  return line;
+};
+const know = (line: Line, field: Field, value: unknown): void => {
+  const known = line.known[field] ?? [];
+  if (!known.some((v) => same(field, v, value))) {
+    line.known[field] = [...known, value ?? null];
+  }
+};
+
+// ---------- saving ----------
+
+// Kept from the moment it is made, also while it waits for what is written in the to-do to be saved first. What the
+// person knows of a text is what it said before they wrote (keepToDoWords): it may say another thing by now, and only
+// the field's own words be on screen.
+export const wantToDo = (t: Task, wants: Wants): Ask => {
+  const line = lineOf(t);
+  const now = latestToDo(t);
+  for (const field of fieldsOf(wants)) {
+    if (!isText(field)) {
+      know(line, field, now[field]);
+    }
+  }
+  const ask = { isLost: false, wants };
+  line.asks.push(ask);
+  store();
+  return ask;
+};
+
+// It won't be asked for, since what goes before it couldn't be saved. With that one's answer lost, the page may be about
+// to start over, and this one waits for the list too.
+export const dropToDo = (t: Task, ask: Ask): void => {
+  const line = held().lines.get(t.id);
+  if (!line) {
+    return;
+  }
+  if (line.asks.some(({ isLost }) => isLost)) {
+    ask.isLost = true;
+  } else {
+    line.asks = line.asks.filter((a) => a !== ask);
+  }
+  store();
+};
+
+const sendNow = async (
+  t: Task,
+  line: Line,
+  ask: Ask
+): Promise<Task | undefined> => {
+  if (!isHeld(line)) {
+    return undefined;
+  }
+  const to = inputOf(latestToDo(t), ask.wants);
+  const waiting = wantsOf(line);
+  for (const field of fieldsOf(to)) {
+    if (waiting[field] !== undefined) {
+      know(line, field, to[field]);
+    }
+  }
+  store();
+  try {
+    const kept = await saveTaskOnce(to);
+    if (!isHeld(line)) {
+      return undefined;
+    }
+    answered(kept);
+    for (const field of fieldsOf(to)) {
+      if (line.known[field]) {
+        line.known[field] = [kept[field] ?? null];
+      }
+    }
+    // The answer also says what became of the ones before it.
+    line.asks = line.asks.filter((a) => a !== ask && !a.isLost);
+    store();
+    return kept;
+  } catch (error) {
+    if (!isHeld(line)) {
+      return undefined;
+    }
+    if (error instanceof NoAnswer) {
+      ask.isLost = true;
+      void loadTasks();
+    } else {
+      line.asks = line.asks.filter((a) => a !== ask);
+    }
+    store();
+    throw error;
+  }
+};
+
+// One goes at a time: every save takes the title along, and two sent together may get there in any order, with the
+// older one staying. Each is made when its turn comes, with the title the to-do has by then: the one before may have
+// changed it, and so may another device. It rejects as the call does, and has no answer once the account was left.
+export const saveToDo = async (
+  t: Task,
+  ask: Ask
+): Promise<Task | undefined> => {
+  const line = held().lines.get(t.id);
+  if (!line) {
+    return undefined;
+  }
+  const before = line.turn;
+  const turn = (async () => {
+    await Promise.allSettled([before]);
+    return await sendNow(t, line, ask);
+  })();
+  line.turn = turn;
+  return await turn;
+};
+
+// What is written in the open to-do and not saved, at every letter. `over` is what each field said before.
+export const keepToDoWords = (t: Task, words: ToDoTexts, over: Wants): void => {
+  if (fieldsOf(words).length === 0 && !held().lines.has(t.id)) {
+    return;
+  }
+  const line = lineOf(t);
+  for (const field of fieldsOf(words)) {
+    know(line, field, over[field]);
+  }
+  line.rest = words;
+  store();
+};
+
+// It is on the board no more, and nothing of it is left to save.
+export const forgetToDo = (id: string): void => {
+  held().lines.delete(id);
+  store();
+};
+
+// ---------- what couldn't be saved, for the person to say ----------
+
+const setAside = (id: string, texts: ToDoTexts): void => {
+  const aside = new Map(held().aside);
+  if (fieldsOf(texts).length === 0) {
+    aside.delete(id);
+  } else {
+    aside.set(id, texts);
+  }
+  mine.aside = aside;
+  store();
+  changed();
+};
+const addAside = (id: string, texts: ToDoTexts): void => {
+  setAside(id, { ...held().aside.get(id), ...texts });
+};
+export const dropLeftWords = (id: string): void => {
+  setAside(id, NOTHING);
+};
+// Out of the to-do with words in it that couldn't be saved: there is no field left to show them.
+export const leaveWords = (t: Task, words: ToDoTexts): void => {
+  if (!signedOut) {
+    addAside(t.id, words);
+    keepToDoWords(t, NOTHING, NOTHING);
+  }
+};
+export const useLeftWords = (): ReadonlyMap<string, ToDoTexts> =>
+  useSyncExternalStore(
+    listen,
+    () => mine.aside,
+    () => mine.aside
+  );
+
+// ---------- once the page is back ----------
+
+const sendAgain = async (now: Task, ask: Ask): Promise<void> => {
+  try {
+    await saveToDo(now, ask);
+  } catch (error) {
+    const why = error instanceof Error ? error.message : "";
+    toast(`“${now.title}”: ${why || L("ui.board.couldntSaveTheTask")}`);
+    addAside(now.id, textsOf(ask.wants));
+  }
+};
+
+// What goes in one save, for a refusal of one thing to take no other along. An agent and the channel picked for it go
+// together. The DM picked for it goes by itself, as the server asks (docs/postgres-tasks.md).
+const savesOf = (wants: Wants): Wants[] => {
+  const place: Field[][] =
+    wants.conversationId === ""
+      ? [["agentId"], ["conversationId"]]
+      : [["agentId", "conversationId"]];
+  return [["title", "notes"], ...place, ["dueAt"], ["position"]]
+    .map((group) => only(wants, (field) => group.some((g) => g === field)))
+    .filter((save) => fieldsOf(save).length > 0);
+};
+
+const compare = async (line: Line, list: Task[]): Promise<void> => {
+  const { known, rest, task } = line;
+  const now = list.find(({ id }) => id === task.id);
+  if (!now) {
+    forgetToDo(task.id);
+    toast(L("ui.board.gone", { title: task.title }));
+    return;
+  }
+  const missing = only(rest, (field) => !same(field, now[field], rest[field]));
+  const isKnown = (field: Field): boolean =>
+    known[field]?.some((v) => same(field, v, now[field])) === true;
+  const newer = only(missing, (field) => !isKnown(field));
+  const asks = savesOf(only(missing, isKnown)).map((wants) => ({
+    isLost: false,
+    wants,
+  }));
+  line.asks = asks;
+  line.isBack = false;
+  line.rest = {};
+  line.task = now;
+  if (fieldsOf(newer).length > 0) {
+    toast(L("ui.board.changedElsewhere", { title: now.title }));
+  }
+  addAside(now.id, textsOf(newer));
+  await Promise.all(
+    asks.map(async (ask) => {
+      await sendAgain(now, ask);
+    })
+  );
+};
+
+// Every list says what became of the changes with no answer, whether what couldn't be saved still matters, and, the
+// first time, what to do with what came back with the page.
+let seen: Task[] | null = null;
+const listCame = (): void => {
+  const { tasks: list } = getState();
+  // The page that is about to start over leaves all of this to the next one, whose list is newer.
+  if (list === seen || signedOut || isStartingOver) {
+    return;
+  }
+  seen = list;
+  if (!list) {
+    return;
+  }
+  const { aside, lines } = held();
+  for (const line of lines.values()) {
+    line.asks = line.asks.filter((ask) => !ask.isLost);
+  }
+  for (const [id, wrote] of aside) {
+    const texts: Wants = wrote;
+    const now = list.find((t) => t.id === id);
+    const stays = (field: Field): boolean =>
+      now !== undefined && !same(field, texts[field], now[field]);
+    setAside(id, only(texts, stays));
+  }
+  store();
+  for (const line of lines.values()) {
+    if (line.isBack) {
+      void compare(line, list);
+    }
+  }
+};
+
+// What the last page left, once this one knows who it is (App.tsx).
+let isListening = false;
+export const restoreToDoSaves = (): void => {
+  if (getState().you === "" || !serves("saveTask", "tasks")) {
+    return;
+  }
+  if (!isListening) {
+    isListening = true;
+    window.addEventListener("tucano:reloading", startsOver);
+    onStore(listCame);
+  }
+  const { aside, lines } = held();
+  changed();
+  if (aside.size > 0 || lines.size > 0) {
+    void loadTasks();
+  }
+};
+
+// This device was signed out: nothing they changed stays in it, and nothing more is sent.
+export const forgetToDoSaves = (): void => {
+  signedOut = true;
+  mine = { ...mine, aside: new Map(), lines: new Map() };
+  askBeforeClosing(false);
+  changed();
+  try {
+    sessionStorage.removeItem(KEY);
+  } catch {
+    // Storage is off: nothing was kept.
+  }
+};

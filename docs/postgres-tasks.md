@@ -79,6 +79,21 @@ A refusal writes nothing and tells no page.
 
 On the page, what was typed stays in the field until the server confirms the to-do. The page keeps the ids in memory and clears them on sign-out, so after a reload the next try is a new request. An older server ignores the id and makes another to-do, as before.
 
+### Changes that the page didn't get to save
+
+A page saves the changes of a to-do one at a time, because every save takes the title along. What waits its turn, and what is being written in the open to-do, is also in the tab's `sessionStorage` until the server answers ([to-do-saves.ts](../src/renderer/src/to-do-saves.ts)). The page may start over before that, also by itself, to reconnect. Each field goes there with what the person knew of it: what it said when they changed it, and what they sent.
+
+Once the page is back, on any screen, it reads the list and compares field by field:
+
+- A field that already says what they asked for needs nothing.
+- One that still says something they knew of is saved, with the title that the list has now. The title and the details go in one save, the agent and the channel picked for it in another, and the due date and the place each in its own, so a refusal of one leaves the others.
+- One that says anything else was changed on another device, and stays that way. The page says so. A title or details that the person had written stay on the to-do, marked "Changes not saved", until they save them over it or discard them. The same goes for the ones that the server refuses then.
+- A to-do that is no longer on the list isn't made again, and the page says so.
+
+A change whose answer was lost, on a page that goes on, stays kept until the next list comes. That list says what became of it, and nothing is sent again.
+
+Only the account that made the changes gets them back. Signing out clears them, as it does every text kept in a tab ([tab-texts.ts](../src/shared/tab-texts.ts)). They go with the tab when it closes, so a browser asks before closing one with something still to be saved. It doesn't ask while the page starts over by itself. The browser of a phone seldom asks, and the desktop app never does.
+
 ## Reading the list
 
 `tasks()` returns the caller's to-dos in order: position, then creation time, then id. An agent the caller no longer sees, or one set aside, is left out of the to-do. The stored agent stays, and shows again if the caller sees the agent again.
@@ -106,7 +121,7 @@ npm run build
 POSTGRES_PROOF=1 npx --no-install vitest run test/postgres-tasks.test.ts test/postgres-tasks-channel.test.ts test/postgres-web-board-ui.test.ts test/postgres-web-people.test.ts --maxWorkers=1
 ```
 
-The browser test requires Playwright Chromium. It starts a task with a simulated service, reloads the board and stops the reply from the DM. The database tests cover concurrent starts, rollback, a retry after restart and isolation between people and installations. `test/postgres-tasks-channel.test.ts` covers channel destinations: what may be picked, a start in the channel from two tabs and after a restart, each way of losing the channel, a start whose agent request is not queued, a start racing a change of the channel's people or agents, and the DM default. `test/postgres-board-ui.test.tsx` runs without Docker and covers the board's destination picker and the unavailable state.
+The browser test requires Playwright Chromium. It starts a task with a simulated service, reloads the board and stops the reply from the DM. The database tests cover concurrent starts, rollback, a retry after restart and isolation between people and installations. `test/postgres-tasks-channel.test.ts` covers channel destinations: what may be picked, a start in the channel from two tabs and after a restart, each way of losing the channel, a start whose agent request is not queued, a start racing a change of the channel's people or agents, and the DM default. `test/postgres-board-ui.test.tsx` runs without Docker and covers the board's destination picker and the unavailable state. `test/board-reload-ui.test.tsx` covers what a page kept of the changes it didn't save, and `test/board-reload-browser.test.ts` does it in Chromium, with a real reload. Neither needs Docker.
 
 Six board cases in `test/postgres-tasks.test.ts` use two authenticated pages on a loopback HTTP server. They check saving, ordering, isolation between people, destinations, starting a task in a DM and removal through the server's RPC and event handlers. A fake service answers the task. These cases moved from the general test run to the PostgreSQL job, where SQLite is disabled.
 

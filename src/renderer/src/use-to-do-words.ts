@@ -1,13 +1,20 @@
 // The title and the details of the to-do open beside the board (components/Board.tsx). Only what the person writes is
 // kept here, and only until it is saved: a field with none of it shows the to-do as it is now, also when it changed on
-// another device, and only what was written is saved, for the rest to stay as that device left it.
-import { useLayoutEffect, useRef, useState } from "react";
+// another device, and only what was written is saved, for the rest to stay as that device left it. Until then it is also
+// in to-do-saves.ts, which brings it through a reload of the page.
+import {
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import type { RefObject } from "react";
 
-import type { Task, TaskInput } from "../../shared/types";
-
-// What a to-do is saved with, out of what it is when it goes.
-export type Change = (now: Task) => TaskInput;
+import type { Task } from "../../shared/types";
+import { getState } from "./store";
+import { keepToDoWords, leaveWords } from "./to-do-saves";
+import type { ToDoTexts, Wants } from "./to-do-saves";
 
 type Field = "notes" | "title";
 // `over` is what the field said before: with the words put back as they were, nothing was written.
@@ -37,7 +44,7 @@ const isPassed = (
   !isWritten(field, words) &&
   tidy(field, words.over) !== tidy(field, now);
 // An empty title keeps the one there is.
-const toSave = ({ notes, title }: Words): Pick<Partial<TaskInput>, Field> => ({
+const toSave = ({ notes, title }: Words): ToDoTexts => ({
   ...(title && isWritten("title", title) && title.text.trim() !== ""
     ? { title: tidy("title", title.text) }
     : {}),
@@ -62,7 +69,7 @@ export interface ToDoWords {
 
 export const useToDoWords = (
   t: Task,
-  save: (to: Change) => Promise<Task | undefined>
+  save: (wants: Wants) => Promise<Task | undefined>
 ): ToDoWords => {
   const [written, setWritten] = useState(NOTHING);
   // The same, for what goes on after a wait, before the page is drawn again: all that isn't saved is here.
@@ -80,6 +87,10 @@ export const useToDoWords = (
   const keep = (words: Words): void => {
     unsaved.current = words;
     setWritten(words);
+    keepToDoWords(t, toSave(words), {
+      ...(words.notes && { notes: words.notes.over }),
+      ...(words.title && { title: words.title.over }),
+    });
   };
   const write = (field: Field, text: string): void => {
     const over = unsaved.current[field]?.over ?? shown[field];
@@ -113,11 +124,7 @@ export const useToDoWords = (
 
   const send = async (): Promise<boolean> => {
     const sent = toSave(unsaved.current);
-    const kept = await save((asItIs) => ({
-      id: asItIs.id,
-      title: asItIs.title,
-      ...sent,
-    }));
+    const kept = await save(sent);
     saving.current = null;
     if (!kept) {
       return false;
@@ -149,6 +156,22 @@ export const useToDoWords = (
   };
   const leave = async (): Promise<boolean> =>
     (await leaveField()) && (isSaved(unsaved.current) || (await leave()));
+
+  // Another screen may take its place with the keyboard still in a field, which then says nothing of being left.
+  const goAway = useEffectEvent(async (): Promise<void> => {
+    if (getState().tasks?.some(({ id }) => id === t.id) !== true) {
+      // The to-do itself went, and there is nowhere left to save them.
+      keepToDoWords(t, {}, {});
+    } else if (!(await leave())) {
+      leaveWords(t, toSave(unsaved.current));
+    }
+  });
+  useEffect(
+    () => () => {
+      void goAway();
+    },
+    []
+  );
 
   return { ...shown, leave, leaveField, notesRef, titleRef, write };
 };
