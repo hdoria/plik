@@ -10,6 +10,7 @@ import { Readable } from "node:stream";
 import { deflateSync } from "node:zlib";
 
 import ExcelJS from "exceljs";
+import JSZip from "jszip";
 import { build } from "vite";
 import { beforeAll, expect, onTestFinished, test, vi } from "vitest";
 
@@ -212,6 +213,133 @@ function speaks(language: string | undefined): void {
     vi.unstubAllEnvs();
   });
 }
+
+test(
+  "opens a ZIP only as an explicitly shared message attachment",
+  async () => {
+    const read = documentReader(path.join(dir, "files.mjs"), MINUTE);
+    const bytes = await new JSZip()
+      .file("notes.txt", "peach")
+      .generateAsync({ type: "nodebuffer" });
+    await expect(read("file.zip", bytes)).resolves.toBe("");
+    await expect(read("file.zip", bytes, undefined, true)).resolves.toContain(
+      "## notes.txt\n\npeach"
+    );
+    const many = Buffer.from(bytes);
+    many.writeUInt16LE(5001, many.length - 12);
+    speaks("en");
+    await expect(read("file.zip", many, undefined, true)).resolves.toMatch(
+      /too big/iu
+    );
+  },
+  MINUTE
+);
+
+test(
+  "a timeout keeps the ZIP listing but cancellation discards it",
+  async () => {
+    const entry = path.join(dir, "alone.mjs");
+    const work = mkdtempSync(path.join(tmpdir(), "zip-"));
+    const name = path.join(work, "cancel.zip");
+    const stop = new AbortController();
+    const reading = documentReader(entry, MINUTE)(
+      name,
+      Buffer.from("a"),
+      stop.signal,
+      true
+    );
+    await vi.waitUntil(() => existsSync(name), { timeout: 20_000 });
+    stop.abort();
+    await expect(reading).resolves.toBe("");
+    await expect(
+      documentReader(entry, 5000)(
+        path.join(work, "time.zip"),
+        Buffer.from("b"),
+        undefined,
+        true
+      )
+    ).resolves.toBe("ZIP listing");
+  },
+  MINUTE
+);
+
+test(
+  "keeps a CSV with long fields within the reader's memory",
+  async () => {
+    speaks("en");
+    const read = documentReader(path.join(dir, "files.mjs"), 20_000);
+    const bytes = await new JSZip()
+      .file("long.csv", `sale;${"a".repeat(15_000)}\n`.repeat(400))
+      .generateAsync({ compression: "DEFLATE", type: "nodebuffer" });
+    const text = await read("file.zip", bytes, undefined, true);
+    expect(text).toContain("| sale |");
+    expect(text).toContain("rest of the text was cut");
+  },
+  MINUTE
+);
+
+test(
+  "recognizes a PDF with a leading line break inside a ZIP",
+  async () => {
+    const bytes = await new JSZip()
+      .file(
+        "notes.pdf",
+        Buffer.concat([
+          Buffer.from("\r\n"),
+          pdf("Twenty letters or more of notes"),
+        ])
+      )
+      .generateAsync({ type: "nodebuffer" });
+    await expect(
+      documentReader(path.join(dir, "files.mjs"), 20_000)(
+        "file.zip",
+        bytes,
+        undefined,
+        true
+      )
+    ).resolves.toContain("Twenty letters or more of notes");
+  },
+  MINUTE
+);
+
+test(
+  "keeps the ZIP listing when a single entry exhausts the reader",
+  async () => {
+    speaks("en");
+    const read = documentReader(path.join(dir, "files.mjs"), 20_000);
+    const bytes = await new JSZip()
+      .file(
+        "large.pdf",
+        pdf("too much", 4 * READER_LIMITS.memoryMb * 1024 * 1024)
+      )
+      .file("note.txt", "peach")
+      .generateAsync({ type: "nodebuffer" });
+    const text = await read("file.zip", bytes, undefined, true);
+    expect(text).toContain("Only the ZIP listing");
+    expect(text).toContain("- large.pdf (");
+    expect(text).toContain("- note.txt (5 B)");
+    expect(text).not.toContain("peach");
+  },
+  MINUTE
+);
+
+test(
+  "reads the first rows of an eight MiB CSV, counts the rest and still reads the next entry",
+  async () => {
+    speaks("en");
+    const read = documentReader(path.join(dir, "files.mjs"), 20_000);
+    const bytes = await new JSZip()
+      .file("table.csv", "1;2;3\n".repeat(1_400_000))
+      .file("notes.txt", `peach${" ".repeat(128 * 1024)}stone`)
+      .generateAsync({ compression: "DEFLATE", type: "nodebuffer" });
+    const text = await read("file.zip", bytes, undefined, true);
+    expect(text).toContain("| 1 | 2 | 3 |");
+    expect(text).toContain("1399599");
+    expect(text).toContain("stone");
+    expect(text).toContain("## notes.txt\n\npeach");
+  },
+  MINUTE
+);
 
 // As many as a company's own sheets have, with days, money and percentages, which each took memory outside V8.
 test(

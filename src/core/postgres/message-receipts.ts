@@ -21,6 +21,7 @@ export interface SentContent {
   shareFiles?: boolean
   // And every other file, to its computer (docs/agent-computers.md) or as text the server read (reply-documents.ts).
   shareAnyFile?: boolean
+  shareZip?: boolean
   // Files already in the conversation that they read too, by their ids (chosen-files.ts).
   chosenFiles?: readonly string[]
   sharePersonalDocs?: boolean
@@ -50,7 +51,7 @@ export function contentHash(p: SentContent): string {
   const text = p.text.replace(/\r\n?/g, '\n').normalize('NFC').trim()
   const files = p.attachments?.map((a) => [a.name, ...whatItIs(a), createHash('sha256').update(a.data).digest('hex')]) ?? []
   // Appended only when asked, so the digest of every send without it stays what earlier receipts hold.
-  const fields = [text, p.threadId ?? '', p.mode ?? '', p.steerTo ?? '', files, ...(p.shareFiles ? ['share-files'] : []), ...(p.shareAnyFile === true ? ['share-any-file'] : []), ...(p.sharePersonalDocs ? ['share-personal-docs'] : []), ...(p.searchWeb === true ? ['search-web'] : []), ...(p.chosenFiles !== undefined && p.chosenFiles.length > 0 ? [['chosen-files', ...p.chosenFiles]] : [])]
+  const fields = [text, p.threadId ?? '', p.mode ?? '', p.steerTo ?? '', files, ...(p.shareFiles ? ['share-files'] : []), ...(p.shareAnyFile === true ? ['share-any-file'] : []), ...(p.shareZip === true ? ['share-zip'] : []), ...(p.sharePersonalDocs ? ['share-personal-docs'] : []), ...(p.searchWeb === true ? ['search-web'] : []), ...(p.chosenFiles !== undefined && p.chosenFiles.length > 0 ? [['chosen-files', ...p.chosenFiles]] : [])]
   return createHash('sha256').update(JSON.stringify(fields)).digest('hex')
 }
 

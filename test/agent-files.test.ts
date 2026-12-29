@@ -16,6 +16,18 @@ const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3
 const PDF = Buffer.from('%PDF-1.4 a made-up document')
 
 describe('which attachments go to an agent', () => {
+  it('counts ZIPs only with their own consent, validates the flag and includes it in the receipt', () => {
+    const zip = { kind: 'file', name: 'one.ZIP', size: AGENT_FILES.bytes }
+    const input = { conversationId: 'room', text: 'read', shareFiles: true, shareFilesWith: ['one'] }
+    expect(agentFiles([zip], true)).toStrictEqual({ ok: false, reason: 'nothing' })
+    expect(agentFiles([zip], false, true)).toStrictEqual({ ok: true, files: [zip] })
+    expect(agentFiles([zip, zip], false, true)).toStrictEqual({ ok: false, reason: 'too-much' })
+    expect(agentFiles([{ ...zip, size: zip.size + 1 }], false, true)).toStrictEqual({ ok: false, reason: 'too-big' })
+    expect(paramsError('sendMessage', { ...input, shareZip: 'true' })).toBeTruthy()
+    expect(contentHash(input)).not.toBe(contentHash({ ...input, shareZip: true }))
+    expect(contentHash(input)).toBe(contentHash({ ...input, shareZip: false }))
+  })
+
   it('takes only pictures and PDFs, in order, and leaves the rest in the chat', () => {
     const out = agentFiles([
       { kind: 'text', size: 10, name: 'notes.txt' },

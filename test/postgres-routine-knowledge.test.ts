@@ -118,9 +118,12 @@ const during =
 const data = (text: string): string => Buffer.from(text).toString("base64");
 const tools = (request?: ReplyRequest): string[] =>
   (request?.tools ?? []).map((t) => t.name).toSorted();
-// What the messages it was given say, without who wrote each.
+// What the conversation messages and current request say, without who wrote
+// each. The previous publication is a separate reference.
 const given = (request?: ReplyRequest): (string | undefined)[] =>
-  (request?.input ?? []).map(({ text }) => text.split(": ").at(-1));
+  (request?.input ?? [])
+    .filter(({ text }) => !text.startsWith("Previous routine publication ("))
+    .map(({ text }) => text.split(": ").at(-1));
 
 describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
   "what a routine looks up, on PostgreSQL",
