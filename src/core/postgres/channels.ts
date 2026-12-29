@@ -297,9 +297,9 @@ export class PostgresChannels {
       const { agentIds, answers } = changes
       const left = agentIds ? conv.members.filter((agent) => !agentIds.includes(agent)) : []
       // Once another way of answering is chosen, anyone there may lose their turn, and not only who left.
-      const standing = await standingIn(c, id, answers ? 'any' : left)
+      const standing = await standingIn(c, id, answers ? 'any' : left, at.everyone)
       await drizzleOn(c).update(conversations).set(changes).where(eq(conversations.id, id))
-      ended = [...(left.length > 0 ? await endWhereLeft(c, id, left) : []), ...(await endLost(c, standing))]
+      ended = [...(left.length > 0 ? await endWhereLeft(c, id, left) : []), ...(await endLost(c, standing, at.everyone))]
       return madeFor(c, at, id)
     })
     if (ended.length > 0) {
