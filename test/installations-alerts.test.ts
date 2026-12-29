@@ -642,6 +642,20 @@ describe.skipIf(process.platform === "win32")("the alerts of a host", () => {
     ]);
   });
 
+  it("an email that a mail server refuses run after run goes as soon as it takes it", async () => {
+    await settle();
+    await run(DOWN);
+    smtp.refuse("451 later");
+    for (let i = 0; i < 4; i += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      await expect(run(DOWN)).resolves.toBeFalsy();
+      expect(said.at(-1)).toContain("The email did not go, so");
+    }
+    smtp.refuse(undefined);
+    await expect(run(DOWN)).resolves.toBeTruthy();
+    expect(subjects()).toStrictEqual(["PopOS: problem: acme (server)"]);
+  });
+
   it("a mail server that never says that it took an email isn't given it at every run", async () => {
     await settle();
     await run(DOWN);
@@ -692,6 +706,30 @@ describe.skipIf(process.platform === "win32")("the alerts of a host", () => {
       expect(mails()).toStrictEqual([]);
     }
   );
+
+  it("an email that was going when the run was killed doesn't go at every run once nothing can be kept", async () => {
+    await settle();
+    await run(DOWN);
+    const stop = new AbortController();
+    storage.code = "ENOSPC";
+    storage.refuses = (what) => {
+      if (what === "write") {
+        stop.abort(new Error("Killed"));
+      }
+      return false;
+    };
+    await expect(
+      run(DOWN, 5 * MINUTE, { signal: stop.signal })
+    ).rejects.toThrow("Killed");
+    storage.refuses = () => true;
+    const minutes: number[] = [];
+    for (let after = 5; after <= 70; after += 5) {
+      // eslint-disable-next-line no-await-in-loop
+      await expect(run(DOWN)).resolves.toBeFalsy();
+      minutes.push(...mails().map(() => after));
+    }
+    expect(minutes).toStrictEqual([5, 65]);
+  });
 
   it("a run that is stopped forgets nothing and leaves the turn to the next", async () => {
     await run(DOWN);
