@@ -315,7 +315,7 @@ struct RootView: View {
         case .connectors: ConnectorsScreen()
         case .connector(let id): ConnectorScreen(id: id)
         case .wikiChanges: WikiChangesScreen()
-        case .wikiChange(let id): WikiChangeScreen(id: id)
+        case .wikiChange(let id, let waiting): WikiChangeScreen(id: id, waiting: waiting)
         case .skills: SkillsScreen()
         case .skill(let id): SkillScreen(id: id)
         case .inbox: InboxScreen()
