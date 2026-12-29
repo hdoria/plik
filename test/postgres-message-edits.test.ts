@@ -23,6 +23,7 @@ import {
   describe,
   expect,
   it,
+  vi,
 } from "vitest";
 
 import { PostgresAdministration } from "../src/core/postgres/administration";
@@ -517,7 +518,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         }
       }, 60_000);
 
-      it("brings back an answer retried behind an archive waiting on the same conversation", async () => {
+      const retryAnswer = "Back now";
+      const finishRetry = async (archivedAgain: boolean) => {
         const { dm } = await desk();
         const rootId = await send(boss, dm, "The orchard");
         const first = await called(1);
@@ -552,18 +554,43 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
             boss.call("retryAgentReply", { id: failed?.id })
           );
           await stuck(2);
-          await hold.query("COMMIT");
-          await expect(archived).resolves.toBe("ok");
-          await expect(retried).resolves.toBe("ok");
+          const now = Date.now();
+          const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+          try {
+            await hold.query("COMMIT");
+            await expect(archived).resolves.toBe("ok");
+            await expect(retried).resolves.toBe("ok");
+            await expect(markOf(boss, rootId)).resolves.toBe(now);
+            if (archivedAgain) {
+              await archive(boss, rootId, false);
+              await archive(boss, rootId);
+            }
+          } finally {
+            clock.mockRestore();
+          }
         } finally {
           hold.release(true);
         }
         const next = await called(3);
-        await expect(markOf(boss, rootId)).resolves.toBeGreaterThan(0);
-        next.answer(text("Back now"));
+        next.answer(text(retryAnswer));
         await s.settle();
-        await expect(markOf(boss, rootId)).resolves.toBeUndefined();
-      }, 60_000);
+        return await readThread(boss, rootId);
+      };
+
+      it.each([
+        { archivedAgain: false, outcome: "reopens" },
+        { archivedAgain: true, outcome: "stays folded after re-archiving" },
+      ])(
+        "$outcome when a retry waits behind the archive in the same millisecond",
+        async ({ archivedAgain }) => {
+          const messages = await finishRetry(archivedAgain);
+          expect(messages.at(-1)?.text).toBe(retryAnswer);
+          expect(messages[0]?.threadArchivedAt !== undefined).toBe(
+            archivedAgain
+          );
+        },
+        60_000
+      );
 
       it("takes the archive time inside the turn even if the request came earlier", async () => {
         const id = await room();

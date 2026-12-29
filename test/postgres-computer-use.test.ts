@@ -1989,8 +1989,24 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         await queued(1);
         const approved = s.tools.decide(d.person.id, proposal.id, "approved");
         await queued(2);
-        await hold.query("COMMIT");
-        await Promise.all([archived, approved]);
+        const now = Date.now();
+        const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+        try {
+          await hold.query("COMMIT");
+          await Promise.all([archived, approved]);
+          const { rows } = await sql.query<{
+            created_at: string;
+            thread_archive_order: string;
+          }>(
+            "SELECT created_at, thread_archive_order FROM agent_replies WHERE parent_reply_id = $1 AND uses_network",
+            [asked?.id]
+          );
+          expect(rows).toStrictEqual([
+            { created_at: String(now), thread_archive_order: String(now + 1) },
+          ]);
+        } finally {
+          clock.mockRestore();
+        }
       } finally {
         hold.release(true);
       }
