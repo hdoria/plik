@@ -19668,11 +19668,8 @@
     "typescript/no-confusing-void-expression": {
       "count": 6
     },
-    "typescript/prefer-nullish-coalescing": {
-      "count": 1
-    },
     "typescript/strict-boolean-expressions": {
-      "count": 7
+      "count": 6
     },
     "typescript/strict-void-return": {
       "count": 1

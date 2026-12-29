@@ -13,6 +13,7 @@ import { SignInDesk } from '../../core/SignInDesk'
 import { askedState } from '../../core/Questions'
 import type { Look } from '../../core/Preferences'
 import { ImportDesk } from '../../core/AgentTransfer'
+import { t } from '../../ui/L10n'
 import { endingWords } from '../../ui/ProposalEnding'
 import { Notifications } from '../Notifications'
 import type { Server } from '../Servers'
@@ -167,6 +168,44 @@ describe('archiving a thread', () => {
     await store.archiveThread(store.messageById(root.id)!, true)
     expect(store.problem).toBe('Gone')
     expect(store.messageById(root.id)?.threadArchivedAt).toBeNull()
+  })
+
+  test.each(['timeout', 'refusal', 'lost access'])('after a snapshot while waiting for %s', async (answer) => {
+    let finish = () => {}
+    const call = line.call
+    line.call = (method, params) => {
+      if (method === 'archiveThread') return new Promise((_, reject) => {
+        finish = () => reject(answer === 'timeout' ? new Timeout() : new Refused('Gone'))
+      })
+      return call(method, params)
+    }
+    server.answers.threadMessages = [root, reply]
+    const done = store.archiveThread(store.messageById(root.id)!, true)
+    await settled()
+    if (answer === 'lost access') await news({ type: 'conversation_removed', id: 'c' })
+    await store.reload()
+    expect(store.messageById(root.id)).not.toBeNull()
+    finish()
+    await done
+    expect(asked('threadMessages')).toEqual(answer === 'timeout' ? [{ rootId: root.id }] : [])
+    expect(store.problem).toBe(answer === 'lost access' ? null : answer === 'refusal' ? 'Gone' : t('Não deu para confirmar a alteração na thread.'))
+  })
+
+  test('a new snapshot takes precedence over a late confirmation read', async () => {
+    let finish = () => {}
+    const call = line.call
+    line.call = (method, params) => {
+      if (method === 'archiveThread') throw new Timeout()
+      if (method === 'threadMessages') return new Promise(resolve => { finish = () => resolve([marked, reply]) })
+      return call(method, params)
+    }
+    const done = store.archiveThread(store.messageById(root.id)!, true)
+    await settled()
+    await store.reload()
+    finish()
+    await done
+    expect(store.messageById(root.id)?.threadArchivedAt).toBeNull()
+    expect(store.problem).toBe(t('Não deu para confirmar a alteração na thread.'))
   })
 
   test('drops a late answer after losing the conversation', async () => {

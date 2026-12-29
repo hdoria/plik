@@ -68,6 +68,7 @@ final class Store: PreferenceKeeper {
                 computers.left()
                 drafts.removeAll()
                 openDrafts.removeAll()
+                archiving.removeAll()
                 history.clear()
                 threadRoots.opened()
                 replyBook.left()
@@ -600,6 +601,7 @@ final class Store: PreferenceKeeper {
 
     /// …nor anything else of it: its replies and proposals, what a screen read of its memories, what was being written there and what waited to go.
     private func clearPhone(_ id: String, _ messages: Set<String>) {
+        archiving = archiving.filter { $0.value != id }
         for proposal in replyBook.forget(id) {
             ownWords[proposal] = nil
             typedWords[proposal] = nil
@@ -893,11 +895,18 @@ final class Store: PreferenceKeeper {
         }
     }
 
+    // A reload replaces a page of history. Losing access (clearPhone) withdraws the action too.
+    @ObservationIgnored private var archiving: [Int: String] = [:]
+
     /// A lost answer is settled by the thread, never by repeating the change.
     func archiveThread(_ root: Message, archived: Bool) async {
-        let id = root.conversationId, asked = history.asking()
-        var current: Bool { !stopped && phase != .signedOut && history.counts(id, asked: asked) && messageById(root.id)?.conversationId == id }
-        guard current, serves("archiveThread") else { return }
+        let id = root.conversationId
+        var here: Bool { !stopped && phase != .signedOut && conversation(id) != nil }
+        guard here, serves("archiveThread"), messageById(root.id)?.conversationId == id else { return }
+        let asked = history.asking()
+        archiving[asked] = id
+        defer { archiving[asked] = nil }
+        var current: Bool { here && archiving[asked] == id }
         do {
             try await request(.archiveThread(root.id, archived: archived))
         } catch {
@@ -906,7 +915,10 @@ final class Store: PreferenceKeeper {
             let reading = history.asking()
             let rows = try? await link.call(.threadMessages(root.id), as: [Message].self)
             guard current else { return }
-            if let rows, rows.contains(where: { $0.id == root.id && $0.conversationId == id }) {
+            if !history.counts(id, asked: reading) {
+                // A newer opening has precedence over the page we just read.
+                if let latest = messageById(root.id), latest.conversationId == id, (latest.threadArchivedAt != nil) == archived { return }
+            } else if let rows, rows.contains(where: { $0.id == root.id && $0.conversationId == id }) {
                 _ = history.joinThread(id, root.id, asked: reading, rows)
                 revision += 1
                 if (messageById(root.id)?.threadArchivedAt != nil) == archived { return }
