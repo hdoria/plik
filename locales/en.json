@@ -12184,6 +12184,7 @@
   "ui.wiki.capture": "AI reads messages in this channel to suggest wiki changes.",
   "ui.wiki.enable": "Enable automatic wiki proposals",
   "ui.wiki.disable": "Disable automatic proposals",
+  "ui.wiki.captureConfirm": "Enable",
   "ui.wiki.captureQuestion": "Enable proposals in #{name}?",
   "ui.wiki.captureBody": "The team’s AI provider will receive new message text after 10 minutes of silence or 12 messages. Usage counts against your limit and the team’s. Everyone can read proposals. Only administrators can approve them.",
   "ui.wiki.captureUnknown": "Could not confirm the wiki setting.",

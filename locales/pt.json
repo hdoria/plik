@@ -12184,6 +12184,7 @@
   "ui.wiki.capture": "A IA lê as mensagens deste canal para propor mudanças na wiki.",
   "ui.wiki.enable": "Ativar propostas automáticas para a wiki",
   "ui.wiki.disable": "Desativar propostas automáticas",
+  "ui.wiki.captureConfirm": "Ativar",
   "ui.wiki.captureQuestion": "Ativar propostas em #{name}?",
   "ui.wiki.captureBody": "O provedor de IA da equipe receberá o texto das novas mensagens após 10 minutos de silêncio ou 12 mensagens. O uso conta no seu limite e no da equipe. Todos podem ler as propostas. Só a administração pode aprová-las.",
   "ui.wiki.captureUnknown": "Não foi possível confirmar a configuração da wiki.",

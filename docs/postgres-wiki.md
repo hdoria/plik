@@ -43,7 +43,7 @@ The reference is [a5c7de445](https://github.com/eduwxyz/tucano/commit/a5c7de4451
 | Cost | A separate curator model | The installation service with limits and wiki usage reporting |
 | Recovery | Persists due times and a reading mark, retains failed work | Per-message references distinguish simultaneous sends and interrupted dispatches |
 
-Run `test/postgres-wiki-capture.test.ts` with the [PostgreSQL proof](postgres-proof.md) and SQLite disabled. After building, `test/postgres-wiki-capture-web.test.ts` exercises the built server, Chromium and the Android decoder. Set `WIKI_SHOTS` to a directory to keep the [administrator’s confirmation](images/wiki-capture-confirm.png) and the [reader’s notice](images/wiki-capture.png).
+Run `test/postgres-wiki-capture.test.ts` with the [PostgreSQL proof](postgres-proof.md) and SQLite disabled. After building, `test/postgres-wiki-capture-web.test.ts` exercises the built server, Chromium and the Android decoder. Set `WIKI_SHOTS` to a directory to keep the [reader’s notice](images/wiki-capture.png).
 
 ## An edit suggested from a source
 

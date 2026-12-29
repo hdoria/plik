@@ -54,7 +54,7 @@ export function WikiCapture({ id }: { id: string }): ReactNode {
         !on &&
         !(await confirmDialog({
           body: L("ui.wiki.captureBody"),
-          confirm: label,
+          confirm: L("ui.wiki.captureConfirm"),
           title: L("ui.wiki.captureQuestion", { name: conv.name }),
         }))
       ) {

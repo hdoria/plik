@@ -77,16 +77,9 @@ describe.skipIf(!builtServerReady)(
       await expect(member.getByText(NOTICE).count()).resolves.toBe(0);
       await enable.click();
       const shots = process.env.WIKI_SHOTS;
-      if (shots !== undefined) {
-        await dialog.waitFor();
-        await admin.screenshot({
-          animations: "disabled",
-          path: path.join(shots, "wiki-capture-confirm.png"),
-        });
-      }
       await admin
         .getByRole("dialog")
-        .getByRole("button", { name: ENABLE, exact: true })
+        .getByRole("button", { name: "Ativar", exact: true })
         .click();
       await member.getByText(NOTICE).waitFor();
       if (shots !== undefined) {
