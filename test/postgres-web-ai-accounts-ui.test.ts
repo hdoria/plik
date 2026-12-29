@@ -27,7 +27,7 @@ import path from "node:path";
 import { Pool } from "pg";
 import { chromium } from "playwright";
 import type { Browser, Locator, Page } from "playwright";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { isRecord } from "../src/core/ai/service";
 import { fakeClaude, GOOD, PAGE, signedInTo } from "./helpers/fake-claude";
@@ -51,7 +51,7 @@ import type { FakeRemote } from "./helpers/fake-remote-mcp";
 import { firstNavigation } from "./helpers/first-navigation";
 import { skipFirstSetup } from "./helpers/first-setup";
 import { makeAgent } from "./helpers/make-agent";
-import { pageErrors } from "./helpers/page-errors";
+import { errorsByCase, onScreenReload } from "./helpers/page-errors";
 import { pastTheEdge } from "./helpers/past-the-edge";
 import {
   cleanProof,
@@ -244,7 +244,7 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
   const failing = new Map<string, FakeAnswer>();
   // Everything the server sent to any page.
   let sent = "";
-  const errors: (() => string[])[] = [];
+  const errors = errorsByCase();
   const url = (): string => `http://127.0.0.1:${port}`;
 
   const logs = (): string => {
@@ -369,7 +369,7 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
     });
     const page = await context.newPage();
     page.setDefaultTimeout(20_000);
-    errors.push(pageErrors(page));
+    errors.watch(page);
     // Every answer and event come down one stream: all of it is kept.
     await page.exposeFunction("heard", (heard: string) => {
       sent += heard;
@@ -476,6 +476,10 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
     port = await freePort();
     browser = await chromium.launch({ headless: true });
   }, 600_000);
+
+  afterEach(() => {
+    errors.check();
+  });
 
   afterAll(async () => {
     await browser?.close();
@@ -871,7 +875,6 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
       }
       expect(place).not.toContain("raw words of the program");
     }
-    expect(errors.flatMap((ofPage) => ofPage())).toStrictEqual([]);
   }, 300_000);
 
   // Goes on where the one above ended: Theo answers through Claude de Ana 2, of
@@ -1014,7 +1017,6 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
     await hers.getByRole("button", { name: "Remover" }).click();
     await kept.waitFor({ state: "detached" });
     await account(ours, "Claude de Bia").waitFor({ state: "detached" });
-    expect(errors.flatMap((ofPage) => ofPage())).toStrictEqual([]);
   }, 300_000);
 
   it("connects the owner's own subscription from the first setup, which answers nobody else", async () => {
@@ -1046,8 +1048,13 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
     await page
       .getByRole("heading", { name: "Quem vai falar com Lia?" })
       .waitFor();
-    await setup.getByRole("radio", { name: "Só eu" }).check();
-    await go.click();
+    const choose = async (): Promise<void> => {
+      await setup.getByRole("radio", { name: "Só eu" }).check();
+      await go.click();
+    };
+    // The next dialog loads when it opens. Loaded again, the setup asks this.
+    onScreenReload(page, choose);
+    await choose();
     const dialog = page.getByRole("dialog");
     await dialog.getByRole("button", { name: /^Claude/u }).click();
     await dialog.getByLabel("Código da página").fill(mine);
@@ -1075,7 +1082,6 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
     await rui
       .getByText("a assinatura escolhida para mim não atende todo mundo")
       .waitFor();
-    expect(errors.flatMap((ofPage) => ofPage())).toStrictEqual([]);
   }, 180_000);
 
   it("shows an answer while it is written, once, to whoever asked alone", async () => {
@@ -1158,6 +1164,5 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
     await expect(
       admin.query("SELECT 1 FROM messages WHERE text LIKE '%Meia resposta%'")
     ).resolves.toMatchObject({ rowCount: 0 });
-    expect(errors.flatMap((ofPage) => ofPage())).toStrictEqual([]);
   }, 180_000);
 });

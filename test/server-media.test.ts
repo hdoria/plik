@@ -519,6 +519,23 @@ describe("the question about a server's camera", () => {
     expect(fake.asked).toHaveLength(2);
   });
 
+  // The button that asks acts as Enter is let go, and the press before it counts.
+  // The end of the press that answered the question doesn't.
+  it.each(["keyDown", "rawKeyDown"] as const)(
+    "answered no, is asked again after a key goes down there (%s), not as one is let go",
+    async (type) => {
+      fake.says = 1;
+      await expect(ask("ana", ["video"])).resolves.toBeFalsy();
+      fake.says = 0;
+      input("keyUp");
+      await expect(ask("ana", ["video"])).resolves.toBeFalsy();
+      expect(fake.asked).toHaveLength(1);
+      input(type);
+      await expect(ask("ana", ["video"])).resolves.toBeTruthy();
+      expect(fake.asked).toHaveLength(2);
+    }
+  );
+
   it.each([
     [
       "its page crashed",

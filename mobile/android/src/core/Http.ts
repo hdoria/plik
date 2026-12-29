@@ -30,6 +30,10 @@ export interface HttpRequest {
   as?: 'text' | 'bytes'
   /** `manual`: it stays at its address, and a redirect is the answer (its 3xx status). None: redirects are followed. */
   redirect?: 'manual'
+  /** `omit`: the cookies this phone has for the address stay here. */
+  credentials?: 'omit'
+  /** The longest body it takes, in bytes. A longer one is let go as soon as it goes past that, and there is no answer. */
+  most?: number
 }
 
 export interface HttpResponse {
@@ -38,6 +42,8 @@ export interface HttpResponse {
   text: string
   /** The body as bytes (empty when read as text). */
   bytes: Uint8Array
+  /** What the server says the body is (Content-Type), when a fetch brought it. */
+  type?: string
 }
 
 export interface HttpStreamRequest {
@@ -172,8 +178,23 @@ function fetchBody(body: HttpBody | null | undefined): BodyInit | undefined {
 /** As much of a fetch as a request takes. */
 export type Fetch = (
   url: string,
-  init: { method: string; headers?: Record<string, string>; body?: BodyInit; signal: AbortSignal; redirect: 'follow' | 'manual' },
-) => Promise<Pick<Response, 'status' | 'text' | 'arrayBuffer'>>
+  init: { method: string; headers?: Record<string, string>; body?: BodyInit; signal: AbortSignal; redirect: 'follow' | 'manual'; credentials?: 'omit' },
+) => Promise<Pick<Response, 'status' | 'headers' | 'body' | 'text' | 'arrayBuffer'>>
+
+/** The whole body, counted as it comes: a server can say one size and send another. One longer than `most` is an error. */
+async function wholeUpTo(most: number, body: ReadableStream<Uint8Array> | null): Promise<Uint8Array> {
+  const reader = body?.getReader()
+  let whole = new Uint8Array(0)
+  for (;;) {
+    const next = await reader?.read()
+    if (next === undefined || next.done) return whole
+    if (whole.length + next.value.length > most) throw new HttpError('too long')
+    const longer = new Uint8Array(whole.length + next.value.length)
+    longer.set(whole)
+    longer.set(next.value, whole.length)
+    whole = longer
+  }
+}
 
 const requestBy =
   (fetch: Fetch): Http['request'] =>
@@ -190,9 +211,18 @@ const requestBy =
         body: fetchBody(req.body),
         signal: controller.signal,
         redirect: req.redirect ?? 'follow',
+        credentials: req.credentials,
       })
-      if (req.as === 'bytes') return { status: r.status, text: '', bytes: new Uint8Array(await r.arrayBuffer()) }
-      return { status: r.status, text: await r.text(), bytes: new Uint8Array(0) }
+      const said = { status: r.status, type: r.headers.get('content-type') ?? undefined }
+      if (req.most !== undefined) {
+        const bytes = await wholeUpTo(req.most, r.body)
+        return req.as === 'bytes' ? { ...said, text: '', bytes } : { ...said, text: new TextDecoder().decode(bytes), bytes: new Uint8Array(0) }
+      }
+      if (req.as === 'bytes') return { ...said, text: '', bytes: new Uint8Array(await r.arrayBuffer()) }
+      return { ...said, text: await r.text(), bytes: new Uint8Array(0) }
+    } catch (e) {
+      controller.abort() // what is still coming, of a body too long, is let go
+      throw e
     } finally {
       if (timer !== null) clearTimeout(timer)
       req.signal?.removeEventListener('abort', onAbort)
@@ -246,6 +276,9 @@ export const fetchHttp: Http = {
 /** The most a stream's text grows to in React Native before it's ended and opened again (it only grows). */
 const STREAM_LIMIT = 8 * 1024 * 1024
 
+/** Whether it asks for what XMLHttpRequest can't do here. */
+const onlyByFetch = (req: HttpRequest): boolean => req.redirect !== undefined || req.credentials !== undefined || req.most !== undefined
+
 /**
  * React Native: XMLHttpRequest, which RN's networking (OkHttp on Android) carries. A stream reads
  * the growing `responseText` on each progress: the listeners must be set before send(), which is
@@ -253,8 +286,8 @@ const STREAM_LIMIT = 8 * 1024 * 1024
  */
 export const xhrHttp: Http = {
   request(req) {
-    // RN's networking gives it no way to stop at a redirect (NetworkingModule.kt): it doesn't go at all.
-    if (req.redirect !== undefined) return Promise.reject(new HttpError('redirects are followed here'))
+    // RN's networking gives it no way to stop at a redirect (NetworkingModule.kt), nor in the middle of a body, and sends its cookies: it doesn't go at all.
+    if (onlyByFetch(req)) return Promise.reject(new HttpError('only a fetch does this'))
     return new Promise<HttpResponse>((resolve, reject) => {
       const x = new XMLHttpRequest()
       x.open(req.method ?? 'GET', req.url, true)
@@ -347,16 +380,16 @@ export const xhrHttp: Http = {
 }
 
 /**
- * The app's: XMLHttpRequest for everything but what stays at its address, which goes by `fetch`. It has to be Expo's: its
- * native side stops OkHttp at the redirect, on a client made as the others are, pins and all. RN's own fetch is
- * XMLHttpRequest underneath, and lets the option pass unheard.
+ * The app's: XMLHttpRequest for everything but what stays at its address, goes without cookies or has a limit, which goes
+ * by `fetch`. It has to be Expo's: its native side stops OkHttp at the redirect, on a client made as the others are, pins
+ * and all, and hands the body over as it comes. RN's own fetch is XMLHttpRequest underneath, and lets the options pass unheard.
  */
 export const phoneHttp = (fetch: Fetch): Http => {
-  const staying = requestBy(fetch)
+  const byFetch = requestBy(fetch)
   return {
     ...xhrHttp,
     request(req) {
-      const by = req.redirect === undefined ? xhrHttp.request : staying
+      const by = onlyByFetch(req) ? byFetch : xhrHttp.request
       return by(req)
     },
   }

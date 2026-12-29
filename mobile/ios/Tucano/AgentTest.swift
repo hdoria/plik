@@ -34,11 +34,11 @@ struct TestBadge: View {
     }
 }
 
-/// What being in test means, on its page and over the field of its conversation, with the way out for who may give it.
-struct AgentInTest: View {
+/// What being in test means, with the way out for who may give it.
+private struct AgentInTest: View {
     let agent: Agent
-    /// Whether a tap was meant for it, where it moves.
-    var takes: () -> Bool = { true }
+    /// Whether a tap was meant for it.
+    let takes: () -> Bool
     @Environment(Store.self) private var store
 
     var body: some View {
@@ -67,6 +67,22 @@ struct AgentInTest: View {
             UINotificationFeedbackGenerator().notificationOccurred(.success)
             store.notice = String(localized: "\(agent.name) já está disponível para a equipe.")
         } catch { store.problem = error.localizedDescription }
+    }
+}
+
+/// On its page, which opens under the finger: the second tap of a double tap on its card releases nobody. Only since when
+/// it is there counts, not where: scrolling moves it too.
+struct AgentInTestOnPage: View {
+    let agent: Agent
+    @Environment(Store.self) private var store
+    @Environment(\.tabShown) private var tabShown // the tabs behind this one stay on screen, unseen (Root.swift)
+    @State private var standing = Standing()
+    @State private var shows = 0 // each time it is back from under another screen is one more
+
+    var body: some View {
+        AgentInTest(agent: agent) { standing.takes(store) }
+            .stands($standing, among: "\(shows) \(tabShown) \(store.releases(agent))")
+            .onAppear { shows += 1 }
     }
 }
 

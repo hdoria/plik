@@ -888,7 +888,7 @@ export { aiAccounts, aiConnections, aiDefault, aiLimit, aiMonths, aiPersonLimits
 export const aiAgentLimits = ownLimits('ai_agent_limits', 'agent_id', () => agents.id)
 export const aiAgentMonths = ownMonths('ai_agent_months', 'agent_id', () => agents.id)
 export { connectors, connectorTools } from './connectors-schema'
-export { runners } from './computers-schema'
+export { deskErasures, runners } from './computers-schema'
 export { webSearch } from './web-search-schema'
 // 0091: the agents that may run code on a computer. No row: it may not.
 export const computerAccess = pgTable('computer_access', {
@@ -897,6 +897,35 @@ export const computerAccess = pgTable('computer_access', {
     .references(() => agents.id, { onDelete: 'cascade' }),
   grantedAt: int8('granted_at').notNull()
 })
+// 0114: where each agent's desktop keeps its files, and the marks given of them (desk-homes.ts).
+export const deskHomes = pgTable(
+  'desk_homes',
+  {
+    agentId: text('agent_id')
+      .primaryKey()
+      .references(() => agents.id, { onDelete: 'cascade' }),
+    runnerId: text('runner_id').notNull(),
+    countsId: text('counts_id'),
+    countsN: int8('counts_n'),
+    lastN: int8('last_n').notNull().default(0),
+    unsure: boolean('unsure').notNull().default(false)
+  },
+  () => [
+    check('desk_homes_last_n_check', sql.raw('(last_n >= 0)')),
+    check('desk_homes_counts_check', sql.raw('(((counts_id IS NULL) = (counts_n IS NULL)) AND ((counts_n IS NULL) OR ((counts_n >= 1) AND (counts_n <= last_n))))'))
+  ]
+)
+export const deskMarks = pgTable(
+  'desk_marks',
+  {
+    id: text('id').primaryKey(),
+    agentId: text('agent_id')
+      .notNull()
+      .references(() => deskHomes.agentId, { onDelete: 'cascade' }),
+    n: int8('n').notNull()
+  },
+  (t) => [unique('desk_marks_agent_id_n_key').on(t.agentId, t.n), check('desk_marks_n_check', sql.raw('(n >= 1)'))]
+)
 // 0056: what each agent may do with a connector. No row: nothing.
 export const connectorAccess = pgTable(
   'connector_access',

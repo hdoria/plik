@@ -10,11 +10,12 @@ final class Site: Sendable {
     let origin: URL
 
     actor Asked {
-        private(set) var lines: [String] = []
-        func add(_ line: String) { lines.append(line) }
+        private(set) var requests: [String] = []
+        func add(_ request: String) { requests.append(request) }
     }
 
-    init(_ answer: @escaping @Sendable (_ path: String) -> String?) async throws {
+    /// `holds`: what it answers is never over, whatever it says of its size.
+    init(holds: Bool = false, _ answer: @escaping @Sendable (_ path: String) -> String?) async throws {
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
         let (listener, asked) = (try NWListener(using: parameters), asked)
@@ -22,12 +23,12 @@ final class Site: Sendable {
         listener.newConnectionHandler = { connection in
             connection.start(queue: .global())
             connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { data, _, _, _ in
-                let line = String(decoding: data ?? Data(), as: UTF8.self).prefix { $0 != "\r\n" }
-                let path = line.split(separator: " ").dropFirst().first.map(String.init) ?? "/"
+                let request = String(decoding: data ?? Data(), as: UTF8.self)
+                let path = request.prefix { $0 != "\r\n" }.split(separator: " ").dropFirst().first.map(String.init) ?? "/"
                 Task {
-                    await asked.add(String(line))
+                    await asked.add(request)
                     guard let said = answer(path) else { return }
-                    connection.send(content: Data(said.utf8), completion: .contentProcessed { _ in connection.cancel() })
+                    connection.send(content: Data(said.utf8), completion: .contentProcessed { _ in if !holds { connection.cancel() } })
                 }
             }
         }
@@ -38,7 +39,9 @@ final class Site: Sendable {
         origin = URL(string: "http://127.0.0.1:\(port)")!
     }
 
-    var lines: [String] { get async { await asked.lines } }
+    /// Each request, whole, and the first line of each.
+    var requests: [String] { get async { await asked.requests } }
+    var lines: [String] { get async { await requests.map { String($0.prefix { $0 != "\r\n" }) } } }
     func stop() { listener.cancel() }
 }
 

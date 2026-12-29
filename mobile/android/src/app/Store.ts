@@ -42,7 +42,7 @@ import {
   str,
 } from '../core/Models'
 import type { Answer } from '../core/Questions'
-import { saidAway, type OwnTexts, type ToolProposal } from '../core/Proposals'
+import { type Ending, saidAway, type OwnTexts, type ToolProposal } from '../core/Proposals'
 import { type Reading, Told, readBack } from '../core/Decision'
 import { AgentReply, type AtWork, ReplyBook } from '../core/Replies'
 import { type Arrival, type FirstSetup, type Look, type OpeningStep, Picks, type ProfileChange, arrivalAfter, lacksFirstAgent, lookOf, openingKept, openingLeaves, partsOf, profileHas } from '../core/Preferences'
@@ -279,6 +279,7 @@ export class Store {
       this.memoryDesk.left()
       this.toldWell = new Told()
       this.toldBadly = new Told()
+      this.saidEnds.clear()
       this.ownWords.clear()
       this.typedWords.clear()
       this.todaySends.clear()
@@ -1386,12 +1387,43 @@ export class Store {
   private tellCleared(): void {
     const ended = this.replyBook.cleared()
     for (const p of ended) this.ownWords.delete(p.id)
+    const unsaid = ended.filter((p) => this.leftToTheBar(p))
     const [well, badly] = [true, false].map((asAsked) => {
-      const these = ended.filter((p) => endsWell(p.ending ?? 'unseen') === asAsked)
+      const these = unsaid.filter((p) => endsWell(p.ending ?? 'unseen') === asAsked)
       return [...new Set(these.map((p) => saidAway(p, endingWords(p.ending ?? 'unseen'))))].join(' ')
     })
     if (well) this.tell(well, true, true)
     if (badly) this.tell(badly, false, true)
+  }
+
+  // How each proposal was last said to have ended. Null: seen waiting on this phone, with no end said yet.
+  private readonly saidEnds = new Map<string, Ending | null>()
+  private readonly endCards = new Set<(id: string, words: string) => boolean>()
+  /** A card on screen that says how its own proposal ended: it answers whether it did. Returns how to end it. */
+  showsEnds(card: (id: string, words: string) => boolean): () => void {
+    this.endCards.add(card)
+    return () => { this.endCards.delete(card) }
+  }
+
+  /** The decision, the news and the card may each find out the same end: only the first one is said, and in one place. */
+  private leftToTheBar(p: ToolProposal): boolean {
+    const ending = p.ending ?? 'unseen'
+    if (this.saidEnds.get(p.id) === ending) return false
+    this.saidEnds.set(p.id, ending)
+    return ![...this.endCards].some((says) => says(p.id, endingWords(ending)))
+  }
+
+  /** Says how a proposal ended, once: on the card that shows it, or else in the bar. `lost`: as in `tell`. */
+  sayEnd(p: ToolProposal, lost = false): void {
+    const ending = p.ending ?? 'unseen'
+    if (this.leftToTheBar(p)) this.tell(endingWords(ending), endsWell(ending), lost)
+  }
+
+  /** A card shows it as it is now. One that was seen waiting may have ended with the line down, or decided elsewhere. */
+  sawProposal(p: ToolProposal): void {
+    if (this.saidEnds.has(p.id)) {
+      if (p.ending !== null) this.sayEnd(p, true) // others may have ended with it
+    } else if (p.waits) this.saidEnds.set(p.id, null)
   }
 
   private toldWell = new Told()

@@ -1,9 +1,9 @@
 import { createElement as h, type ReactElement } from 'react'
-import { beforeEach, describe, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { type AgentFields, type AgentLine, JobDraft, type Known, Overwrite, agentFields, overwritten } from '../../core/AgentForm'
 import { Agent, Conversation } from '../../core/Models'
 import { AgentEditor } from '../AgentEditor'
-import { AgentInTest, TestBadge } from '../AgentTest'
+import { AgentInTestOnPage, TestBadge } from '../AgentTest'
 import { AgentTemplate, FirstAgentFlow } from '../StartFirstAgent'
 import { TeamMeeting } from '../TeamPending'
 import { clearScreen, onScreen, type Piece } from './onScreen'
@@ -23,7 +23,7 @@ vi.mock('react-native', () => ({
 vi.mock('react-native-svg', () => ({ default: 'Svg', Rect: 'Rect' }))
 vi.mock('expo-haptics', () => ({ performAndroidHapticsAsync: async () => {}, AndroidHaptics: {} }))
 vi.mock('expo-image', () => named('Image'))
-vi.mock('../../app/Store', () => ({ NameTaken: phone.NameTaken, Refusal: phone.Refusal, useStore: () => phone.store }))
+vi.mock('../../app/Store', () => ({ NameTaken: phone.NameTaken, Refusal: phone.Refusal, useStore: () => phone.store, useStoreRef: () => phone.store }))
 vi.mock('../../ui/Avatars', () => named('LiveAvatar', 'StillAvatar'))
 vi.mock('../../ui/Design', () => ({ ...named('BigButton', 'Field', 'Icon', 'QuietButton'), Icons: { AutoMirrored: { Rounded: {} } } }))
 vi.mock('../../ui/L10n', () => ({ t: (x: string) => x }))
@@ -629,7 +629,15 @@ describe('an agent made with the Tuca', () => {
 })
 
 describe('an agent in test', () => {
-  const card = (a: Agent): Piece[] => onScreen(h(AgentInTest, { agent: a }))
+  let now = 0
+  beforeEach(() => { vi.spyOn(performance, 'now').mockImplementation(() => now) })
+  afterEach(() => { vi.restoreAllMocks() })
+  /** There for longer than a double tap takes: a tap on it is its own (AgentPage.test.ts has the others). */
+  const card = (a: Agent): Piece[] => {
+    const pieces = onScreen(h(AgentInTestOnPage, { agent: a }))
+    now += 600
+    return pieces
+  }
 
   test('says so, and is released only by who may', async () => {
     const a = agent({ testing: true })

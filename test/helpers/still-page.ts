@@ -5,7 +5,13 @@
 import type { Page } from "playwright";
 import { expect } from "vitest";
 
-// What never stops (a light, a face that floats) isn't waited for.
+// What ends may start something else. A page still moving after this many looks
+// isn't coming to rest.
+const LOOKS = 20;
+
+// What is on its way in the page, once it has ended: a busy machine draws the
+// end late, so the wait is for the end itself and not for a time. What never
+// stops (a light, a face that floats) isn't waited for.
 const moving = async (page: Page): Promise<string[]> =>
   await page.evaluate(async () => {
     // A change of size is drawn first: what it moves starts there.
@@ -15,31 +21,37 @@ const moving = async (page: Page): Promise<string[]> =>
         requestAnimationFrame(resolve);
       });
     }
-    return document
+    const onTheirWay = document
       .getAnimations()
       .filter(
         ({ effect, playState }) =>
           playState === "running" &&
           effect?.getComputedTiming().endTime !== Infinity
-      )
-      .map((animation) => {
-        const { effect } = animation;
-        const what =
-          effect instanceof KeyframeEffect
-            ? effect.target?.getAttribute("class")
-            : undefined;
-        const how =
-          animation instanceof CSSTransition
-            ? animation.transitionProperty
-            : "animation";
-        return `${what ?? "?"}: ${how}`;
-      });
+      );
+    const names = onTheirWay.map((animation) => {
+      const { effect } = animation;
+      const what =
+        effect instanceof KeyframeEffect
+          ? effect.target?.getAttribute("class")
+          : undefined;
+      const how =
+        animation instanceof CSSTransition
+          ? animation.transitionProperty
+          : "animation";
+      return `${what ?? "?"}: ${how}`;
+    });
+    // One that is taken away before its end is over too.
+    await Promise.allSettled(
+      onTheirWay.map(async ({ finished }) => await finished)
+    );
+    return names;
   });
 
 export const untilStill = async (page: Page): Promise<void> => {
-  await expect
-    .poll(async () => await moving(page), {
-      message: "what is still on its way in the page",
-    })
-    .toStrictEqual([]);
+  let moves = await moving(page);
+  for (let look = 1; moves.length > 0 && look < LOOKS; look += 1) {
+    // oxlint-disable-next-line no-await-in-loop -- one movement after the other
+    moves = await moving(page);
+  }
+  expect(moves, "what is still on its way in the page").toStrictEqual([]);
 };

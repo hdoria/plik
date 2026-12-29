@@ -133,14 +133,14 @@ function AgentCard({ open }: { open: Open }): ReactNode {
     if (placed && clicked) card.current?.focus({ preventScroll: true })
   }, [placed, clicked])
 
-  // Esc closes it before anything under it (a thread panel) takes the key; a click outside,
+  // Esc closes it before anything under it (a thread panel, a menu) takes the key; a click outside,
   // or a scroll under it, closes it too.
   useEffect(() => {
     const inside = (t: EventTarget | null): boolean => t instanceof Node && (!!card.current?.contains(t) || open.anchor.contains(t))
     const onKey = (e: KeyboardEvent): void => {
       if (e.key !== 'Escape') return
       e.preventDefault()
-      e.stopPropagation()
+      e.stopImmediatePropagation()
       closeAgentCard(open.via === 'click') // a hovered card never had the focus to give back
     }
     const onDown = (e: PointerEvent): void => void (!inside(e.target) && closeAgentCard())

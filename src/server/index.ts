@@ -1212,7 +1212,7 @@ try {
     },
     server: publicUrl
   })
-  desks = new PostgresDesks(pool, { runners })
+  desks = new PostgresDesks(pool, { installation: database.installation.id, runners })
   postgresChat = new PostgresChatPages(pool, registry, { installation: { name: workspaceName, appearance: brand.appearance }, arrived: push.arrived, roomNear: push.room, waits: push.waits, readyTeam: readyTeamFile(dataDir), agents: { service, connectors, computers, search } })
   serveAi(postgresChat, service)
   serveConnectors(postgresChat, connectors)
@@ -1220,8 +1220,9 @@ try {
   runners.changed = () => {
     postgresChat?.computersChanged()
     computers?.look()
+    desks?.sweep()
   }
-  serveComputers(postgresChat, computers)
+  serveComputers(postgresChat, computers, desks)
   serveDesks(postgresChat, desks)
   await postgresChat.start()
   serveChannels(postgresChat, pool)

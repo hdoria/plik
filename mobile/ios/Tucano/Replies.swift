@@ -28,10 +28,12 @@ struct GoingReplies: View {
     let thread: String?
     @Environment(Store.self) private var store
     @State private var stopping: Set<String> = []
+    @State private var stops = Stops()
 
     var body: some View {
         let inChannel = thread == nil && store.conversation(conversationId)?.isChannel == true
-        ForEach(store.goingReplies(conversationId, thread: thread)) { reply in
+        let going = store.goingReplies(conversationId, thread: thread)
+        ForEach(going) { reply in
             HStack(alignment: .top, spacing: 10) {
                 if !reply.choosing { AgentFace(agent: store.agent(reply.agentId), size: 32, working: true) }
                 VStack(alignment: .leading, spacing: 8) {
@@ -44,7 +46,7 @@ struct GoingReplies: View {
                     if !inChannel || reply.threadId == nil { ReplyWords(live: store.live(reply)) }
                     HStack(spacing: 8) {
                         if store.serves("cancelAgentReply") {
-                            ReplyPill(title: "Parar", icon: "stop.fill", fill: Theme.chip, text: Theme.text) { stop(reply) }
+                            ReplyPill(title: "Parar", icon: "stop.fill", fill: Theme.chip, text: Theme.text) { stop(reply, of: going) }
                                 .accessibilityLabel(reply.choosing ? String(localized: "Parar a escolha de quem responde") : String(localized: "Parar a resposta de \(store.name(of: reply))"))
                                 .disabled(stopping.contains(reply.id))
                         }
@@ -66,7 +68,8 @@ struct GoingReplies: View {
         return String(localized: "\(store.name(of: reply)) está trabalhando…")
     }
 
-    private func stop(_ reply: AgentReply) {
+    private func stop(_ reply: AgentReply, of going: [AgentReply]) {
+        guard stops.takes(reply.id, among: going.map(\.id), at: ProcessInfo.processInfo.systemUptime) else { return store.tellIgnoredTap() }
         stopping.insert(reply.id)
         Task {
             await store.stop(reply)

@@ -8,7 +8,7 @@ import path from "node:path";
 
 import { chromium } from "playwright";
 import type { Browser, BrowserContextOptions, Locator, Page } from "playwright";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { PostgresPeople } from "../src/core/postgres/people";
 import { builtServer, builtServerReady } from "./helpers/built-server";
@@ -16,7 +16,7 @@ import type { BuiltServer } from "./helpers/built-server";
 import { firstNavigation } from "./helpers/first-navigation";
 import { skipFirstSetup } from "./helpers/first-setup";
 import { makeAgent } from "./helpers/make-agent";
-import { pageErrors } from "./helpers/page-errors";
+import { errorsByCase } from "./helpers/page-errors";
 import { pastTheEdge } from "./helpers/past-the-edge";
 
 const FIELD = ".composer__field textarea";
@@ -62,13 +62,13 @@ describe.skipIf(!builtServerReady || !existsSync(chromium.executablePath()))(
     let browser: Browser;
     let ana: Page;
     let bruno: Page;
-    const wrong: (() => string[])[] = [];
+    const errors = errorsByCase();
 
     const pageOf = async (options: BrowserContextOptions): Promise<Page> => {
       const context = await browser.newContext({ locale: "pt-BR", ...options });
       const page = await context.newPage();
       page.setDefaultTimeout(30_000);
-      wrong.push(pageErrors(page));
+      errors.watch(page);
       return page;
     };
     const roleKept = async (): Promise<string> => {
@@ -127,6 +127,10 @@ describe.skipIf(!builtServerReady || !existsSync(chromium.executablePath()))(
       );
     }, 300_000);
 
+    afterEach(() => {
+      errors.check();
+    });
+
     afterAll(async () => {
       await browser?.close();
       await server?.clean();
@@ -180,7 +184,6 @@ describe.skipIf(!builtServerReady || !existsSync(chromium.executablePath()))(
         bruno.evaluate(() => document.activeElement?.getAttribute("role"))
       ).resolves.toBe("status");
       await expect(roleKept()).resolves.toBe("Vende papel");
-      expect(wrong.flatMap((ofPage) => ofPage())).toStrictEqual([]);
     }, 180_000);
 
     // Clicked in the page, one right after the other: a busy machine may take
@@ -224,7 +227,6 @@ describe.skipIf(!builtServerReady || !existsSync(chromium.executablePath()))(
       await saved(bruno);
       await expect(role(bruno).inputValue()).resolves.toBe("Lava frutas");
       await expect(roleKept()).resolves.toBe("Lava frutas");
-      expect(wrong.flatMap((ofPage) => ofPage())).toStrictEqual([]);
     }, 180_000);
 
     it("takes a save whose answer was lost for this person's own", async () => {
@@ -253,7 +255,6 @@ describe.skipIf(!builtServerReady || !existsSync(chromium.executablePath()))(
       await saved(bruno);
       await expect(roleKept()).resolves.toBe("Escreve cartas e avisos");
       expect(lost).toBeTruthy();
-      expect(wrong.flatMap((ofPage) => ofPage())).toStrictEqual([]);
     }, 180_000);
   }
 );

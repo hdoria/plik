@@ -16572,9 +16572,6 @@
     "curly": {
       "count": 64
     },
-    "import/consistent-type-specifier-style": {
-      "count": 3
-    },
     "no-console": {
       "count": 3
     },
@@ -18168,7 +18165,7 @@
       "count": 5
     },
     "curly": {
-      "count": 35
+      "count": 34
     },
     "eqeqeq": {
       "count": 1
@@ -58791,7 +58788,7 @@
       "count": 1
     },
     "vitest/require-mock-type-parameters": {
-      "count": 2
+      "count": 1
     }
   },
   "test/servers-files.test.ts": {

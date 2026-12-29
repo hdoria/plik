@@ -17,6 +17,9 @@
 // A comment is read and written through its card, and a card through its team,
 // so it is seen by whoever sees the board and by no one else. Nothing here is
 // written in the installation's history.
+//
+// A new card or comment whose request has an id of its own (`clientId`,
+// made-once.ts), asked again, is the one the first made.
 import { randomUUID } from "node:crypto";
 
 import { and, asc, eq, inArray, min, sql } from "drizzle-orm";
@@ -41,6 +44,8 @@ import type {
 import { shareAdministration } from "./administration";
 import type { Tx } from "./drizzle";
 import { drizzleOn } from "./drizzle";
+import { askedBy, madeBefore, recordMade } from "./made-once";
+import type { Asked } from "./made-once";
 import { Refusal } from "./refusal";
 import {
   people,
@@ -69,8 +74,21 @@ const columnGone = (): never =>
   refuse("core.postgresTeamBoard.columnGone", "not-found");
 const commentGone = (): never =>
   refuse("core.postgresTeamBoard.commentGone", "not-found");
+const cardMadeAndGone = (): never =>
+  refuse("core.postgresTeamBoard.cardMadeAndGone", "not-found");
+const commentMadeAndGone = (): never =>
+  refuse("core.postgresTeamBoard.commentMadeAndGone", "not-found");
 const changed = (): never =>
   refuse("core.postgresTeamBoard.changed", "changed");
+
+// Only something new is asked for with an id of its own.
+const noRequest = (clientId: string | undefined): void => {
+  if (clientId !== undefined) {
+    throw new Refusal(
+      L("shared.rpcShapes.invalidRequestField", { field: "clientId" })
+    );
+  }
+};
 
 type Fields = Record<string, unknown>;
 
@@ -95,6 +113,14 @@ const maybeId = (v: unknown): string | undefined => {
 export interface TeamBoardChange<T> {
   readers: string[];
   result: T;
+}
+
+// Something new on a board. `again`: what the same request made before, as it is
+// now.
+interface Making<T> {
+  again: (db: Tx, open: Open, ids: string[]) => Promise<T>;
+  asked: Asked | undefined;
+  make: (db: Tx, open: Open) => Promise<T>;
 }
 
 // A board as its reader finds it: what they may do, and what everyone may who
@@ -493,10 +519,11 @@ export class PostgresTeamBoards {
   }
 
   // `was`: the title and the notes of the card as they were read, for a change
-  // of either. Everything else is the last word that arrived.
+  // of either. Everything else is the last word that arrived. `clientId`: a new
+  // one's request.
   async saveCard(
     actorId: string,
-    p: { card: unknown; team: unknown; was?: unknown },
+    p: { card: unknown; clientId?: string; team: unknown; was?: unknown },
     now = Date.now()
   ): Promise<TeamBoardChange<TeamCard>> {
     const card = isFields(p.card) ? p.card : invalid();
@@ -505,19 +532,48 @@ export class PostgresTeamBoards {
     const title =
       id !== undefined && card.title === undefined ? KEEP : titleOf(card.title);
     const dueAt = dueOf(card.dueAt);
+    if (id === undefined) {
+      const columnId = maybeId(card.columnId);
+      const personId = maybeId(card.personId);
+      // A field left out and one cleared make the same card.
+      const fields = {
+        dueAt: dueAt === KEEP ? null : dueAt,
+        notes: notes === KEEP ? null : notes,
+        title: title === KEEP ? invalid() : title,
+      };
+      const content = JSON.stringify([
+        p.team,
+        columnId ?? null,
+        personId ?? null,
+        fields.title,
+        fields.notes,
+        fields.dueAt,
+      ]);
+      return await this.create(actorId, p.team, now, {
+        again: async (db, open, ids) => {
+          const [row] = await db
+            .select()
+            .from(teamCards)
+            .where(
+              and(inArray(teamCards.id, ids), eq(teamCards.teamId, open.teamId))
+            );
+          return toCard(row ?? cardMadeAndGone(), open.rights);
+        },
+        asked: askedBy(actorId, "saveTeamCard", p.clientId, content),
+        make: async (db, open) => {
+          const row = await addCard(db, open, {
+            ...fields,
+            columnId,
+            createdAt: now,
+            createdBy: actorId,
+            personId: personFor(personId, open, null),
+          });
+          return toCard(row, open.rights);
+        },
+      });
+    }
+    noRequest(p.clientId);
     return await this.change(actorId, p.team, async (db, open) => {
-      if (id === undefined) {
-        const row = await addCard(db, open, {
-          columnId: maybeId(card.columnId),
-          createdAt: now,
-          createdBy: actorId,
-          dueAt: dueAt === KEEP ? null : dueAt,
-          notes: notes === KEEP ? null : notes,
-          personId: personFor(card.personId, open, null),
-          title: title === KEEP ? invalid() : title,
-        });
-        return toCard(row, open.rights);
-      }
       if (card.columnId !== undefined) {
         // Its place is moveCard's to change.
         invalid();
@@ -586,11 +642,13 @@ export class PostgresTeamBoards {
 
   // Something said on a card or, with an `id`, one's own words changed: nobody
   // puts words in someone else's mouth, whatever they may do on the board.
-  // `was`: the text as it was read, for a change.
+  // `was`: the text as it was read, for a change. `clientId`: a new one's
+  // request.
   async saveComment(
     actorId: string,
     p: {
       card: unknown;
+      clientId?: string;
       id?: unknown;
       team: unknown;
       text: unknown;
@@ -600,28 +658,49 @@ export class PostgresTeamBoards {
   ): Promise<TeamBoardChange<TeamCardComment>> {
     const id = maybeId(p.id);
     const text = commentText(p.text);
+    if (id === undefined) {
+      const content = JSON.stringify([p.team, p.card, text]);
+      return await this.create(actorId, p.team, now, {
+        again: async (db, open, ids) => {
+          const card = await cardAt(db, open.teamId, p.card);
+          const [row] = await db
+            .select()
+            .from(teamCardComments)
+            .where(
+              and(
+                inArray(teamCardComments.id, ids),
+                eq(teamCardComments.cardId, card.id)
+              )
+            );
+          return toComment(row ?? commentMadeAndGone());
+        },
+        asked: askedBy(actorId, "saveTeamCardComment", p.clientId, content),
+        make: async (db, open) => {
+          const card = await cardAt(db, open.teamId, p.card);
+          const held = await db.$count(
+            teamCardComments,
+            eq(teamCardComments.cardId, card.id)
+          );
+          if (held >= TEAM_BOARD_LIMITS.comments) {
+            refuse("core.postgresTeamBoard.tooManyComments", "limit");
+          }
+          const [made] = await db
+            .insert(teamCardComments)
+            .values({
+              cardId: card.id,
+              createdAt: now,
+              id: randomUUID(),
+              personId: actorId,
+              text,
+            })
+            .returning();
+          return toComment(made ?? commentGone());
+        },
+      });
+    }
+    noRequest(p.clientId);
     return await this.change(actorId, p.team, async (db, open) => {
       const card = await cardAt(db, open.teamId, p.card);
-      if (id === undefined) {
-        const held = await db.$count(
-          teamCardComments,
-          eq(teamCardComments.cardId, card.id)
-        );
-        if (held >= TEAM_BOARD_LIMITS.comments) {
-          refuse("core.postgresTeamBoard.tooManyComments", "limit");
-        }
-        const [made] = await db
-          .insert(teamCardComments)
-          .values({
-            cardId: card.id,
-            createdAt: now,
-            id: randomUUID(),
-            personId: actorId,
-            text,
-          })
-          .returning();
-        return toComment(made ?? commentGone());
-      }
       const prev = await commentAt(db, card.id, id);
       if (prev.personId !== actorId) {
         refuse("core.postgresTeamBoard.notYourComment", "not-allowed");
@@ -723,10 +802,37 @@ export class PostgresTeamBoards {
     });
   }
 
+  // The receipt is looked for once the board is open to whoever asks, and ahead
+  // of what may have changed since: the room there is, the column, the person.
+  private async create<T extends { id: string }>(
+    actorId: string,
+    teamId: unknown,
+    now: number,
+    { again, asked, make }: Making<T>
+  ): Promise<TeamBoardChange<T>> {
+    let isRepeated = false;
+    const change = await this.change(actorId, teamId, async (db, open, c) => {
+      if (asked === undefined) {
+        return await make(db, open);
+      }
+      const { content, request } = asked;
+      const before = await madeBefore(c, request, content, now);
+      if (before !== undefined) {
+        isRepeated = true;
+        return await again(db, open, before);
+      }
+      const made = await make(db, open);
+      await recordMade(c, request, [made.id]);
+      return made;
+    });
+    // The pages heard when it was made, and nothing changed now.
+    return isRepeated ? { ...change, readers: [] } : change;
+  }
+
   private async change<T>(
     actorId: string,
     teamId: unknown,
-    write: (db: Tx, open: Open) => Promise<T>
+    write: (db: Tx, open: Open, c: PoolClient) => Promise<T>
   ): Promise<TeamBoardChange<T>> {
     return await transaction(this.pool, async (c) => {
       await shareAdministration(c);
@@ -736,7 +842,7 @@ export class PostgresTeamBoards {
         BOARD_LOCK,
         open.teamId,
       ]);
-      const result = await write(db, open);
+      const result = await write(db, open, c);
       return { readers: [...open.rights.keys()], result };
     });
   }

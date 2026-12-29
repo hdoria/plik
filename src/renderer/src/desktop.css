@@ -130,6 +130,35 @@
   .app.is-focused .bd-top {
     padding-top: 50px;
   }
+  /* On a Mac that room moves the window, as the sidebar's head does out of focus. The window goes by the order of the
+     document, not by what is drawn on top: the corner's buttons and the sidebar come before the board, so the strip
+     starts beside the first and is gone while the other is over it. */
+  :root[data-os='mac'] .app.is-focused:not(.is-peeking) .bd-drag {
+    position: absolute;
+    inset: 0 0 auto calc(var(--buttons-w) + 56px);
+    height: 50px;
+    -webkit-app-region: drag;
+  }
+  /* What opens over the board comes after it, and has to say that its presses are its own. */
+  :root[data-os='mac']:has(.app.is-focused .bd-drag)
+    :is(
+      .agent-card,
+      .bd-pop,
+      .bd-scrim,
+      .bd-side,
+      .call-ring,
+      .coach__card,
+      .core-down,
+      .image-menu,
+      .joined-card,
+      .lightbox,
+      .menu,
+      .modal,
+      .notices,
+      .select__menu
+    ) {
+    -webkit-app-region: no-drag;
+  }
 
   /* ---------- peeking sidebar drawer ---------- */
   .app.is-peeking .desk-shade {

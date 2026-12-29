@@ -982,7 +982,8 @@ function Someone({ message, id, text, grouped, tail, inThread, openThread }: Row
   const made = store.artifactsOf(message.id);
   return (
     <View style={{ alignSelf: 'stretch', paddingLeft: 14, paddingRight: 14 + 28, paddingTop: grouped ? 3 : 14, flexDirection: 'row', alignItems: 'flex-end', gap: 8 }}>
-      {!tail ? <View style={{ width: 34 }} /> : <PersonFace person={p} size={34} />}
+      {/* The name is over the first of a group and the face under the last: only a group of one has both. */}
+      {!tail ? <View style={{ width: 34 }} /> : <PersonFace person={p} size={34} alone={grouped} />}
       <View style={{ gap: 6, flexShrink: 1, alignItems: 'flex-start' }}>
         {!grouped ? (
           <View style={{ paddingLeft: 4, flexDirection: 'row', alignItems: 'center', gap: 6 }}>

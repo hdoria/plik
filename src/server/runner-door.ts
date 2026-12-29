@@ -158,8 +158,8 @@ async function took(
   } else {
     const value = read(body);
     if (isRecord(value) && value.ok === true) {
-      const { kept, ran, refused } = value;
-      line.answered(id, { kept, ran, refused });
+      const { erased, kept, ran, refused } = value;
+      line.answered(id, { erased, kept, ran, refused });
     } else {
       const { error, kept } = isRecord(value) ? value : {};
       const code = isJobProblem(error) ? error : "broken";

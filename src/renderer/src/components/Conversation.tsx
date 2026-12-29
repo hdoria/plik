@@ -38,6 +38,7 @@ import { WorkDrawer } from './WorkDrawer'
 import { HowItWasDone, WorkCard } from './WorkCard'
 import { carriesWork, isLive, useFollowed } from '../work'
 import { useDesktopLayout } from './DesktopBar'
+import { pressOnce } from '../held-key'
 import { useWho, WhoButton, WhoColumn } from './Who'
 import { FeedbackDraftCard } from './Feedback'
 import { lentComputersOf, missingComputers, worksOnMine } from '../lent'
@@ -374,6 +375,7 @@ export function ConversationView({ id }: { id: string }): ReactNode {
                 aria-label={layout.peek ? L('ui.desktop.collapse') : L('ui.desktop.expand')}
                 title={`${layout.peek ? L('ui.desktop.collapse') : L('ui.desktop.expand')} · ${shortcut(platform, 'Shift+B')}`}
                 onClick={layout.toggle}
+                onKeyDown={pressOnce}
               >
                 <Icon name="panel" size={16} />
               </button>
@@ -456,6 +458,7 @@ export function ConversationView({ id }: { id: string }): ReactNode {
                   aria-pressed={layout.focus}
                   title={`${layout.focus ? L('ui.desktop.leaveFocus') : L('ui.desktop.focus')} · ${shortcut(platform, 'Shift+F')}`}
                   onClick={layout.concentrate}
+                  onKeyDown={pressOnce}
                 >
                   <Icon name={layout.focus ? 'shrink' : 'expand'} size={15} />
                 </button>

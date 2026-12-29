@@ -302,7 +302,7 @@ export function RoutinesPage({ agent }: { agent?: string }): ReactNode {
   }
 
   // ← → change the week, T comes back to this one (in the week), N creates, Esc closes.
-  // With a window, a list or a menu over the page, only Esc is heard (window-over.ts). A key that something
+  // With a window, a list or a menu over the page, only an Esc it leaves is heard (window-over.ts). A key that something
   // else took isn't the page's: a letter on the filter of agents opens it, an arrow on the edge of the sidebar moves it.
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
