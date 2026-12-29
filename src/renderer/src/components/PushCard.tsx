@@ -15,7 +15,7 @@ import {
 } from "../push";
 import type { PushPlace } from "../push";
 import { radioKeys } from "../radio-keys";
-import { amAdmin, toast, useStore } from "../store";
+import { reportAdmin, toast, useStore } from "../store";
 import { LoadFailed } from "./AccessOrigins";
 import { Card } from "./Pages";
 import { Icon } from "./ui";
@@ -43,7 +43,7 @@ function Choice({
   const [lost, setLost] = useState(0);
   const [tries, setTries] = useState(0);
   const language = useStore((s) => s.settings.language);
-  const admin = useStore(amAdmin);
+  const admin = useStore(reportAdmin);
 
   useEffect(() => {
     let live = true;

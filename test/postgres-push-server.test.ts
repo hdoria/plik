@@ -51,7 +51,7 @@ describe.skipIf(!builtServerReady)(
       }
       keys = { admin: joined.key, owner: mine?.key ?? "" };
       await server.start({
-        NODE_OPTIONS: FAKES.join(" "),
+        NODE_OPTIONS: [process.env.NODE_OPTIONS ?? "", ...FAKES].join(" "),
         PUSHES_FILE: pushes,
         TUCANO_OPENAI_API_KEY: "fixture-only-not-a-key",
       });
