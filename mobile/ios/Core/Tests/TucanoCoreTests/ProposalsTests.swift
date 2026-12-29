@@ -49,6 +49,19 @@ struct ProposalsTests {
         #expect(b.ended("d") == nil && b.ended("other") == nil && b.ended("c", thread: "u") == nil)
     }
 
+    @Test("its card says how it ended only in a conversation on screen, and while no other waits in its place")
+    func staysToTell() throws {
+        var b = book(try proposing("p", thread: "t"))
+        #expect(!b.staysToTell("rp", "c", thread: nil, onScreen: ["c"]))
+        b.heard("c", [try proposing("p", "done", thread: "t")])
+        #expect(b.staysToTell("rp", "c", thread: nil, onScreen: ["c"]) && b.staysToTell("rp", "c", thread: "t", onScreen: ["d", "c"]))
+        // Its tab is behind another: the app's own notice says it.
+        #expect(!b.staysToTell("rp", "c", thread: nil, onScreen: []) && !b.staysToTell("rp", "c", thread: nil, onScreen: ["d"]))
+        #expect(!b.staysToTell("rp", "c", thread: "u", onScreen: ["c"]) && !b.staysToTell("rq", "c", thread: nil, onScreen: ["c"]))
+        b.heard("c", [try proposing("p", "done", thread: "t"), try proposing("q")])
+        #expect(b.ended("c")?.id == "rp" && !b.staysToTell("rp", "c", thread: nil, onScreen: ["c"]))
+    }
+
     @Test("one that had ended before this phone saw it wait says nothing over the field")
     func before() throws {
         let b = book(try proposing("1", "done"))

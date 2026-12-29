@@ -18,7 +18,7 @@ import { PostgresPeople } from '../src/core/postgres/people'
 import { firstNavigation } from './helpers/first-navigation'
 import { keptFirstSetup, skipFirstSetup } from './helpers/first-setup'
 import { pageErrors } from './helpers/page-errors'
-import { pastTheEdge } from './helpers/past-the-edge'
+import { pastTheEdge, stylesCame } from './helpers/past-the-edge'
 import { cleanProof, connection, discardRevocations, ensureRoot, ensureServer, freePort, proofInstallation, type ProofInstallation } from './helpers/postgres-proof'
 
 const PROOF = process.env['POSTGRES_PROOF'] === '1'
@@ -585,10 +585,20 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     })
     expect(memberWatch.methods).toContain('setMyLanguage')
     expect(memberWatch.methods).toContain('setMyFold')
+    // The network loses the styles in this one, as it does on a busy machine. The app asks for them again a second
+    // later, and until then a folded section shows its channels.
+    let stylesAsked = 0
+    await member.route(/\/index-[^/]*\.css$/u, async (route) => {
+      stylesAsked += 1
+      await (stylesAsked === 1 ? route.abort('connectionreset') : route.fallback())
+    })
     await member.reload()
     await english()
     await showsPicture(member)
     expect(await channels(member, 'Channels').getAttribute('aria-expanded')).toBe('false')
+    await stylesCame(member)
+    // Once more if the machine's own network loses it too.
+    expect(stylesAsked).toBeGreaterThanOrEqual(2)
     expect(await general(member).isVisible()).toBe(false)
     expect(await language(owner, 'Português').getAttribute('aria-checked')).toBe('true')
     expect(await channels(owner, 'Canais').getAttribute('aria-expanded')).toBe('true')

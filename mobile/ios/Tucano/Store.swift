@@ -1233,6 +1233,11 @@ final class Store: PreferenceKeeper {
         return showsProposals ? replyBook.ended(conversationId, thread: thread) : nil
     }
 
+    /// Whether its card is on screen now to say how it ended: the answer may come once the person is in another tab.
+    func staysToTell(_ replyId: String, _ conversationId: String, thread: String?) -> Bool {
+        showsProposals && replyBook.staysToTell(replyId, conversationId, thread: thread, onScreen: onScreen)
+    }
+
     func closeProposal(_ id: String) {
         replyBook.close(id)
         replyNews += 1
