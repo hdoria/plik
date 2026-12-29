@@ -71,6 +71,7 @@ const writes = async (
       hands.push(...steps);
       return await Promise.resolve(true);
     },
+    file: unused,
     files: unused,
     rest: async () => {
       await Promise.resolve();
@@ -166,6 +167,32 @@ describe("a password field with the keyboard in it", () => {
       });
     }
   });
+
+  it.each([
+    ["a child", pane({ ...secretAt(210), of: ":1.8" })],
+    [
+      "a cell",
+      {
+        at: box(200, 300),
+        kids: [
+          { at: box(200, 5), role: 56 },
+          { at: box(300, 5), of: ":1.8", role: 56 },
+          { at: box(400, 120), role: 56 },
+          ...Array.from({ length: 498 }, () => ({ role: 56 })),
+        ],
+        role: 55,
+      },
+    ],
+  ] satisfies [string, Said][])(
+    "takes nothing when %s belongs to another program",
+    async (_name, parent) => {
+      await expect(writes([PRESSED, PAGE, parent])).resolves.toStrictEqual({
+        did: ["focus", "focus"],
+        hands: 0,
+        isWhole: false,
+      });
+    }
+  );
 
   it("takes nothing when the bus ends in the middle", async () => {
     // Wherever that is.

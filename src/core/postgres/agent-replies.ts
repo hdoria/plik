@@ -183,6 +183,9 @@ import type { Draft } from './reply-drafts'
 import { ReplyDrafts } from './reply-drafts'
 import { ALONE, askedIn, asksRun, asksService, asksWeb, callsAgain, exchangeOf, madeIn, outOfTime, readsIn, type Round, roundOf } from './reply-lookups'
 import { ReplySteps, stepOf } from './reply-steps'
+import type { DeskReplyTurn, ReplyPlace } from '../desk-replies'
+import { ReplyPlaces } from '../reply-places'
+import type { PostgresDesks } from './desks'
 import { shownReplies } from './replies-shown'
 import { isQuiet, noteReach, noteRound, quietRule, reachRule } from './routine-quiet'
 import type { Missed } from './routine-quiet'
@@ -685,8 +688,9 @@ export class AgentReplies implements ChatAgents {
   private readonly services: AiServices
   private readonly web: WebUse | undefined
   private stopped = false
-  // Replies with the service now, by id, each with what ends its call.
-  private readonly running = new Map<string, AbortController>()
+  // Claimed replies include those waiting for a desktop, who have given up their place.
+  private readonly running = new Map<string, { call: AbortController; place: ReplyPlace; row: ReplyRow }>()
+  private readonly places: ReplyPlaces
   // The one among them that nobody asked for, if any: a lead's, or one the AI chooses who answers, from that question to
   // the answer. One message at a time is read so, however much room there is: what someone asks for never waits behind
   // several of those, here or for a turn at the subscription they share.
@@ -716,6 +720,9 @@ export class AgentReplies implements ChatAgents {
   ) {
     this.services = aiServices(options.service)
     this.limits = { ...AGENT_LIMITS, ...options.limits }
+    this.places = new ReplyPlaces(this.limits.running, () => {
+      this.kick()
+    })
     this.toolLimits = { ...TOOL_LIMITS, ...options.tools }
     this.questionLimits = { ...QUESTION_LIMITS, ...options.questions }
     this.web = options.readPage && new WebUse(pool, options.readPage)
@@ -1165,11 +1172,39 @@ export class AgentReplies implements ChatAgents {
   }
 
   private abort(id: string): void {
-    const call = this.running.get(id)
-    if (call) {
+    const job = this.running.get(id)
+    if (job) {
       this.cancelled.add(id)
-      call.abort()
+      job.call.abort()
     }
+  }
+
+  // A desktop uses the running job's identity and place. No route or tool can
+  // supply another person's turn, and a new attempt cannot use the old desktop.
+  async runOnDesktop(id: string, desks: PostgresDesks, work: (turn: DeskReplyTurn) => Promise<void>): ReturnType<PostgresDesks['reply']> {
+    const job = this.running.get(id)
+    if (!job) {
+      return 'ended'
+    }
+    const { call, place, row } = job
+    if (row.parent_reply_id !== null || row.by_routine || row.uses_network || unasked(row)) {
+      return 'ended'
+    }
+    return await desks.reply({
+      agentId: row.agent_id,
+      conversationId: row.conversation_id,
+      personId: row.requested_by,
+      replyId: id,
+      place,
+      signal: call.signal,
+      permit: async (c) => {
+        if (!await stillAsked(c, row) || await agentsPaused(c)) {
+          return false
+        }
+        const { rows: [reply] } = await c.query<{ status: ReplyStatus }>('SELECT status FROM agent_replies WHERE id = $1 FOR SHARE', [id])
+        return reply?.status === 'running'
+      }
+    }, work)
   }
 
   // ---------- running ----------
@@ -1187,7 +1222,7 @@ export class AgentReplies implements ChatAgents {
   // interrupted. Resolves once nothing of this runner is left.
   async stop(): Promise<void> {
     this.stopped = true
-    for (const call of this.running.values()) call.abort()
+    for (const { call } of this.running.values()) call.abort()
     await this.idle()
   }
 
@@ -1199,23 +1234,36 @@ export class AgentReplies implements ChatAgents {
   // Claims waiting replies while there is room: once each, oldest first, and what nobody asked for last. A routine's run
   // only while there is room for one: until then the ones after it go ahead.
   private kick(): void {
-    // A running job calls kick again when it frees its slot. At capacity there would be
-    // no await in the loop below, leaving a resolved promise in filling after finally.
-    if (this.stopped || !this.chat || this.running.size >= this.limits.running) return
+    if (this.stopped || !this.chat) return
+    // The claim may be borrowing the last place. Remember new work in case its
+    // query returns no row and gives that place back.
     if (this.filling) {
       this.again = true
+      return
+    }
+    if (!this.places.hasRoom) {
       return
     }
     this.filling = (async () => {
       try {
         do {
           this.again = false
-          while (!this.stopped && this.running.size < this.limits.running) {
-            const row = await this.claim()
-            if (!row) break
+          while (!this.stopped && this.places.hasRoom) {
+            const place = this.places.enter()
+            if (!place) {
+              break
+            }
+            const row = await this.claim().catch((error: unknown) => {
+              place.give(false)
+              throw error
+            })
+            if (!row || this.stopped) {
+              place.give(false)
+              break
+            }
             this.tell(row.requested_by, row.conversation_id)
             const call = new AbortController()
-            this.running.set(row.id, call)
+            this.running.set(row.id, { call, place, row })
             if (unasked(row)) {
               this.reading = row.id
             }
@@ -1245,11 +1293,12 @@ export class AgentReplies implements ChatAgents {
                 this.remembered.delete(row.id)
                 this.cancelled.delete(row.id)
                 this.jobs.delete(job)
+                place.give(false)
                 this.kick()
               })
             this.jobs.add(job)
           }
-        } while (this.again && !this.stopped && this.running.size < this.limits.running)
+        } while (this.again && !this.stopped && this.places.hasRoom)
       } catch {
         // The database failed: what waits stays pending, for the next kick or start.
       } finally {
