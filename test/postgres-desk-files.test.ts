@@ -45,6 +45,7 @@ import { Store } from "../src/runner/store.ts";
 import { JobError } from "../src/runner/wire.ts";
 import type { Copy, Owner } from "../src/runner/wire.ts";
 import { AdministrationRefusal } from "../src/shared/administration";
+import type { RunnerView } from "../src/shared/computers";
 import { BEGIN_EMPTY } from "../src/shared/desks";
 import type { DeskStep, DeskView } from "../src/shared/desks";
 import { L } from "../src/shared/lang";
@@ -589,6 +590,86 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         "not-found"
       );
       await expect(history()).resolves.toHaveLength(1);
+    }, 60_000);
+
+    const listed = async (id: string): Promise<RunnerView | undefined> => {
+      const { runners: all } = await computers.list(owner);
+      return all.find((one) => one.id === id);
+    };
+
+    it("are said of each runner, and erased there before it is removed", async () => {
+      const one = await machine();
+      const other = await machine();
+      const boss = await administrator();
+      const ids = [await agent(), await agent(), await agent()];
+      const { rows } = await sql.query<{ id: string; name: string }>(
+        "SELECT id, name FROM agents WHERE id = ANY($1)",
+        [ids]
+      );
+      // As they are gone through: the one in control isn't the first.
+      const [first, second, third] = rows.toSorted((x, y) =>
+        x.name.localeCompare(y.name)
+      );
+      if (first === undefined || second === undefined || third === undefined) {
+        throw new Error("Three agents are needed");
+      }
+      const [closed, open, away] = [first.id, second.id, third.id];
+      await gone(other);
+      await leaves(one, closed, "a letter");
+      await agents.archive(owner, closed, true);
+      await gone(one);
+      const back = await links(other);
+      await leaves(back, away, "a list");
+      await gone(back);
+      await links(one);
+      await works(one, open, "a sheet");
+      await change(open, "take");
+
+      await expect(listed(one.id)).resolves.toMatchObject({
+        holds: [first.name, second.name],
+      });
+      await expect(listed(other.id)).resolves.toMatchObject({
+        holds: [third.name],
+      });
+      await expect(outcome(desks.eraseOn(member, one.id))).resolves.toBe(
+        "not-allowed"
+      );
+      // None goes while somebody is in control of one of them.
+      await expect(outcome(desks.eraseOn(boss, one.id))).resolves.toBe(
+        L("core.desks.busy")
+      );
+      await expect(kept(one, closed)).resolves.toBeDefined();
+
+      await desks.eraseOn(owner, one.id);
+      await expect(kept(one, closed)).resolves.toBeUndefined();
+      await expect(kept(one, open)).resolves.toBeUndefined();
+      // Nor is what the other one has to be erased when it is back.
+      await expect(kept(other, away)).resolves.toBeDefined();
+      const theirs = await listed(other.id);
+      expect(theirs).toMatchObject({ holds: [third.name] });
+      expect(theirs).not.toHaveProperty("leaving");
+      const left = await listed(one.id);
+      expect(left).not.toHaveProperty("holds");
+      expect(left).not.toHaveProperty("leaving");
+    }, 60_000);
+
+    it("aren't said to be erased from a runner that didn't do it", async () => {
+      const one = await machine();
+      const agentId = await agent();
+      await leaves(one, agentId, "a letter");
+      await gone(one);
+      await expect(outcome(desks.eraseOn(owner, one.id))).resolves.toBe(
+        L("core.desks.notErased")
+      );
+      await expect(kept(one, agentId)).resolves.toBeDefined();
+      const left = await listed(one.id);
+      expect(left).not.toHaveProperty("holds");
+      expect(left).toHaveProperty("leaving");
+      // Asked again once it is back, it does.
+      await links(one);
+      await desks.eraseOn(owner, one.id);
+      await expect(kept(one, agentId)).resolves.toBeUndefined();
+      await expect(listed(one.id)).resolves.not.toHaveProperty("leaving");
     }, 60_000);
 
     it("are erased when their runner comes, and are nobody's until then", async () => {

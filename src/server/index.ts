@@ -1222,7 +1222,7 @@ try {
     computers?.look()
     desks?.sweep()
   }
-  serveComputers(postgresChat, computers, () => desks?.recheck())
+  serveComputers(postgresChat, computers, desks)
   serveDesks(postgresChat, desks)
   await postgresChat.start()
   serveChannels(postgresChat, pool)

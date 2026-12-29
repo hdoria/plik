@@ -659,10 +659,13 @@ const Opened = ({ agent }: { agent: Agent }): ReactNode => {
   const edits = agent.archived
     ? {}
     : editsStanding(agent.id, unsaved, all, waits);
-  const desk = useDesk(agent.id);
+  const desk = useDesk(agent);
   // It stays while the page is open, to say why when the desktop goes away.
   const [hadDesk, setHadDesk] = useState(false);
-  const hasDesk = desk.view !== undefined && desk.view.state !== "none";
+  // Also without one to open, for whoever may erase the files it left.
+  const hasDesk =
+    desk.view !== undefined &&
+    (desk.view.state !== "none" || desk.view.files !== undefined);
   if (hasDesk && !hadDesk) {
     setHadDesk(true);
   }

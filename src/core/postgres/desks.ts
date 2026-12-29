@@ -49,7 +49,13 @@ import { audit, refuse, shareAdministration } from "./administration";
 import { activeAgent, presentPerson } from "./agents";
 import { allowedFor, PROBLEMS } from "./computers";
 import { DeskChangedError } from "./desk-changed-error";
-import { deskFiles, deskHome, eraseDesk, settleDesk } from "./desk-homes";
+import {
+  deskFiles,
+  deskHome,
+  desksOnRunners,
+  eraseDesk,
+  settleDesk,
+} from "./desk-homes";
 import { DeskKeeping } from "./desk-keeping";
 import type { Asking, Place } from "./desk-keeping";
 import { drizzleOn } from "./drizzle";
@@ -230,6 +236,16 @@ const isDesk = (one: One | undefined): one is Desk =>
 const isAsking = (one: One | undefined): one is Asking =>
   typeof one === "object" && "asks" in one;
 
+// Somebody else is in control of it, or it is on its way somewhere.
+const isBusy = (one: One | undefined, personId: string): boolean =>
+  one === "closing" ||
+  one === "opening" ||
+  (isDesk(one) &&
+    one.computer.isOpen &&
+    (one.control.to !== undefined ||
+      (one.control.standing.is === "held" &&
+        !isHolder(one.control, personId))));
+
 function stateOf({ control, here, id, unkept }: Desk): DeskState {
   const { standing, to, turn } = control;
   const by = to ?? standing;
@@ -373,13 +389,7 @@ export class PostgresDesks {
       refuse("not-allowed");
     }
     const there = this.desks.get(agentId);
-    const isHeld =
-      isDesk(there) &&
-      there.computer.isOpen &&
-      (there.control.to !== undefined ||
-        (there.control.standing.is === "held" &&
-          !isHolder(there.control, personId)));
-    if (there === "closing" || there === "opening" || isHeld) {
+    if (isBusy(there, personId)) {
       throw refusalOf("busy");
     }
     // First, so that no copy gets a mark after this. The one its runner makes on
@@ -404,6 +414,31 @@ export class PostgresDesks {
       this.tell();
     }
     this.sweep(agentId);
+  }
+
+  // The files of every desktop on a runner, before it is removed: all of them, or
+  // it says so. None is erased while somebody is in control of another there.
+  async eraseOn(personId: string, runnerId: string): Promise<void> {
+    const there = await transaction(this.pool, async (c) => {
+      await shareAdministration(c);
+      if (!(await isAdministrator(c, personId))) {
+        refuse("not-allowed");
+      }
+      const all = await desksOnRunners(c);
+      return all.filter((one) => one.runnerId === runnerId);
+    });
+    const kept = there.filter(({ isLeaving }) => !isLeaving);
+    if (kept.some(({ agentId }) => isBusy(this.desks.get(agentId), personId))) {
+      throw refusalOf("busy");
+    }
+    for (const { agentId } of kept) {
+      // oxlint-disable-next-line no-await-in-loop -- each in its own transaction
+      await this.erase(personId, agentId);
+    }
+    if (!(await this.keeping.clears(runnerId))) {
+      throw new SaidRefusal(() => L("core.desks.notErased"));
+    }
+    this.tell();
   }
 
   // The picture after the last this person saw, once there is one. Undefined:
