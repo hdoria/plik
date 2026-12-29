@@ -96,7 +96,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { and, eq, isNull, not, notInArray, sql } from 'drizzle-orm'
 import type { Pool, PoolClient } from 'pg'
 import { seesAgent } from '../../shared/access'
-import { AGENT_FILES, agentFiles, type AgentFilesRefusal, chosenRefusal, FILES_CHOSEN, FILES_OTHER_AGENTS, isAgentFileKind, opensWithout } from '../../shared/agent-files'
+import { AGENT_FILES, agentFiles, type AgentFilesRefusal, chosenRefusal, FILES_CHOSEN, FILES_OTHER_AGENTS, isAgentFileKind, isZip, opensWithout } from '../../shared/agent-files'
 import {
   AGENT_LIMITS,
   type AgentLimits,
@@ -126,7 +126,7 @@ import { type Question, QUESTION_LIMITS, QUESTION_SPEC, questionMessage, questio
 import { type Proposal, answerWithNote, fromRoutine, NO_PLACES, proposalNote, proposalOf, TOOL_LIMITS, toolSpecs, type ToolLimits, type ToolName } from '../../shared/tool-approvals'
 import { L } from '../../shared/lang'
 import { MESSAGE_ATTACHMENTS } from '../../shared/message-attachments'
-import type { Artifact, Memory, Message } from '../../shared/types'
+import type { Artifact, Message } from '../../shared/types'
 import { actionBack, besidesFile, bothRefusals, onlyMemory, proposalRefusal, proposalRefusalNote, routineRunNote, untold } from '../../shared/proposal-refusals'
 import type { ProposalRefusal } from '../../shared/proposal-refusals'
 import type { DocumentRefusal } from '../../shared/document-refusals'
@@ -183,6 +183,9 @@ import type { Draft } from './reply-drafts'
 import { ReplyDrafts } from './reply-drafts'
 import { ALONE, askedIn, asksRun, asksService, asksWeb, callsAgain, exchangeOf, madeIn, outOfTime, readsIn, type Round, roundOf } from './reply-lookups'
 import { ReplySteps, stepOf } from './reply-steps'
+import type { DeskReplyTurn, ReplyPlace } from '../desk-replies'
+import { ReplyPlaces } from '../reply-places'
+import type { PostgresDesks } from './desks'
 import { shownReplies } from './replies-shown'
 import { isQuiet, noteReach, noteRound, quietRule, reachRule } from './routine-quiet'
 import type { Missed } from './routine-quiet'
@@ -192,6 +195,7 @@ import type { Asking } from './routine-requests'
 import { BY_ROUTINE } from './routine-runs'
 import { endQuietly } from './routine-silence'
 import { keepUsed, tellLost } from './routine-used-sources'
+import { threadAttemptTimes } from './thread-archive'
 import { canApprove, heldAfter, insertProposal, proposalOutcomes, proposalsOn } from './tool-approvals'
 import { Refusal } from './refusal'
 import type { Hit } from '../exa-search'
@@ -276,6 +280,7 @@ interface Reading {
   places?: readonly string[]
   named?: readonly string[]
   notes?: ReplyNotes
+  sentOlder?: boolean
   // What the agent remembers here, as the first round took it.
   recalled?: readonly Recalled[]
   // What became of what it proposed here, read once: a decision taken meanwhile changes no answer in progress.
@@ -418,6 +423,7 @@ const carriesAny = (row: Pick<ReplyRow, 'chosen_files' | 'shares_any_file'>): bo
 // the pictures and PDFs of a message whose option said only those.
 interface SentFile {
   any: boolean
+  zip: boolean
   chosen?: ChosenFile
   data: Buffer
   kind: AttachmentKind
@@ -442,6 +448,7 @@ interface ReplyRow {
   truncated: boolean
   shares_files: boolean
   shares_any_file: boolean
+  shares_zip: boolean
   // Files of earlier messages that the person chose for it (chosen-files.ts), and the message each came with.
   chosen_files: string[] | null
   chosen_from: string[] | null
@@ -456,11 +463,12 @@ interface ReplyRow {
   limit_of: LimitOf | null
   finished_at: string | null
   created_at: string
+  thread_archive_order: string | null
   // A routine's run (routine-runs.ts), which nobody waits for.
   by_routine: boolean
 }
 
-const COLUMNS = `id, agent_id, conversation_id, request_id, requested_by, thread_id, status, reason, answer_id, parent_reply_id, retry_note, truncated, shares_files, shares_any_file, chosen_files, chosen_from, shares_personal_docs, uses_network, searches_web, web_searches, picked, picked_why, limit_of, finished_at, created_at, ${BY_ROUTINE} AS by_routine`
+const COLUMNS = `id, agent_id, conversation_id, request_id, requested_by, thread_id, status, reason, answer_id, parent_reply_id, retry_note, truncated, shares_files, shares_any_file, shares_zip, chosen_files, chosen_from, shares_personal_docs, uses_network, searches_web, web_searches, picked, picked_why, limit_of, finished_at, created_at, thread_archive_order, ${BY_ROUTINE} AS by_routine`
 
 // Whether the pictures and PDFs of its message went to the model with the reply `r`: sent along with any other file, only
 // within AGENT_FILES (filesOf).
@@ -487,6 +495,7 @@ const AGENT_FILES_REFUSALS: Record<AgentFilesRefusal, string> = {
   'too-much': 'core.postgresAgentFiles.tooMuch',
   'chosen-gone': 'core.postgresAgentFiles.chosenGone',
   'chosen-unread': 'core.postgresAgentFiles.chosenUnread',
+  'chosen-zip': 'core.postgresAgentFiles.chosenZip',
   'chosen-kind': 'core.postgresAgentFiles.chosenKind',
   'chosen-too-many': 'core.postgresAgentFiles.chosenTooMany',
   'chosen-too-much': 'core.postgresAgentFiles.chosenTooMuch'
@@ -540,9 +549,23 @@ const senderOf = (file: ChosenFile, a: Asked): string => {
   return a.conversation.kind === 'dm' ? '' : file.author
 }
 
-// Those an agent without a computer gets, with the text of the documents. Of a message whose option said pictures and
-// PDFs, only those.
-const openedHere = <T extends SentFile & { size: number }>(files: readonly T[]) => agentFiles(files.filter((f) => f.any || isAgentFileKind(f.kind)), true)
+// Pictures, PDFs and explicitly shared ZIPs go inline, also with a computer. If the computer went
+// away, read the other documents too when they fit, without displacing the ZIPs.
+const openedHere = <T extends SentFile & { size: number }>(files: readonly T[], computer: boolean) => {
+  const inline = files.filter((f) => f.zip || isAgentFileKind(f.kind) || (!computer && f.any && !isZip(f.name)))
+  const all = agentFiles(inline, true, true)
+  return all.ok || !inline.some((f) => f.zip) ? all : agentFiles(inline, false, true)
+}
+
+// Never make an opted-in ZIP available as raw bytes to a script. Older clients can explicitly give
+// files to a computer, but that choice does not grant the server permission to read their ZIPs.
+const sentFile = (file: Omit<SentFile, 'any' | 'zip'>, any: boolean, sharesZip: boolean): SentFile => {
+  // Even a damaged ZIP with a PDF header must go through the ZIP reader, never as an inline PDF.
+  if (sharesZip && isZip(file.name)) {
+    return { ...file, any: false, kind: 'file', zip: file.chosen?.byAgent !== true }
+  }
+  return { ...file, any, zip: false }
+}
 
 // Whether everyone who will read an answer can open the files of its message, which it may quote: whoever came in
 // meanwhile can't.
@@ -575,6 +598,10 @@ const viewFor = (person: Asked['person'], r: ReplyRow): AgentReplyView | undefin
   }
   return r.picked === 'choosing' ? { ...toView(r), agentId: '' } : undefined
 }
+
+// Work already under way stays folded unless it calls for someone's attention.
+const archiveTiming = (row: ReplyRow, question?: Question, proposal?: Proposal): Pick<AgentGate, 'keepArchivedSince'> =>
+  question || proposal ? {} : { keepArchivedSince: Number(row.thread_archive_order ?? row.created_at) }
 
 // All a question says, with its choices.
 const wordsOf = (q?: Question): string[] =>
@@ -661,8 +688,9 @@ export class AgentReplies implements ChatAgents {
   private readonly services: AiServices
   private readonly web: WebUse | undefined
   private stopped = false
-  // Replies with the service now, by id, each with what ends its call.
-  private readonly running = new Map<string, AbortController>()
+  // Claimed replies include those waiting for a desktop, who have given up their place.
+  private readonly running = new Map<string, { call: AbortController; place: ReplyPlace; row: ReplyRow }>()
+  private readonly places: ReplyPlaces
   // The one among them that nobody asked for, if any: a lead's, or one the AI chooses who answers, from that question to
   // the answer. One message at a time is read so, however much room there is: what someone asks for never waits behind
   // several of those, here or for a turn at the subscription they share.
@@ -692,6 +720,9 @@ export class AgentReplies implements ChatAgents {
   ) {
     this.services = aiServices(options.service)
     this.limits = { ...AGENT_LIMITS, ...options.limits }
+    this.places = new ReplyPlaces(this.limits.running, () => {
+      this.kick()
+    })
     this.toolLimits = { ...TOOL_LIMITS, ...options.tools }
     this.questionLimits = { ...QUESTION_LIMITS, ...options.questions }
     this.web = options.readPage && new WebUse(pool, options.readPage)
@@ -728,6 +759,7 @@ export class AgentReplies implements ChatAgents {
     if (agentInput(s.message.text, !!s.taskAgentId && s.conversation.kind === 'channel').length > this.limits.input) refuseAgent('too-long')
     // Asked to send its files: only with words for the agent, and only what agent-files.ts lets go.
     let anyFile = false
+    let sharesZip = false
     let chosen: ChosenFile[] = []
     if (s.shareFiles === true || s.chosenFiles !== undefined) {
       // The person chose for the agents they saw. No name goes with the refusal: they may not know that agent.
@@ -737,24 +769,41 @@ export class AgentReplies implements ChatAgents {
       if (!s.message.text) refuseAgentFiles('needs-text')
       const attached = s.shareFiles === true ? s.message.attachments ?? [] : []
       chosen = await chosenBy(c, s)
-      const files = agentFiles([...attached, ...chosen])
+      const all = [...attached, ...chosen]
+      if (chosen.some((f) => f.byAgent && isZip(f.name))) {
+        return refuseChosen('chosen-zip')
+      }
+      sharesZip = s.shareZip === true && all.some((f) => isZip(f.name))
+      const files = agentFiles(sharesZip ? all.filter((f) => !isZip(f.name)) : all)
+      if (sharesZip && s.shareFilesWith === undefined) {
+        return refuseAgentFiles(FILES_OTHER_AGENTS)
+      }
+      if (sharesZip && this.options.extract === undefined) {
+        return refuseAgentFiles('nothing')
+      }
       // On a computer any file does, if the person agreed to that. One of them without it, and only what the server reads
       // for it goes too. Without such a document it is as if they had not.
       const agreed = s.shareAnyFile === true && attached.length > 0
       const computes = (agreed || chosen.length > 0) && await this.allCompute(c, agents, s.person.id)
+      if (sharesZip) {
+        const inline = agentFiles(all, agreed && !computes, true)
+        if (!inline.ok) {
+          return refuseAgentFiles(inline.reason)
+        }
+      }
       if (s.shareFiles === true) {
-        const read = agentFiles(attached, agreed && !computes && this.options.extract !== undefined)
+        const read = agentFiles(attached, agreed && !computes && this.options.extract !== undefined, sharesZip)
         if (!read.ok && !(agreed && computes)) return refuseAgentFiles(read.reason)
-        anyFile = agreed && (computes || (read.ok && read.files.some((f) => !isAgentFileKind(f.kind))))
+        anyFile = agreed && (computes || (read.ok && read.files.some((f) => !isAgentFileKind(f.kind) && !isZip(f.name))))
       }
       if (chosen.length > 0) {
         // Chosen one by one, each of them goes or the message doesn't. They count with the attached ones that go too.
-        if (!computes && chosen.some((f) => !isAgentFileKind(f.kind) && (this.options.extract === undefined || !opensWithout(f)))) {
+        if (!computes && chosen.some((f) => !isAgentFileKind(f.kind) && (this.options.extract === undefined || !(opensWithout(f) || (sharesZip && isZip(f.name)))))) {
           return refuseChosen('chosen-kind')
         }
         // Attached ones that the person let go only as pictures and PDFs go to the model alone, within what it takes.
         const most = computes && (agreed || attached.length === 0) ? MESSAGE_ATTACHMENTS : AGENT_FILES
-        const over = chosenRefusal([...attached.filter((f) => isAgentFileKind(f.kind) || (agreed && (computes || opensWithout(f)))), ...chosen], most)
+        const over = chosenRefusal([...attached.filter((f) => isAgentFileKind(f.kind) || (sharesZip && isZip(f.name)) || (agreed && (computes || opensWithout(f)))), ...chosen], most)
         if (over) {
           return refuseChosen(over, most)
         }
@@ -785,8 +834,8 @@ export class AgentReplies implements ChatAgents {
     }
     for (const agent of agents) {
       await c.query(
-        `INSERT INTO agent_replies (id, agent_id, conversation_id, request_id, requested_by, thread_id, status, shares_files, shares_any_file, shares_personal_docs, picked, created_at, searches_web, chosen_files, chosen_from) VALUES ($1, $2, $3, $4, $5, $6, 'pending', $7, $8, $9, $10, $11, $12, $13, $14)`,
-        [randomUUID(), agent.id, s.conversation.id, s.message.id, s.person.id, s.replyThreadId ?? null, !!s.shareFiles, anyFile, !!s.sharePersonalDocs, own?.picked ?? null, now, s.searchWeb === true, chosen.length > 0 ? chosen.map((f) => f.id) : null, chosen.length > 0 ? chosen.map((f) => f.messageId) : null]
+        `INSERT INTO agent_replies (id, agent_id, conversation_id, request_id, requested_by, thread_id, status, shares_files, shares_any_file, shares_zip, shares_personal_docs, picked, created_at, searches_web, chosen_files, chosen_from) VALUES ($1, $2, $3, $4, $5, $6, 'pending', $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+        [randomUUID(), agent.id, s.conversation.id, s.message.id, s.person.id, s.replyThreadId ?? null, !!s.shareFiles, anyFile, sharesZip, !!s.sharePersonalDocs, own?.picked ?? null, now, s.searchWeb === true, chosen.length > 0 ? chosen.map((f) => f.id) : null, chosen.length > 0 ? chosen.map((f) => f.messageId) : null]
       )
     }
     this.queued.set(s.message, { person: s.person.id, conversation: s.conversation.id })
@@ -845,12 +894,13 @@ export class AgentReplies implements ChatAgents {
       if (this.services.state() === 'unavailable') throw new Refusal(L('core.postgresTasks.offline'))
       await refuseWhilePaused(c)
       if (!(await this.hasRoom(c, actorId, 1, now))) refuseAgent('busy')
+      const { archiveOrder, createdAt } = await threadAttemptTimes(c, parent.thread_id)
       // Sharing consent belongs to the original send: no file goes, of its message or chosen from an earlier one. Nor does the reason of a choice go
       // on: other people may read the channel by now.
       await c.query(
-        `INSERT INTO agent_replies (id, agent_id, conversation_id, request_id, requested_by, thread_id, parent_reply_id, retry_note, picked, created_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-        [randomUUID(), held.agent_id, parent.conversation_id, parent.request_id, actorId, parent.thread_id, parent.id, direction, parent.picked, now]
+        `INSERT INTO agent_replies (id, agent_id, conversation_id, request_id, requested_by, thread_id, parent_reply_id, retry_note, picked, created_at, thread_archive_order)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+        [randomUUID(), held.agent_id, parent.conversation_id, parent.request_id, actorId, parent.thread_id, parent.id, direction, parent.picked, createdAt, archiveOrder]
       )
       return { conversationId: parent.conversation_id }
     })
@@ -885,10 +935,11 @@ export class AgentReplies implements ChatAgents {
     if ((others ?? 0) > 0 || computers?.isFree(a.person.id) !== true) {
       throw new Refusal(L('core.computers.busy'))
     }
+    const { archiveOrder, createdAt } = await threadAttemptTimes(c, asked.thread_id)
     await c.query(
-      `INSERT INTO agent_replies (id, agent_id, conversation_id, request_id, requested_by, thread_id, parent_reply_id, picked, shares_files, shares_any_file, chosen_files, chosen_from, uses_network, created_at)
-       SELECT $2, agent_id, conversation_id, request_id, requested_by, thread_id, id, picked, shares_files, shares_any_file, chosen_files, chosen_from, true, $3 FROM agent_replies WHERE id = $1`,
-      [asked.id, randomUUID(), now]
+      `INSERT INTO agent_replies (id, agent_id, conversation_id, request_id, requested_by, thread_id, parent_reply_id, picked, shares_files, shares_any_file, shares_zip, chosen_files, chosen_from, uses_network, created_at, thread_archive_order)
+       SELECT $2, agent_id, conversation_id, request_id, requested_by, thread_id, id, picked, shares_files, shares_any_file, shares_zip, chosen_files, chosen_from, true, $3, $4 FROM agent_replies WHERE id = $1`,
+      [asked.id, randomUUID(), createdAt, archiveOrder]
     )
   }
 
@@ -1121,11 +1172,39 @@ export class AgentReplies implements ChatAgents {
   }
 
   private abort(id: string): void {
-    const call = this.running.get(id)
-    if (call) {
+    const job = this.running.get(id)
+    if (job) {
       this.cancelled.add(id)
-      call.abort()
+      job.call.abort()
     }
+  }
+
+  // A desktop uses the running job's identity and place. No route or tool can
+  // supply another person's turn, and a new attempt cannot use the old desktop.
+  async runOnDesktop(id: string, desks: PostgresDesks, work: (turn: DeskReplyTurn) => Promise<void>): ReturnType<PostgresDesks['reply']> {
+    const job = this.running.get(id)
+    if (!job) {
+      return 'ended'
+    }
+    const { call, place, row } = job
+    if (row.parent_reply_id !== null || row.by_routine || row.uses_network || unasked(row)) {
+      return 'ended'
+    }
+    return await desks.reply({
+      agentId: row.agent_id,
+      conversationId: row.conversation_id,
+      personId: row.requested_by,
+      replyId: id,
+      place,
+      signal: call.signal,
+      permit: async (c) => {
+        if (!await stillAsked(c, row) || await agentsPaused(c)) {
+          return false
+        }
+        const { rows: [reply] } = await c.query<{ status: ReplyStatus }>('SELECT status FROM agent_replies WHERE id = $1 FOR SHARE', [id])
+        return reply?.status === 'running'
+      }
+    }, work)
   }
 
   // ---------- running ----------
@@ -1143,7 +1222,7 @@ export class AgentReplies implements ChatAgents {
   // interrupted. Resolves once nothing of this runner is left.
   async stop(): Promise<void> {
     this.stopped = true
-    for (const call of this.running.values()) call.abort()
+    for (const { call } of this.running.values()) call.abort()
     await this.idle()
   }
 
@@ -1155,23 +1234,36 @@ export class AgentReplies implements ChatAgents {
   // Claims waiting replies while there is room: once each, oldest first, and what nobody asked for last. A routine's run
   // only while there is room for one: until then the ones after it go ahead.
   private kick(): void {
-    // A running job calls kick again when it frees its slot. At capacity there would be
-    // no await in the loop below, leaving a resolved promise in filling after finally.
-    if (this.stopped || !this.chat || this.running.size >= this.limits.running) return
+    if (this.stopped || !this.chat) return
+    // The claim may be borrowing the last place. Remember new work in case its
+    // query returns no row and gives that place back.
     if (this.filling) {
       this.again = true
+      return
+    }
+    if (!this.places.hasRoom) {
       return
     }
     this.filling = (async () => {
       try {
         do {
           this.again = false
-          while (!this.stopped && this.running.size < this.limits.running) {
-            const row = await this.claim()
-            if (!row) break
+          while (!this.stopped && this.places.hasRoom) {
+            const place = this.places.enter()
+            if (!place) {
+              break
+            }
+            const row = await this.claim().catch((error: unknown) => {
+              place.give(false)
+              throw error
+            })
+            if (!row || this.stopped) {
+              place.give(false)
+              break
+            }
             this.tell(row.requested_by, row.conversation_id)
             const call = new AbortController()
-            this.running.set(row.id, call)
+            this.running.set(row.id, { call, place, row })
             if (unasked(row)) {
               this.reading = row.id
             }
@@ -1201,11 +1293,12 @@ export class AgentReplies implements ChatAgents {
                 this.remembered.delete(row.id)
                 this.cancelled.delete(row.id)
                 this.jobs.delete(job)
+                place.give(false)
                 this.kick()
               })
             this.jobs.add(job)
           }
-        } while (this.again && !this.stopped && this.running.size < this.limits.running)
+        } while (this.again && !this.stopped && this.places.hasRoom)
       } catch {
         // The database failed: what waits stays pending, for the next kick or start.
       } finally {
@@ -1278,10 +1371,19 @@ export class AgentReplies implements ChatAgents {
         state.computer = computes ? this.computerFor(row, call, state) : null
       }
       // Read outside this transaction, and only once the answer was about to go: it then starts again from here.
-      if (carriesAny(row) && !state.computer && state.documents === undefined && this.options.extract !== undefined) {
+      if ((row.shares_zip || (carriesAny(row) && !state.computer)) && state.documents === undefined && this.options.extract !== undefined) {
         return 'unread' as const
       }
-      const built = await this.request(c, row, a, state, notes?.prompt)
+      const hasWeb = this.web !== undefined && a.agent.web === true
+      const webOn = !alone && !unasked(row) && hasWeb
+      const noSearch = webOn ? await this.noSearch(c, row, a) : undefined
+      // Decide before reserving any older notes. When the first round can visit a site it gets no private
+      // background. An unsent match must stay searchable and forgetting it cannot revoke the reply.
+      const firstWeb = webOn && notes && !state.initial ? await this.webToolsFor(c, row, a, state, noSearch) : undefined
+      if (notes && (firstWeb?.length ?? 0) > 0) {
+        notes.older = []
+      }
+      const built = await this.request(c, row, a, state, notes)
       if (!built) return undefined
       const { sent, withheld, ...context } = built
       const { background: _background, ...request } = context
@@ -1293,7 +1395,7 @@ export class AgentReplies implements ChatAgents {
       if (state.initial && !isDeepStrictEqual(state.initial, context)) return undefined
       state.initial = context
       state.left = withheld.count
-      if (notes) state.notes = notes = keepSent(notes, sent)
+      if (sent) state.notes = notes = sent
       const rereads = await rereadsWiki(c, row)
       const knowledge = again && !rereads
         ? { offered: [], results: [] }
@@ -1309,7 +1411,7 @@ export class AgentReplies implements ChatAgents {
         state.exchanges.push(exchange)
         state.looked.push(...looked)
         if (row.by_routine) {
-          noteRound(state.missed, state.next, exchange.results.map(r => r.output))
+          noteRound(state.missed, state.next, exchange.results.map(r => r.output), knowledge.results)
         }
       }
       // External text cannot start a write here or pose a question, but for what
@@ -1332,14 +1434,14 @@ export class AgentReplies implements ChatAgents {
       const asks = dm && !alone && untouched && !actionBack(state.refused)
       const ran = state.computer?.used === true
       // Any page the message points to, a search and what it found, while no other source is in the answer.
-      const hasWeb = this.web !== undefined && a.agent.web === true
-      const webOn = !alone && !unasked(row) && hasWeb
-      const noSearch = webOn ? await this.noSearch(c, row, a) : undefined
-      const webTools = webOn && state.told !== true && !state.last && !writing && !ran && state.results.length === 0 && readFrom(state.uses) === undefined ? await this.webToolsFor(c, row, a, state, noSearch) : []
+      const webTools = webOn && state.told !== true && !state.last && !writing && !ran && state.results.length === 0 && readFrom(state.uses) === undefined ? firstWeb ?? await this.webToolsFor(c, row, a, state, noSearch) : []
       const web = webTools.length > 0
       // Neither the notes nor the summary, in a round that may open a page: which address it asks for, and in what order,
       // is told to the sites.
       const personal = state.uses.length || opened || web ? undefined : withheld.background
+      if (personal && (notes?.older?.length ?? 0) > 0) {
+        state.sentOlder = true
+      }
       const ready = again || opened || (writing && !row.by_routine) || this.options.services === undefined ? [] : await availableServices(c, a)
       const connected = writing ? [] : ready.map((s) => (proposes ? s : onlyRead(s)))
       // A routine it proposes could still read in those that a page it opened put out of this answer.
@@ -1386,9 +1488,9 @@ export class AgentReplies implements ChatAgents {
       state.startedAt ??= Date.now()
       if (this.remaining(state) <= 0) return 'timeout' as const
       const input = personal ? [personal, ...withheld.input] : withheld.input
-      // What it says before it looked anything up came from no source. A lead that may end without a word shows none,
-      // and nobody waits for a routine's.
-      const draft = untouched && state.refused === undefined && row.picked === null && a.routine === undefined ? this.draft(row, call, state) : undefined
+      // Keep an answer with automatically recalled notes private until the publication check, like a search.
+      // A lead that may end without a word shows none, and nobody waits for a routine's.
+      const draft = untouched && state.sentOlder !== true && state.refused === undefined && row.picked === null && a.routine === undefined ? this.draft(row, call, state) : undefined
       const response = this.ask(service, { instructions: request.instructions + instructions + (beyond ? reachRule(beyond) : ''), input, tools, effort: state.effort, ...(state.exchanges.length ? { reads: [...state.exchanges] } : {}), ...(a.routine ? {} : { asker: a.person.name }), still: async () => await this.still(row, call, state), ...(draft === undefined ? {} : { wrote: draft.wrote }) }, call, state)
       return { response, draft, tools, offered, asks, dm, routine: a.routine?.name, wiki: a.agent.wiki === 'read', reads, runs, services: services.tools, connected: services.names, files, web: webTools }
     })
@@ -1442,7 +1544,7 @@ export class AgentReplies implements ChatAgents {
         if (state.notes && !notes) {
           return false
         }
-        const built = await this.request(c, row, a, state, notes?.prompt)
+        const built = await this.request(c, row, a, state, notes)
         if (!built) {
           return false
         }
@@ -1959,7 +2061,7 @@ export class AgentReplies implements ChatAgents {
       const a = await this.permitted(c, row, call)
       return a && await this.attached(c, row, a)
     })
-    const files = openedHere((attached ?? []).map((f) => ({ ...f, size: f.data.length })))
+    const files = openedHere((attached ?? []).map((f) => ({ ...f, size: f.data.length })), !!state.computer)
     state.documents = await this.documentLine.read(files.ok ? files.files.filter((f) => !isAgentFileKind(f.kind)) : [], extract, call.signal)
   }
 
@@ -1998,7 +2100,10 @@ export class AgentReplies implements ChatAgents {
           state.words = undefined
           state.initial = undefined
           state.recalled = undefined
+          state.notes = undefined
+          state.sentOlder = false
           state.computer = undefined
+          state.documents = undefined
           state.told = false
           state.named = undefined
         }
@@ -2142,7 +2247,7 @@ export class AgentReplies implements ChatAgents {
         return
       }
       // What it says next to a question may call done what it was turned back over.
-      if (question) return this.answer(row, questionMessage(question, turnedBack ? '' : outcome.text, this.limits.answer), 'done', undefined, Date.now(), { question, named: state.named, recalled })
+      if (question) return this.answer(row, questionMessage(question, turnedBack ? '' : outcome.text, this.limits.answer), 'done', undefined, Date.now(), { question, named: state.named, recalled, state })
       // The silence of one nobody mentioned, only the first time: whoever asks for it again wants an answer.
       const silent = unasked(row) && nothingToAdd(outcome.text)
       if (silent || !outcome.text.trim()) return this.nothing(row, silent)
@@ -2278,6 +2383,7 @@ export class AgentReplies implements ChatAgents {
       }
     }
     const gate: AgentGate = {
+      ...archiveTiming(row, question, proposal),
       allowed: async (c) => {
         const open = (await c.query<{ status: ReplyStatus }>('SELECT status FROM agent_replies WHERE id = $1 FOR UPDATE', [row.id])).rows[0]
         const a = open?.status === 'running' ? await stillRead(c, row, state) : undefined
@@ -2289,6 +2395,10 @@ export class AgentReplies implements ChatAgents {
             : [a.routine.owner]
           // Whoever decides on what it asks for hears of it, whether or not they follow the routine.
           gate.notify = new Set(proposal ? [...watched, a.routine.owner] : watched)
+        }
+        // An automatic lookup has no tool result in sourcesNow. Recheck it under the publication lock.
+        if (state?.sentOlder === true && !(await notesForReply(c, a.person.id, state.contextAt, state.notes))) {
+          return false
         }
         if (status === 'done' && !(await filesStand(c, row, a))) {
           return false
@@ -2377,7 +2487,7 @@ export class AgentReplies implements ChatAgents {
   // of the person in private comes apart, as the turn that goes first. What became of what it proposed goes with
   // the messages that proposed them. `withheld`: what of it goes, without the messages deleted since the first round and
   // the summary that went with one, how many those are, and whether others say something else by now.
-  private async request(c: PoolClient, row: ReplyRow, a: Asked, state: Reading, notes?: Memory[]): Promise<{ instructions: string; input: ReplyTurn[]; background?: ReplyTurn; sent: Memory[]; withheld: { background?: ReplyTurn; count: number; edited: boolean; input: ReplyTurn[] } } | undefined> {
+  private async request(c: PoolClient, row: ReplyRow, a: Asked, state: Reading, notes?: ReplyNotes): Promise<{ instructions: string; input: ReplyTurn[]; background?: ReplyTurn; sent: ReplyNotes | undefined; withheld: { background?: ReplyTurn; count: number; edited: boolean; input: ReplyTurn[] } } | undefined> {
     const conv = a.conversation
     const channel = conv.kind === 'channel'
     // In a channel the answer is for everyone there: nothing from before the history limit, and in a closed
@@ -2433,7 +2543,7 @@ export class AgentReplies implements ChatAgents {
         ...(await c.query<{ id: string; name: string }>('SELECT id, name FROM agents WHERE id = ANY($1)', [ids])).rows
       ].map((r) => [r.id, r.name])
     )
-    const files = carriesFiles(row) ? await this.filesOf(c, row, a, state.documents) : undefined
+    const files = carriesFiles(row) ? await this.filesOf(c, row, a, state.documents, !!state.computer) : undefined
     if (carriesFiles(row) && !files) {
       return undefined
     }
@@ -2453,7 +2563,7 @@ export class AgentReplies implements ChatAgents {
       const before = m.got ? m.files.filter((kind) => !isAgentFileKind(kind)) : m.files
       const calls = m.id === row.request_id
       const left = own ? '' : filesNote(files && row.shares_files && calls ? files.left : before)
-      const there = files && row.shares_any_file && state.computer && calls ? onComputer(files.there) : ''
+      const there = files && files.there.length > 0 && row.shares_any_file && state.computer && calls ? onComputer(files.there) : ''
       const brought = files && calls ? chosenNote(files.chosen, state.computer ? 'computer' : 'here') : ''
       const note = [there || [left, own ? '' : movedNote(m.moved), own ? '' : removedNote(m.removed)].filter(Boolean).join('\n'), brought].filter(Boolean).join('\n')
       const body = [cut(agentInput(words.get(m.id) ?? m.text, channel && m.task), this.limits.input).text, note].filter(Boolean).join('\n')
@@ -2509,9 +2619,10 @@ export class AgentReplies implements ChatAgents {
     }
     state.recalled = recalled
     const memory = recalledText(recalled)
-    const room = this.limits.context - used - memory.length
-    const background = notes ? privateContext(notes, forgotten ? state.summary : conv.summary, room) : undefined
-    const kept = background && forgotten ? privateContext(background.sent, undefined, room) : background
+    const room = this.limits.context - used - memory.length - (memory ? 2 : 0)
+    const background = notes ? privateContext(notes, forgotten ? state.summary : conv.summary, room, words.get(row.request_id) ?? '') : undefined
+    const sent = notes && keepSent(notes, background)
+    const kept = sent && forgotten ? privateContext(sent, undefined, room, '') : background
     const setting = channel
       ? 'You are answering in a team chat. Your answer is posted for everyone in this conversation. Each message starts with the name of whoever wrote it.'
       : 'You are talking privately with one person.'
@@ -2531,7 +2642,7 @@ export class AgentReplies implements ChatAgents {
       instructions,
       input,
       ...privately(memory, background),
-      sent: background?.sent ?? [],
+      sent,
       withheld: { ...privately(memory, kept), count: withdrawn.size + Number(forgotten), edited, input: input.filter((t) => !withdrawn.has(t)) }
     }
   }
@@ -2555,7 +2666,7 @@ export class AgentReplies implements ChatAgents {
   // each one chosen from an earlier message. Undefined when they may not go. If the person agreed to send any file, what
   // the model can't take is no reason to stop, not even when the computer went away since: the agent is told that it can't
   // open it.
-  private async filesOf(c: PoolClient, row: ReplyRow, a: Asked, read: DocumentsRead | undefined): Promise<{ chosen: BroughtFile[]; documents: string; left: AttachmentKind[]; shown: ReplyFile[]; there: string[] } | undefined> {
+  private async filesOf(c: PoolClient, row: ReplyRow, a: Asked, read: DocumentsRead | undefined, computer: boolean): Promise<{ chosen: BroughtFile[]; documents: string; left: AttachmentKind[]; shown: ReplyFile[]; there: string[] } | undefined> {
     const all = await this.attached(c, row, a)
     if (!all) {
       return undefined
@@ -2563,10 +2674,10 @@ export class AgentReplies implements ChatAgents {
     // Sized by the bytes that would leave, not by what the row says.
     const sized = all.map((r) => ({ ...r, size: r.data.length }))
     const seen = agentFiles(sized)
-    if (!seen.ok && !carriesAny(row)) {
+    if (!seen.ok && !carriesAny(row) && !row.shares_zip) {
       return undefined
     }
-    const went = [...(read ? [openedHere(sized)] : []), seen].find((one) => one.ok)
+    const went = [...(read ? [openedHere(sized, computer)] : []), seen].find((one) => one.ok)
     const files = went?.ok === true ? went.files : []
     const documents = files.filter((f) => !isAgentFileKind(f.kind))
     const text = read && documents.length > 0 ? documentsText(documents, read) : ''
@@ -2593,7 +2704,7 @@ export class AgentReplies implements ChatAgents {
       return undefined
     }
     const chosen = row.chosen_files === null ? [] : await chosenToSend(c, { conversation: a.conversation, person: a.person, requestId: row.request_id }, row.chosen_files)
-    return chosen && [...own, ...chosen.map(({ data, ...file }) => ({ any: true, chosen: file, data, kind: file.kind, mime: file.mime, name: file.name }))]
+    return chosen && [...own, ...chosen.map(({ data, ...file }) => sentFile({ chosen: file, data, kind: file.kind, mime: file.mime, name: file.name }, true, row.shares_zip))]
   }
 
   // oxlint-disable-next-line eslint/class-methods-use-this -- it goes with the one above
@@ -2601,12 +2712,12 @@ export class AgentReplies implements ChatAgents {
     if (!(await everyReaderSees(c, a.conversation, row.request_id))) {
       return undefined
     }
-    const { rows } = await c.query<Omit<SentFile, 'any'>>(
+    const { rows } = await c.query<Omit<SentFile, 'any' | 'zip'>>(
       `SELECT f.kind, f.name, f.mime, f.data FROM message_attachments f JOIN messages m ON m.id = f.message_id
         WHERE f.message_id = $1 AND m.conversation_id = $2 AND m.author_kind = 'person' AND m.author_id = $3
         ORDER BY f.ordinal`,
       [row.request_id, a.conversation.id, a.person.id]
     )
-    return rows.length > 0 ? rows.map((f) => ({ ...f, any: row.shares_any_file })) : undefined
+    return rows.length > 0 ? rows.map((f) => sentFile(f, row.shares_any_file, row.shares_zip)) : undefined
   }
 }

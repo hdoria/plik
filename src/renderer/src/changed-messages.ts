@@ -16,7 +16,15 @@ export const asChanged = (page: Message[], read: number): Message[] =>
     return later && later.at > read ? later.message : message;
   });
 
-// The page opened again: what the server sends now is already as it is.
-export const forgetChanged = (): void => {
-  changed.clear();
+// A new opening replaces the whole history. A revocation drops that conversation alone.
+export const forgetChanged = (conversationId?: string): void => {
+  if (conversationId === undefined) {
+    changed.clear();
+    return;
+  }
+  for (const [id, { message }] of changed) {
+    if (message.conversationId === conversationId) {
+      changed.delete(id);
+    }
+  }
 };

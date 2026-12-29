@@ -62,16 +62,17 @@ const failing =
   (reason: "timeout" | "unavailable"): Step =>
   () => ({ ok: false, reason });
 let asked = 0;
-const openPage =
-  (page: string): Step =>
+const lookup =
+  (name: string, args: Record<string, string>): Step =>
   () => ({
-    calls: [{ arguments: JSON.stringify({ page }), name: "wiki_read" }],
+    calls: [{ arguments: JSON.stringify(args), name }],
     continuation: { callIds: [`call_${(asked += 1)}`], items: [] },
     cut: false,
     ok: true,
     text: "",
     tokens: 10,
   });
+const openPage = (page: string): Step => lookup("wiki_read", { page });
 const open = openPage(PAGE);
 // An answer with what the last lookup came to, word for word.
 const quote: Step = ({ reads }) => ({
@@ -128,6 +129,18 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
 
     const edit = async (body: string): Promise<void> => {
       await wiki.save(owner, { body, kind: "Project", title: PAGE });
+    };
+
+    // Pages of the wiki with the same word, numbered.
+    const harvest = async (from: number, to: number): Promise<void> => {
+      for (let i = from; i < to; i += 1) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- the wiki takes one change at a time
+        await wiki.save(owner, {
+          body: "harvest",
+          kind: "Project",
+          title: `Field ${i}`,
+        });
+      }
     };
 
     beforeEach(async () => {
@@ -539,15 +552,58 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(opened(reader, id)).resolves.not.toHaveProperty("noNews");
     }, 60_000);
 
-    it("says so when the page it asked for isn't there, unless it found the one it was after", async () => {
+    it("says so when a page it asked for isn't there, also when it read another", async () => {
       const gone = openPage("Calls of last year");
-      const d = await setup(gone, quiet, gone, open, quiet);
+      const d = await setup(gone, quiet, gone, open, quiet, open, quiet);
       const { person, routine } = await d.personal();
-      for (const text of [QUIET, null]) {
+      for (const text of [QUIET, QUIET, null]) {
         // oxlint-disable-next-line eslint/no-await-in-loop -- one run after the other
         const { end } = await d.run(person, routine);
         expect(end).toMatchObject({ status: "done", text });
       }
+    }, 60_000);
+
+    it("says so when a page came cut, until all of it fits", async () => {
+      const d = await setup(open, quiet, open, quiet);
+      const { person, routine } = await d.personal();
+      // What is new is past what the agent gets of a page.
+      await edit(`${"Nobody called. ".repeat(600)}Seven calls wait`);
+      const cut = await d.run(person, routine);
+      expect(cut.end).toMatchObject({ status: "done", text: QUIET });
+      expect(d.changed(cut.id)).toStrictEqual([]);
+      // The run was told that it came cut, and that this isn't nothing new.
+      const got = d.sent[1]?.reads?.[0]?.results[0]?.output;
+      expect(got).toContain('"truncated":true');
+      expect(got).not.toContain("Seven calls wait");
+      expect(d.sent[0]?.instructions).toContain("cut or truncated");
+
+      await edit(OLD);
+      const all = await d.run(person, routine);
+      expect(all.end).toMatchObject({ status: "done", text: null });
+    }, 60_000);
+
+    it("says so when a search of the wiki found more than it brings, and not when the list of pages has more", async () => {
+      const d = await setup(
+        lookup("wiki_search", { query: "harvest" }),
+        quiet,
+        lookup("wiki_search", { query: "harvest" }),
+        quiet,
+        lookup("wiki_index", {}),
+        quiet
+      );
+      const { person, routine } = await d.personal();
+      await harvest(0, 16);
+      await expect(d.run(person, routine)).resolves.toMatchObject({
+        end: { status: "done", text: null },
+      });
+      await harvest(16, 17);
+      await expect(d.run(person, routine)).resolves.toMatchObject({
+        end: { status: "done", text: QUIET },
+      });
+      // The pages changed last come first there, so what is new is among them.
+      await expect(d.run(person, routine)).resolves.toMatchObject({
+        end: { status: "done", text: null },
+      });
     }, 60_000);
 
     it("brings no later answer to the page as if it were the run's", async () => {

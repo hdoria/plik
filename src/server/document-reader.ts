@@ -238,7 +238,7 @@ async function inTurn<T>(read: () => Promise<T>, signal?: AbortSignal): Promise<
 }
 
 // What a reader is told.
-export type ReadRequest = { name: string; data: Uint8Array } | { url: string; destinations: DestinationRules }
+export type ReadRequest = { name: string; data: Uint8Array; zipAttachment?: boolean } | { url: string; destinations: DestinationRules }
 // What there is to read. A page's `reach` is asked when its place to be downloaded comes, and again when its turn to be
 // opened does.
 type Wanted = Extract<ReadRequest, { name: string }> | { url: string; reach: Reach }
@@ -339,6 +339,10 @@ async function requestNow({ wanted }: Reading): Promise<ReadRequest | undefined>
   return destinations && { url: wanted.url, destinations }
 }
 
+// A listing is only a fallback for the ZIP reader. It is never kept for a different request.
+const isListing = (value: unknown): value is { listing: string } =>
+  typeof value === 'object' && value !== null && 'listing' in value && typeof value.listing === 'string' && value.listing.length <= MOST.text
+
 // From beginning to end, for a reading that has its turn.
 async function readWhole(r: Reading): Promise<unknown> {
   const request = await requestNow(r)
@@ -349,6 +353,13 @@ async function readWhole(r: Reading): Promise<unknown> {
   const reader = startReader(r)
   try {
     const said = await reader.ask(request, r.timeout)
+    if ('zipAttachment' in request && request.zipAttachment === true && isListing(said)) {
+      const text = await reader.ask(OPEN, end - Date.now())
+      if (leftBy(r.signal)) {
+        return undefined
+      }
+      return typeof text === 'string' && text !== '' ? text : said.listing
+    }
     return 'url' in request && said === FETCHED ? await reader.ask(OPEN, end - Date.now()) : said
   } finally {
     await reader.end()
@@ -444,8 +455,8 @@ function isolatedReader(entry: string | URL = join(import.meta.dirname, 'read-do
 export function documentReader(entry?: string | URL, timeout?: number) {
   const read = isolatedReader(entry, timeout)
   // `signal`: aborted when nobody waits for the file any more. It leaves the line, or its reader ends, and it has no words.
-  return async (name: string, data: Buffer, signal?: AbortSignal): Promise<string> => {
-    const text = await read({ name, data }, signal)
+  return async (name: string, data: Buffer, signal?: AbortSignal, zipAttachment = false): Promise<string> => {
+    const text = await read({ name, data, ...(zipAttachment ? { zipAttachment } : {}) }, signal)
     return typeof text === 'string' ? text.slice(0, MOST.text) : ''
   }
 }

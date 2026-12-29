@@ -25,6 +25,15 @@ struct AgentFilesTests {
     private static let pdf = Data("%PDF-1.4 made up".utf8), notes = Data("plain notes, and no more".utf8)
     private static func pdf(_ size: Int) -> Data { Data("%PDF-".utf8) + Data(count: size - 5) }
 
+    @Test("ZIPs need separate leave and count towards the file limits")
+    func archive() {
+        let files = [Self.notes, Self.notes]
+        let offer = FileOffer("read", files: files, names: ["a.ZIP", "other.txt"], called: [lia]) { _ in false }
+        #expect(offer?.leave == FileLeave(any: false, to: ["lia"], zip: true))
+        let over = FileOffer("read", files: files + [Self.pdf, Self.pdf, Self.pdf], names: ["a.zip"], called: [lia]) { _ in true }
+        #expect(over?.over == .count && over?.leave == nil)
+    }
+
     @Test("a direct conversation calls its agent, whatever is written")
     func direct() {
         #expect(says("hi @bob", Self.dm("lia")) == ["lia"])
@@ -266,6 +275,7 @@ struct AgentFilesTests {
     @MainActor @Test("the server hears of a leave only when there is one, with the message's own id, also after it was kept")
     func params() throws {
         for (leave, more) in [(nil, [:]), (FileLeave(any: false, to: ["lia", "bob"]), ["shareFiles": .bool(true), "shareFilesWith": .array([.string("lia"), .string("bob")])]),
+                              (FileLeave(any: false, to: ["lia"], zip: true), ["shareFiles": .bool(true), "shareFilesWith": .array([.string("lia")]), "shareZip": .bool(true)]),
                               // Nobody allowed is said too: a client that says nothing is another thing.
                               (FileLeave(any: false, to: []), ["shareFiles": .bool(true), "shareFilesWith": .array([])]),
                               (FileLeave(any: true, to: ["lia"]), ["shareFiles": .bool(true), "shareFilesWith": .array([.string("lia")]), "shareAnyFile": .bool(true)])] as [(FileLeave?, [String: JSON])] {

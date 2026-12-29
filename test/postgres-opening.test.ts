@@ -303,6 +303,32 @@ describe.skipIf(!PROOF)('a chat opening on PostgreSQL', () => {
         expect(opening.since).toEqual({ general: recent.at })
       })
 
+      it('includes an archived DM root for a reply kept by open work outside the opening page', async () => {
+        const conversationId = 'dm-owner'
+        const archived = post('archived thread', { conversationId })
+        const request = post('older request still at work', { conversationId, threadId: archived.id })
+        const privateRoot = post('private archived thread', { conversationId: 'dm-member' })
+        const stray = post('stray request', { conversationId, threadId: privateRoot.id })
+        const recent = Array.from({ length: 100 }, (_, i) => post(`newer message ${i}`, { conversationId }))
+        for (const m of recent) {
+          post('newer reply', { conversationId, threadId: m.id })
+        }
+        await open()
+        const threadArchivedAt = recent[0]!.at
+        await admin.query('UPDATE messages SET thread_archived_at = $1 WHERE id = ANY($2)', [threadArchivedAt, [archived.id, privateRoot.id]])
+        await admin.query(`INSERT INTO agent_replies (id, agent_id, conversation_id, request_id, requested_by, thread_id, status, created_at)
+          VALUES ('old-work', 'scribe', $1, $2, 'owner', $3, 'running', $4), ('stray-work', 'scribe', $1, $5, 'owner', $6, 'running', $4)`,
+        [conversationId, request.id, archived.id, request.at, stray.id, privateRoot.id])
+
+        const opening = await chat.snapshot(owner)
+        expect(opening.messages.slice(0, 4)).toStrictEqual([{ ...archived, threadArchivedAt }, request, stray, recent[0]])
+        expect(opening.messages.some((m) => m.id === privateRoot.id)).toBeFalsy()
+        expect(opening.since).toStrictEqual({ [conversationId]: recent[0]!.at })
+        await expect(chat.olderMessages(owner, { before: recent[0]!.at, conversationId })).resolves.toStrictEqual({
+          messages: [{ ...archived, threadArchivedAt }, request], since: 0
+        })
+      })
+
       it('keeps a millisecond together without offering an empty older page in the complete channel', async () => {
         const old = post('older')
         for (const conversationId of ['general', 'ops']) {

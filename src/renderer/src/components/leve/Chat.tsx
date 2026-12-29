@@ -1,12 +1,14 @@
 // Pedidos ao Tuca: every request made to the Tuca and every conversation straight with a colleague, newest first, and one of them open as a plain
 // conversation (no channel bar, members or summary). Any other conversation opened from Leve (an
 // agent's, where a card pointed) opens the same way.
-import { useEffect, useState, type ReactNode } from 'react'
+import type { ComponentType, ReactNode } from 'react'
+import { useEffect, useState } from 'react'
+import { onPostgres } from '../../served'
 import { newestDraft } from '../../tuca-screen'
 import { STORE } from '../../../../shared/store'
 import { L } from '../../../../shared/lang'
 import { isTeam, type Agent, type Conversation } from '../../../../shared/types'
-import { amAdmin, ensureTuca, getState, markRead, messagesIn, navigate, sendMessage, useStore } from '../../store'
+import { amAdmin, ensureTuca, getState, loadThread, markRead, messagesIn, navigate, openPanel, sendMessage, useStore } from '../../store'
 import { lastSaid, tucaConversations, tucaOf, tucaTitle } from '../../tuca-conversations'
 import { Composer, MessageList } from '../Conversation'
 import { AgentAvatar, Icon, TucaMark } from '../ui'
@@ -90,7 +92,7 @@ function directConversations(s: ReturnType<typeof getState>): { conv: Conversati
   })
 }
 
-export function LeveConversation({ id, focus }: { id: string; focus?: string }): ReactNode {
+export function LeveConversation({ id, focus, Replies }: { id: string; focus?: string; Replies?: ComponentType<{ conv: Conversation; rootId: string; members: Agent[] }> }): ReactNode {
   const conv = useStore((s) => s.conversations.find((c) => c.id === id))
   const messages = useStore((s) => messagesIn(s, id))
   const tuca = useStore(tucaOf)
@@ -109,6 +111,21 @@ export function LeveConversation({ id, focus }: { id: string; focus?: string }):
   // which gets only what came of it (the instructions it wrote, to approve).
   const study = colleague?.specialty?.threadId
   const shown = study ? opening.filter((m) => m.id !== study && m.threadId !== study) : opening
+  // A link, a restored panel or a search hit can arrive before the root. Decide once,
+  // when it is here. An inline reply needs no panel, a folded thread keeps its own composer.
+  const { target } = useStore((s) => ({ target: s.panel?.kind === 'thread' ? s.panel : null }))
+  const panel = Replies && onPostgres() ? target : null
+  const first = panel ? shown.find(m => m.id === panel.id) : undefined
+  useEffect(() => {
+    if (!panel || getState().panel !== panel) { return }
+    if (!first) {
+      void loadThread(panel.id)
+      return
+    }
+    if (panel.fromArchive !== true) {
+      openPanel(first.threadArchivedAt === undefined ? null : { ...panel, fromArchive: true })
+    }
+  }, [panel, first])
   // Studying and nothing said yet: no "write what you need" over a field that isn't there.
   const bare = colleague !== undefined && isStudying(colleague) && shown.length === 0
   if (!conv)
@@ -118,6 +135,9 @@ export function LeveConversation({ id, focus }: { id: string; focus?: string }):
         <p className="lv-calm">{L('ui.leve.chat.thisConversationNoLonger')}</p>
       </div>
     )
+  if (Replies && panel?.fromArchive === true && first) {
+    return <div className="lv-chat lvt-group-page has-side"><Replies conv={conv} rootId={first.id} members={members} /></div>
+  }
   return (
     <div className="lv-chat">
       <header className="lv-chat__head">

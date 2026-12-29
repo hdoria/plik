@@ -172,7 +172,7 @@ const words = (h: string): string =>
 
 // Reads the words of a PDF, Word or Excel file (src/server/document-reader.ts). `stopped`: aborted when the server
 // stops, and then a file that waits or is being opened is let go of at once, with no words.
-export type Extract = (name: string, data: Buffer, stopped?: AbortSignal) => Promise<string>
+export type Extract = (name: string, data: Buffer, stopped?: AbortSignal, zipAttachment?: boolean) => Promise<string>
 
 // A file's text as kept: all of it or, past DOC_LIMITS.text characters, its beginning and that the rest was cut, which
 // counts too. Nothing is said of a rest that is only blank.
