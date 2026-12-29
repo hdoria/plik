@@ -118,7 +118,7 @@ const draw = async (): Promise<void> => {
     },
   });
   await act(async () => {
-    root.render(<TeamHistory owner people={[]} suspended={[]} />);
+    root.render(<TeamHistory confirmed owner people={[]} suspended={[]} />);
     await vi.advanceTimersByTimeAsync(0);
   });
 };
