@@ -9,6 +9,7 @@ import { afterAll, describe, expect, it, vi } from "vitest";
 
 import { AgentHero } from "../src/renderer/src/components/AgentHero";
 import type { Agent } from "../src/shared/types";
+import { closeBrowser } from "./helpers/close-browser";
 
 const css = ["styles", "desktop", "rail", "leve", "completo"]
   .map((name) =>
@@ -32,7 +33,7 @@ const browser = await launch();
 vi.setConfig({ hookTimeout: 30_000, testTimeout: 30_000 });
 
 afterAll(async () => {
-  await browser?.close();
+  await closeBrowser(browser);
 });
 
 const nothing = (): void => {

@@ -25,6 +25,7 @@ import type {
   Message,
   Person,
 } from "../src/shared/types";
+import { closeBrowser } from "./helpers/close-browser";
 
 // Where the sidebar is drawn, to be measured in the browser as it comes out.
 const dom = parseHTML(
@@ -104,7 +105,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   setLang("en");
-  await browser?.close();
+  await closeBrowser(browser);
 });
 
 const SHORT = "Marina";
