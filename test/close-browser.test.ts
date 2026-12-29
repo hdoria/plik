@@ -9,7 +9,7 @@ const closing = () => vi.fn<Browser["close"]>();
 
 beforeEach(() => {
   vi.useFakeTimers();
-  warned.mockReset();
+  warned.mockReset().mockReturnValue();
 });
 
 afterEach(() => {
