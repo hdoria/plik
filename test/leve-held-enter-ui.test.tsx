@@ -21,6 +21,7 @@ import type {
   Person,
   Proposal,
 } from "../src/shared/types";
+import { focusShows } from "./helpers/focus-shows";
 import { keyboardOf } from "./helpers/keyboard";
 import { latch } from "./helpers/latch";
 
@@ -51,6 +52,7 @@ vi.mock(import("open-bot-avatar/dom"), () => ({
   }),
 }));
 const { active, focus, press } = keyboardOf({ document, window });
+focusShows(window);
 
 const ANA: Person = { about: "", id: "ana", name: "Ana", role: "owner" };
 const BIA: Person = {
