@@ -1,0 +1,420 @@
+// What the wiki's panel has at its top is under the two buttons in its corner, which takes a browser to be placed. They
+// were over "Approve all": on a phone, a press on a third of it closed the panel.
+import { existsSync, readFileSync } from "node:fs";
+
+import { parseHTML } from "linkedom";
+import { chromium } from "playwright";
+import type { Browser, Page as View } from "playwright";
+import { act } from "react";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+
+import type { State } from "../src/renderer/src/store";
+import { LANGS, setLang } from "../src/shared/lang";
+import type { Lang } from "../src/shared/lang";
+import type { Method, Params, Result } from "../src/shared/rpc";
+import type { WikiChange, WikiFinding, WikiSource } from "../src/shared/types";
+
+// Where the wiki is drawn, to be measured in the browser as it comes out.
+const dom = parseHTML(
+  '<!doctype html><html><body><div id="root"></div></body></html>'
+);
+class Watcher {
+  disconnect = vi.fn<() => void>();
+  observe = vi.fn<() => void>();
+}
+Object.assign(globalThis, {
+  HTMLElement: dom.HTMLElement,
+  IS_REACT_ACT_ENVIRONMENT: true,
+  Node: dom.Node,
+  ResizeObserver: Watcher,
+  cancelAnimationFrame: vi.fn<() => void>(),
+  document: dom.document,
+  matchMedia: () => ({ matches: false }),
+  requestAnimationFrame: vi.fn<() => number>(),
+  window: dom.window,
+});
+Object.assign(dom.window, { tucano: {} });
+
+let changes: WikiChange[] = [];
+let findings: WikiFinding[] = [];
+let sources: WikiSource[] = [];
+type Answers = { [M in Method]?: (params: Params<M>) => Result<M> };
+const answers: Answers = {
+  wiki: () => ({
+    dir: "",
+    findings: 0,
+    graph: { edges: [], nodes: [] },
+    kinds: [],
+    log: [],
+    pages: [],
+    pending: 0,
+    recent: [],
+    server: true,
+    sources: 0,
+  }),
+  wikiChanges: (asked) =>
+    changes.filter(({ state: at }) => at === (asked?.state ?? at)),
+  wikiReview: () => ({ at: 1, findings, running: false }),
+  wikiSources: () => sources,
+};
+const fakeCall = async <M extends Method>(
+  method: M,
+  ...[params]: Params<M> extends undefined ? [] : [Params<M>]
+): Promise<Result<M>> => {
+  const answer: Answers[M] = answers[method];
+  return answer
+    ? await Promise.resolve(answer(params!))
+    : await new Promise<never>(vi.fn<() => void>());
+};
+vi.mock(import("../src/renderer/src/rpc"), async (original) => ({
+  ...(await original()),
+  call: fakeCall,
+}));
+let state: State;
+vi.mock(import("../src/renderer/src/store"), async (original) => ({
+  ...(await original()),
+  useStore: <T,>(select: (s: State) => T): T => select(state),
+}));
+
+const { createRoot } = await import("react-dom/client");
+const { WikiView } = await import("../src/renderer/src/components/Wiki");
+const { setServed } = await import("../src/renderer/src/served");
+const { getState } = await import("../src/renderer/src/store");
+
+const read = (path: string): Buffer =>
+  readFileSync(new URL(`../${path}`, import.meta.url));
+
+// One font in the place of the machine's own, which the app writes with: how much room a word takes is the same everywhere.
+const LETTERS = {
+  latin: "U+0000-00FF, U+0131",
+  "latin-ext": "U+0100-0130, U+0132-02BA",
+};
+const fonts = Object.entries(LETTERS)
+  .map(([set, range]) => {
+    const file = read(
+      `node_modules/@fontsource-variable/inter/files/inter-${set}-opsz-normal.woff2`
+    );
+    return `@font-face { font-family: "Inter Variable"; font-weight: 100 900; unicode-range: ${range};
+      src: url(data:font/woff2;base64,${file.toString("base64")}) }`;
+  })
+  .join("\n");
+const css = [
+  "styles",
+  "skins",
+  "desktop",
+  "rail",
+  "docs",
+  "leve",
+  "completo",
+  "postgres-agents",
+]
+  .map((name) => read(`src/renderer/src/${name}.css`).toString("utf-8"))
+  .join("\n");
+
+// Playwright's own Chromium, or the Chrome that a CI runner has. With neither, there is nothing to measure.
+const launch = async (): Promise<Browser | undefined> => {
+  const own = existsSync(chromium.executablePath());
+  try {
+    return await chromium.launch(own ? {} : { channel: "chrome" });
+  } catch {
+    return undefined;
+  }
+};
+const browser = await launch();
+vi.setConfig({ hookTimeout: 30_000, testTimeout: 30_000 });
+
+let view: View;
+beforeAll(async () => {
+  if (!browser) {
+    return;
+  }
+  view = await browser.newPage();
+  await view.setContent(`<!doctype html><html data-skin="desktop" style='--font: "Inter Variable"; --i-display: var(--font)'>
+    <style>${fonts}${css} * { animation: none !important }</style>
+    <div id="root"><div class="app"><button class="mobile-nav">Menu</button><aside class="sidebar"></aside>
+    <main class="main"></main></div></div>`);
+  await view.evaluate(async () => {
+    await Promise.all(
+      [...document.fonts].map(async (font) => await font.load())
+    );
+  });
+});
+
+afterAll(async () => {
+  await browser?.close();
+});
+
+const METHODS: Method[] = [
+  "wiki",
+  "wikiApplyChange",
+  "wikiApplyWaiting",
+  "wikiChanges",
+  "wikiDismissFinding",
+  "wikiRefuseChange",
+  "wikiReview",
+  "wikiRunReview",
+  "wikiSource",
+  "wikiSources",
+];
+// No line of a phone holds it.
+const LONG = "relacionamento".repeat(6);
+const proposal = (id: string, word: string): WikiChange => ({
+  at: 1,
+  by: "ana",
+  id,
+  ops: [
+    { op: "append", page: word, section: word, text: `${word}, once more.` },
+  ],
+  reason: word,
+  source: { file: "fontes/manual", id: "s1", title: word },
+  state: "pending",
+});
+
+type Tab = "pending" | "review" | "sources";
+interface Shown {
+  /** How many proposals wait. */
+  many?: number;
+  tab?: Tab;
+  /** With the panel over the whole map. */
+  wide?: boolean;
+  /** What its proposals, findings and sources are about. */
+  word?: string;
+}
+const draw = async (lang: Lang, shown: Shown): Promise<string> => {
+  const { many = 4, tab = "pending", wide = false, word = "Holidays" } = shown;
+  setLang(lang);
+  setServed({ postgres: { methods: METHODS, timeZone: "UTC" } });
+  changes = Array.from({ length: many }, (_, id) => proposal(`w${id}`, word));
+  findings = [
+    {
+      at: 1,
+      id: "f1",
+      kind: "missing",
+      name: word,
+      pages: [word],
+      text: `**${word}** is [[${word}]]`,
+    },
+  ];
+  sources = [
+    {
+      addedAt: 1,
+      addedBy: "ana",
+      file: "fontes/manual",
+      id: "s1",
+      kind: "note",
+      origin: {},
+      status: "done",
+      title: word,
+    },
+  ];
+  const now = getState();
+  state = {
+    ...now,
+    people: [{ about: "", id: "ana", name: "Ana", role: "owner" }],
+    ready: true,
+    settings: { ...now.settings, language: lang },
+    view: { kind: "wiki", tab },
+    you: "ana",
+  };
+  const at = dom.document.querySelector("#root")!;
+  const root = createRoot(at);
+  await act(async () => {
+    root.render(<WikiView />);
+  });
+  if (wide) {
+    await act(async () => {
+      at.querySelector(".wk-panel__btn")!.dispatchEvent(
+        new dom.Event("click", { bubbles: true })
+      );
+    });
+  }
+  const { innerHTML } = at;
+  await act(async () => {
+    root.unmount();
+  });
+  return innerHTML;
+};
+// The same at every width: only the browser lays it out.
+const drawings = new Map<string, Promise<string>>();
+const drawn = async (lang: Lang, shown: Shown): Promise<string> => {
+  const key = JSON.stringify([lang, shown]);
+  const drawing = drawings.get(key) ?? draw(lang, shown);
+  drawings.set(key, drawing);
+  return await drawing;
+};
+
+interface Box {
+  bottom: number;
+  left: number;
+  right: number;
+  top: number;
+}
+interface Panel {
+  /** What the head does: "Approve all", or a new review. */
+  action: Box | undefined;
+  corner: Box;
+  icon: Box;
+  /** The title and the words under it, line by line. */
+  lines: Box[];
+  /** What passes the pane's edge, or is cut in its card. */
+  lost: string[];
+  /** The place of the title and of the words under it. */
+  said: Box;
+}
+// Where each is in the panel. The browser runs it.
+const measured = (panel: Element): Panel => {
+  const from = panel.getBoundingClientRect();
+  const placed = ({ bottom, left, right, top }: DOMRect): Box => ({
+    bottom: bottom - from.top,
+    left: left - from.left,
+    right: right - from.left,
+    top: top - from.top,
+  });
+  const box = (of: Element): Box => placed(of.getBoundingClientRect());
+  const one = (what: string): Element => {
+    const found = panel.querySelector(what);
+    if (!found) {
+      throw new Error(`nothing to see as ${what}`);
+    }
+    return found;
+  };
+  const action = panel.querySelector(".wk-pane-head__actions .btn");
+  const said = one(".wk-pane-head > :nth-child(2)");
+  const pane = one(".wk-pane");
+  // As far from the right side as the icon is from the left one.
+  const edge = box(pane).right - box(one(".wk-pane-head__icon")).left;
+  const cards = ".wiki-change, .wk-finding, .wk-source, .wk-add__tile";
+  return {
+    action: action ? box(action) : undefined,
+    corner: box(one(".wk-panel__tools")),
+    icon: box(one(".wk-pane-head__icon")),
+    lines: [...said.children].flatMap((words) => {
+      const written = document.createRange();
+      written.selectNodeContents(words);
+      return [...written.getClientRects()].map(placed);
+    }),
+    lost: [...pane.querySelectorAll("*")]
+      .filter(
+        (thing) =>
+          box(thing).right > edge + 0.5 ||
+          (thing.matches(cards) && thing.scrollWidth > thing.clientWidth)
+      )
+      .map((thing) => `${thing.tagName} ${thing.getAttribute("class") ?? ""}`),
+    said: box(said),
+  };
+};
+const panelOf = async (
+  width: number,
+  lang: Lang,
+  shown: Shown = {}
+): Promise<Panel> => {
+  const html = await drawn(lang, shown);
+  await view.setViewportSize({ height: 700, width });
+  await view.locator("main").evaluate((main, inside) => {
+    main.innerHTML = inside;
+  }, html);
+  return await view.locator(".wk-panel").evaluate(measured);
+};
+
+const apart = (a: Box, b: Box, by = 0): boolean =>
+  a.right + by <= b.left ||
+  b.right + by <= a.left ||
+  a.bottom + by <= b.top ||
+  b.bottom + by <= a.top;
+const widthOf = ({ left, right }: Box): number => right - left;
+// A finger that misses one button by a little doesn't press the other.
+const ROOM = 8;
+
+// Over that many, they are approved one by one.
+const MOST = 200;
+
+const everywhere = [320, 390, 760, 1280].flatMap((width) =>
+  LANGS.map((lang) => [width, lang] as const)
+);
+const sizes = everywhere.flatMap(([width, lang]) =>
+  [4, MOST].flatMap((many) =>
+    [false, true].map((wide) => [width, lang, many, wide] as const)
+  )
+);
+// The title's line is the longest just before it takes a second one, which each language does at a width of its own.
+const phones = Array.from({ length: 18 }, (_, more) => 320 + more * 6).flatMap(
+  (width) => LANGS.map((lang) => [width, lang] as const)
+);
+
+describe.skipIf(!browser)("the changes that wait, in the wiki's panel", () => {
+  it.each(sizes)(
+    "at %i, in %s, have the button to approve %i off the corner's (wide: %s)",
+    async (width, lang, many, wide) => {
+      const at = await panelOf(width, lang, { many, wide });
+      expect(at.action).toBeDefined();
+      expect(apart(at.action!, at.corner, ROOM)).toBeTruthy();
+      expect(at.lines.filter((line) => !apart(line, at.corner))).toStrictEqual(
+        []
+      );
+      expect(at.lost).toStrictEqual([]);
+    }
+  );
+
+  it.each(everywhere.filter(([width]) => width < 760))(
+    "at %i, in %s, have as much room for the words above them as with no button",
+    async (width, lang) => {
+      const alone = await panelOf(width, lang, { many: 1 });
+      const at = await panelOf(width, lang);
+      expect(alone.action).toBeUndefined();
+      expect(widthOf(at.said)).toBeCloseTo(widthOf(alone.said), 0);
+      // The button goes under them, and they stay beside their icon.
+      expect(at.action!.top).toBeGreaterThanOrEqual(at.said.bottom);
+      expect(at.said.top).toBe(at.icon.top);
+    }
+  );
+
+  it.each(phones)(
+    "at %i, in %s, have the title off the corner's",
+    async (width, lang) => {
+      const { corner, lines } = await panelOf(width, lang, { many: 1 });
+      expect(lines.filter((line) => !apart(line, corner))).toStrictEqual([]);
+    }
+  );
+
+  // It is the panel's width that counts: at 1280 it has 560, or the whole map.
+  it.each(everywhere.filter(([width]) => width >= 760))(
+    "at %i, in %s, have the button on the title's line",
+    async (width, lang) => {
+      const beside = await panelOf(width, lang);
+      const wide = await panelOf(width, lang, { wide: true });
+      for (const at of [beside, wide]) {
+        expect(at.action!.top).toBe(at.said.top);
+        expect(widthOf(at.said)).toBeGreaterThan(widthOf(at.action!));
+      }
+    }
+  );
+});
+
+describe.skipIf(!browser)("the panes of the wiki", () => {
+  const tabs: Tab[] = ["pending", "review", "sources"];
+  const panes = everywhere.flatMap(([width, lang]) =>
+    tabs.map((tab) => [width, lang, tab] as const)
+  );
+
+  it.each(panes.filter(([, lang, tab]) => lang === "pt" && tab !== "sources"))(
+    "at %i, in %s, break a word that no line holds, in %s",
+    async (width, lang, tab) => {
+      const at = await panelOf(width, lang, { tab, word: LONG });
+      expect(at.lost).toStrictEqual([]);
+    }
+  );
+
+  it.each(panes.filter((pane) => pane[2] !== "pending"))(
+    "at %i, in %s, keep their head off the corner's buttons, in %s",
+    async (width, lang, tab) => {
+      const at = await panelOf(width, lang, { tab });
+      const under = [...at.lines, ...(at.action ? [at.action] : [])].filter(
+        (thing) => !apart(thing, at.corner)
+      );
+      expect(at.action === undefined).toBe(tab === "sources");
+      expect(under).toStrictEqual([]);
+      expect(at.lost).toStrictEqual([]);
+      expect(at.said.top).toBe(at.icon.top);
+    }
+  );
+});

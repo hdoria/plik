@@ -11835,9 +11835,10 @@ button.rep-line__who:hover strong {
 .wk-kinds button.is-on { background: color-mix(in srgb, var(--k) 14%, transparent); color: var(--text); font-weight: 600; }
 .wk-kinds button.is-dim { opacity: 0.45; }
 
-.wk-panel { position: absolute; z-index: 3; top: 12px; right: 12px; bottom: 12px; width: 560px; max-width: calc(100% - 24px); overflow-y: auto; background: var(--panel); border-radius: 18px; box-shadow: 0 0 0 1px var(--border), 0 24px 60px -20px rgba(var(--shadow-tint-deep), 0.28), 0 8px 20px -12px rgba(var(--shadow-tint-deep), 0.18); --rise: 0; --rise-x: 24px; animation: rise var(--dur-slow) var(--ease-out) both; }
-.wk-panel__tools { position: sticky; top: 14px; float: right; margin: 14px 14px -44px 0; z-index: 2; display: flex; gap: 2px; border-radius: 9px; background: color-mix(in srgb, var(--panel) 80%, transparent); backdrop-filter: blur(6px); }
-.wk-panel__btn { width: 30px; height: 30px; display: grid; place-items: center; border-radius: 9px; border: 0; background: none; color: var(--text-3); cursor: pointer; }
+/* --corner: what its two buttons take of the right edge, 30 each with 2 between them and 14 of margin. The head of a pane, which is under them, keeps off it. */
+.wk-panel { --corner: 76px; position: absolute; z-index: 3; top: 12px; right: 12px; bottom: 12px; width: 560px; max-width: calc(100% - 24px); overflow-y: auto; background: var(--panel); border-radius: 18px; box-shadow: 0 0 0 1px var(--border), 0 24px 60px -20px rgba(var(--shadow-tint-deep), 0.28), 0 8px 20px -12px rgba(var(--shadow-tint-deep), 0.18); --rise: 0; --rise-x: 24px; animation: rise var(--dur-slow) var(--ease-out) both; }
+.wk-panel__tools { position: sticky; top: 14px; float: right; width: calc(var(--corner) - 14px); margin: 14px 14px -44px 0; z-index: 2; display: flex; gap: 2px; border-radius: 9px; background: color-mix(in srgb, var(--panel) 80%, transparent); backdrop-filter: blur(6px); }
+.wk-panel__btn { flex: 1; height: 30px; display: grid; place-items: center; border-radius: 9px; border: 0; background: none; color: var(--text-3); cursor: pointer; }
 .wk-panel__btn:hover { background: var(--hover); color: var(--text); }
 /* Expanded: over the whole map, the page in a reading column. */
 .wk-panel.is-wide { left: 12px; width: auto; max-width: none; }
@@ -11962,13 +11963,16 @@ button.wk-pill.is-on { box-shadow: 0 0 0 1.5px var(--k); background: color-mix(i
 .wk-folder { display: flex; gap: 8px; align-items: center; padding: 10px 12px; border-radius: 9px; background: var(--code-bg); font: 12.5px var(--mono); color: var(--text-2); word-break: break-all; }
 
 /* panes: waiting, sources, care */
-.wk-pane { padding: 30px 32px 40px; display: grid; gap: 14px; align-content: start; }
+.wk-pane { padding: 30px 32px 40px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-content: start; overflow-wrap: anywhere; }
 .wk-pane-head { padding-right: 36px; }
-.wk-pane-head { display: flex; gap: 14px; align-items: flex-start; margin-bottom: 6px; }
+.wk-pane-head { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start; margin-bottom: 6px; }
 .wk-pane-head__icon { flex: none; width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent); }
-.wk-pane-head > div:not(.wk-pane-head__actions) { flex: 1; }
-.wk-pane-head h2 { margin: 0 0 3px; font-size: 20px; letter-spacing: -0.015em; }
+/* Always beside the icon, which takes 54 with the gap. Its button goes under the words where it would leave them less than 180. */
+.wk-pane-head > div:not(.wk-pane-head__actions) { flex: 1 1 min(180px, 100% - 54px); }
+/* The pane and its head already leave 68 at the right edge. A button there keeps 8 more from the corner's. */
+.wk-pane-head h2 { margin: 0 0 3px; padding-right: calc(var(--corner) - 68px); font-size: 20px; letter-spacing: -0.015em; }
 .wk-pane-head p { margin: 0; color: var(--text-2); font-size: 13.5px; line-height: 1.5; max-width: 560px; }
+.wk-pane-head__actions { margin-right: calc(var(--corner) - 60px); }
 .wk-calm { display: flex; gap: 10px; align-items: center; padding: 18px; border-radius: 14px; background: var(--ok-soft); color: var(--ok); font-weight: 600; font-size: 14px; }
 .wk-more { justify-self: start; margin-top: 8px; color: var(--text-2); }
 
@@ -12019,7 +12023,7 @@ button.wk-pill.is-on { box-shadow: 0 0 0 1.5px var(--k); background: color-mix(i
 .wk-finding__kind { font-size: 11px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: color-mix(in srgb, var(--tone) 85%, var(--text)); }
 .wk-finding--calm .wk-finding__kind { color: var(--text-3); }
 .wk-finding__text { font-size: 14px; line-height: 1.55; }
-.wk-finding__actions { display: flex; gap: 8px; }
+.wk-finding__actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .wk-finding .wiki-change { padding: 0; border: 0; box-shadow: none; background: transparent; }
 
 .wk-add { display: grid; gap: 10px; }
