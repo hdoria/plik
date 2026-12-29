@@ -6,9 +6,11 @@ import UIKit
 // them, joining by an invite, and covering for each other.
 
 /// Someone of the team: their picture, or their initials on a color of their own.
+/// Their name is written beside almost every one, and VoiceOver says it there: the face is only a drawing.
 struct PersonFace: View {
     let person: Person?
     var size: CGFloat = 36
+    var alone = false // their name isn't written beside it: VoiceOver says it
 
     var body: some View {
         Group {
@@ -21,6 +23,7 @@ struct PersonFace: View {
             }
         }
         .accessibilityLabel(person?.name ?? String(localized: "Alguém"))
+        .accessibilityHidden(!alone)
     }
 
     private var initials: String {

@@ -655,7 +655,7 @@ function RoutineCard({ store, r, tap }: { store: Store; r: Routine; tap: () => v
       style={{ alignSelf: 'stretch', borderRadius: 22, overflow: 'hidden', backgroundColor: T.panel, paddingHorizontal: 16, paddingVertical: 12, gap: 8 }}
     >
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-        <AgentFace agent={store.agent(r.agentId)} size={28} />
+        <AgentFace agent={store.agent(r.agentId)} size={28} alone />
         <View style={{ flex: 1 }}>
           <Text style={[body(17, 'semibold'), { color: T.text }]}>{r.name}</Text>
           {store.isShared ? <Text style={[body(11), { color: T.text3 }]}>{whose}</Text> : null}
