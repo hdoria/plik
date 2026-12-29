@@ -18132,12 +18132,6 @@
     "import/consistent-type-specifier-style": {
       "count": 1
     },
-    "no-sequences": {
-      "count": 1
-    },
-    "no-unused-expressions": {
-      "count": 1
-    },
     "react/button-has-type": {
       "count": 2
     },
@@ -18157,7 +18151,7 @@
       "count": 2
     },
     "typescript/no-confusing-void-expression": {
-      "count": 7
+      "count": 4
     }
   },
   "src/renderer/src/components/Dialogs.tsx": {

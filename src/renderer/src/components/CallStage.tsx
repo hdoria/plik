@@ -21,6 +21,7 @@ import {
 import type { Mine } from "../call-room";
 import { useCallIn } from "../calls";
 import { useEnterLetGo } from "../enter-let-go";
+import { focusPage } from "../keep-keyboard";
 import { stayAwake } from "../stay-awake";
 import {
   conversationTitle,
@@ -358,18 +359,8 @@ const useKeyboardPlace = (
   useLayoutEffect(() => {
     const here = stage.current;
     return () => {
-      const page = document.querySelector("main");
-      if (page && here?.contains(document.activeElement) === true) {
-        // Only now: a page that always takes the focus takes it at every click.
-        page.tabIndex = -1;
-        page.addEventListener(
-          "blur",
-          () => {
-            page.removeAttribute("tabindex");
-          },
-          { once: true }
-        );
-        page.focus({ preventScroll: true });
+      if (here?.contains(document.activeElement) === true) {
+        focusPage();
       }
     };
   }, []);
