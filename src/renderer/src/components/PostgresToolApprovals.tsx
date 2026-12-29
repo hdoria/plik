@@ -35,7 +35,8 @@ const STATUS_KEYS: Record<ToolProposalView['status'], { key: string; tone: 'wait
   done: { key: 'ui.conversation.completed', tone: 'ok' },
   refused: { key: 'ui.conversation.refused2', tone: 'error' },
   expired: { key: 'ui.conversation.expired', tone: 'muted' },
-  revoked: { key: 'ui.conversation.approvedDidntRun', tone: 'muted' },
+  // Often with nobody's decision: the agent left the channel, or another answers there.
+  revoked: { key: 'ui.toolApprovals.badgeNotRun', tone: 'muted' },
   failed: { key: 'ui.conversation.failed3', tone: 'error' },
   running: { key: 'ui.toolApprovals.badgeRunning', tone: 'wait' },
   changed: { key: 'ui.conversation.approvedDidntRun', tone: 'muted' },

@@ -24,6 +24,7 @@ export interface Push {
   // Everything that arrived until now has left, or waits to be tried again.
   idle: () => Promise<void>;
   limits: PostgresPush["limits"];
+  proposed: PostgresPush["proposed"];
   publicKey: string;
   room: PostgresPush["room"];
   stop: () => Promise<void>;
@@ -65,6 +66,9 @@ export function startPush(
     },
     limits: (warnings) => {
       push.limits(warnings);
+    },
+    proposed: (changeId) => {
+      push.proposed(changeId);
     },
     publicKey: identity.publicKey,
     room: () => {
