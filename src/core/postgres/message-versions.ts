@@ -15,6 +15,7 @@ export interface Versioned {
   editedAt: number;
   id: string;
   n: number;
+  text: string;
 }
 
 export const staleVersion = (): never => {
@@ -117,7 +118,8 @@ export async function changeVersion(
   await c.query(
     `UPDATE messages SET version_texts[$2] = text, version_n = $3,
        text = CASE WHEN $4::text IS NULL THEN version_texts[$3] ELSE $4 END,
-       edited_at = $5, sent_with_handles = $6
+       version_handles[$2] = coalesce(sent_with_handles, $7),
+       edited_at = $5, sent_with_handles = CASE WHEN $4::text IS NULL THEN version_handles[$3] ELSE $6 END
      WHERE id = $1`,
     [
       own.id,
@@ -126,12 +128,13 @@ export async function changeVersion(
       switching ? null : choice.text,
       now,
       !switching && mentionedHandles(choice.text).length > 0,
+      mentionedHandles(own.text).length > 0,
     ]
   );
-  await c.query("UPDATE messages SET version_texts[$2] = NULL WHERE id = $1", [
-    own.id,
-    n,
-  ]);
+  await c.query(
+    "UPDATE messages SET version_texts[$2] = NULL, version_handles[$2] = NULL WHERE id = $1",
+    [own.id, n]
+  );
   const restored = switching ? await restoreAnswers(c, own.id, n) : [];
   return { ended, hidden, restored };
 }
@@ -177,8 +180,14 @@ export async function eraseVersions(
   id: string,
   now: number
 ): Promise<string[]> {
+  // Keep only a tombstone for calls that already read this request.
+  await c.query(
+    "UPDATE agent_replies SET stored_version = 0 WHERE request_id = $1",
+    [id]
+  );
   const { rows } = await c.query<{ id: string }>(
     `UPDATE messages m SET text = '', saved_answer = NULL, deleted_at = $2,
+    thread_summary = NULL, thread_summary_at = NULL, thread_summary_until = NULL, thread_summary_through = NULL,
     picked_why = NULL, web_pages = NULL, web_searches = NULL
    FROM agent_replies r WHERE r.request_id = $1 AND r.answer_id = m.id AND m.author_kind = 'agent'
    RETURNING m.id`,

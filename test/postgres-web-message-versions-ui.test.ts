@@ -8,7 +8,7 @@ import { expect, test } from "vitest";
 import { builtServer, builtServerReady } from "./helpers/built-server";
 import { firstNavigation } from "./helpers/first-navigation";
 import { withoutFirstSetup } from "./helpers/first-setup";
-import { makeAgent } from "./helpers/make-agent";
+import { openPage } from "./helpers/postgres-page";
 
 test.skipIf(!builtServerReady || !existsSync(chromium.executablePath()))(
   "switches saved message versions on the PostgreSQL page",
@@ -35,7 +35,27 @@ test.skipIf(!builtServerReady || !existsSync(chromium.executablePath()))(
       await page.locator('form[action="./pair"] button').click();
       const field = page.locator(".composer__field textarea");
       await field.waitFor();
-      await makeAgent(page, "Lia");
+      // Set up a DM via the real RPC. The agent creation wizard can be
+      // dismissed when the first opening finishes on a newly paired page.
+      const cookies = await page.context().cookies();
+      const key = cookies.find(({ name }) => name === "tucano")?.value;
+      const owner = await openPage(server.url, { cookie: `tucano=${key}` });
+      try {
+        const agent = await owner.call<{ id: string }>("createAgent", {
+          handle: "lia",
+          name: "Lia",
+        });
+        const dm = await owner.call<string>("openDm", { agentId: agent.id });
+        await page
+          .locator(".sidebar")
+          .getByText("Lia", { exact: true })
+          .first()
+          .waitFor({ state: "attached" });
+        await page.goto(`${server.url}/#/c/${dm}`);
+        await page.locator(".empty--agent", { hasText: "Lia" }).waitFor();
+      } finally {
+        owner.close();
+      }
       await field.fill("Reunião na terça");
       await field.press("Enter");
       const first = page.getByText("Resposta simulada para: Reunião na terça", {

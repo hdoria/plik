@@ -52,7 +52,6 @@ interface Own extends Versioned {
   deleted: boolean;
   files: boolean;
   seq: string;
-  text: string;
   threadId: string | null;
 }
 
@@ -310,7 +309,7 @@ async function erase(
     return undefined;
   }
   await c.query(
-    "UPDATE messages SET text = '', version_texts = NULL, version_n = NULL, edited_at = NULL, files_removed = NULL, deleted_at = $2 WHERE id = $1",
+    "UPDATE messages SET text = '', version_texts = NULL, version_handles = NULL, version_n = NULL, edited_at = NULL, files_removed = NULL, deleted_at = $2 WHERE id = $1",
     [message.id, now]
   );
   await c.query("DELETE FROM message_attachments WHERE message_id = $1", [
@@ -527,6 +526,13 @@ export class PostgresMessageEdits {
         if (p.expectedAt !== undefined && p.expectedAt !== own.editedAt) {
           return staleVersion();
         }
+        if (
+          "text" in p &&
+          p.expectedAt === undefined &&
+          (own.count > 1 || p.answerAgain === true)
+        ) {
+          return staleVersion();
+        }
         if ("text" in p && p.answerAgain !== true) {
           const corrected = await rewrite(c, conversation, own, p.text, now);
           if (corrected && p.answerAgain === false) {
@@ -536,9 +542,6 @@ export class PostgresMessageEdits {
             ];
           }
           return corrected;
-        }
-        if ("text" in p && p.expectedAt === undefined) {
-          return staleVersion();
         }
         if (
           "text" in p &&

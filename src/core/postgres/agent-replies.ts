@@ -406,6 +406,9 @@ const stillRead = async (c: PoolClient, row: ReplyRow, state?: Reading, history 
       `SELECT 1 FROM unnest($1::text[], $2::bigint[]) seen(id, edited_at)
          JOIN messages m ON m.id = seen.id
         WHERE m.saved_answer IS NOT NULL OR (m.version_n IS NOT NULL AND m.edited_at IS DISTINCT FROM seen.edited_at)
+           OR (m.deleted_at IS NOT NULL AND (m.author_kind = 'agent' OR EXISTS (
+             SELECT 1 FROM agent_replies r WHERE r.request_id = m.id AND r.stored_version = 0
+           )))
         LIMIT 1`,
       [[...state.changed.keys()], [...state.changed.values()]]
     )

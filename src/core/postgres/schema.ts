@@ -294,6 +294,7 @@ export const messages = pgTable(
     sentWithHandles: boolean('sent_with_handles'),
     versionN: integer('version_n'),
     versionTexts: text('version_texts').array(),
+    versionHandles: boolean('version_handles').array(),
     savedAnswer: text('saved_answer'),
     // 0079, 0090: why the agent that wrote it was called, when no one had mentioned it.
     picked: text('picked', { enum: ['lead', 'auto'] }),

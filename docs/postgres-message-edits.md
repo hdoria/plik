@@ -15,7 +15,7 @@ Para quem não lê a mensagem, a recusa é a mesma de uma mensagem que nunca exi
 
 ## Só corrigir ou pedir outra resposta
 
-No navegador e no desktop, **Salvar** e Enter corrigem o texto em exibição. Isso vale também para um cliente antigo que só envia o texto. A correção não cria uma versão. Quando já há histórico, as outras versões continuam e o texto substituído na versão atual sai do banco.
+No navegador e no desktop, **Salvar** e Enter corrigem o texto em exibição. Um cliente antigo que só envia o texto pode corrigir uma mensagem sem versões. Quando já há versões, o servidor exige a data da edição que a pessoa viu ao abrir o campo. Se alguém trocou a versão em outra aba, a correção é recusada. A correção não cria uma versão. Quando já há histórico, as outras versões continuam e o texto substituído na versão atual sai do banco.
 
 **Salvar e pedir outra resposta** guarda o texto anterior e as respostas diretas dos agentes. O aviso aparece antes de escolher. As setas sob a mensagem mostram qual versão está em exibição, por exemplo 2/3. Só quem escreveu e ainda pode editar consegue trocar de versão. Todos que leem a conversa passam a ver a versão escolhida, cada mensagem dentro do seu limite de histórico. Nenhuma lista de textos ocultos vai ao cliente. Veja a [decisão sobre privacidade](adr/0023-versoes-de-mensagens.md).
 
@@ -139,7 +139,7 @@ Os testes estão em `test/postgres-message-edits.test.ts` e `test/postgres-messa
 
 ### Histórico no PostgreSQL
 
-A migração `0117_message_versions.sql` acrescenta a posição atual e os textos inativos à mensagem. O espaço da versão em exibição fica nulo. O texto de uma resposta oculta sai de `text` e vai para `saved_answer`. A tentativa fica identificada por `stored_version`, fora das tentativas que podem ser retomadas. A troca manda `message_changed` para o pedido, `messages_removed` para as respostas recolhidas e `message` para as restauradas.
+A migração `0117_message_versions.sql` acrescenta a posição atual e os textos inativos à mensagem. O espaço da versão em exibição fica nulo. O texto de uma resposta oculta sai de `text` e vai para `saved_answer`. A coluna `version_handles` indica quais versões mencionavam agentes no momento do envio. A tentativa fica identificada por `stored_version`, fora das tentativas que podem ser retomadas. Depois da exclusão, o valor zero permite recusar uma resposta que já havia lido o pedido apagado. O servidor também retira os resumos automáticos das conversas laterais abertas nas respostas apagadas. A troca manda `message_changed` para o pedido, `messages_removed` para as respostas recolhidas e `message` para as restauradas.
 
 Para reenviar, `editMessage` exige `answerAgain: true` e `expectedAt` igual ao horário da edição vista, ou zero para uma mensagem original. Uma gravação avança esse número mesmo quando duas chegam no mesmo milissegundo. Uma segunda chamada baseada na mesma tela não cria outra versão. As setas usam `showVersion`. Ao perder a confirmação, a página consulta a conversa lateral antes de avisar.
 

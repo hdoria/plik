@@ -739,6 +739,20 @@ describe("changing", () => {
     expect(dialog()?.textContent).toContain(L("ui.ownMessage.allVersions"));
   });
 
+  it("saves against the version seen when the editor opened", async () => {
+    await show([{ ...mine, editedAt: 24, version: { n: 2, of: 2 } }]);
+    await click(editButton());
+    await type("Thursday");
+    await changed({ editedAt: 25, text: "Tuesday", version: { n: 1, of: 2 } });
+    await press("Enter");
+    expect(edit).toHaveBeenCalledWith({
+      messageId: mine.id,
+      text: "Thursday",
+      answerAgain: false,
+      expectedAt: 24,
+    });
+  });
+
   it("confirms a lost version change from the thread without a second send", async () => {
     await show([mine]);
     await click(editButton());

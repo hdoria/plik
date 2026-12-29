@@ -1214,6 +1214,28 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         asked = [];
       });
 
+      it("erases the generated summary of a thread on a versioned answer", async () => {
+        const { dm } = await desk();
+        const id = await send(boss, dm, "old");
+        await finish(1, "first");
+        await askForVersion(id, "new");
+        await finish(2, "orchard");
+        const messages = await read(boss, dm);
+        const answer = messages.at(-1)!;
+        await send(boss, dm, "follow up", { threadId: answer.id });
+        await finish(3, "next");
+        const store = new ThreadSummaries(s.pool, model);
+        await summed(store.summarize(owner.id, answer.id), "orchard recap");
+        const summary = async () => {
+          const current = await read(boss, dm);
+          return current.find((m) => m.id === answer.id)?.threadSummary?.text;
+        };
+        await expect(summary()).resolves.toBe("orchard recap");
+        await remove(boss, id);
+        await expect(summary()).resolves.toBeUndefined();
+        await expect(visibleWords(dm)).resolves.toContain("follow up");
+      }, 60_000);
+
       it("summaries follow message versions and discard a draft when the author switches", async () => {
         const { dm } = await desk();
         const id = await send(boss, dm, "cedar");
@@ -1611,7 +1633,12 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         );
         await expect(refusal(show(id, 1.5))).resolves.not.toBe("ok");
         await expect(refusal(show(id, 3))).resolves.not.toBe("ok");
-        await edit(boss, id, "laranja");
+        await boss.call("editMessage", {
+          messageId: id,
+          answerAgain: false,
+          expectedAt: second[0]?.editedAt,
+          text: "laranja",
+        });
         await show(id, 1);
         await expect(visibleWords(dm)).resolves.toStrictEqual([
           "verdemar",
@@ -1714,20 +1741,62 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         await expect(read(other, channel)).resolves.toStrictEqual([]);
       }, 60_000);
 
-      it("discards an answer to a later request that read the version taken away", async () => {
-        const { dm } = await desk();
-        const id = await send(boss, dm, "walnut");
-        await finish(1, "birch");
-        await askForVersion(id, "bamboo");
-        await finish(2, "maple");
-        await send(boss, dm, "Next");
-        const later = await called(3);
-        expect(later.sent).toContain("maple");
+      it("keeps a named agent eligible for retry in the restored version", async () => {
+        const { agent } = await desk();
+        const channel = await room();
+        const id = await send(boss, channel, `@${agent.handle} old`);
+        await finish(1, "");
+        const failed = await replyTo(id);
+        expect(failed?.status).toBe("failed");
+        await askForVersion(id, `@${agent.handle} replacement`);
+        await finish(2, "answer two");
         await show(id, 1);
-        later.answer(text("late maple"));
-        await s.settle();
-        await expect(visibleWords(dm)).resolves.not.toContain("late maple");
+        await boss.call("retryAgentReply", { id: failed?.id });
+        await finish(3, "answer one");
+        await expect(visibleWords(channel)).resolves.toContain("answer one");
       }, 60_000);
+
+      it("refuses corrections to a version switched in another tab", async () => {
+        const { dm } = await desk();
+        const id = await send(boss, dm, "original");
+        await finish(1, "answer one");
+        await askForVersion(id, "replacement");
+        await finish(2, "answer two");
+        const also = await s.page(owner);
+        const [edited] = await read(also, dm);
+        await show(id, 1);
+        for (const expectedAt of [undefined, edited?.editedAt]) {
+          const error = await refusal(
+            also.call("editMessage", {
+              messageId: id,
+              text: "correction",
+              answerAgain: false,
+              expectedAt,
+            })
+          );
+          expect(error).toBe(L("core.messageEdits.changed"));
+        }
+        await expect(visibleWords(dm)).resolves.toContain("original");
+      }, 60_000);
+
+      it.each(["delete", "switch"])(
+        "discards a reply that read the previous version before %s",
+        async (action) => {
+          const { dm } = await desk();
+          const id = await send(boss, dm, "walnut");
+          await finish(1, "birch");
+          await askForVersion(id, "bamboo");
+          await finish(2, "maple");
+          await send(boss, dm, "Next");
+          const later = await called(3);
+          expect(later.sent).toContain("maple");
+          await (action === "delete" ? remove(boss, id) : show(id, 1));
+          later.answer(text("late maple"));
+          await s.settle();
+          await expect(visibleWords(dm)).resolves.not.toContain("late maple");
+        },
+        60_000
+      );
 
       it("does not recall an approved memory from a hidden version", async () => {
         const { dm } = await desk();

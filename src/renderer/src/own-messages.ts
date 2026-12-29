@@ -61,6 +61,7 @@ const say = (failed: string, error?: unknown): void => {
 
 // One sending of a message's new words. Its answer is told by it from the answer to any other.
 interface Save {
+  expectedAt?: number;
   text: string;
 }
 
@@ -68,6 +69,7 @@ interface Save {
 // scroll, or with another conversation, and comes back to the field as it is by then.
 export interface Edit {
   expectedAt?: number;
+  versioned?: boolean;
   // What the server is still to answer for. More can be typed meanwhile.
   save?: Save;
   text: string;
@@ -203,11 +205,15 @@ const lastSaved = (messageId: string): string | undefined => {
 
 // It starts from the last words saved, also while the server is to answer for them: that is what the message is about to
 // say, and refused, they are still here.
-export const openEdit = ({ id, text, editedAt }: Message): void => {
+export const openEdit = ({ id, text, editedAt, version }: Message): void => {
   const last = lastSaved(id) ?? refused.get(id) ?? text;
   refused.delete(id);
   keepUnsaved();
-  keep(id, { text: last, expectedAt: editedAt ?? 0 });
+  keep(id, {
+    text: last,
+    expectedAt: editedAt ?? 0,
+    versioned: version !== undefined,
+  });
 };
 
 export const typeEdit = (messageId: string, text: string): void => {
@@ -235,7 +241,11 @@ const answered = (messageId: string, save: Save, isMade: boolean): void => {
     if (isMade && edit.text.trim() === save.text) {
       closeEdit(messageId);
     } else {
-      keep(messageId, { text: edit.text, expectedAt: edit.expectedAt });
+      keep(messageId, {
+        text: edit.text,
+        expectedAt: edit.expectedAt,
+        versioned: edit.versioned,
+      });
     }
   }
 };
@@ -249,7 +259,14 @@ const send = async (messageId: string, save: Save): Promise<void> => {
     call("editMessage", {
       messageId,
       text: save.text,
-      ...(serves("showVersion") ? { answerAgain: false } : {}),
+      ...(serves("showVersion")
+        ? {
+            answerAgain: false,
+            ...(save.expectedAt === undefined
+              ? {}
+              : { expectedAt: save.expectedAt }),
+          }
+        : {}),
     })
   );
   if (line.next !== undefined && failure?.error instanceof NoAnswer) {
@@ -278,7 +295,10 @@ export const saveEdit = async ({ id, text }: Message): Promise<void> => {
   if (edit === undefined || edit.save !== undefined) {
     return;
   }
-  const save = { text: edit.text.trim() };
+  const save = {
+    text: edit.text.trim(),
+    expectedAt: edit.versioned === true ? edit.expectedAt : undefined,
+  };
   if (save.text === (lastSaved(id) ?? text).trim()) {
     closeEdit(id);
     return;
