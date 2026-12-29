@@ -328,7 +328,7 @@ A [restored copy](postgres-restore.md#connecting-the-agents-computer-again) has 
 
 A step is a question with one answer. What goes on by itself, as the screen of [an agent's desktop](adr/0021-area-de-trabalho-dos-agentes.md) does, needs a line that stays open, with bytes both ways. The server asks for one with the step `attach`, and gets a stream.
 
-> Only [the desktop](#the-desktop) has something to have a line to: `screen` and `hands`. A box for code says `missing`.
+> Only [the desktop](#the-desktop) has something to have a line to: `screen`, `hands` and `agent`. A box for code says `missing`.
 
 1. The server gives the link the step, with the environment and the name of what it wants a line to: lowercase letters, digits and hyphens, up to 32.
 2. The link asks the box. When the box says yes, its connection is the line from then on. When it says no, the link answers the step as it does any other.
@@ -358,7 +358,7 @@ A link from an earlier version doesn't know the step. Build the images again fro
 
 `desk-1` holds a screen with a few programs: files, documents, spreadsheets, slides, text, PDF and pictures. A person uses it, and later an agent will too, in turns. The [decision](adr/0021-area-de-trabalho-dos-agentes.md) explains why, and what each part of it still needs.
 
-> No agent uses it yet: only people do, on [the agent's page](#on-the-agents-page).
+> No agent uses it yet: only people do, on [the agent's page](#on-the-agents-page). The box can already [read and act in words](#read-and-used-in-words), and nothing on the server asks it to.
 >
 > **Starting one gives a desktop to every agent an administrator already let use a computer.** There is no separate choice. If the server is behind nginx, [its settings](#connect-it-to-a-server) need the part for `/runner/live` first.
 
@@ -396,6 +396,29 @@ Everything is lost when the environment ends, the folder too, unless the server 
 - **`bring`** puts them back, before anybody has the desktop: whoever asks for it meanwhile waits. What doesn't match its digest, or doesn't fit, ends the environment: nobody gets half of the files.
 
 Only the files and folders of step 3 go in, and the same rule goes over them again when they come back, because the box that packed them may have been taken over. A file keeps the day it was changed, and no other property.
+
+### Read and used in words
+
+An agent sees no picture. The line `agent` gives it what the windows have, in words, and takes what it does with that (`src/runner/desk/agent.ts`). Each request has the turn, and every answer comes with what is there after it.
+
+| Request | What it does |
+| --- | --- |
+| `look` | Nothing: only says what is there |
+| `files` | Says the names, sizes and days of what is in the person's folder, and nothing that is in a file |
+| `open` | A program of the bar, or a file of that folder in the program for its kind |
+| `front` | Puts another window in front |
+| `click`, `scroll` | On an item it was told of |
+| `type`, `key` | Where the keyboard goes. The keys are a closed list, with no letters |
+
+What is there is the window in front, item by item, with the menu that is open over it: what each is, its name, its text and where it is. Of the other windows, the program and the title. It has at most 900 items and 24,000 characters, 4,000 of one text, and says when something is, or may be, missing.
+
+- **The programs say it themselves,** by the interface that readers for blind people use (AT-SPI). Its bus is the screen's: the programs can't end it, take its name or start what came with it. The text of a PDF or a picture isn't there.
+- **Another process reads it,** as the screen's user, which can do nothing to the program that holds the box. It takes at most 2 seconds of a program that doesn't answer, and is ended at 5.
+- **It acts with the person's hands.** Before a click the box reads the window again, takes the pointer there, and asks the screen whose window is under it. If anything isn't as the agent read it, it does nothing and answers `changed`.
+- **Of a password field only the name is said,** and always the same word for what is in it, so its length doesn't leave the box either. It takes no text and no key from an agent there, also when the field is out of view: the answer is `secret`.
+- **It waits for the program,** until it has nothing left to do, up to 1.5 seconds, or 5 when it opens.
+
+The other answers are `focus`, when there is nowhere to type, a menu has the keys, or a part of the window couldn't be read and nothing sure says where they go, `lines`, when the field takes only one, and `missing`, when there is no such file or no program for it.
 
 ### Its files
 
@@ -534,7 +557,7 @@ Don't change `security_opt` to a seccomp profile that allows more than Docker's 
 RUNNER_PROOF=1 npx vitest run test/runner-docker.test.ts
 ```
 
-`test/runner-desk-docker.test.ts` does it for [the desktop](#the-desktop), in CI on the same two kernels: it opens and saves a document by hand, keeps the files and brings them back, also after the link is stopped and made again, hands the screen over with a program that refuses to close, looks for anything else its user could run, opens a document with a macro, fills the memory and ends the screen in the middle. Who may see it and take it is in `test/postgres-desks.test.ts`, and what becomes of its files in `test/postgres-desk-files.test.ts`, with the database, and the page in `test/postgres-web-desks-ui.test.ts`, in a browser.
+`test/runner-desk-docker.test.ts` does it for [the desktop](#the-desktop), in CI on the same two kernels: it opens and saves a document by hand, keeps the files and brings them back, also after the link is stopped and made again, hands the screen over with a program that refuses to close, looks for anything else its user could run, opens a document with a macro, fills the memory and ends the screen in the middle. It also reads and uses the programs in words, saves with a password in LibreOffice, and holds a program still while it is read. Who may see it and take it is in `test/postgres-desks.test.ts`, and what becomes of its files in `test/postgres-desk-files.test.ts`, with the database, and the page in `test/postgres-web-desks-ui.test.ts`, in a browser.
 
 `test/runner-proxies-docker.test.ts` puts the published link behind Caddy, with the site that [`new-client`](new-client.md) writes, and behind nginx, with the settings [above](#connect-it-to-a-server), over `https`. It sees that a [live line](#live-lines) passes each word at once and 8 MB whole, stays open for 75 seconds with nothing to say and beside others that nobody reads, and gives all that came before an end. It sees too that neither lets a visitor say where they are. It also adds a site to Caddy, has both read their settings again, kills both, and has a new line each time. What answers there is a box made for the proof, not the desktop.
 
@@ -545,6 +568,9 @@ RUNNER_PROOF=1 npx vitest run test/runner-docker.test.ts
 | `src/runner/holder.ts` | Holds any box: how it is opened, whose it is and how it ends |
 | `src/runner/box.ts` | A box for code: runs what the link asks, as another user |
 | `src/runner/desk/` | The desktop: its programs, the screen and the hands, and who has the turn |
+| `src/runner/desk/agent.ts` | What an agent may do there, and what is looked at before |
+| `src/runner/desk/reader.ts`, `tree.ts`, `sight.ts`, `look.ts` | Reads the windows, and what is said of them |
+| `src/runner/desk/bus.ts`, `bus-wire.ts`, `windows.ts` | How the programs and the screen are asked |
 | `src/runner/boxes.ts` | The link's side: `open`, `run`, `put`, `get`, `out`, `attach`, `pass`, `keep`, `bring`, `close` |
 | `src/runner/serve.ts` | The link's side with the server |
 | `src/runner/store.ts`, `keeper.ts` | The desktops' files on the runner's disk, and when they are kept |
@@ -581,4 +607,4 @@ On the server:
 | `src/core/postgres/runner-internet.ts` | Whether the internet of a runner is out, and who hears of it |
 | `src/core/postgres/computer-use.ts` | The computer of one answer: when it opens, what the model is told, when it closes |
 
-`test/runner-way-out.test.ts` has the two sides of the network with sites of the machine itself, and `test/runner-outs.test.ts` a way out that keeps to no rule, and what ends it. `test/runner-ending.test.ts` has how it tells what is left. `test/runner-line.test.ts` has the real link and the server's door talk to each other, `test/runner-files.test.ts` keeps the files of a desktop, and `test/runner-live.test.ts` has the live lines. `test/postgres-computers.test.ts` adds the database, and `test/postgres-computer-use.test.ts` an agent that answers.
+`test/runner-way-out.test.ts` has the two sides of the network with sites of the machine itself, and `test/runner-outs.test.ts` a way out that keeps to no rule, and what ends it. `test/runner-ending.test.ts` has how it tells what is left. `test/runner-line.test.ts` has the real link and the server's door talk to each other, `test/runner-files.test.ts` keeps the files of a desktop, `test/desk-look.test.ts` and `test/desk-agent.test.ts` have what an agent is told of one and what it may do, and `test/runner-live.test.ts` has the live lines. `test/postgres-computers.test.ts` adds the database, and `test/postgres-computer-use.test.ts` an agent that answers.

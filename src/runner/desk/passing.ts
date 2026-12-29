@@ -33,6 +33,8 @@ export interface Steps {
 export const PASSING = {
   // For the programs to end by themselves, while they do something.
   askMs: 15_000,
+  // For one look at what the windows have, by an agent.
+  eyesMs: 5000,
   // For what was forced to be gone.
   forceMs: 5000,
   // For one act of the hands.
@@ -58,8 +60,10 @@ export const PASSING = {
 // The most one takes when it goes well, from an act that was still under way to
 // the new screen. One that keeps what is open takes less.
 export const PASS_MS =
-  // That act, and letting go after it.
-  2 * PASSING.handsMs +
+  // That act, which is one of the hands or an agent's look, and letting go after
+  // it.
+  Math.max(PASSING.eyesMs, PASSING.handsMs, PASSING.toolMs) +
+  PASSING.handsMs +
   PASSING.toolMs +
   PASSING.askMs +
   PASSING.forceMs +

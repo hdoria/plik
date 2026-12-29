@@ -411,6 +411,7 @@ export function AiProvidersCard(): ReactNode {
       )}
       {typing !== null && (
         <KeyDialog
+          checkedAt={connections.find((c) => c.provider === typing)?.checkedAt}
           onClose={() => {
             setTyping(null);
           }}
