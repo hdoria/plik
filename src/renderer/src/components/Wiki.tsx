@@ -14,13 +14,14 @@ import Markdown from 'react-markdown'
 import { safeUrl } from '../links'
 import remarkGfm from 'remark-gfm'
 import { call } from '../rpc'
-import { isHeldOrComposing } from '../held-enter'
+import { followEnter, isHeldOrComposing } from '../held-enter'
 import { dropRepeats } from '../held-key'
 import { ownClick } from '../repeat-click'
 import { agentById, amAdmin, navigate, openExternal, personName, setTab, toast, updateSettings, useStore, type State, type View, type WikiChange, type WikiFinding, type WikiGitStatus, type WikiGitTest, type WikiHit, type WikiImport, type WikiPage, type WikiPageInfo, type WikiReview, type WikiSource, type WikiVersion } from '../store'
 import { Sheet, Toggle } from './Pages'
 import { AdminOnly } from './People'
 import { confirmDialog } from './Dialogs'
+import { takeKeyboard } from './Modal'
 import { AgentAvatar, Icon, type IconName } from './ui'
 import { screenOf } from '../../../shared/screens'
 import type { Message } from '../../../shared/types'
@@ -1259,6 +1260,23 @@ export function WikiSearch({ pages, onClose }: { pages: WikiPageInfo[]; onClose:
   const [q, setQ] = useState('')
   const [hits, setHits] = useState<WikiHit[] | null>(null)
   const [at, setAt] = useState(0)
+  const input = useRef<HTMLInputElement>(null)
+  const close = useRef(onClose)
+  useLayoutEffect(() => {
+    close.current = onClose
+  }, [onClose])
+  // As Enter picks, the keyboard goes back to what had it, such as the button that opened this, which that same Enter would
+  // press. The field keeps the press from it (`preventDefault`), and this keeps what is said of one still held down.
+  useLayoutEffect(followEnter, [])
+  // On the page, not in the field: a click beside it, or Tab, takes the keyboard out of it. It gives the field the keyboard
+  // too: with `autoFocus`, the field would have it by then, and there would be nothing to give it back to.
+  useLayoutEffect(
+    () =>
+      takeKeyboard(input.current, () => {
+        close.current()
+      }),
+    []
+  )
   useEffect(() => {
     if (!q.trim()) return setHits(null)
     let active = true
@@ -1285,7 +1303,7 @@ export function WikiSearch({ pages, onClose }: { pages: WikiPageInfo[]; onClose:
         <div className="wk-palette__input">
           <Icon name="search" size={16} />
           <input
-            autoFocus
+            ref={input}
             placeholder={L('ui.wiki.searchAPersonAProjectADecision')}
             value={q}
             onChange={(e) => setQ(e.target.value)}
@@ -1293,10 +1311,12 @@ export function WikiSearch({ pages, onClose }: { pages: WikiPageInfo[]; onClose:
               if (isHeldOrComposing(e.nativeEvent)) {
                 return
               }
-              if (e.key === 'Escape') onClose()
-              else if (e.key === 'ArrowDown') (e.preventDefault(), setAt((a) => Math.min(a + 1, rows.length)))
+              if (e.key === 'ArrowDown') (e.preventDefault(), setAt((a) => Math.min(a + 1, rows.length)))
               else if (e.key === 'ArrowUp') (e.preventDefault(), setAt((a) => Math.max(a - 1, 0)))
-              else if (e.key === 'Enter') open(rows[at]?.title)
+              else if (e.key === 'Enter') {
+                e.preventDefault()
+                open(rows[at]?.title)
+              }
             }}
           />
           <kbd>esc</kbd>
