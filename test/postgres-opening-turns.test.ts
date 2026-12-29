@@ -767,6 +767,39 @@ process.once("disconnect", () => process.exit());`
       }
     }, 60_000);
 
+    it("lets the next call of a line run after one that was refused, one that failed and one whose answer can't be written", async () => {
+      // One call at a time: whatever keeps its place has the next one wait.
+      const s = await server({
+        room: { callBytes: MB, lineBytes: MB, lineWaitMs: 1000 },
+      });
+      s.register("wikiSchema", async () => {
+        throw new Refusal("Not yours to see.");
+      });
+      s.register("wikiSources", async () => {
+        throw new Error("The database went away.");
+      });
+      // JSON has no way to write it.
+      s.register("wikiGitStatus", async () => ({ words: 1n }));
+      s.register("wikiChanges", async () => "Its words");
+      const page = await s.page(dora);
+      const failed = {
+        code: FAILED,
+        message: L("server.postgresChat.couldntAnswerTryAgain"),
+      };
+
+      const refused = await failureOf(page.call("wikiSchema"));
+      expect(refused).toHaveProperty("message", "Not yours to see.");
+      await expect(page.call("wikiChanges")).resolves.toBe("Its words");
+      await expect(page.call("wikiSources")).rejects.toMatchObject(failed);
+      await expect(page.call("wikiChanges")).resolves.toBe("Its words");
+      await expect(page.call("wikiGitStatus")).rejects.toMatchObject(failed);
+      await expect(page.call("wikiChanges")).resolves.toBe("Its words");
+      expect(s.logged()).toStrictEqual([
+        "[server] postgres wikiSources failed: Error",
+        "[server] postgres wikiGitStatus failed: TypeError",
+      ]);
+    }, 60_000);
+
     it("never answers a call that waited when its line closes", async () => {
       const answered = vi.spyOn(
         // oxlint-disable-next-line no-unsafe-type-assertion -- as above

@@ -838,12 +838,21 @@ export class PostgresChatPages {
               over()
               this.answered(line)
             }
+            const failed = (error: unknown): void => {
+              reply(line, { id, error: this.said(method, error), ...codeOf(error) }, done)
+            }
             void this.answer(person, method, call.params, line.device).then(
               (result) => {
-                reply(line, { id, result }, done, NEVER_WAITS.has(method))
+                // An answer that can't be written out is told as a failure too: the call must not keep its place, nor its
+                // page wait.
+                try {
+                  reply(line, { id, result }, done, NEVER_WAITS.has(method))
+                } catch (error) {
+                  failed(error)
+                }
               },
               (error: unknown) => {
-                reply(line, { id, error: this.said(method, error), ...codeOf(error) }, done)
+                failed(error)
               }
             )
           },
