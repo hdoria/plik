@@ -31,7 +31,7 @@ export interface FileOffer {
 
 const MB = 1024 * 1024
 const CODE = /(`{3,}|~{3,})[\s\S]*?(?:\1|$)|`[^`\n]*`/g
-const MENTION = /(^|[^\w@])@([a-z0-9][a-z0-9_-]{1,31})\b/gi
+const MENTION = /(^|[^\w@])@([a-z0-9][a-z0-9_-]{1,59})\b/gi
 const CHANNEL_MENTIONS = ['everyone', 'all']
 
 export const isChannelMention = (handle: string): boolean => CHANNEL_MENTIONS.includes(handle.toLowerCase())

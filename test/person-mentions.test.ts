@@ -3,7 +3,11 @@
 // team-rules.test.ts and team-round4.test.ts.
 import { describe, expect, it, vi } from "vitest";
 
-import { mentionedPeople, mentionsChannel } from "../src/core/person-mentions";
+import {
+  mentionedPeople,
+  mentionsChannel,
+  toPeopleOnly,
+} from "../src/core/person-mentions";
 import type { Person } from "../src/shared/types";
 
 const person = (id: string, name: string): Person => ({
@@ -21,6 +25,25 @@ const called = (text: string): string[] =>
   mentionedPeople(text, everyone, []).map(({ id }) => id);
 
 describe("the people a message calls", () => {
+  it("keeps channel handles out of individual name lookups", () => {
+    const people = [person("a", "All Lima"), person("b", "Everyone")];
+    expect(mentionedPeople("@ALL @everyone", people, [])).toStrictEqual([]);
+    expect(toPeopleOnly("@all @EVERYONE", people, [])).toBeFalsy();
+    expect(mentionedPeople("@everyone @alllima", people, [])).toStrictEqual([
+      people[0],
+    ]);
+  });
+
+  it("distinguishes full handles that share their first 32 characters", () => {
+    const prefix = "a".repeat(29);
+    const one = person("one", `All ${prefix}lima`);
+    const two = person("two", `All ${prefix}silva`);
+    const text = `@all${prefix}silva`;
+    expect(mentionsChannel(text)).toBeFalsy();
+    expect(mentionedPeople(text, [one, two], [])).toStrictEqual([two]);
+    expect(toPeopleOnly(text, [one, two], [])).toBeTruthy();
+  });
+
   it("recognizes a whole channel mention outside code, regardless of case", () => {
     for (const text of [
       "@all",

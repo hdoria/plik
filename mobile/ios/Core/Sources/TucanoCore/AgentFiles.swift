@@ -100,7 +100,7 @@ public enum Mentions {
     private static let code = try! NSRegularExpression(pattern: #"(`{3,}|~{3,})[\s\S]*?(?:\1|\z)|`[^`\n]*`"#)
     // The page's own (src/shared/agents.ts), with its \w and \b spelled out: here they would take letters with accents.
     private static let mention = try! NSRegularExpression(
-        pattern: "(?<![A-Za-z0-9_@])@([A-Za-z0-9][A-Za-z0-9_-]{1,31})(?:(?<=[A-Za-z0-9_])(?![A-Za-z0-9_])|(?<=-)(?=[A-Za-z0-9_]))")
+        pattern: "(?<![A-Za-z0-9_@])@([A-Za-z0-9][A-Za-z0-9_-]{1,59})(?:(?<=[A-Za-z0-9_])(?![A-Za-z0-9_])|(?<=-)(?=[A-Za-z0-9_]))")
 
     /// The @handles of a message, once each, outside code.
     public static func handles(_ text: String) -> [String] {

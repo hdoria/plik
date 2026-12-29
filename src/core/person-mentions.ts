@@ -56,18 +56,24 @@ function callsIn(text: string): Call[] {
   // Just past the same @ in each text.
   let here = 0;
   let there = 0;
-  return Array.from(plain.matchAll(MENTION), (m) => {
+  const calls: Call[] = [];
+  for (const m of plain.matchAll(MENTION)) {
     const [, before = "", handle = ""] = m;
+    // Even when the sender cannot notify the channel, these never name a person.
+    if (isChannelMention(handle)) {
+      continue;
+    }
     const start = m.index + before.length + 1;
     while (here < start) {
       here = plain.indexOf("@", here) + 1;
       there = folded.indexOf("@", there) + 1;
     }
-    return {
+    calls.push({
       after: folded.slice(there, there + NAME_ROOM),
       handle: handle.toLowerCase(),
-    };
-  });
+    });
+  }
+  return calls;
 }
 
 const named = <P extends Pick<Person, "name">>(person: P): Named<P> => {

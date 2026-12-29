@@ -2,7 +2,8 @@
 // looks like a mention on screen is what calls someone. Whether a handle is an agent is up to the caller.
 import { CODE_SPANS } from './types'
 
-export const MENTION = /(^|[^\w@])@([a-z0-9][a-z0-9_-]{1,31})\b/gi
+// A person's joined name can use MAX_NAME (60 characters). Agent handles still have their own 32-character limit.
+export const MENTION = /(^|[^\w@])@([a-z0-9][a-z0-9_-]{1,59})\b/gi
 
 // Keep these in the list of handles a message addresses, so a channel's default agent stays quiet.
 export const CHANNEL_MENTIONS: readonly string[] = ['everyone', 'all']

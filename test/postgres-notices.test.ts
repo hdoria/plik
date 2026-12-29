@@ -96,9 +96,9 @@ describe.skipIf(!PROOF)("messages to read on PostgreSQL", () => {
 
   // A member with a name of their own, so "@name" is nobody else.
   const newcomer = async (
-    role: "member" | "admin" = "member"
+    role: "member" | "admin" = "member",
+    name = `${NAMES[n % NAMES.length]}${(n += 1)}`
   ): Promise<Someone> => {
-    const name = `${NAMES[n % NAMES.length]}${(n += 1)}`;
     const { code } = await new PostgresAdministration(pool).createInvite(
       FIXTURE.owner,
       { role }
@@ -107,7 +107,10 @@ describe.skipIf(!PROOF)("messages to read on PostgreSQL", () => {
     if ("error" in out) {
       throw new Error(out.error);
     }
-    return { id: out.person.id, at: `@${name.toLowerCase()}` };
+    return {
+      id: out.person.id,
+      at: `@${name.toLowerCase().replaceAll(" ", "")}`,
+    };
   };
 
   // A channel of its own for each test: closed with these people in it, or open to everyone.
@@ -293,11 +296,25 @@ describe.skipIf(!PROOF)("messages to read on PostgreSQL", () => {
     );
   });
 
+  it("notifies just the person behind a long joined name starting with everyone", async () => {
+    const ana = await newcomer();
+    const reader = await newcomer("member", `Everyone ${"a".repeat(51)}`);
+    const id = await room([ana, reader]);
+    await say(ana, id, reader.at);
+    expect(told()).toStrictEqual([reader.id]);
+    await expect(said(reader)).resolves.toStrictEqual([`mention ${reader.at}`]);
+  });
+
   it("does not send a channel mention on behalf of an agent", async () => {
     const bia = await newcomer();
-    const id = await room([bia]);
+    const all = await newcomer("member", "All Lima");
+    const everyone = await newcomer("member", "Everyone");
+    const id = await room([bia, all, everyone]);
     await answer(id, "You can type @all or @everyone");
     expect(told()).toStrictEqual([]);
+    await answer(id, `@ALL @everyone ${bia.at} ${all.at}`);
+    expect(told()).toStrictEqual([all.id, bia.id].toSorted());
+    await expect(kept(everyone)).resolves.toBe(0);
   });
 
   it("uses the readers at the first send even if an open channel grows before a retry", async () => {

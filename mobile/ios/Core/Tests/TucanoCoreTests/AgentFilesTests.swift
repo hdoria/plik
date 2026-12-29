@@ -37,6 +37,15 @@ struct AgentFilesTests {
         }
     }
 
+    @Test("a long personal handle does not call the default agent")
+    func longPersonalHandle() {
+        let last = String(repeating: "a", count: 51)
+        let person = Person(id: "p", name: "Everyone " + last)
+        let text = "@" + person.handle
+        #expect(Mentions.handles(text) == ["everyone" + last])
+        #expect(says(text).isEmpty)
+    }
+
     @Test("a channel mention never sends files to an agent, even one with the same handle")
     func peopleOnly() {
         let team = agents + [Self.agent("all"), Self.agent("everyone")]

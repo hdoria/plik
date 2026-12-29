@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Agent, Conversation, Message, Person } from '../src/shared/types'
 import type { State } from '../src/renderer/src/store'
 import { setServed } from '../src/renderer/src/served'
+import { splitMentions } from '../src/shared/mention-text'
 
 let fake: Partial<State> = {}
 vi.mock('../src/renderer/src/store', async (original) => {
@@ -23,7 +24,7 @@ Object.assign(globalThis, {
 })
 Object.assign(window.HTMLElement.prototype, { scrollIntoView: vi.fn(), setSelectionRange: vi.fn<() => void>() })
 const { createRoot } = await import('react-dom/client')
-const { Composer, MessageList, ReplyText } = await import('../src/renderer/src/components/Conversation')
+const { Composer, MessageList, ReplyText, peopleHandles } = await import('../src/renderer/src/components/Conversation')
 const { setComposerDraft } = await import('../src/renderer/src/composer-drafts')
 
 const lia = { id: 'a1', name: 'Lia', handle: 'lia', role: '', color: 'sky', instructions: '', modelId: '', effort: 'low', limit: 1, used: 0, grants: {}, memory: 'auto', computer: false, archived: false } as Agent
@@ -36,6 +37,13 @@ describe('mentioning everyone in the composer', () => {
   afterEach(() => {
     setServed({})
     vi.unstubAllGlobals()
+  })
+
+  it('recognizes the entire handle the menu offers for a long name starting with Everyone', () => {
+    const last = 'a'.repeat(51)
+    const handle = peopleHandles([{ ...bruno, name: `Everyone ${last}` }])[0]?.handle
+    expect(handle).toBe(`everyone${last}`)
+    expect(splitMentions(`@${handle}`)).toStrictEqual([{ handle, text: `@${handle}` }])
   })
 
   it.each([

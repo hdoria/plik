@@ -36,6 +36,13 @@ describe('the agents a message calls', () => {
     }
   })
 
+  test('recognizes a long personal handle without calling the default agent', () => {
+    const person = new Person({ id: 'p', name: `Everyone ${'a'.repeat(51)}` })
+    const text = `@${person.handle}`
+    expect(mentionedHandles(text)).toEqual([`everyone${'a'.repeat(51)}`])
+    expect(says(text)).toEqual([])
+  })
+
   test('a channel mention never sends files to an agent, even one with the same handle', () => {
     const team = [...agents, agent('all'), agent('everyone')]
     expect(calledBy('@ALL @everyone', channel(), team, false)).toEqual([])
