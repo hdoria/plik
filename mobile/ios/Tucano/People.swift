@@ -234,7 +234,7 @@ struct PeopleContent: View {
                         PersonFace(person: p, size: 40)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(p.name).textStyle(.body, .semibold).foregroundStyle(Theme.text)
-                            Text([role(p.role), p.about.isEmpty ? nil : p.about, store.person(p.covering()).map { String(localized: "coberto por \($0.firstName)") }, p.covering() == nil ? nil : p.delegateUntil.map { Date(timeIntervalSince1970: $0 / 1000).formatted(date: .abbreviated, time: .shortened) }].compactMap { $0 }.joined(separator: " · "))
+                            Text([role(p.role), p.about.isEmpty ? nil : p.about, store.person(p.covering()).map { String(localized: "coberto por \($0.firstName)") }, p.covering() == nil ? nil : p.delegateUntil.map { Date(timeIntervalSince1970: $0 / 1000).said(.init(date: .abbreviated, time: .shortened)) }].compactMap { $0 }.joined(separator: " · "))
                                 .textStyle(.note).foregroundStyle(Theme.text3).lines(2)
                         }
                         Spacer(minLength: 4)

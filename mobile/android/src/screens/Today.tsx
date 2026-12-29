@@ -27,6 +27,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import * as Application from 'expo-application'
 import * as Haptics from 'expo-haptics'
 import * as N from 'expo-notifications'
+import { LineNotice } from '../app/LineNotice'
 import { Route, useNav } from '../app/Nav'
 import { Notifications } from '../app/Notifications'
 import { Refusal, useStore, type Store } from '../app/Store'
@@ -99,6 +100,7 @@ export function TodayScreen({ openConversation }: { openConversation: (id: strin
 
   return (
     <View style={{ flex: 1, backgroundColor: T.bg, paddingBottom: keyboard }}>
+      <View style={{ flex: 1, alignSelf: 'stretch' }}>
       <ScrollView
         style={{ flex: 1, alignSelf: 'stretch' }}
         contentContainerStyle={{ paddingTop: insets.top + 8, paddingBottom: 24, gap: 22 }}
@@ -152,6 +154,8 @@ export function TodayScreen({ openConversation }: { openConversation: (id: strin
         {store.phase === 'live' && <View style={{ paddingHorizontal: 20 }}><FirstSteps /></View>}
         {store.phase === 'live' && !store.isAdmin && store.serves('setPush') ? <AlertsCard style={{ marginHorizontal: 20 }} /> : null}
       </ScrollView>
+      <LineNotice edge="bottom" />
+      </View>
       <AskBar dictation={dictation} openConversation={openConversation} />
       {answering != null ? <AnswerSheet question={answering} openConversation={openConversation} onDismiss={() => setAnswering(null)} /> : null}
     </View>
