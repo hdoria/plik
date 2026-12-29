@@ -1190,11 +1190,14 @@ export class AgentReplies implements ChatAgents {
   // Claims waiting replies while there is room: once each, oldest first, and what nobody asked for last. A routine's run
   // only while there is room for one: until then the ones after it go ahead.
   private kick(): void {
-    // A running job calls kick again when it frees its slot. At capacity there would be
-    // no await in the loop below, leaving a resolved promise in filling after finally.
-    if (this.stopped || !this.chat || !this.places.hasRoom) return
+    if (this.stopped || !this.chat) return
+    // The claim may be borrowing the last place. Remember new work in case its
+    // query returns no row and gives that place back.
     if (this.filling) {
       this.again = true
+      return
+    }
+    if (!this.places.hasRoom) {
       return
     }
     this.filling = (async () => {
