@@ -21,6 +21,7 @@ import { readableAttachments, reader } from "./history";
 import { everyReaderSees } from "./message-readers";
 import { isClientId } from "./message-receipts";
 import { messageById, messageReceipt } from "./message-store";
+import { sourceText } from "./reply-documents";
 
 interface Version {
   id: string;
@@ -72,21 +73,6 @@ async function versions(
   return visible
     .filter((p) => ids.has(p.id))
     .map(({ id: key, name }) => ({ id: key, name }));
-}
-
-export function sourceText(data: Buffer | undefined): string | undefined {
-  if (!data || data.includes(0)) {
-    return undefined;
-  }
-  try {
-    const text = new TextDecoder("utf-8", { fatal: true }).decode(data);
-    if (text.trim() && text.length <= AGENT_FILES.text) {
-      return text.replaceAll(/\r\n?/gu, "\n");
-    }
-  } catch {
-    return undefined;
-  }
-  return undefined;
 }
 
 async function accessible(c: PoolClient, personId: string, id: string) {

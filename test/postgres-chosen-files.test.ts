@@ -410,7 +410,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const ana = await joins(s);
       const c = await channel(s, [ana]);
       const outsider = await joins(s);
-      const code = Buffer.from("def area(n):\n    return n * n");
+      const code = Buffer.from("\n  def area(n):\n\n\n    return n * n\n");
       const source = randomUUID();
       const first = randomUUID();
       const agentId = c.agent.id;
@@ -476,7 +476,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const request = {
         clientId,
         threadId,
-        text: `@${c.agent.handle} area.py.txt line 1: rename\nline 2: multiply`,
+        text: `@${c.agent.handle} area.py.txt line 2: rename\nline 5: multiply`,
       };
       await c.asks(ana, [source], request);
       await c.asks(ana, [source], request);
@@ -486,10 +486,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
       expect(sent).toHaveLength(2);
       const turn = lastTurn(sent.at(-1));
-      expect(turn).toContain("line 1: rename");
-      expect(turn).toContain("line 2: multiply");
-      expect(turn).toContain("def area(n)");
-      expect(turn).toContain("return n * n");
+      expect(turn).toContain("line 2: rename");
+      expect(turn).toContain("line 5: multiply");
+      expect(sent.at(-1)?.input.at(-1)?.content).toContain(
+        JSON.stringify(code.toString())
+      );
       expect(turn).not.toContain(b64(PNG));
       await s.chat.setChannelPeople(
         { id: owner },

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { relatedPictures, sourceText } from "../src/core/postgres/file-change";
+import { relatedPictures } from "../src/core/postgres/file-change";
+import { sourceText } from "../src/core/postgres/reply-documents";
 import {
   changeMessage,
   forgetChanges,

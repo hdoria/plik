@@ -239,3 +239,19 @@ test("adds to the receipt of a round that it had files read, beside what it aske
     calls: [files, one, one],
   });
 });
+
+test("keeps source lines only for a chosen agent text after the same words were read", async () => {
+  const code = "\n  start\n\n\n  end\n";
+  const source = { ...file("work.py.txt", code), chosen: { byAgent: true } };
+  const cleaned = "start\n\n  end";
+  const files = [source, { ...source, chosen: { byAgent: false } }];
+  await expect(
+    told(files, async () => await Promise.resolve(cleaned))
+  ).resolves.toMatchObject([{ text: code }, { text: cleaned }]);
+  await expect(
+    told([source], async () => await Promise.resolve("start"))
+  ).resolves.toMatchObject([{ text: "start" }]);
+  await expect(
+    told([source], async () => await Promise.resolve(""))
+  ).resolves.toMatchObject([{ error: "unreadable" }]);
+});
