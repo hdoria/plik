@@ -319,4 +319,53 @@ describe('a tap the app gets to late', () => {
     await tap(today, 'Aprovar')
     expect([sent, told]).toEqual([['first'], []])
   })
+
+  // As React Native tells it on Android: what the first finger is on gets every finger of the gesture, and is pressed as the
+  // last one goes up. `left`: the ones still down.
+  describe('with two fingers on the screen', () => {
+    const [button, other] = [{ identifier: 0 }, { identifier: 1 }]
+    const down = (...touches: object[]) => followsFinger.onTouchStartCapture({ nativeEvent: { timestamp: now, touches } })
+    const up = (...left: object[]) => followsFinger.onTouchEnd({ nativeEvent: { touches: left } })
+    const orders: [string, () => void][] = [
+      ['the second one gone first', () => { down(button); now += 50; down(button, other); now += 50; up(button) }],
+      ['the first one gone first', () => { down(button); now += 50; down(button, other); now += 50; up(other) }],
+      ['the second one put down much later', () => { down(button); now += 700; down(button, other); up(button) }],
+      ['the second one put down twice', () => { down(button); down(button, other); up(button); now += 700; down(button, other); up(button) }],
+    ]
+
+    test.each(orders)('decides nothing when the first went down too early: %s', async (_how, fingers) => {
+      waits.proposals = [proposal('first')]
+      onScreen(today())
+      now += 100
+      fingers()
+      now += 900
+      await tap(today, 'Aprovar')
+      expect([sent, told]).toEqual([[], [IGNORED]])
+      up()
+    })
+
+    test.each(orders)('decides when the first went down in time: %s', async (_how, fingers) => {
+      waits.proposals = [proposal('first')]
+      onScreen(today())
+      now += 600
+      fingers()
+      now += 900
+      await tap(today, 'Aprovar')
+      expect([sent, told]).toEqual([['first'], []])
+      up()
+    })
+
+    test('the next tap is its own, with one finger, two or none', async () => {
+      waits.proposals = [proposal('first')]
+      onScreen(today())
+      now += 100
+      // Nobody hears these go up: what was under them left the screen.
+      down(button)
+      down(button, other)
+      now += 900
+      down(button)
+      await tap(today, 'Aprovar')
+      expect([sent, told]).toEqual([['first'], []])
+    })
+  })
 })
