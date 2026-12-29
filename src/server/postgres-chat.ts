@@ -605,10 +605,12 @@ export class PostgresChatPages {
     const current = () => revision === this.accessRevision
     this.staleAgentsThrough = this.chat.posted
     // At once, before anything is read (a caller may not wait): an opening read before this change is read again
-    // before it goes out, and what a line holds of agents' instructions and access goes. That opening, read again,
-    // has them as they are now; the news below follows it.
+    // before it goes out, and what a line holds of the people and of agents' instructions and access goes. That
+    // opening, read again, has them as they are now; the news below follows it. The people go only here: news about
+    // agents may come after a list read since, which stays.
     for (const line of this.lines.values()) {
       line.access++
+      line.held = line.held.filter((e) => e.type !== 'people')
       forgetAgentAccess(line)
     }
     try {
