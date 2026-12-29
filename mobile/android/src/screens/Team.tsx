@@ -38,7 +38,7 @@ import { PeopleContent } from './People';
 import { OpenRoutine, opens } from './OpenRoutine';
 import { RoutineEditor } from './RoutineEditor';
 import { DropdownMenu, MenuChoice, Refreshable, RoundInkButton, SegmentedTrack, SmallButton, TucanoSwitch, rememberHaptics } from './TeamKit';
-import { TeamMeeting, TeamWikiAdd, TeamWikiPart } from './TeamPending';
+import { TeamMeeting, TeamWikiAdd, TeamWikiPart, WikiAddSheet } from './TeamPending';
 
 const toucan = require('../../assets/toucan.png');
 
@@ -50,6 +50,8 @@ export function TeamScreen({ keyboardShown = false }: { keyboardShown?: boolean 
   const haptics = rememberHaptics();
   const { width } = useWindowDimensions();
   const [picked, setPart] = useState(0); // 0 Agentes, 1 Pessoas, 2 Wiki
+  // The keyboard hides the header and its menu. Keep the open note or link with the wiki instead.
+  const [addingWiki, setAddingWiki] = useState<'note' | 'link' | null>(null);
   const part = picked === 2 && !store.has('wiki') ? 0 : picked;
   const [creating, setCreating] = useState(false);
   const [meeting, setMeeting] = useState(false); // the Tuca making a new agent with you
@@ -74,7 +76,7 @@ export function TeamScreen({ keyboardShown = false }: { keyboardShown?: boolean 
             {part === 1 ? (
               startsInvites(store) ? <RoundInkButton icon={Icons.PersonAdd} label={t('Convidar')} onClick={() => setInviting(true)} /> : null
             ) : part === 2 ? (
-              <TeamWikiAdd />
+              <TeamWikiAdd onAdd={setAddingWiki} />
             ) : makesAgents ? (
               <View>
                 <RoundInkButton icon={Icons.Add} label={t('Novo agente')} onClick={() => setMenu(true)} />
@@ -105,7 +107,10 @@ export function TeamScreen({ keyboardShown = false }: { keyboardShown?: boolean 
           )}
         </Refreshable>
       ) : part === 2 ? (
-        <View style={{ flex: 1 }}><TeamWikiPart /></View>
+        <View style={{ flex: 1 }}>
+          <TeamWikiPart />
+          {addingWiki != null ? <WikiAddSheet kind={addingWiki} onDismiss={() => setAddingWiki(null)} /> : null}
+        </View>
       ) : (
         <Refreshable onRefresh={() => store.reload()} style={{ flex: 1 }}>
           {(refresh) => (

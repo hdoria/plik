@@ -362,13 +362,14 @@ async function readPicked(): Promise<[string, string] | null> {
  * changes waiting, the review, the sources, the wiki's model. The "+" round button, or an anchor of
  * the caller's (`anchor` gets the way to open the menu).
  */
-export function WikiAddMenu({ anchor }: { anchor?: ((open: () => void) => ReactNode) | null } = {}) {
+export function WikiAddMenu({ anchor, onAdd }: { anchor?: ((open: () => void) => ReactNode) | null; onAdd?: (kind: 'note' | 'link') => void } = {}) {
   const store = useStore();
   const nav = useNav();
   const T = useTheme();
   const success = rememberYouSuccess();
   const [open, setOpen] = useState(false);
   const [adding, setAdding] = useState<string | null>(null); // note, link
+  const add = onAdd ?? setAdding;
   const [frame, setFrame] = useState<Frame | null>(null);
   const box = useRef<ComponentRef<typeof View>>(null);
 
@@ -404,8 +405,8 @@ export function WikiAddMenu({ anchor }: { anchor?: ((open: () => void) => ReactN
       </View>
       <Dropdown open={open} onDismiss={close} anchor={frame}>
         <Text style={[body(12, 'semibold'), { color: T.text3, paddingHorizontal: 16, paddingVertical: 6 }]}>{t('Mandar pro curador')}</Text>
-        <MenuEntry title={t('Nota')} icon={Icons.EditNote} onClick={() => { close(); setAdding('note'); }} />
-        <MenuEntry title={t('Link')} icon={Icons.Link} onClick={() => { close(); setAdding('link'); }} />
+        <MenuEntry title={t('Nota')} icon={Icons.EditNote} onClick={() => { close(); add('note'); }} />
+        <MenuEntry title={t('Link')} icon={Icons.Link} onClick={() => { close(); add('link'); }} />
         <MenuEntry title={t('Arquivo')} icon={Icons.Description} onClick={() => { close(); file(); }} />
         <View style={{ height: 1, backgroundColor: T.border }} />
         <MenuEntry title={t('Mudanças')} icon={Icons.Inbox} onClick={() => { close(); nav.open(Route.WikiChanges); }} />
