@@ -35,10 +35,10 @@ import { fakeSmtp } from "./helpers/fake-smtp";
 import type { FakeSmtp } from "./helpers/fake-smtp";
 
 // What the disk answers to what would change the folder of the alerts, and to
-// which of it.
+// which of it. The folder in memory takes all, unless a test says otherwise.
 const storage = vi.hoisted(() => ({
   code: "",
-  refuses: (_what: string): boolean => true,
+  refuses: (what: string): boolean => what !== "write in memory",
 }));
 const change = vi.hoisted(() => (what: string): void => {
   if (storage.code !== "" && storage.refuses(what)) {
@@ -66,9 +66,7 @@ vi.mock(import("../ops/installation"), async (importOriginal) => {
       };
     },
     writeFile: (file, ...rest) => {
-      if (file.endsWith("_alerts/state.json")) {
-        change("write");
-      }
+      change(file.endsWith("_alerts/state.json") ? "write" : "write in memory");
       real.writeFile(file, ...rest);
     },
   };
@@ -184,7 +182,7 @@ describe.skipIf(process.platform === "win32")("the alerts of a host", () => {
     now = START;
     said = [];
     storage.code = "";
-    storage.refuses = () => true;
+    storage.refuses = (what) => what !== "write in memory";
     mkdirSync(folder(), { mode: 0o755 });
     configure(...lines());
   });
@@ -248,6 +246,7 @@ describe.skipIf(process.platform === "win32")("the alerts of a host", () => {
       at: now,
       entries: [],
       format: 1,
+      gaps: [5, 5, 1 / 6, 5, 5].map((minutes) => minutes * MINUTE),
       slugs: ["acme", "globex"],
     });
   });
@@ -501,6 +500,19 @@ describe.skipIf(process.platform === "win32")("the alerts of a host", () => {
     expect(subjects()).toStrictEqual(["PopOS: gone: acme"]);
   });
 
+  it("one that is gone is told once, also by a run that couldn't look", async () => {
+    await run(WELL);
+    await run({ globex: {} });
+    smtp.refuse("451 later");
+    await expect(run({ globex: {} })).resolves.toBeFalsy();
+    smtp.refuse(undefined);
+    await fail(new Error("the root can't be read"));
+    await run({ globex: {} });
+    await run({ globex: {} });
+    await run({ globex: {} });
+    expect(subjects()).toStrictEqual(["PopOS: gone: acme"]);
+  });
+
   it("goes on from what the first version of the alerts kept", async () => {
     const entry = {
       at: START - 60 * MINUTE,
@@ -575,7 +587,7 @@ describe.skipIf(process.platform === "win32")("the alerts of a host", () => {
     smtp.refuse(`535 5.7.8 not with ${PASSWORD}`);
     await expect(run(DOWN)).resolves.toBeFalsy();
     expect(said).toStrictEqual([
-      `The email did not go, so the next run sends it again. 127.0.0.1:${smtp.port}, signing in: it answered 535 5.7.8`,
+      `The email did not go, so a later run sends it again. 127.0.0.1:${smtp.port}, signing in: it answered 535 5.7.8`,
     ]);
     smtp.refuse(undefined);
     await expect(run(DOWN)).resolves.toBeTruthy();
@@ -618,6 +630,46 @@ describe.skipIf(process.platform === "win32")("the alerts of a host", () => {
       "PopOS: problem: acme (server)",
     ]);
   });
+
+  it("a mail server that never says that it took an email isn't given it at every run", async () => {
+    await run(DOWN);
+    smtp.hangUp(true);
+    const minutes: number[] = [];
+    for (let i = 0; i < 13; i += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      await expect(run(DOWN)).resolves.toBeFalsy();
+      minutes.push(...mails().map(() => i * 5));
+    }
+    expect(minutes).toStrictEqual([0, 5, 60]);
+    smtp.hangUp(false);
+    for (let i = 0; i < 24; i += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      await run(DOWN);
+    }
+    expect(subjects()).toStrictEqual(["PopOS: problem: acme (server)"]);
+  });
+
+  it.each([5, 12, 20])(
+    "an email that was going when the run was killed goes with the first run, %d minutes later",
+    async (after) => {
+      await run(DOWN);
+      const stop = new AbortController();
+      storage.code = "ENOSPC";
+      storage.refuses = (what) => {
+        if (what === "write") {
+          stop.abort(new Error("Killed"));
+        }
+        return false;
+      };
+      await expect(
+        run(DOWN, 5 * MINUTE, { signal: stop.signal })
+      ).rejects.toThrow("Killed");
+      storage.code = "";
+      await run(DOWN, after * MINUTE);
+      await run(DOWN);
+      expect(subjects()).toStrictEqual(["PopOS: problem: acme (server)"]);
+    }
+  );
 
   it("a run that is stopped forgets nothing and leaves the turn to the next", async () => {
     await run(DOWN);
@@ -748,6 +800,17 @@ describe.skipIf(process.platform === "win32")("the alerts of a host", () => {
     expect(subjects()).toStrictEqual(["PopOS: over: this host (alerts)"]);
     expect(readdirSync(memory)).toStrictEqual([]);
     expect(keptIn()).toMatchObject({ entries: [], slugs: ["globex"] });
+  });
+
+  it("a folder in memory that stops taking it ends with an error", async () => {
+    await serve(WELL);
+    storage.code = "EROFS";
+    await serve(WELL);
+    await expect(serve(WELL)).resolves.toBeTruthy();
+    expect(subjects()).toStrictEqual(["PopOS: problem: this host (alerts)"]);
+    storage.refuses = () => true;
+    await expect(serve(WELL)).resolves.toBeFalsy();
+    expect(mails()).toStrictEqual([]);
   });
 
   it("a disk that is well again is known without Docker", async () => {
@@ -886,11 +949,15 @@ describe.skipIf(process.platform === "win32")("the alerts of a host", () => {
     expect(readdirSync(memory).toSorted()).toStrictEqual(["file", "link"]);
   });
 
-  // Of the repository's timer, a slower one, and others that people write.
-  it.each([5, 5.3, 6, 10, 15, 30])(
-    "with nowhere to keep what was told, a run every %d minutes tells about once an hour",
+  // Of the repository's timer, which takes from 5 to 7 minutes, and others that
+  // people write.
+  it.each([1, 5, 5.3, 6, 6.5, 10, 12, 15, 25, 30, 60])(
+    "with nowhere to keep what was told, a run every %d minutes tells at once and then about once an hour",
     async (every) => {
-      await run(WELL);
+      for (let i = 0; i < 4; i += 1) {
+        // eslint-disable-next-line no-await-in-loop
+        await run(WELL, every * MINUTE);
+      }
       storage.code = "ENOSPC";
       const at: number[] = [];
       for (let after = every; after <= 6 * 60; after += every) {
@@ -901,13 +968,76 @@ describe.skipIf(process.platform === "win32")("the alerts of a host", () => {
         }
       }
       const waits = at.map((minute, i) => minute - (at[i - 1] ?? 0));
-      expect(Math.max(...waits)).toBeLessThanOrEqual(66);
+      expect(waits[0]).toBe(every);
+      expect(Math.max(...waits)).toBeLessThanOrEqual(60 + every);
       expect(at.length).toBeLessThanOrEqual(8);
-      // The timer's first run tells at once.
-      expect(waits[0]).toBe(every < 10 ? every : 60);
       expect(said.at(-1)).toMatch(/^(?:Told |No email goes now)/u);
     }
   );
+
+  it("a run by hand at another minute doesn't silence a timer of once an hour", async () => {
+    for (let i = 0; i < 3; i += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      await run(WELL, 60 * MINUTE);
+    }
+    await run(WELL, 30 * MINUTE);
+    storage.code = "EROFS";
+    for (let i = 0; i < 24; i += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      await run(DOWN, (i === 0 ? 30 : 60) * MINUTE);
+      expect(mails()).toHaveLength(1);
+    }
+  });
+
+  it("a host that was off for a night isn't one whose timer is slow", async () => {
+    for (let i = 0; i < 4; i += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      await run(WELL);
+    }
+    await run(WELL, 9 * 60 * MINUTE);
+    storage.code = "EROFS";
+    for (let i = 0; i < 13; i += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      await run(DOWN);
+    }
+    expect(mails()).toHaveLength(2);
+  });
+
+  it.each([
+    ["can't be read", "{"],
+    ["was never there", undefined],
+    ["is of the first version", JSON.stringify({ entries: [], format: 1 })],
+  ])(
+    "with nowhere to keep it and a record that %s, no run holds its email",
+    async (_what, kept) => {
+      if (kept !== undefined) {
+        writeFileSync(state(), kept);
+      }
+      storage.code = "EROFS";
+      // On the hour, and then at 17 minutes past it.
+      for (const minutes of [60, 60, 17, 60, 60]) {
+        // eslint-disable-next-line no-await-in-loop
+        await expect(run(DOWN, minutes * MINUTE)).resolves.toBeFalsy();
+        expect(mails()).toHaveLength(1);
+      }
+    }
+  );
+
+  it("an email of a run that keeps nothing doesn't say that what ended is still wrong", async () => {
+    await run(DOWN);
+    await run(DOWN);
+    expect(subjects()).toStrictEqual(["PopOS: problem: acme (server)"]);
+    storage.code = "ENOSPC";
+    await run(WELL);
+    const [mail] = mails();
+    expect(mail?.subject).toBe("PopOS: problem: this host (alerts)");
+    expect(mail?.text).not.toContain("server: missing");
+    // And its end is told once the disk takes it.
+    storage.code = "";
+    await run(WELL);
+    await run(WELL);
+    expect(subjects()).toStrictEqual(["PopOS: over: acme (server)"]);
+  });
 
   it("says in that email why it comes again", async () => {
     await run(WELL);

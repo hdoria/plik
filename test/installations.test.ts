@@ -237,8 +237,8 @@ esac
   );
   return await new Promise((resolve) => {
     execFile(
-      "npx",
-      ["-y", "tsx@4.23.16", "ops/installations.ts", "--root", root, ...args],
+      "npm",
+      ["run", "--silent", "installations", "--", "--root", root, ...args],
       {
         cwd: REPO,
         env: {
@@ -918,6 +918,17 @@ describe.skipIf(process.platform === "win32")(
       expect(third.out).toContain("What was told can't be kept on the disk: ");
       expect(third.code).toBe(0);
       expect(readdirSync(memory)).toHaveLength(1);
+      // Nor npm's cache nor the temporary folder take anything, as when all is
+      // on one disk. npx would end before the command.
+      const closed = path.join(base, "closed");
+      mkdirSync(closed, { mode: 0o500 });
+      vi.stubEnv("TMPDIR", closed);
+      writeFileSync(path.join(base, "bin", "npx"), "#!/bin/sh\nexit 9\n", {
+        mode: 0o755,
+      });
+      const fourth = await run("--alert");
+      expect(fourth.out).toContain("What was told can't be kept on the disk: ");
+      expect(fourth.code).toBe(0);
       const tried = await run("--alert-test");
       expect(tried.out).toBe("Sent a test to ops@example.com\n");
       expect(tried.code).toBe(0);

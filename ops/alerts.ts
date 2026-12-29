@@ -27,6 +27,7 @@ import type { Email, Sending } from "./smtp";
 // still doesn't. An update, or a site that missed one answer, tells nobody. The
 // timer runs every 5 minutes.
 const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
 const LATER = 4 * MINUTE;
 // Of what is kept between runs.
 const FORMAT = 1;
@@ -65,9 +66,11 @@ interface Kept {
   // that of two the newest is known.
   at: number;
   entries: Entry[];
+  // How long the last runs were apart, which says how often the timer runs.
+  gaps: number[];
   // The installations that were there.
   slugs: string[];
-  // Since when an email goes without a run that could write down how it ended.
+  // Since when it isn't known whether an email went.
   telling?: number | undefined;
 }
 
@@ -332,19 +335,21 @@ const isEntry = (value: unknown): value is Entry => {
   );
 };
 
-// `at` and `slugs` are missing in what the first version of the alerts kept.
+// The first version of the alerts kept only `entries`.
 const isKept = (
   value: unknown
 ): value is Partial<Kept> & Pick<Kept, "entries"> => {
   const one: Partial<Record<"format" | keyof Kept, unknown>> =
     typeof value === "object" && value !== null ? value : {};
-  const { at = 0, entries, format, slugs = [], telling = 0 } = one;
+  const { at = 0, entries, format, gaps = [], slugs = [], telling = 0 } = one;
   return (
     format === FORMAT &&
     Array.isArray(entries) &&
     entries.every(isEntry) &&
     isTime(at) &&
     isTime(telling) &&
+    Array.isArray(gaps) &&
+    gaps.every(isTime) &&
     Array.isArray(slugs) &&
     slugs.every((slug) => typeof slug === "string")
   );
@@ -360,7 +365,7 @@ function keptIn(file: string, now: number): Kept | undefined {
   if (!isKept(kept)) {
     return undefined;
   }
-  const { at = 0, entries, slugs = [], telling } = kept;
+  const { at = 0, entries, gaps = [], slugs = [], telling } = kept;
   return {
     at,
     // A clock that was ahead must not hold one back.
@@ -369,6 +374,7 @@ function keptIn(file: string, now: number): Kept | undefined {
       at: Math.min(one.at, now),
       wellAt: one.wellAt === null ? null : Math.min(one.wellAt, now),
     })),
+    gaps,
     slugs: [
       ...new Set([...slugs, ...entries.flatMap(({ slug }) => slug ?? [])]),
     ],
@@ -389,7 +395,7 @@ function lastKept(files: string[], now: number, d: Deps): Kept {
   for (const file of there) {
     d.say(`${file} can't be read, so what is still wrong is told again`);
   }
-  return { at: 0, entries: [], slugs: [] };
+  return { at: 0, entries: [], gaps: [], slugs: [] };
 }
 
 // Where to keep it while the disk doesn't. Only in a folder of this user alone:
@@ -432,14 +438,37 @@ function dropSpare(spare: string | undefined): void {
 }
 
 // With no way to know what was told, only the clock can space the emails: the
-// first run after the last thing that was kept, and then about one an hour. It
-// counts from a time when a run was there, so any timer gets to it.
-const isTimeToRepeat = (since: number): boolean => {
+// first run after the last thing that was kept, and then the one nearest to each
+// whole hour from it. Which run is the nearest depends on how often they come,
+// the usual gap between them: one by hand, or a night with the host off, doesn't
+// change it. When that isn't known, every run tells, or a slow timer never would.
+function isTimeToRepeat(since: number, gaps: number[]): boolean {
+  const usual = gaps.toSorted((one, other) => one - other)[
+    Math.floor(gaps.length / 2)
+  ];
+  if (usual === undefined) {
+    return true;
+  }
   const age = Math.abs(since);
-  return (
-    age < 10 * MINUTE || (age + MINUTE) % (60 * MINUTE) < LATER + 2 * MINUTE
-  );
-};
+  const fromTheHour = Math.abs(age - Math.round(age / HOUR) * HOUR);
+  // Not all gaps are the same, so a little more than one gap and than half.
+  return age < 1.8 * usual || fromTheHour < 0.6 * usual;
+}
+
+// Whether this run leaves its email to another one.
+function isHeld(last: Kept, isSaved: boolean, now: number): boolean {
+  // The run before this one was killed with its email on the way.
+  if (isSaved && last.telling === last.at) {
+    return false;
+  }
+  const since = last.telling ?? (isSaved ? undefined : last.at);
+  return since !== undefined && !isTimeToRepeat(now - since, last.gaps);
+}
+
+function gapsAfter({ at, gaps }: Kept, now: number): number[] {
+  const gap = now - at;
+  return at > 0 && gap > 0 ? [...gaps, gap].slice(-5) : gaps;
+}
 
 // No installation can have this name, since a slug has no underscore.
 const folderIn = (root: string): string => path.join(root, "_alerts");
@@ -488,20 +517,25 @@ async function read(
   }
 }
 
-// Whether it went.
-async function send(mail: MailConfig, email: Email, d: Deps): Promise<boolean> {
+// Whether it went. It may have when the server took all of it and the answer
+// was lost.
+async function send(
+  mail: MailConfig,
+  email: Email,
+  d: Deps
+): Promise<"no" | "perhaps" | "yes"> {
   try {
     await sendEmail(mail, email, d);
     d.say(`Told ${email.to}: ${email.subject}`);
-    return true;
+    return "yes";
   } catch (error) {
     if (!(error instanceof NotSentError)) {
       throw error;
     }
     d.say(
-      `The email ${error.perhaps ? "may not have gone" : "did not go"}, so the next run sends it again. ${error.message}`
+      `The email ${error.perhaps ? "may not have gone" : "did not go"}, so a later run sends it again. ${error.message}`
     );
-    return false;
+    return error.perhaps ? "perhaps" : "no";
   }
 }
 
@@ -530,6 +564,8 @@ export async function alert(
     const last = lastKept(files, now, d);
     const reading = withGone(measured, last.slugs, root);
 
+    const gaps = gapsAfter(last, now);
+    let slugs = reading.slugs ?? last.slugs;
     let { at } = last;
     // Why it wasn't kept, if it wasn't.
     const keep = (
@@ -538,8 +574,7 @@ export async function alert(
       telling?: number
     ): string | undefined => {
       at = Math.max(now, at + 1);
-      const slugs = reading.slugs ?? last.slugs;
-      const kept: Kept = { at, entries, slugs, telling };
+      const kept: Kept = { at, entries, gaps, slugs, telling };
       try {
         writeFile(
           where,
@@ -579,34 +614,43 @@ export async function alert(
       isSaved = spare !== undefined && keepFirst(spare, entries) === undefined;
     }
     if (!isSaved) {
-      // No later run will know that this one found it.
+      // No later run will know what this one found, nor what it found no more.
       entries = entriesWith(
         `what was told can't be kept, so until that is repaired an email like this one comes about once an hour, with all that is wrong by then: ${why}`
-      ).map((one) => (one.stage === "new" ? { ...one, stage: "due" } : one));
+      )
+        .map((one): Entry =>
+          one.stage === "new" ? { ...one, stage: "due" } : one
+        )
+        .filter(({ wellAt }) => wellAt !== now);
     }
 
     const news = newsIn(entries, reading, now);
     if (!isNews(news)) {
-      return true;
+      return isSaved;
     }
-    const since = last.telling ?? (isSaved ? undefined : last.at);
-    if (since !== undefined && !isTimeToRepeat(now - since)) {
+    if (isHeld(last, isSaved, now)) {
       d.say(
         "No email goes now, because it isn't known what the last ones told. Until it is, one goes about once an hour"
       );
       return false;
     }
     const email = emailOf(news, { now, root, slugs: reading.slugs ?? [] });
-    const isSent = await send(mail, { ...email, to }, d);
+    const went = await send(mail, { ...email, to }, d);
     if (!isSaved) {
       return false;
     }
-    const left = isSent ? entriesOnceTold(news) : entries;
-    if (files.every((where) => keep(where, left) !== undefined)) {
+    if (went === "yes") {
+      entries = entriesOnceTold(news);
+      slugs = slugs.filter(
+        (slug) => !news.gone.some((one) => one.slug === slug)
+      );
+    }
+    const telling = went === "perhaps" ? (last.telling ?? now) : undefined;
+    if (files.every((where) => keep(where, entries, telling) !== undefined)) {
       d.say("How this email ended can't be kept, so it may come again");
       return false;
     }
-    return isSent;
+    return went === "yes";
   } finally {
     if (done) {
       ifItFits(done);
