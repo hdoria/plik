@@ -8,7 +8,60 @@ const HOME = "f".repeat(43);
 const acme = new Pairing({ code: CODE, origin: "https://acme.example" });
 const other = new Pairing({ code: CODE, origin: "https://other.example" });
 
+const linkTo = (host: string, code = CODE): string =>
+  `tucano://connect?url=${encodeURIComponent(`https://${host}`)}&code=${code}`;
+
 // The same as in the iPhone's LinkDeskTests.swift.
+describe("the question about a link from outside", () => {
+  let drawn: number;
+  let desk: LinkDesk;
+  beforeEach(() => {
+    drawn = 0;
+    desk = new LinkDesk(() => {
+      drawn += 1;
+    });
+    desk.asks(acme);
+  });
+
+  it("is about the same link until it closes, and the last one that came is read after", () => {
+    const { question } = desk;
+    expect([question?.link, desk.busy, drawn]).toStrictEqual([acme, false, 1]);
+    desk.waits(linkTo("one.example"));
+    desk.waits(linkTo("other.example"));
+    expect(desk.question).toBe(question);
+    desk.closed();
+    expect([desk.question, drawn]).toStrictEqual([null, 2]);
+    expect(desk.turn()).toBe(linkTo("other.example"));
+    expect(desk.turn()).toBeNull();
+  });
+
+  it("doesn't come twice for the same link", () => {
+    desk.waits(linkTo("acme.example"));
+    desk.waits(linkTo("ACME.example:443"));
+    expect(desk.turn()).toBeNull();
+  });
+
+  it("is another for another code of the same server, and for the same link once more", () => {
+    const newer = linkTo("acme.example", "d".repeat(32));
+    desk.waits(newer);
+    expect(desk.turn()).toBe(newer);
+    const first = desk.question?.id;
+    desk.closed();
+    desk.asks(acme);
+    expect(desk.question?.id).not.toBe(first);
+  });
+
+  it("is followed by no other to the server that this phone just connected to", () => {
+    desk.waits(linkTo("acme.example", "d".repeat(32)));
+    desk.connected("https://other.example");
+    desk.connected("https://acme.example");
+    expect(desk.turn()).toBeNull();
+    desk.waits(linkTo("other.example"));
+    desk.connected("https://acme.example");
+    expect(desk.turn()).toBe(linkTo("other.example"));
+  });
+});
+
 describe("a link from outside, once the person agreed to its address", () => {
   let asked: string[];
   let used: Pairing[];
