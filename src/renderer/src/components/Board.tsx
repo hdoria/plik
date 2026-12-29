@@ -17,6 +17,7 @@ import { dropRepeats } from '../held-key'
 import { saveTaskOnce } from '../made-once'
 import { isRepeat, ownClick } from '../repeat-click'
 import { cardAt, useBoardFocus } from '../use-board-focus'
+import { PRESS_SLACK, useCardPress } from '../use-card-press'
 import { useRequestFocus } from '../use-request-focus'
 import { answerDecision, cancelQuestion, continueRun, getState, isTeam, loadTasks, navigate, openThread, personName, retryRun, sendMessage, stopRun, submitDecisions, toast, useStore, useWholeSteps, type Agent, type Conversation, type State } from '../store'
 import { onPostgres, serves } from '../served'
@@ -226,6 +227,7 @@ export function BoardPage(): ReactNode {
   const root = useRef<HTMLDivElement>(null)
   const colsRef = useRef<HTMLDivElement>(null)
   const { last: lastFocus, mark, marked, watch } = useBoardFocus(colsRef, open)
+  const { presses } = useCardPress()
   const addRef = useRef<HTMLInputElement>(null)
   const searchRef = useRef<HTMLInputElement>(null)
 
@@ -414,7 +416,7 @@ export function BoardPage(): ReactNode {
       const d = drag.current
       if (!d) return
       if (!d.on) {
-        if (Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < 5) return
+        if (Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < PRESS_SLACK) return
         d.on = true
         const r = d.el.getBoundingClientRect()
         d.dx = d.x0 - r.left
@@ -772,7 +774,7 @@ export function BoardPage(): ReactNode {
         )}
       </div>
       <div className="bd-wrap" onPointerDown={(e) => open && !(e.target as HTMLElement).closest('[data-card], button, input, a') && closeBeside()}>
-        <div className="bd-cols" ref={colsRef} {...watch}>
+        <div className="bd-cols" ref={colsRef} {...watch} {...presses}>
           {COLS.map((col) => {
             const n = col.id === 'todo' ? shownTasks.length + shownRoutines.length : shownCards.filter((c) => c.column === col.id).length
             return (
