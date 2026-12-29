@@ -52,7 +52,7 @@ interface Asked {
 interface Opening extends Asked {
   // The folder, instead of the document in it.
   head?: boolean;
-  // How long after it is open the page is first drawn, in milliseconds.
+  // How long what moves in the page is held once it is open, in milliseconds.
   late?: number;
   width: number;
 }
@@ -62,6 +62,11 @@ const hold = async (page: Page): Promise<() => Promise<void>> => {
   await pace.send("Animation.enable");
   await pace.send("Animation.setPlaybackRate", { playbackRate: 0 });
   return async () => {
+    // Not seen yet: it was held.
+    const seen = await page
+      .locator(".dc-doc")
+      .evaluate((held) => getComputedStyle(held).opacity);
+    expect(seen).toBe("0");
     await pace.send("Animation.setPlaybackRate", { playbackRate: 1 });
   };
 };
