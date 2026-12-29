@@ -300,7 +300,7 @@ describe.skipIf(!builtServerReady)("the link in an invite's email", () => {
 
       // Still in on that browser, the button opens the app.
       const link = await linkTo(used.email);
-      await theirs.goto(link);
+      await firstNavigation(theirs, link);
       await theirs.getByRole("link", { name: "Entrar com meu e-mail" }).click();
       await theirs.waitForURL(`${server.url}/?lang=pt`);
       await expect(theirs.locator("#email").count()).resolves.toBe(0);

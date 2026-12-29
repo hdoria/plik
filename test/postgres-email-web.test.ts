@@ -18,7 +18,7 @@ import type { FakeMail, FakeSmtp } from "./helpers/fake-smtp";
 import { firstNavigation } from "./helpers/first-navigation";
 import { withoutFirstSetup } from "./helpers/first-setup";
 import { losingDoor } from "./helpers/lost-answer";
-import { pageErrors } from "./helpers/page-errors";
+import { errorsByCase } from "./helpers/page-errors";
 import { pastTheEdge } from "./helpers/past-the-edge";
 import { openPage, waitFor } from "./helpers/postgres-page";
 import { withoutTabId } from "./helpers/tab-ids";
@@ -49,7 +49,7 @@ let smtp: FakeSmtp;
 let browser: Browser;
 // Every address the browser asked for, and what went wrong on its pages.
 const visited: string[] = [];
-const problems: (() => string[])[] = [];
+const errors = errorsByCase();
 
 // The first thing the app asks for.
 const opens = (request: Request): boolean =>
@@ -93,7 +93,7 @@ async function newPage(width = 1280): Promise<Page> {
   page.on("request", (request) => {
     visited.push(request.url());
   });
-  problems.push(pageErrors(page));
+  errors.watch(page);
   return page;
 }
 
@@ -256,6 +256,7 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
   afterEach(() => {
     smtp.hangUp(false);
     smtp.refuse(undefined);
+    errors.check();
   });
 
   afterAll(async () => {
@@ -576,7 +577,6 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
       await desk.locator(APP).waitFor();
       await desk.unrouteAll({ behavior: "ignoreErrors" });
       expect(asked).toBeGreaterThan(1);
-      expect(problems.flatMap((ofPage) => ofPage())).toStrictEqual([]);
       await desk.context().close();
     },
     LATE
@@ -606,7 +606,6 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
       await desk.locator(APP).waitFor();
       await desk.unrouteAll({ behavior: "ignoreErrors" });
       expect(answers).toContain(204);
-      expect(problems.flatMap((ofPage) => ofPage())).toStrictEqual([]);
       await desk.context().close();
     },
     LATE
@@ -1083,6 +1082,5 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
     ]) {
       expect(kept).not.toContain(secret);
     }
-    expect(problems.flatMap((ofPage) => ofPage())).toStrictEqual([]);
   });
 });
