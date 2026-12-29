@@ -289,7 +289,10 @@ struct ProposalView: View {
         return Text(verbatim: "\(title). \(heading(what, name)): \(card.brief)")
     }
 
-    private func say(_ words: String) { UIAccessibility.post(notification: .announcement, argument: words) }
+    /// `after`: after what is being said, and not in place of it.
+    private func say(_ words: String, after: Bool = false) {
+        UIAccessibility.post(notification: .announcement, argument: NSAttributedString(string: words, attributes: [.accessibilitySpeechQueueAnnouncement: after]))
+    }
 
     private func whole(_ p: ToolProposal, open: @escaping () -> Void) -> some View {
         Button("Ver tudo", action: open).buttonStyle(.quiet).accessibilityLabel(named(String(localized: "Ver tudo"), p))
@@ -298,8 +301,7 @@ struct ProposalView: View {
     /// It came in place of a button. On a card that comes with it, it is read as the rest of the card.
     private func sayHeld(_ held: Held?) {
         guard let held, tabShown, inSight, heldSaid.first(held, at: ProcessInfo.processInfo.systemUptime) else { return }
-        // After what is being said, as of the same pause over the field (Paused.swift), and not in place of it.
-        UIAccessibility.post(notification: .announcement, argument: NSAttributedString(string: held.words, attributes: [.accessibilitySpeechQueueAnnouncement: true]))
+        say(held.words, after: true) // the same pause may be said over the field (Paused.swift)
     }
 
     @ViewBuilder private func actions(_ p: ToolProposal, _ shown: ToolProposal, _ texts: [String: String], held: Held?, approve: Bool, open: @escaping () -> Void) -> some View {
