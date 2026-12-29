@@ -237,7 +237,7 @@ function ownAccess(method: string, person: Person, params: unknown): ((viewer: P
 // Calls after which someone may read what a person without access left there, and so need their name.
 const SHOWS_OTHERS: ReadonlySet<string> = new Set<Method>(['setChannelPeople', 'docFolderSave', 'docFolderRemove', 'docMove'])
 
-// How many times an opening is read again while its person keeps losing conversations meanwhile.
+// How many times to read an opening or history while access keeps changing.
 const OPENING_TRIES = 5
 
 // How many openings are read at a time, for the whole server. One opening holds everything its person may read in
@@ -850,8 +850,9 @@ export class PostgresChatPages {
           size: text.length,
           go: (over, counts) => {
             let turn: Give | undefined
-            let { access } = line
             const history = method === 'olderMessages' || method === 'threadMessages'
+            const end = came + this.room.lineWaitMs
+            let { access } = line
             const done = (): void => {
               turn?.()
               over()
@@ -864,29 +865,42 @@ export class PostgresChatPages {
               above: this.room.callBytes,
               count: counts,
               wait: async (bytes) => {
-                turn = await this.largeTurn(line, person, came + this.room.lineWaitMs)
+                turn = await this.largeTurn(line, person, end)
                 ;({ access } = line)
                 counts(bytes)
               }
             } : undefined
-            void this.answer(person, method, call.params, line.device, large).then(
-              (result) => {
-                if (history && access !== line.access) {
-                  failed(LEFT)
-                  return
+            const send = (attempt: number): void => {
+              void this.answer(person, method, call.params, line.device, large).then(
+                (result) => {
+                  if (history && access !== line.access) {
+                    // A roster refresh or leaving another channel also changes access. Read afresh, giving back
+                    // this turn before asking for another under the original deadline.
+                    if (attempt >= OPENING_TRIES || this.opensNoMore(line) || Date.now() >= end) {
+                      failed(LEFT)
+                      return
+                    }
+                    turn?.()
+                    turn = undefined
+                    counts(0)
+                    ;({ access } = line)
+                    send(attempt + 1)
+                    return
+                  }
+                  // A call whose answer can't be written out must still give back its place.
+                  try {
+                    reply(line, { id, result }, done, NEVER_WAITS.has(method))
+                  } catch (error) {
+                    failed(error)
+                  }
+                },
+                (error: unknown) => {
+                  // Keep the retry response when the person lost this conversation during the first read.
+                  failed(attempt > 1 && isRefusal(error) ? LEFT : error)
                 }
-                // An answer that can't be written out is told as a failure too: the call must not keep its place, nor its
-                // page wait.
-                try {
-                  reply(line, { id, result }, done, NEVER_WAITS.has(method))
-                } catch (error) {
-                  failed(error)
-                }
-              },
-              (error: unknown) => {
-                failed(error)
-              }
-            )
+              )
+            }
+            send(1)
           },
           // It waited longer than a phone app waits for a call: not run behind its back. Told as a failure: nobody said
           // no to it, and a phone app takes what it shows away on a no.

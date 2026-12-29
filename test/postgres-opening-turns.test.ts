@@ -269,6 +269,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           };
         },
         chat: pages.chat,
+        peopleChanged: pages.peopleChanged.bind(pages),
         logged: () => logged,
         // One more method its pages may call.
         register: (method: Method, answer: PostgresMethod): void => {
@@ -1658,6 +1659,62 @@ process.once("disconnect", () => process.exit());`
         L("core.people.thatConversationBelongsTo")
       );
       expect(refused).not.toHaveProperty("code");
+    }, 60_000);
+
+    it("keeps a small page readable when its reader leaves another channel", async () => {
+      const s = await server({ room: PAGES });
+      const boss = await s.page(owner);
+      const room = await boss.call<string>("createChannel", {
+        name: "other channel",
+        people: [owner.id, member.id],
+      });
+      const page = await s.page(member);
+      const open = await hold();
+      const asked = page.call("olderMessages", pageOf("conversation-short"));
+      await reads(1);
+      await boss.call("setChannelPeople", { id: room, people: [owner.id] });
+      await open();
+      await expect(asked).resolves.toMatchObject({
+        messages: [{ id: "short-1" }],
+        since: 0,
+      });
+    }, 60_000);
+
+    it("keeps a large thread readable across a roster refresh and returns its turn", async () => {
+      const s = await server({ room: PAGES });
+      const page = await s.page(member);
+      const open = await hold();
+      const asked = page.call("threadMessages", { rootId: "long-1" });
+      await reads(1);
+      await s.peopleChanged();
+      await open();
+      await expect(asked).resolves.toMatchObject([
+        { id: "long-1" },
+        { id: "long-2" },
+      ]);
+      await expect(s.read()).resolves.toBe("");
+    }, 60_000);
+
+    it("stops rereading history when the roster keeps changing", async () => {
+      const s = await server({ room: PAGES });
+      const page = await s.page(member);
+      const read = s.chat.olderMessages.bind(s.chat);
+      const spy = vi.spyOn(s.chat, "olderMessages");
+      spy.mockImplementation(async (...args) => {
+        const result = await read(...args);
+        if (spy.mock.calls.length <= 5) {
+          await s.peopleChanged();
+        }
+        return result;
+      });
+      try {
+        await expect(
+          page.call("olderMessages", pageOf("conversation-short"))
+        ).rejects.toMatchObject(AGAIN);
+        expect(spy).toHaveBeenCalledTimes(5);
+      } finally {
+        spy.mockRestore();
+      }
     }, 60_000);
 
     it("lets no history answer out if access changed after its read started", async () => {
