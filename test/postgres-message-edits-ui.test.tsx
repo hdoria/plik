@@ -445,6 +445,46 @@ describe("archiving a thread", () => {
     });
   });
 
+  it("keeps the draft in an archived Leve panel while another person brings the thread back", async () => {
+    const first = { ...mine, conversationId: dm.id };
+    await show(
+      [
+        { ...first, threadArchivedAt: 20 },
+        { ...reply, conversationId: dm.id },
+      ],
+      { conversation: dm, light: true }
+    );
+    await act(async () => {
+      root.render(<LeveConversation id={dm.id} Replies={Replies} />);
+    });
+    await click(
+      document.querySelector<HTMLButtonElement>(".thread-shelved__open")
+    );
+    const selector = ".lvt-replies .composer__field textarea";
+    const draft = document.querySelector<HTMLTextAreaElement>(selector);
+    expect(draft).not.toBeNull();
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        window.HTMLTextAreaElement.prototype,
+        "value"
+      )!.set!.call(draft, "A draft");
+      draft!.dispatchEvent(new window.Event("input", { bubbles: true }));
+    });
+    await changed(first);
+    expect(document.querySelector<HTMLTextAreaElement>(selector)?.value).toBe(
+      "A draft"
+    );
+    await click(
+      within(
+        document.querySelector(".lvt-replies"),
+        L("ui.leve.team.group.closeTheReplies")
+      )
+    );
+    expect(store.getState().panel).toBeNull();
+    await changed({ ...first, threadArchivedAt: 22 });
+    expect(document.querySelector(".lvt-replies")).toBeNull();
+  });
+
   it("keeps an open direct thread inline in Leve", async () => {
     await show(
       [

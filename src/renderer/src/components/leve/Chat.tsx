@@ -112,7 +112,7 @@ export function LeveConversation({ id, focus, Replies }: { id: string; focus?: s
   const study = colleague?.specialty?.threadId
   const shown = study ? opening.filter((m) => m.id !== study && m.threadId !== study) : opening
   // Studying and nothing said yet: no "write what you need" over a field that isn't there.
-  const thread = useStore((s) => s.panel?.kind === 'thread' ? s.panel.id : undefined)
+  const thread = useStore((s) => s.panel?.kind === 'thread' && s.panel.fromArchive === true ? s.panel.id : undefined)
   const bare = colleague !== undefined && isStudying(colleague) && shown.length === 0
   if (!conv)
     return (
@@ -121,7 +121,7 @@ export function LeveConversation({ id, focus, Replies }: { id: string; focus?: s
         <p className="lv-calm">{L('ui.leve.chat.thisConversationNoLonger')}</p>
       </div>
     )
-  if (Replies && onPostgres() && thread !== undefined && shown.some(m => m.id === thread && m.threadArchivedAt !== undefined)) {
+  if (Replies && onPostgres() && thread !== undefined && shown.some(m => m.id === thread)) {
     return <div className="lv-chat lvt-group-page has-side"><Replies conv={conv} rootId={thread} members={members} /></div>
   }
   return (
