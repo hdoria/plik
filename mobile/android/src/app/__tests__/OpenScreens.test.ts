@@ -6,6 +6,7 @@ import {
   clearScreen,
   drawsAgain,
   onScreen,
+  spoken,
 } from "../../screens/__tests__/onScreen";
 import type { Piece } from "../../screens/__tests__/onScreen";
 import { Route } from "../Nav";
@@ -421,10 +422,8 @@ test("that an agent is in test stands over the field with what else moves there,
 describe("a thread whose first message is not on this phone", () => {
   const GONE = "Essa mensagem não está mais aqui.";
   const DOUBT = "Não consegui abrir esta thread.";
-  const words = (pieces: Piece[]): unknown[] =>
-    pieces
-      .filter(({ type }) => type === "Text")
-      .map(({ props }) => props.children);
+  const words = (pieces: Piece[]): string[] =>
+    spoken(pieces.filter(({ type }) => type === "Text"));
   const has = (pieces: Piece[], ...types: string[]): string[] =>
     types.filter((name) => pieces.some(({ type }) => type === name));
   const field = (pieces: Piece[]): unknown =>

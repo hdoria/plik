@@ -536,6 +536,7 @@ export function FormError({ text }: { text: string }) {
 export function FormSheet({
   onDismiss,
   title,
+  titleScrolls,
   dirty,
   busy = false,
   confirm = null,
@@ -545,6 +546,7 @@ export function FormSheet({
 }: {
   onDismiss: () => void;
   title: string;
+  titleScrolls?: boolean;
   dirty: boolean;
   busy?: boolean;
   confirm?: string | null;
@@ -558,6 +560,7 @@ export function FormSheet({
       <Sheet
         onDismiss={onDismiss}
         title={title}
+        titleScrolls={titleScrolls}
         onCancel={() => { if (!busy) { if (dirty) setAsking(true); else onDismiss(); } }}
         confirm={confirm}
         confirmEnabled={confirmEnabled}

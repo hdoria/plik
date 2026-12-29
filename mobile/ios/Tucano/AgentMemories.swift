@@ -158,7 +158,7 @@ private struct AgentMemoryEditor: View {
                 if let error { Section { Text(error).foregroundStyle(Theme.danger) } }
             }
             .scrollContentBackground(.hidden).background(Theme.bg)
-            .navigationTitle("Editar memória").navigationBarTitleDisplayMode(.inline)
+            .sheetTitle(String(localized: "Editar memória"))
             .discardGuard(dirty: text != memory.text, busy: busy)
             .toolbar {
                 if !shelf.gone {

@@ -313,7 +313,7 @@ export function UsageScreen() {
             <View style={{ backgroundColor: T.border, height: 7, borderRadius: 4 }}>
               <View style={{ width: `${w.left}%`, backgroundColor: T.action, height: 7, borderRadius: 4 }} />
             </View>
-            <Text style={[body(14), { color: T.text2 }]}>{t('Renova em')} {new Date(w.reset).toLocaleString()}</Text>
+            <Text style={[body(14), { color: T.text2 }]}>{t('Renova em')} {new Date(w.reset).toLocaleString(L10n.locale, { hour12: L10n.hour12 })}</Text>
           </View>
         ))}
         <View style={[card(T), { alignSelf: 'stretch', gap: 4 }]}>
