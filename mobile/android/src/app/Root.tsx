@@ -246,7 +246,7 @@ function Tabs({ nav, switchServer }: { nav: Nav; switchServer: () => void }) {
           <View style={{ flex: 1, backgroundColor: T.bg, paddingBottom: ownBottom ? 0 : keyboardHeight }}>
             <View style={{ flex: 1 }}>
               {[0, 1, 2, 3].map((tab) => (
-                <TabStack key={tab} tab={tab} nav={nav} switchServer={switchServer} />
+                <TabStack key={tab} tab={tab} nav={nav} switchServer={switchServer} keyboardShown={keyboard} />
               ))}
               {!ownBottom && !keyboard ? <LineNotice edge="bottom" /> : null}
             </View>
@@ -272,7 +272,7 @@ function Tabs({ nav, switchServer }: { nav: Nav; switchServer: () => void }) {
 }
 
 /** One tab: its first screen and the screens pushed on it, all kept alive, only the top one shown. */
-function TabStack({ tab, nav, switchServer }: { tab: number; nav: Nav; switchServer: () => void }) {
+function TabStack({ tab, nav, switchServer, keyboardShown }: { tab: number; nav: Nav; switchServer: () => void; keyboardShown: boolean }) {
   const stack = nav.stacks[tab]
   const tabShown = nav.tab === tab
   const topId = stack.length > 0 ? stack[stack.length - 1].id : 0
@@ -290,7 +290,7 @@ function TabStack({ tab, nav, switchServer }: { tab: number; nav: Nav; switchSer
       case 1:
         return <ChatsScreen />
       case 2:
-        return <TeamScreen />
+        return <TeamScreen keyboardShown={keyboardShown} />
       default:
         return <MoreScreen switchServer={switchServer} />
     }

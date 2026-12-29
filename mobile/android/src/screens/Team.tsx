@@ -43,7 +43,7 @@ import { TeamMeeting, TeamWikiAdd, TeamWikiPart } from './TeamPending';
 const toucan = require('../../assets/toucan.png');
 
 /** The team: its agents as cards of their color, the people, and what the team knows (the wiki). (TeamScreen) */
-export function TeamScreen() {
+export function TeamScreen({ keyboardShown = false }: { keyboardShown?: boolean }) {
   const store = useStore();
   const T = useTheme();
   const insets = useSafeAreaInsets();
@@ -65,34 +65,37 @@ export function TeamScreen() {
 
   return (
     <View style={{ flex: 1, backgroundColor: T.bg, paddingTop: insets.top }}>
-      <View style={{ paddingHorizontal: 20, paddingTop: 8, paddingBottom: part === 0 ? 0 : 10, gap: 16 }}>
-        <View style={{ flexDirection: 'row', minHeight: 44, alignItems: 'center' }}>
-          <Text accessibilityRole="header" style={[display(34, 'black'), { color: T.text, flex: 1 }]}>{t('Time')}</Text>
-          {/* The round button by the title: what to add in the part you're in. */}
-          {part === 1 ? (
-            startsInvites(store) ? <RoundInkButton icon={Icons.PersonAdd} label={t('Convidar')} onClick={() => setInviting(true)} /> : null
-          ) : part === 2 ? (
-            <TeamWikiAdd />
-          ) : makesAgents ? (
-            <View>
-              <RoundInkButton icon={Icons.Add} label={t('Novo agente')} onClick={() => setMenu(true)} />
-              <DropdownMenu expanded={menu} onDismissRequest={() => setMenu(false)} containerColor={T.panel}>
-                <MenuChoice title={t('Novo agente com a Tuca')} icon={Icons.AutoAwesome} onClick={() => { setMenu(false); setMeeting(true); }} />
-                <MenuChoice title={t('Criar do zero')} icon={Icons.EditNote} onClick={() => { setMenu(false); setCreating(true); }} />
-                {store.importsAgents ? <MenuChoice title={t('Importar de um arquivo')} icon={Icons.Upload} onClick={() => { setMenu(false); setImporting(true); }} /> : null}
-              </DropdownMenu>
-            </View>
-          ) : null}
+      {/* Leave the wiki search and its results room above the keyboard and reconnect notice. */}
+      {part === 2 && keyboardShown ? null : (
+        <View style={{ paddingHorizontal: 20, paddingTop: 8, paddingBottom: part === 0 ? 0 : 10, gap: 16 }}>
+          <View style={{ flexDirection: 'row', minHeight: 44, alignItems: 'center' }}>
+            <Text accessibilityRole="header" style={[display(34, 'black'), { color: T.text, flex: 1 }]}>{t('Time')}</Text>
+            {/* The round button by the title: what to add in the part you're in. */}
+            {part === 1 ? (
+              startsInvites(store) ? <RoundInkButton icon={Icons.PersonAdd} label={t('Convidar')} onClick={() => setInviting(true)} /> : null
+            ) : part === 2 ? (
+              <TeamWikiAdd />
+            ) : makesAgents ? (
+              <View>
+                <RoundInkButton icon={Icons.Add} label={t('Novo agente')} onClick={() => setMenu(true)} />
+                <DropdownMenu expanded={menu} onDismissRequest={() => setMenu(false)} containerColor={T.panel}>
+                  <MenuChoice title={t('Novo agente com a Tuca')} icon={Icons.AutoAwesome} onClick={() => { setMenu(false); setMeeting(true); }} />
+                  <MenuChoice title={t('Criar do zero')} icon={Icons.EditNote} onClick={() => { setMenu(false); setCreating(true); }} />
+                  {store.importsAgents ? <MenuChoice title={t('Importar de um arquivo')} icon={Icons.Upload} onClick={() => { setMenu(false); setImporting(true); }} /> : null}
+                </DropdownMenu>
+              </View>
+            ) : null}
+          </View>
+          <AgentsPaused />
+          <SegmentedTrack
+            titles={[t('Agentes'), t('Pessoas'), ...(store.has('wiki') ? [t('Wiki')] : [])]}
+            selected={part}
+            onSelect={(i: number) => {
+              if (part !== i) { haptics.selection(); setPart(i); }
+            }}
+          />
         </View>
-        <AgentsPaused />
-        <SegmentedTrack
-          titles={[t('Agentes'), t('Pessoas'), ...(store.has('wiki') ? [t('Wiki')] : [])]}
-          selected={part}
-          onSelect={(i: number) => {
-            if (part !== i) { haptics.selection(); setPart(i); }
-          }}
-        />
-      </View>
+      )}
       {part === 1 ? (
         <Refreshable onRefresh={() => store.reload()} style={{ flex: 1 }}>
           {(refresh) => (

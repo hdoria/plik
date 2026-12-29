@@ -145,3 +145,9 @@ test("the conversation puts its notice under the title and before the viewport",
     /<TopBar[\s\S]*?\s+\/>\s+<LineNotice \/>\s+<View style=\{\{ flex: 1, alignSelf: 'stretch' \}\}>\s+\{here \|\| threadRootId == null \? \(\s+<MessageList/u
   );
 });
+
+test("Team makes room for the wiki search when the root reserves room above the keyboard", () => {
+  const root = read("app/Root.tsx");
+  expect(root).toMatch(/<TabStack[^>]*keyboardShown=\{keyboard\}/u);
+  expect(root).toContain("<TeamScreen keyboardShown={keyboardShown} />");
+});

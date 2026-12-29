@@ -141,7 +141,7 @@ vi.mock("../TeamKit", () => ({
   MenuChoice: () => null,
   Refreshable: ({ children }: { children: unknown }) =>
     typeof children === "function" ? children(null) : children,
-  rememberHaptics: () => ({}),
+  rememberHaptics: () => ({ selection: () => null }),
 }));
 vi.mock("../TeamPending", () =>
   named("TeamMeeting", "TeamWikiAdd", "TeamWikiPart")
@@ -227,6 +227,27 @@ it("my own, on the row whose label says what it does in place of it", () => {
     "Mudar seu nome",
     "Ana Prado",
   ]);
+});
+
+it("makes room for the wiki search while typing, even with agents paused", () => {
+  phone.store.has = (area: string) => area === "wiki";
+  phone.store.paused = true;
+  const screen = (keyboardShown: boolean) =>
+    onScreen(createElement(TeamScreen, { keyboardShown }));
+  expect(screen(true).map(({ type }) => type)).toContain("AgentsPaused");
+  const track = screen(false).find(({ type }) => type === "SegmentedTrack");
+  (track?.props as { onSelect: (part: number) => void }).onSelect(2);
+
+  for (const phase of ["live", "offline"]) {
+    phone.store.phase = phase;
+    const pieces = screen(true);
+    expect(pieces.some(({ type }) => type === "TeamWikiPart")).toBe(true);
+    expect(pieces.some(({ type }) => type === "AgentsPaused")).toBe(false);
+    expect(pieces.some(({ type }) => type === "SegmentedTrack")).toBe(false);
+    expect(spoken(pieces)).not.toContain("Time");
+  }
+  expect(screen(false).map(({ type }) => type)).toContain("AgentsPaused");
+  expect(screen(false).map(({ type }) => type)).toContain("TeamWikiPart");
 });
 
 describe("a name that isn't written beside the face is said by it", () => {
