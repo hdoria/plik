@@ -236,6 +236,73 @@ test(
 );
 
 test(
+  "a timeout keeps the ZIP listing but cancellation discards it",
+  async () => {
+    const entry = path.join(dir, "alone.mjs");
+    const work = mkdtempSync(path.join(tmpdir(), "zip-"));
+    const name = path.join(work, "cancel.zip");
+    const stop = new AbortController();
+    const reading = documentReader(entry, MINUTE)(
+      name,
+      Buffer.from("a"),
+      stop.signal,
+      true
+    );
+    await vi.waitUntil(() => existsSync(name), { timeout: 20_000 });
+    stop.abort();
+    await expect(reading).resolves.toBe("");
+    await expect(
+      documentReader(entry, 5000)(
+        path.join(work, "time.zip"),
+        Buffer.from("b"),
+        undefined,
+        true
+      )
+    ).resolves.toBe("ZIP listing");
+  },
+  MINUTE
+);
+
+test(
+  "keeps a CSV with long fields within the reader's memory",
+  async () => {
+    speaks("en");
+    const read = documentReader(path.join(dir, "files.mjs"), 20_000);
+    const bytes = await new JSZip()
+      .file("long.csv", `sale;${"a".repeat(15_000)}\n`.repeat(400))
+      .generateAsync({ compression: "DEFLATE", type: "nodebuffer" });
+    const text = await read("file.zip", bytes, undefined, true);
+    expect(text).toContain("| sale |");
+    expect(text).toContain("rest of the text was cut");
+  },
+  MINUTE
+);
+
+test(
+  "recognizes a PDF with a leading line break inside a ZIP",
+  async () => {
+    const bytes = await new JSZip()
+      .file(
+        "notes.pdf",
+        Buffer.concat([
+          Buffer.from("\r\n"),
+          pdf("Twenty letters or more of notes"),
+        ])
+      )
+      .generateAsync({ type: "nodebuffer" });
+    await expect(
+      documentReader(path.join(dir, "files.mjs"), 20_000)(
+        "file.zip",
+        bytes,
+        undefined,
+        true
+      )
+    ).resolves.toContain("Twenty letters or more of notes");
+  },
+  MINUTE
+);
+
+test(
   "keeps the ZIP listing when a single entry exhausts the reader",
   async () => {
     speaks("en");

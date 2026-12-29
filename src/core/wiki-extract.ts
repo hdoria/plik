@@ -42,7 +42,7 @@ function table(rows: string[][], max = 400, omitted = 0): string {
   const pad = (r: string[]): string[] => Array.from({ length: width }, (_, k) => cell(r[k] ?? ''))
   const [head, ...body] = rows
   const lines = [`| ${pad(head!).join(' | ')} |`, `| ${Array(width).fill('---').join(' | ')} |`, ...body.slice(0, max).map((r) => `| ${pad(r).join(' | ')} |`)]
-  if (body.length + omitted > max) lines.push(L('core.wikiExtract.bodycountMoreRowsLeftOut', { bodyCount: body.length + omitted - max }))
+  if (body.length > max || omitted > 0) lines.push(L('core.wikiExtract.bodycountMoreRowsLeftOut', { bodyCount: Math.max(0, body.length - max) + omitted }))
   return lines.join('\n')
 }
 
@@ -50,14 +50,18 @@ export function parseCsv(text: string, limit?: { rows: number; omitted: number }
   const rows: string[][] = []
   const sep = csvSeparator(text)
   // Keep counting nonempty rows for the note, without retaining a whole table of tiny cells.
+  let keptChars = 0
   const keep = (cells: string[]): void => {
     if (!cells.some((cell) => cell.trim() !== '')) {
       return
     }
-    if (limit !== undefined && rows.length >= limit.rows) {
+    if (limit !== undefined && (rows.length >= limit.rows || keptChars >= MAX_TEXT)) {
       limit.omitted += 1
     } else {
       rows.push(cells)
+      if (limit !== undefined) {
+        keptChars += cells.reduce((sum, cell) => sum + cell.length, 0)
+      }
     }
   }
   let row: string[] = []
@@ -352,8 +356,10 @@ async function entryText(path: string, ext: string, bytes: Buffer, budget: { use
     return await extractFile(path, await officeParts(bytes, ext, budget))
   }
   if (ext === '.pdf') {
-    if (bytes.subarray(0, 5).toString('latin1') !== '%PDF-') {
-      throw new Error(L('core.wikiExtract.zipSkipBinary'))
+    // Some writers leave whitespace or a preamble before the PDF header. The reader
+    // finds the header in the first KiB. Never hand a nested ZIP to a second decoder.
+    if (!bytes.subarray(0, 1024).includes('%PDF-') || bytes.subarray(0, 2).toString('latin1') === 'PK') {
+      throw new Error(L('core.wikiExtract.zipSkipDocument'))
     }
   } else if (bytes.includes(0) || !(isUtf8(bytes) || ((ACCEPTS.includes(ext) || ext === '.tsv') && isWindowsText(bytes)))) {
     throw new Error(L('core.wikiExtract.zipSkipBinary'))
