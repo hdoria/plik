@@ -9151,6 +9151,7 @@
   "ui.agentPage.noServices": "Nenhum conector liberado para ele.",
   "ui.agentPage.noSkills": "Nenhuma skill.",
   "ui.agentPage.noWiki": "Não lê a wiki do time.",
+  "ui.agentPage.nobodyAnswers": "Depois de salvar, nenhum agente responde em {channel} sem um @.",
   "ui.agentPage.readWeb": "Ler páginas da web",
   "ui.agentPage.readsWeb": "Lê páginas da web.",
   "ui.agentPage.noWeb": "Não lê páginas da web.",

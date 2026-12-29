@@ -9,7 +9,7 @@ import type {
   Request,
   Snapshot,
 } from "../../src/shared/rpc";
-import type { Agent } from "../../src/shared/types";
+import type { Agent, Conversation } from "../../src/shared/types";
 
 let agent: Agent = toAgent(
   {
@@ -27,15 +27,55 @@ let agent: Agent = toAgent(
   },
   true
 );
-const METHODS: Method[] = ["createAgent", "snapshot", "updateAgent"];
+const other = toAgent(
+  {
+    createdAt: 1,
+    handle: "rui",
+    id: "rui",
+    instructions: "",
+    name: "Rui",
+    role: "Counts",
+    updatedAt: 1,
+    wiki: "none",
+  },
+  true
+);
+const channel = (
+  name: string,
+  members: string[],
+  more: Partial<Conversation>
+): Conversation => ({
+  createdAt: 1,
+  createdBy: "ana",
+  id: name,
+  kind: "channel",
+  members,
+  name,
+  ...more,
+});
+// Lia leads the last two, one with a name that takes more than a line of a phone.
+const conversations = [
+  channel("stock", ["lia", "rui"], { answers: "lead", lead: "rui" }),
+  channel("sales", ["lia", "rui"], { answers: "lead", lead: "lia" }),
+  channel("questions-from-customers-of-the-new-store", ["lia"], {
+    answers: "lead",
+    lead: "lia",
+  }),
+];
+const METHODS: Method[] = [
+  "createAgent",
+  "setChannelMembers",
+  "snapshot",
+  "updateAgent",
+];
 const snapshot = (): Snapshot => ({
-  agents: [agent],
+  agents: [agent, other],
   approvals: [],
   artifacts: [],
   browsers: [],
   computers: [],
   connectors: [],
-  conversations: [],
+  conversations,
   delegations: [],
   inbox: { approvals: [], questions: [] },
   isolatedComputers: false,
