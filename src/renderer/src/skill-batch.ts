@@ -7,7 +7,7 @@ import type {
 } from "../../shared/skill-import";
 import { digestOf } from "./digest";
 import { callWithTimeout } from "./rpc";
-import { RpcRejection } from "./rpc-errors";
+import { FailedError, RpcRejection } from "./rpc-errors";
 
 export function importNote(result: SkillOutcome, name: string): string {
   switch (result) {
@@ -45,8 +45,11 @@ const valid = new Set<unknown>([
 ]);
 
 async function ask(batch: SkillBatch): Promise<SkillOutcome[] | null> {
+  // The receipt check also sends the payload. Allow time for its base64
+  // representation at 64 kB/s on top of the normal response deadline.
+  const bytes = batch.files.reduce((n, file) => n + file.data.length, 0);
   const response: unknown = await callWithTimeout(
-    30_000,
+    Math.min(120_000, 30_000 + Math.ceil(bytes / 64)),
     "importSkills",
     batch
   );
@@ -101,7 +104,7 @@ export async function sendBatch(
   try {
     results = await ask(batch);
   } catch (error) {
-    if (error instanceof RpcRejection) {
+    if (error instanceof RpcRejection && !(error instanceof FailedError)) {
       pending.delete(key);
       return { error: error.message };
     }

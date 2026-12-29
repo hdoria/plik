@@ -1622,6 +1622,9 @@ export async function start(): Promise<void> {
     disconnect()
     set((s) => ({ ...s, coreDown: true, skillImports: freshImports(s) }))
   })
+  window.addEventListener('tucano:signed-out', () => {
+    set(s => ({ ...s, skillImports: freshImports(s) }))
+  })
   // A server that answers right away reloads the page before this shows.
   window.addEventListener('tucano:reloading', () => {
     set(s => ({ ...s, skillImports: freshImports(s) }))

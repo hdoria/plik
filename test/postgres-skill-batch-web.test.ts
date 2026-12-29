@@ -25,8 +25,8 @@ async function openSkills(view: Page): Promise<void> {
 
 // Lose just the first successful response at the page bridge, after the
 // server has committed. The receipt lookup still goes through the real RPC.
-async function loseAck(view: Page): Promise<void> {
-  await view.evaluate(() => {
+async function loseAck(view: Page, generic = false): Promise<void> {
+  await view.evaluate((failed) => {
     const descriptor = Object.getOwnPropertyDescriptor(
       MessagePort.prototype,
       "postMessage"
@@ -53,13 +53,17 @@ async function loseAck(view: Page): Promise<void> {
           Object.defineProperty(MessagePort.prototype, "postMessage", {
             value: post,
           });
-          Reflect.apply(post, this, [{ id: next, transport: 0 }]);
+          Reflect.apply(post, this, [
+            failed
+              ? { id: next, code: "failed", error: "Unavailable" }
+              : { id: next, transport: 0 },
+          ]);
           return;
         }
       }
       Reflect.apply(post, this, [message, options]);
     };
-  });
+  }, generic);
 }
 
 describe.skipIf(!builtServerReady)(
@@ -152,6 +156,15 @@ describe.skipIf(!builtServerReady)(
           `---\nname: ${name}\ndescription: Ao concluir\n---\nRevisar.`
         );
       }
+      const references = path.join(folder, "a", "references");
+      mkdirSync(references);
+      for (let i = 0; i < 72; i += 1) {
+        writeFileSync(path.join(references, `note-${i}.md`), "Local only");
+      }
+      writeFileSync(
+        path.join(references, "sample.dat"),
+        Buffer.alloc(5 * 1024 * 1024)
+      );
       const requests: boolean[] = [];
       let sentPath = false;
       page.on("request", (request) => {
@@ -166,6 +179,9 @@ describe.skipIf(!builtServerReady)(
       });
       await page.locator("input[webkitdirectory]").setInputFiles(folder);
       const modal = page.getByRole("dialog");
+      await modal
+        .getByText("Arquivos ignorados por não se chamarem SKILL.md (73)")
+        .waitFor();
       await modal.locator(".skill-add__item").first().waitFor();
       await modal.getByText("Dê um nome pra skill.").waitFor();
       await modal.getByText("Já existe uma skill chamada plano.").waitFor();
@@ -217,6 +233,7 @@ describe.skipIf(!builtServerReady)(
       await review.getByRole("checkbox", { name: /teste/u }).check();
       await review.getByRole("searchbox").fill("");
       await review.getByText("Todos os agentes", { exact: true }).click();
+      await loseAck(reopened, true);
       await review.getByText("Importar e ativar (1)", { exact: true }).click();
       await review.getByText("Importada", { exact: true }).waitFor();
       const added = await server.admin.query(

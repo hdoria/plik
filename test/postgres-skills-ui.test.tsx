@@ -7,7 +7,7 @@ import { L, setLang } from '../src/shared/lang'
 import type { CoreEvent, Method } from '../src/shared/rpc'
 import type { Role, Skill, SkillVersion } from '../src/shared/types'
 import { isRecord } from '../src/core/ai/service'
-import { NoAnswer, Refused } from '../src/renderer/src/rpc-errors'
+import { FailedError, NoAnswer, Refused } from '../src/renderer/src/rpc-errors'
 import { setServed } from '../src/renderer/src/served'
 
 const { window, document } = parseHTML('<html><body><div id="root"></div></body></html>')
@@ -18,7 +18,10 @@ Object.assign(globalThis, {
   matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
   ResizeObserver: class { observe() {} unobserve() {} disconnect() {} }
 })
-Object.assign(window, { __TUCANO_WEB__: true, tucano: { onNavigate() {}, viewing() {} } })
+let coreDown: () => void
+Object.assign(window, { __TUCANO_WEB__: true, tucano: {
+  onNavigate() {}, viewing() {}, onCoreDown(listener: () => void) { coreDown = listener }
+} })
 Object.assign(document, { oninput: null })
 vi.mock('open-bot-avatar/dom', () => ({ mountAvatar: () => new Proxy({}, { get: () => () => {} }) }))
 const methods: Method[] = ['snapshot', 'listSkills', 'saveSkill', 'skillVersions', 'restoreSkill', 'archiveSkill', 'removeSkill', 'importSkill', 'report']
@@ -47,9 +50,15 @@ const call = vi.fn(async (method: Method, _params?: unknown): Promise<unknown> =
   if (method === 'archiveSkill' || method === 'removeSkill' || method === 'restoreSkill' || method === 'markRead') return
   throw new Error('Unexpected RPC ' + method)
 })
+const deadlines: number[] = []
 vi.mock('../src/renderer/src/rpc', () => ({
   connect: async (apply: typeof emit) => void (emit = apply), disconnect() {}, call,
-  callWithTimeout: async (_ms: number, method: Method, params: unknown) => await call(method, params)
+  callWithTimeout: async (ms: number, method: Method, params: unknown) => {
+    if (method === 'importSkills') {
+      deadlines.push(ms)
+    }
+    return await call(method, params)
+  }
 }))
 const { createRoot } = await import('react-dom/client')
 const store = await import('../src/renderer/src/store')
@@ -470,7 +479,7 @@ test('reviews files locally, keeps selections across searches and never grants e
   expect(text()).not.toContain('After testing')
 })
 
-test.each([Array.from({ length: 65 }, () => packFile('a')), [new File([new Uint8Array(4 * 1024 * 1024 + 1)], 'SKILL.md')]].map(files => ({ files })))('rejects an excessive selection before reading it ($files.length files)', async ({ files }) => {
+test.each([Array.from({ length: 65 }, () => packFile('a')), Array.from({ length: 17 }, () => new File([new Uint8Array(250 * 1024)], 'SKILL.md'))].map(files => ({ files })))('rejects an excessive selection before reading it ($files.length files)', async ({ files }) => {
   await reviewFiles(files)
   expect(text()).toContain(L('shared.skills.batchLimit'))
   expect(call).not.toHaveBeenCalled()
@@ -511,4 +520,88 @@ test('drops a late upload result after access ends and does not send a follow-up
   expect(call.mock.calls.filter(([m]) => m === 'importSkills')).toHaveLength(1)
   expect(text()).not.toContain('private-recipe')
   expect(store.getState().skillImports.pending.size).toBe(0)
+})
+
+
+test('does not read or count an oversized recipe against the remaining files', async () => {
+  const big = new File([new Uint8Array(5 * 1024 * 1024)], 'SKILL.md')
+  const read = vi.spyOn(big, 'arrayBuffer')
+  await reviewFiles([big, packFile('small')])
+  expect(text()).toContain(L('ui.skills.batch.invalid'))
+  expect(button('Tick all 1')).toBeTruthy()
+  expect(read).not.toHaveBeenCalled()
+})
+
+test('keeps the batch id on a generic failure and gives a slow upload and receipt enough time', async () => {
+  const { sendBatch } = await import('../src/renderer/src/skill-batch')
+  const pending = new Map<string, string>()
+  const data = Buffer.alloc(250 * 1024).toString('base64')
+  const files = Array.from({ length: 15 }, () => ({ name: 'SKILL.md', data }))
+  const send = async () => await sendBatch(files, [], pending, () => true)
+  deadlines.length = 0
+  call.mockRejectedValueOnce(new FailedError('Unavailable')).mockRejectedValueOnce(new NoAnswer('lost'))
+  await expect(send()).resolves.toStrictEqual({ error: L('ui.skills.batch.unknown') })
+  expect(pending.size).toBe(1)
+  const results = files.map(() => 'imported')
+  call.mockResolvedValueOnce(results)
+  await expect(send()).resolves.toStrictEqual({ results })
+  const calls = call.mock.calls.flatMap(([m, p]) => m === 'importSkills' && isRecord(p) ? [p] : [])
+  expect(calls.map(p => p.check)).toStrictEqual([false, true, true])
+  expect(new Set(calls.map(p => p.clientId)).size).toBe(1)
+  expect(deadlines.every(ms => ms > 60_000 && ms <= 120_000)).toBeTruthy()
+  expect(pending.size).toBe(0)
+})
+
+test('keeps the same selection when the library reports a creation before its answer', async () => {
+  await reviewFiles([packFile('uncertain')])
+  await click('Tick all 1')
+  await click('All agents')
+  call.mockRejectedValueOnce(new NoAnswer('lost')).mockRejectedValueOnce(new NoAnswer('lost'))
+  await act(async () => {
+    await click('Import and activate (1)')
+    await vi.waitFor(() => { expect(call).toHaveBeenCalledTimes(2) })
+  })
+  rows = [...rows, { ...skill, id: 'new', name: 'uncertain' }]
+  await update(skill)
+  expect(button('Import and activate (1)')?.hasAttribute('disabled')).toBeFalsy()
+  call.mockResolvedValueOnce(['imported'])
+  await act(async () => {
+    await click('Import and activate (1)')
+    await vi.waitFor(() => { expect(call).toHaveBeenCalledTimes(4) })
+  })
+  expect(text()).toContain('Imported')
+  const calls = call.mock.calls.flatMap(([m, p]) => m === 'importSkills' && isRecord(p) ? [p] : [])
+  expect(calls.map(p => p.check)).toStrictEqual([false, true, true])
+  expect(new Set(calls.map(p => p.clientId)).size).toBe(1)
+})
+
+test('identifies an archived agent in a pending selection and blocks activation', async () => {
+  await reviewFiles([packFile('notes')])
+  await click('Tick all 1')
+  await click('Selected agents')
+  await act(async () => { emit({ type: 'agent', agent: { ...agent, archived: true } }) })
+  expect(el.querySelector('.skill-add__step [role=alert]')?.textContent).toContain('Desk')
+  expect(button('Import and activate (1)')?.hasAttribute('disabled')).toBeTruthy()
+  await act(async () => { emit({ type: 'agent', agent }) })
+  expect(el.querySelector('.skill-add__step [role=alert]')).toBeNull()
+  expect(button('Import and activate (1)')?.hasAttribute('disabled')).toBeFalsy()
+})
+
+test.each(['tucano:reloading', 'tucano:signed-out', 'snapshot', 'coreDown'])('withdraws files and pending ids on %s', async event => {
+  await reviewFiles([packFile('private-recipe')])
+  expect(text()).toContain('private-recipe')
+  const session = store.getState().skillImports
+  session.pending.set('digest', 'request')
+  await act(async () => {
+    if (event === 'coreDown') {
+      coreDown()
+    } else if (event === 'snapshot') {
+      await store.start()
+    } else {
+      window.dispatchEvent(new window.Event(event))
+    }
+  })
+  expect(store.getState().skillImports.pending.size).toBe(0)
+  expect(store.getState().skillImports).not.toBe(session)
+  expect(text()).not.toContain('private-recipe')
 })

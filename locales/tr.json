@@ -10473,6 +10473,8 @@
   "ui.whatsAppParts.onlyWhenCalled": "Yalnızca çağrılınca",
   "ui.whatsAppParts.whenItAnswersInTheGroup": "Grupta ne zaman yanıtlar",
   "shared.skills.batchLimit": "En fazla 4 MiB boyutunda toplam 64 dosya seçin.",
+  "ui.skills.batch.ignored": "Adı SKILL.md olmadığı için atlanan dosyalar ({n})",
+  "ui.skills.batch.unavailable": "Başka bir ajan seçin. {name} artık kullanılamıyor.",
   "ui.skills.batch.imported": "İçe aktarıldı",
   "ui.skills.batch.folder": "Klasörü içe aktar",
   "ui.skills.batch.search": "Seçilen dosyalarda ara",

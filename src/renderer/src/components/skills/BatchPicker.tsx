@@ -11,7 +11,7 @@ import type { SkillUpload } from "../../../../shared/skill-import";
 import { MAX_SERVER_SKILL_BYTES } from "../../../../shared/skills";
 import { onPostgres, serves } from "../../served";
 import { importNote, sendBatch } from "../../skill-batch";
-import { getState, reportAdmin, useStore } from "../../store";
+import { getState, isTeam, reportAdmin, useStore } from "../../store";
 import { Modal } from "../Modal";
 import { AgentPicker } from "./SkillPeople";
 
@@ -75,7 +75,22 @@ function review(rows: Row[], activeNames: string[]): Row[] {
   });
 }
 
-function Review({ files }: { files: File[] }): ReactNode {
+interface Choice {
+  files: File[];
+  ignored: number;
+}
+
+function selectionError(files: File[]): string {
+  const overLimit =
+    files.length > SKILL_BATCH_COUNT ||
+    files.reduce(
+      (n, f) => n + (f.size <= MAX_SERVER_SKILL_BYTES ? f.size : 0),
+      0
+    ) > SKILL_BATCH_BYTES;
+  return overLimit ? L("shared.skills.batchLimit") : "";
+}
+
+function Review({ files, ignored }: Choice): ReactNode {
   const [items, setItems] = useState<Row[]>([]);
   const library = useStore((s) => s.skills);
   // Recheck the library as it arrives. Keep the exact request available
@@ -90,13 +105,13 @@ function Review({ files }: { files: File[] }): ReactNode {
   const [picked, setPicked] = useState(new Set<string>());
   const [query, setQuery] = useState("");
   const [agents, setAgents] = useState<string[] | null>(null);
-  const [busy, setBusy] = useState(false);
-  const overLimit =
-    files.length > SKILL_BATCH_COUNT ||
-    files.reduce((n, f) => n + f.size, 0) > SKILL_BATCH_BYTES;
-  const [error, setError] = useState(
-    overLimit ? L("shared.skills.batchLimit") : ""
+  const team = useStore((s) => s.agents);
+  const unavailable = agents?.find(
+    (id) => !team.some((a) => a.id === id && isTeam(a))
   );
+  const [busy, setBusy] = useState(false);
+  const limit = selectionError(files);
+  const [error, setError] = useState(limit);
   const active = useRef(false);
   const session = useStore((s) => s.skillImports);
   const current = () =>
@@ -109,7 +124,7 @@ function Review({ files }: { files: File[] }): ReactNode {
     active.current = true;
     let cancelled = false;
     const load = async () => {
-      if (!overLimit) {
+      if (!limit) {
         const loaded = await Promise.all(files.map(read));
         if (!cancelled) {
           setItems(loaded);
@@ -121,7 +136,7 @@ function Review({ files }: { files: File[] }): ReactNode {
       active.current = false;
       cancelled = true;
     };
-  }, [files, overLimit]);
+  }, [files, limit]);
   const shown = rows.filter((row) =>
     `${row.label} ${row.name} ${row.description}`
       .toLowerCase()
@@ -146,7 +161,7 @@ function Review({ files }: { files: File[] }): ReactNode {
     setPicked(next);
   };
   const submit = async () => {
-    if (busy || !agents || !current()) {
+    if (busy || !agents || unavailable !== undefined || !current()) {
       return;
     }
     const chosen = rows.flatMap((row) =>
@@ -192,7 +207,8 @@ function Review({ files }: { files: File[] }): ReactNode {
   return (
     <div className="skill-add__step">
       <p>{L("ui.skills.teamSharing")}</p>
-      {rows.length === 0 && !error && (
+      {ignored > 0 && <p>{L("ui.skills.batch.ignored", { n: ignored })}</p>}
+      {files.length > 0 && rows.length === 0 && !error && (
         <p role="status">{L("ui.skills.batch.reading")}</p>
       )}
       {rows.length > 0 && (
@@ -258,6 +274,15 @@ function Review({ files }: { files: File[] }): ReactNode {
               <fieldset disabled={busy}>
                 <AgentPicker value={agents} onChange={setAgents} />
               </fieldset>
+              {unavailable !== undefined && (
+                <p role="alert" className="field__error">
+                  {L("ui.skills.batch.unavailable", {
+                    name:
+                      team.find((a) => a.id === unavailable)?.name ??
+                      unavailable,
+                  })}
+                </p>
+              )}
               <div className="skill-add__acts">
                 <span className="small muted">
                   {L("ui.skills.skillImport.nTicked", { n: selection.size })}
@@ -265,7 +290,12 @@ function Review({ files }: { files: File[] }): ReactNode {
                 <button
                   type="button"
                   className="btn btn--primary btn--sm"
-                  disabled={busy || !selection.size || !agents}
+                  disabled={
+                    busy ||
+                    !selection.size ||
+                    !agents ||
+                    unavailable !== undefined
+                  }
                   onClick={() => {
                     void submit();
                   }}
@@ -287,13 +317,19 @@ function Review({ files }: { files: File[] }): ReactNode {
 }
 
 function Picker(): ReactNode {
-  const [files, setFiles] = useState<File[]>([]);
+  const [choice, setChoice] = useState<Choice | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const folder = useRef<HTMLInputElement>(null);
   const choose = (event: ChangeEvent<HTMLInputElement>) => {
     const list = event.target.files;
     if (list && list.length > 0) {
-      setFiles([...list]);
+      // A skill folder often contains reference material and scripts.
+      // Count those locally, without opening them or spending the recipe budget.
+      const files =
+        event.target === folder.current
+          ? [...list].filter((file) => file.name === "SKILL.md")
+          : [...list];
+      setChoice({ files, ignored: list.length - files.length });
     }
     event.target.value = "";
   };
@@ -329,15 +365,15 @@ function Picker(): ReactNode {
       >
         {L("ui.skills.batch.folder")}
       </button>
-      {files.length > 0 && (
+      {choice && (
         <Modal
           className="skill-add"
           title={L("ui.skills.importMarkdown")}
           onClose={() => {
-            setFiles([]);
+            setChoice(null);
           }}
         >
-          <Review files={files} />
+          <Review files={choice.files} ignored={choice.ignored} />
         </Modal>
       )}
     </>

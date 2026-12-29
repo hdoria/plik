@@ -13061,6 +13061,8 @@
   "ui.decisions.seeItLarge": "See it large",
   "ui.lightbox.askForAChange": "Ask for a change",
   "shared.skills.batchLimit": "Choose up to 64 files totaling at most 4 MiB.",
+  "ui.skills.batch.ignored": "Skipped files with names other than SKILL.md ({n})",
+  "ui.skills.batch.unavailable": "Choose another agent. {name} is no longer available.",
   "ui.skills.batch.imported": "Imported",
   "ui.skills.batch.folder": "Import folder",
   "ui.skills.batch.search": "Search selected files",
