@@ -146,6 +146,19 @@ const state = async (): Promise<Layout & { over: boolean }> => ({
   ...(await layout()),
   over: await isOver(),
 });
+// Where the keyboard is, and that whoever uses it sees it there.
+const expectKeyboardOn = async (what: string): Promise<void> => {
+  await expect
+    .poll(async () => await hasFocus(`${what}:focus-visible`))
+    .toBeTruthy();
+  await expect(page.locator(what).isVisible()).resolves.toBeTruthy();
+};
+// With a key before it, as whoever goes through the page with Tab: what has the focus shows it.
+const goTo = async (what: string): Promise<void> => {
+  await page.keyboard.press("Tab");
+  await page.locator(what).focus();
+  await expectKeyboardOn(what);
+};
 const SHORTCUTS = "Keyboard shortcuts";
 const NEW_CHANNEL = "New channel";
 const QUESTION = "Delete #sales?";
@@ -994,6 +1007,270 @@ describe.skipIf(!browser).each(COMPUTERS)("on $which", ({ key, platform }) => {
         await page.locator(button).blur();
         // oxlint-enable eslint/no-await-in-loop
       }
+    });
+  });
+
+  describe("the keyboard, once what it was on goes with the sidebar or with focus mode", () => {
+    const IN_SIDEBAR = ".sidebar .workspace__actions button";
+    const IN_RAIL = ".rail__expand";
+    const OVER_CONVERSATION = ".topbar__peek";
+    const CORNER = ".desk-corner button:first-child";
+    const LEAVE = ".desk-corner button:last-child";
+    const SHADE = ".desk-shade";
+    const ROW = ".channel-row .nav-item";
+    const AS_IT_OPENS = { ...WHOLE, over: false };
+    const IN_FOCUS = { focus: true, over: false, sidebar: true };
+    const HIDDEN = { focus: false, over: false, sidebar: false };
+    const focusMode = async (): Promise<void> => {
+      await press("Shift+F");
+      await expect(state()).resolves.toStrictEqual(IN_FOCUS);
+    };
+    // Beside a thread, a window this narrow has no room for the sidebar.
+    const narrow = async (): Promise<void> => {
+      await page.setViewportSize({ height: 900, width: 1000 });
+      await expect.poll(state).toStrictEqual(HIDDEN);
+    };
+
+    it.each(["Enter", "Space"])(
+      "goes with %s from the button that hides the sidebar to the one that shows it, and back",
+      async (one) => {
+        await open("c/sales", MESSAGE);
+        await goTo(IN_SIDEBAR);
+        for (let times = 0; times < 2; times += 1) {
+          // oxlint-disable eslint/no-await-in-loop -- one after the other
+          await page.keyboard.press(one);
+          await expectKeyboardOn(IN_RAIL);
+          await expect(state()).resolves.toStrictEqual(HIDDEN);
+          await page.keyboard.press(one);
+          await expectKeyboardOn(IN_SIDEBAR);
+          await expect(state()).resolves.toStrictEqual(AS_IT_OPENS);
+          // oxlint-enable eslint/no-await-in-loop
+        }
+      }
+    );
+
+    it("goes there without the motion too", async () => {
+      await open("c/sales", MESSAGE);
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await goTo(IN_SIDEBAR);
+      await page.keyboard.press("Enter");
+      await expectKeyboardOn(IN_RAIL);
+      await expect(state()).resolves.toStrictEqual(HIDDEN);
+      await page.keyboard.press("Enter");
+      await expectKeyboardOn(IN_SIDEBAR);
+      await expect(state()).resolves.toStrictEqual(AS_IT_OPENS);
+    });
+
+    it("presses nothing there while the same Enter is still down", async () => {
+      await open("board", ".bd-wrap");
+      await goTo(IN_SIDEBAR);
+      await hold("Enter");
+      await expectKeyboardOn(IN_RAIL);
+      await expect(state()).resolves.toStrictEqual(HIDDEN);
+      await hold("Enter");
+      await expectKeyboardOn(IN_SIDEBAR);
+      await expect(state()).resolves.toStrictEqual(AS_IT_OPENS);
+      await focusMode();
+      await expectKeyboardOn(CORNER);
+      await page.keyboard.press("Enter");
+      await goTo(IN_SIDEBAR);
+      await hold("Enter");
+      await expectKeyboardOn(CORNER);
+      await expect(state()).resolves.toStrictEqual(IN_FOCUS);
+      await goTo(LEAVE);
+      await hold("Enter");
+      await expectKeyboardOn(IN_SIDEBAR);
+      await expect(state()).resolves.toStrictEqual(AS_IT_OPENS);
+    });
+
+    describe.each([
+      {
+        before: IN_FOCUS,
+        button: OVER_CONVERSATION,
+        screen: "c/sales",
+        set: focusMode,
+        there: MESSAGE,
+        where: "over a conversation in focus mode",
+      },
+      {
+        before: IN_FOCUS,
+        button: CORNER,
+        screen: "board",
+        set: focusMode,
+        there: ".bd-wrap",
+        where: "over the board in focus mode",
+      },
+      {
+        before: HIDDEN,
+        button: IN_RAIL,
+        screen: "c/sales/t/offer",
+        set: narrow,
+        there: ".side-panel--thread",
+        where: "in a narrow window",
+      },
+    ])("with the sidebar $where", ({ before, button, screen, set, there }) => {
+      it.each([
+        { at: IN_SIDEBAR, how: "Enter on its button", key: "Enter" },
+        { at: IN_SIDEBAR, how: "Space on its button", key: "Space" },
+        { at: SHADE, how: "Enter on what is beside it", key: "Enter" },
+        { at: ROW, how: "Esc from inside it", key: "Escape" },
+        { at: ROW, how: "its shortcut from inside it", key: "Shift+B" },
+      ])(
+        "goes back to the button that brought it as $how takes it back",
+        async ({ at, key: one }) => {
+          await open(screen, there);
+          await set();
+          await goTo(button);
+          await page.keyboard.press("Enter");
+          await expect(state()).resolves.toStrictEqual({
+            ...before,
+            over: true,
+          });
+          await expectKeyboardOn(button);
+          await goTo(at);
+          await (one === "Shift+B" ? press(one) : page.keyboard.press(one));
+          await expectKeyboardOn(button);
+          await expect(state()).resolves.toStrictEqual(before);
+        }
+      );
+    });
+
+    it.each([
+      { after: AS_IT_OPENS, now: IN_SIDEBAR, was: "out" },
+      { after: HIDDEN, now: IN_RAIL, was: "hidden" },
+    ])(
+      "goes from the corner to the sidebar's button as focus mode ends, with the sidebar $was before it",
+      async ({ after, now, was }) => {
+        await open("board", ".bd-wrap");
+        if (was === "hidden") {
+          await press("Shift+B");
+        }
+        await press("Shift+F");
+        await goTo(LEAVE);
+        await page.keyboard.press("Enter");
+        await expectKeyboardOn(now);
+        await expect(state()).resolves.toStrictEqual(after);
+        // The same with the sidebar over the page.
+        await press("Shift+F");
+        await press("Shift+B");
+        await goTo(LEAVE);
+        await page.keyboard.press("Space");
+        await expectKeyboardOn(now);
+        await expect(state()).resolves.toStrictEqual(after);
+        // And from the list, which goes only where the sidebar was hidden.
+        await press("Shift+F");
+        await press("Shift+B");
+        await goTo(ROW);
+        await press("Shift+F");
+        await expectKeyboardOn(was === "hidden" ? now : ROW);
+        await expect(state()).resolves.toStrictEqual(after);
+      }
+    );
+
+    it("goes to the page's own button when what is picked in the sidebar over it opens another", async () => {
+      await open("c/sales", MESSAGE);
+      await focusMode();
+      await goTo(OVER_CONVERSATION);
+      await page.keyboard.press("Enter");
+      await inRail("Board").focus();
+      await page.keyboard.press("Enter");
+      await page.locator(".bd-wrap").waitFor();
+      await expectKeyboardOn(CORNER);
+      await expect(state()).resolves.toStrictEqual(IN_FOCUS);
+    });
+
+    it("goes to the page itself where none of the buttons is", async () => {
+      await open("c/sales", MESSAGE);
+      // As with a conversation that is gone.
+      await page.addStyleTag({
+        content: `${OVER_CONVERSATION} { display: none }`,
+      });
+      await focusMode();
+      await press("Shift+B");
+      await goTo(ROW);
+      await page.keyboard.press("Escape");
+      await expect.poll(async () => await hasFocus("main")).toBeTruthy();
+      await expect(state()).resolves.toStrictEqual(IN_FOCUS);
+    });
+
+    it("stays in the message with the shortcuts, and with the Esc that takes the sidebar back", async () => {
+      await open("c/sales", MESSAGE);
+      await page.locator(MESSAGE).focus();
+      for (const { after, one } of [
+        { after: HIDDEN, one: "Shift+B" },
+        { after: AS_IT_OPENS, one: "Shift+B" },
+        { after: IN_FOCUS, one: "Shift+F" },
+        { after: { ...IN_FOCUS, over: true }, one: "Shift+B" },
+        { after: IN_FOCUS, one: "Escape" },
+        { after: AS_IT_OPENS, one: "Shift+F" },
+      ]) {
+        // oxlint-disable eslint/no-await-in-loop -- one after the other
+        await (one === "Escape" ? page.keyboard.press(one) : press(one));
+        await expect(state()).resolves.toStrictEqual(after);
+        await expect(hasFocus(MESSAGE)).resolves.toBeTruthy();
+        // oxlint-enable eslint/no-await-in-loop
+      }
+    });
+
+    // What the mouse did, and whether the browser left the focus nowhere once it was drawn.
+    const click = async (
+      what: string
+    ): Promise<Layout & { lost: boolean; over: boolean }> => {
+      // Beside the sidebar, for what is under all of the page.
+      await page
+        .locator(what)
+        .click(what === SHADE ? { position: { x: 900, y: 500 } } : {});
+      await page.waitForTimeout(150);
+      return { ...(await state()), lost: await hasFocus("body") };
+    };
+
+    it("isn't brought to a button by the mouse, not even from the one that is clicked", async () => {
+      await open("board", ".bd-wrap");
+      const lost = true;
+      await expect(click(IN_SIDEBAR)).resolves.toStrictEqual({
+        ...HIDDEN,
+        lost,
+      });
+      await expect(click(IN_RAIL)).resolves.toStrictEqual({
+        ...AS_IT_OPENS,
+        lost,
+      });
+      await goTo(IN_SIDEBAR);
+      await expect(click(IN_SIDEBAR)).resolves.toStrictEqual({
+        ...HIDDEN,
+        lost,
+      });
+      await goTo(IN_RAIL);
+      await expect(click(IN_RAIL)).resolves.toStrictEqual({
+        ...AS_IT_OPENS,
+        lost,
+      });
+      await focusMode();
+      for (const what of [IN_SIDEBAR, SHADE]) {
+        // oxlint-disable eslint/no-await-in-loop -- one after the other
+        await expect(click(CORNER)).resolves.toMatchObject({ over: true });
+        await expect(click(what)).resolves.toStrictEqual({ ...IN_FOCUS, lost });
+        // oxlint-enable eslint/no-await-in-loop
+      }
+      await expect(click(LEAVE)).resolves.toStrictEqual({
+        ...AS_IT_OPENS,
+        lost,
+      });
+    });
+
+    it("isn't brought to one as the mouse picks another page in the sidebar", async () => {
+      await open("c/sales", MESSAGE);
+      await page.locator(MESSAGE).focus();
+      await inRail("Board").click();
+      await page.locator(".bd-wrap").waitFor();
+      await page.waitForTimeout(150);
+      await expect(hasFocus(IN_SIDEBAR)).resolves.toBeFalsy();
+      await focusMode();
+      await expect(click(CORNER)).resolves.toMatchObject({ over: true });
+      await inRail("Wiki").click();
+      await expect.poll(state).toStrictEqual(IN_FOCUS);
+      await page.waitForTimeout(150);
+      await expect(hasFocus(CORNER)).resolves.toBeFalsy();
     });
   });
 

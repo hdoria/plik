@@ -24,6 +24,7 @@ import type {
   Message,
   Person,
 } from "../src/shared/types";
+import { focusShows } from "./helpers/focus-shows";
 import { keyboardOf } from "./helpers/keyboard";
 
 const dom = parseHTML(
@@ -74,12 +75,15 @@ Object.assign(window.HTMLElement.prototype, {
   blur: () => {
     document.body.focus();
   },
+  // It draws nothing.
+  getClientRects: () => [],
   select: vi.fn<() => void>(),
   // Nor does it know of what is selected in a field, which React puts back.
   selectionEnd: 0,
   selectionStart: 0,
   setSelectionRange: vi.fn<() => void>(),
 });
+focusShows(window);
 
 const ANA: Person = { about: "", id: "ana", name: "Ana", role: "owner" };
 const LIA: Agent = {
