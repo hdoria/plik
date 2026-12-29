@@ -566,6 +566,13 @@ struct MessageRow: View, Equatable {
             Button(saved ? "Remover dos favoritos" : "Salvar nos favoritos", systemImage: saved ? "bookmark.fill" : "bookmark") {
                 store.toggleFavorite(message.conversationId, message.id)
             }
+            if !inThread, message.threadId == nil, message.threadArchivedAt == nil,
+               store.conversation(message.conversationId)?.isChannel == false,
+               store.serves("archiveThread"), store.replies(to: message.id) > 0 {
+                Button("Arquivar thread", systemImage: "archivebox") {
+                    Task { await store.archiveThread(message, archived: true) }
+                }
+            }
             if !text.isEmpty {
                 Button("Ouvir mensagem", systemImage: "speaker.wave.2") { ReplyReader.shared.read(text) }
                 Button("Copiar", systemImage: "doc.on.doc") { UIPasteboard.general.string = text }
@@ -717,11 +724,11 @@ struct MessageRow: View, Equatable {
         return store.routines.first { $0.id == id }
     }
 
-    // In a direct conversation replies also read in line until archived.
+    // Direct conversations show open replies in line.
     private var inChannel: Bool { store.conversation(message.conversationId)?.isChannel == true }
 
     @ViewBuilder private var threadChip: some View {
-        let n = inThread || (!inChannel && !store.serves("archiveThread")) ? 0 : store.replies(to: message.id)
+        let n = inThread || !inChannel ? 0 : store.replies(to: message.id)
         if n > 0, let last = store.lastReply(to: message.id) {
             let who = store.agent(last.author.agentId)
             let work = store.working.first { $0.threadId == message.id }
