@@ -1,6 +1,6 @@
 // Only the AI provider is local. The built server, queue, SSE and both
 // browser sessions use a disposable PostgreSQL installation.
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -16,6 +16,8 @@ import type { BuiltServer } from "./helpers/built-server";
 import { firstNavigation } from "./helpers/first-navigation";
 import { withoutFirstSetup } from "./helpers/first-setup";
 import { pageErrors } from "./helpers/page-errors";
+import { phoneApp } from "./helpers/phone-app";
+import type { PhoneStore } from "./helpers/phone-app";
 import { openPage, waitFor } from "./helpers/postgres-page";
 import type { Page as Line } from "./helpers/postgres-page";
 
@@ -41,9 +43,21 @@ describe.skipIf(!ready)("following a request on PostgreSQL", () => {
   let member: Line;
   let tab: Page;
   let channel: string;
+  let liaId: string;
   let errors: () => string[];
   let ownerKey: string;
   let memberKey: string;
+  let phone: PhoneStore;
+  const openPhone = async () => {
+    const app = await phoneApp();
+    phone = new app.Store(
+      { id: randomUUID(), origin: server.url, pin: null },
+      memberKey
+    );
+    phone.start();
+    await waitFor("the phone opens", () => phone.phase === "live");
+    phone.opened(channel);
+  };
   const line = async (key: string) =>
     await openPage(server.url, { cookie: `tucano=${key}` });
   const keyFor = async (id: string) => {
@@ -82,6 +96,7 @@ describe.skipIf(!ready)("following a request on PostgreSQL", () => {
       name: "Lia",
       handle: "lia",
     });
+    liaId = lia.id;
     const tom = await owner.call<{ id: string }>("createAgent", {
       name: "Tom",
       handle: "tom",
@@ -105,9 +120,11 @@ describe.skipIf(!ready)("following a request on PostgreSQL", () => {
     tab.setDefaultTimeout(15_000);
     await firstNavigation(tab, `${server.url}/#/c/${channel}`);
     await tab.locator(".composer__field textarea").waitFor();
+    await openPhone();
   }, 180_000);
 
   afterAll(async () => {
+    phone?.stop();
     member?.close();
     owner?.close();
     await browser?.close();
@@ -137,6 +154,13 @@ describe.skipIf(!ready)("following a request on PostgreSQL", () => {
     await expect(
       owner.call("agentReplies", { conversationId: channel })
     ).resolves.toStrictEqual([]);
+    const live = await replies();
+    const request = live.find((r) => r.status === "running")?.requestId ?? "";
+    const onPhone = () => phone.replyWork(channel, request);
+    await waitFor("both on Android", () => onPhone().length === 2);
+    expect(onPhone().map((r) => r.work.showAt)).toStrictEqual(
+      live.filter((r) => r.requestId === request).map((r) => r.work?.showAt)
+    );
     await tab.reload();
     await card.waitFor();
     await card.locator("button[aria-expanded]").click();
@@ -159,6 +183,10 @@ describe.skipIf(!ready)("following a request on PostgreSQL", () => {
         async () => await card.locator(".reply-work__person button").count()
       )
       .toBe(1);
+    await waitFor("stop reaches Android", () =>
+      onPhone().some((r) => r.status === "cancelled")
+    );
+    phone.stop();
     member.close();
     owner.close();
     await server.stop();
@@ -168,6 +196,13 @@ describe.skipIf(!ready)("following a request on PostgreSQL", () => {
     await tab.reload();
     await card.waitFor();
     await expect(card.count()).resolves.toBe(1);
+    await openPhone();
+    await waitFor("history on Android", () => onPhone().length === 2);
+    expect(
+      onPhone()
+        .map((r) => r.status)
+        .toSorted()
+    ).toStrictEqual(["cancelled", "failed"]);
     const ended = await replies();
     expect(ended.map((r) => r.status).toSorted()).toStrictEqual([
       "cancelled",
@@ -184,8 +219,89 @@ describe.skipIf(!ready)("following a request on PostgreSQL", () => {
     await panel.waitFor();
     await owner.call("setChannelPeople", { id: channel, people: [] });
     await card.waitFor({ state: "detached" });
+    await waitFor(
+      "Android forgets the conversation",
+      () => phone.conversation(channel) === null && onPhone().length === 0
+    );
     await expect(replies()).rejects.toThrow(/.+/u);
     expect(server.log().split("[test] work provider called")).toHaveLength(4);
     expect(errors()).toStrictEqual([]);
+  }, 120_000);
+
+  it("shows the finished card once inside an archived thread and after stopping a routine", async () => {
+    const id = await owner.call<string>("createChannel", {
+      agentIds: [liaId],
+      name: "resumo",
+    });
+    const mine = async () =>
+      await owner.call<AgentReplyView[]>("agentReplies", {
+        conversationId: id,
+      });
+    const age = async (status: string) => {
+      await waitFor(status, async () => {
+        const [latest] = await mine();
+        return latest?.status === status;
+      });
+      const [latest] = await mine();
+      await server.admin.query(
+        "UPDATE agent_replies SET created_at = created_at - 121000 WHERE id = $1",
+        [latest?.id]
+      );
+      return latest?.requestId;
+    };
+    const context = await browser.newContext({
+      locale: "pt-BR",
+      serviceWorkers: "block",
+    });
+    await context.addCookies([
+      { httpOnly: true, name: "tucano", url: server.url, value: ownerKey },
+    ]);
+    const page = await context.newPage();
+    page.setDefaultTimeout(15_000);
+    const problems = pageErrors(page);
+    const card = page.locator(".reply-work");
+    await owner.call("sendMessage", {
+      conversationId: id,
+      text: "@lia Bom dia",
+    });
+    const rootId = await age("done");
+    await firstNavigation(page, `${server.url}/#/c/${id}`);
+    await card.waitFor();
+    await owner.call("archiveThread", { rootId, archived: true });
+    await page.locator(".thread-shelved__open").click();
+    await page.locator(".thread__lead").waitFor();
+    await expect(
+      page.locator(".thread__lead .reply-work").count()
+    ).resolves.toBe(1);
+    await expect(card.count()).resolves.toBe(1);
+    await page.keyboard.press("Escape");
+    await card.waitFor({ state: "detached" });
+    const routine = await owner.call<{ id: string }>("saveRoutine", {
+      routine: {
+        agentId: liaId,
+        conversationId: id,
+        enabled: true,
+        name: "Digest",
+        prompt: "Summarize the week",
+        schedule: { days: [1], time: "09:00" },
+        scope: "channel",
+      },
+    });
+    await owner.call("runRoutine", { id: routine.id });
+    await age("running");
+    await page.reload();
+    await card.locator(".reply-work__person button").click();
+    await waitFor("routine stopped", async () => {
+      const [latest] = await mine();
+      return latest?.status === "cancelled" && latest.work !== undefined;
+    });
+    await page.reload();
+    await card.waitFor();
+    await expect(card.count()).resolves.toBe(1);
+    await expect(
+      card.locator(".reply-work__person button").count()
+    ).resolves.toBe(0);
+    expect(problems()).toStrictEqual([]);
+    await context.close();
   }, 120_000);
 });

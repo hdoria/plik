@@ -288,7 +288,7 @@ private struct MessageList: View {
                                 if m.id == reading.focus { DispatchQueue.main.async { center(proxy) } }
                             }
                             .id(m.id)
-                        if store.isMine(m.author), threadRootId != nil || m.threadArchivedAt == nil {
+                        if threadRootId != nil || m.threadArchivedAt == nil {
                             FinishedWork(message: m)
                         }
                         if threadRootId != nil && i == 0 && all.count > 1 {
