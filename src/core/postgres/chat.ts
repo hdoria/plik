@@ -507,7 +507,7 @@ export class PostgresChat {
 
   // As in reachMessage, being able to read the root is enough. Only its immutable
   // location is looked up before the conversation's turn.
-  async archiveThread(who: Pick<Person, 'id'>, { rootId, archived }: { rootId: string; archived: boolean }, now: number): Promise<void> {
+  async archiveThread(who: Pick<Person, 'id'>, { rootId, archived }: { rootId: string; archived: boolean }): Promise<void> {
     if (!rootId || rootId.length > 200 || rootId.includes('\0')) { return threadGone() }
     const { rows } = await this.pool.query<{ conversation_id: string }>('SELECT conversation_id FROM messages WHERE id = $1', [rootId])
     const id = rows[0]?.conversation_id ?? threadGone()
@@ -519,7 +519,7 @@ export class PostgresChat {
       const root = await storedMessage(c, rootId)
       const limit = await historyLimit(c)
       if (!root || root.conversationId !== id || root.threadId !== null || !visibleAt(person, conversation, root.at, limit)) { return threadGone() }
-      return await markThread(c, conversation, readers(at, conversation), limit, rootId, archived ? now : null)
+      return await markThread(c, conversation, readers(at, conversation), limit, rootId, archived ? Date.now() : null)
     })
   }
 

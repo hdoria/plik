@@ -93,7 +93,7 @@ export async function answerRpc(chat: PostgresChat, person: Pick<Person, 'id'>, 
       return chat.olderMessages(person, { conversationId, before: exactTime(before), ...(through !== undefined ? { through } : {}), reopening: reopening === true })
     }
     case 'archiveThread': {
-      await chat.archiveThread(person, archiveParams(params), now)
+      await chat.archiveThread(person, archiveParams(params))
       return
     }
     case 'threadMessages':

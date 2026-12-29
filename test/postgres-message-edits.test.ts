@@ -34,6 +34,7 @@ import type {
   AgentService,
   ReplyRequest,
 } from "../src/core/postgres/openai-responses";
+import { answerRpc } from "../src/core/postgres/server-messages";
 import { PostgresSkills } from "../src/core/postgres/skills";
 import { ThreadSummaries } from "../src/core/postgres/thread-summaries";
 import { serveChannels } from "../src/server/postgres-channels";
@@ -515,6 +516,22 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           ]);
         }
       }, 60_000);
+
+      it("takes the archive time inside the turn even if the request came earlier", async () => {
+        const id = await room();
+        const rootId = await send(boss, id, "Still working");
+        const before = Date.now();
+        await answerRpc(
+          s.pages.chat,
+          owner,
+          "archiveThread",
+          { rootId, archived: true },
+          before - 10_000
+        );
+        await expect(markOf(boss, rootId)).resolves.toBeGreaterThanOrEqual(
+          before
+        );
+      });
 
       it("publishes nothing on rollback and can be tried again", async () => {
         const id = await room();
