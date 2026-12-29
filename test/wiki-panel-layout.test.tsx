@@ -253,6 +253,8 @@ interface Box {
   top: number;
 }
 interface Panel {
+  /** Words of the pane that go on in a second line. */
+  broken: string[];
   /** What the head does: "Approve all", or a new review. */
   action: Box | undefined;
   corner: Box;
@@ -286,9 +288,25 @@ const measured = (panel: Element): Panel => {
   const pane = one(".wk-pane");
   // As far from the right side as the icon is from the left one.
   const edge = box(pane).right - box(one(".wk-pane-head__icon")).left;
+  const texts = document.createTreeWalker(pane, NodeFilter.SHOW_TEXT);
+  const broken: string[] = [];
+  while (texts.nextNode()) {
+    const { currentNode: text } = texts;
+    for (const { 0: word, index } of (text.textContent ?? "").matchAll(
+      /[\p{L}\p{N}]+/gu
+    )) {
+      const letters = document.createRange();
+      letters.setStart(text, index);
+      letters.setEnd(text, index + word.length);
+      if (letters.getClientRects().length > 1) {
+        broken.push(word);
+      }
+    }
+  }
   const cards = ".wiki-change, .wk-finding, .wk-source, .wk-add__tile";
   return {
     action: action ? box(action) : undefined,
+    broken,
     corner: box(one(".wk-panel__tools")),
     icon: box(one(".wk-pane-head__icon")),
     lines: [...said.children].flatMap((words) => {
@@ -416,6 +434,14 @@ describe.skipIf(!browser)("the panes of the wiki", () => {
     async (width, lang, tab) => {
       const at = await panelOf(width, lang, { tab, word: LONG });
       expect(at.lost).toStrictEqual([]);
+    }
+  );
+
+  it.each(panes)(
+    "at %i, in %s, keep each word that has room on one line, in %s",
+    async (width, lang, tab) => {
+      const at = await panelOf(width, lang, { tab });
+      expect(at.broken).toStrictEqual([]);
     }
   );
 
