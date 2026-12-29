@@ -242,7 +242,13 @@ export class Tree {
   private async kids(at: Ref): Promise<Ref[]> {
     const [kids] = await this.of(at, "Accessible", "GetChildren");
     this.needs(Array.isArray(kids));
-    return refsOf(kids).filter(([to]) => to === at[0]);
+    return refsOf(kids).filter((ref) => this.itsOwn(at, ref));
+  }
+
+  private itsOwn(at: Ref, [to]: Ref): boolean {
+    const own = to === at[0];
+    this.needs(own);
+    return own;
   }
 
   private async alone(at: Ref): Promise<Node | undefined> {
@@ -421,7 +427,7 @@ export class Tree {
     );
     return cells
       .filter((one) => one !== undefined)
-      .filter(([to]) => to === at[0]);
+      .filter((ref) => this.itsOwn(at, ref));
   }
 
   // The row and the column of what is there.

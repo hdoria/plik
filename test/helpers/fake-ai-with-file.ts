@@ -102,6 +102,16 @@ globalThis.fetch = async (input, init = {}) => {
   }
   const turns = body.input.filter(isRecord);
   const asked = String(turns.findLast((t) => t.role === "user")?.content);
+  if (asked.includes("Confira o pacote")) {
+    return say(
+      asked.includes("notes.txt (6 B)") &&
+        asked.includes("cherry") &&
+        !asked.includes("withheld") &&
+        !asked.includes("private-title")
+        ? "Li as notas do pacote."
+        : "Não recebi as notas."
+    );
+  }
   const writing = turns.at(-1)?.type === "function_call_output";
   return writing || Array.isArray(body.tools)
     ? answer(asked, writing)
