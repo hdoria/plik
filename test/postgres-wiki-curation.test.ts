@@ -169,9 +169,12 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('curating an explicit wik
 
   it('tells of each proposal once it is written, and of nothing that was not', async () => {
     const told: string[] = []
+    // How many connections were still at work: the one that writes gives back its own first.
+    const writing: number[] = []
     const seen: Promise<string | undefined>[] = []
     const proposed = (id: string) => {
       told.push(id)
+      writing.push(pool.totalCount - pool.idleCount)
       seen.push(sql.query<{ state: string }>('SELECT state FROM wiki_changes WHERE id = $1', [id]).then((q) => q.rows[0]?.state))
     }
     const failing = async (result: ReplyOutcome) => {
@@ -191,6 +194,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('curating an explicit wik
     await curator.redo(owner, first!.id)
     const [second] = await changes.changes(owner, 'pending')
     expect(told).toStrictEqual([first!.id, second!.id])
+    expect(writing).toStrictEqual([0, 0])
     await expect(Promise.all(seen)).resolves.toStrictEqual(['pending', 'pending'])
   })
 

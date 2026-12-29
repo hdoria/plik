@@ -46,14 +46,16 @@ const Others = ({ count }: { count: number }): ReactNode => {
   const link = useLeaving();
   return (
     <button
-      className="link small"
+      className="to-read__open"
       onClick={() => {
         navigate({ kind: "wiki", tab: "pending" });
       }}
       ref={link}
       type="button"
     >
-      {L("ui.wikiWaiting.others", { count })}
+      <span className="link small">
+        {L("ui.wikiWaiting.others", { count })}
+      </span>
     </button>
   );
 };

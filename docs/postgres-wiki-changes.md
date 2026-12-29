@@ -43,7 +43,7 @@ A proposal waits for the owner and the administrators, and until one of them dec
 
 `inbox` answers `wiki: { total, newest }` to whoever decides (`src/core/postgres/wiki-waiting.ts`), read with their role in the same transaction. Anyone else gets no such field, not even empty. It never carries what a proposal writes, its reason or who asked for it. After each call that changes what waits, the server sends `inbox` to the owner and the administrators alone. The `wiki` event, which goes to everyone at each change of a page, doesn't read it again.
 
-The phone apps don't show it yet.
+The phone apps show them in the wiki, not in **For you** yet.
 
 ## Verification
 

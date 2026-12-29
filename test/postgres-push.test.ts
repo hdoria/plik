@@ -1305,6 +1305,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
             await change({ change: await lastChange(), id, phone });
           });
           await proposes(boss);
+          await settle();
+          // Nor does it follow them to the address the device has now.
+          expect(got.map(({ endpoint }) => endpoint)).toStrictEqual(
+            Array.from({ length: times }, () => phone.endpoint)
+          );
           await expect(told(phone)).resolves.toStrictEqual([
             Array.from({ length: times }, () => WIKI),
           ]);
