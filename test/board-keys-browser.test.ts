@@ -482,11 +482,10 @@ const noOneOn = async (page: Page, conversationId = ""): Promise<void> => {
 // What the open to-do lets be picked, and who is on it then.
 const PICKS = [
   {
-    agentId: "rowan",
+    agentId: "cedar",
     pick: async (page: Page): Promise<void> => {
       await page
-        .locator(".bd-side .bd-pick")
-        .getByRole("button", { exact: true, name: "Rowan" })
+        .locator(".bd-side .bd-pick button", { hasText: "Cedar" })
         .click();
     },
     what: "who does it",
@@ -2010,7 +2009,8 @@ describe.skipIf(!browser)("the keys of the board", () => {
         );
         await hold(page, "saveTask");
         await write(page, "water", WORDS);
-        await expect(open.count()).resolves.toBeGreaterThan(3);
+        // Who does it, where and when.
+        await expect(open.count()).resolves.toBe(3);
         await dragToDoing(page);
         await startIs(page, "off");
         await expect(open.count()).resolves.toBe(0);
