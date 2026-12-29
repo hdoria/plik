@@ -40,10 +40,15 @@ const moving = async (page: Page): Promise<string[]> =>
           : "animation";
       return `${what ?? "?"}: ${how}`;
     });
-    // One that is taken away before its end is over too.
-    await Promise.allSettled(
-      onTheirWay.map(async ({ finished }) => await finished)
-    );
+    // One that is taken away before its end is over too. Asked at each frame:
+    // of one that isn't to be seen, as in a closed tip, the browser may never
+    // tell the end by itself (`finished`).
+    while (onTheirWay.some(({ playState }) => playState === "running")) {
+      // oxlint-disable-next-line no-await-in-loop -- one frame after the other
+      await new Promise((resolve) => {
+        requestAnimationFrame(resolve);
+      });
+    }
     return names;
   });
 

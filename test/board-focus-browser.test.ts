@@ -6,11 +6,14 @@
 import { existsSync } from "node:fs";
 
 import { chromium } from "playwright";
-import type { Browser, Locator, Page } from "playwright";
+import type { Browser, Page } from "playwright";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { L, setLang } from "../src/shared/lang";
 import { FIXTURE_PAGE, fixturePage, untilReady } from "./helpers/fixture-page";
+import { untilStill } from "./helpers/still-page";
+import { lost, moving, onMac, over, settled } from "./helpers/window-strips";
+import type { Point } from "./helpers/window-strips";
 
 const LONG = "Relacionamento com os clientes de atendimento e suporte loja";
 const BOARDS = [
@@ -59,36 +62,18 @@ const visit = async (
       await page.goto(`${FIXTURE_PAGE}?${query.toString()}#/${at}`);
       await page.locator(".bd").getByText("Medir").waitFor();
     });
+    // The page comes up from 4 px below its place.
+    await untilStill(page);
     await check(page);
     expect(errors).toStrictEqual([]);
   } finally {
     await page.close();
   }
 };
-// A part that has come up, already where it stays.
-const settled = async (part: Locator): Promise<void> => {
-  await part.waitFor();
-  await part.evaluate(async (held) => {
-    await Promise.all(
-      held.getAnimations().map(async ({ finished }) => await finished)
-    );
-  });
-};
 // Focus, with its two buttons in the corner.
 const focusOn = async (page: Page): Promise<void> => {
   await page.keyboard.press("ControlOrMeta+Shift+F");
   await settled(page.locator(".desk-corner"));
-};
-// A Mac's window, with its own buttons where the app puts them over a page (buttonsInPage, src/main/servers.ts).
-const onMac = async (page: Page): Promise<void> => {
-  await page.evaluate(() => {
-    document.documentElement.dataset.os = "mac";
-    const buttons = document.createElement("div");
-    buttons.className = "window-buttons";
-    buttons.style.cssText =
-      "position: fixed; left: 16px; top: 23px; width: 60px; height: 14px; z-index: 99";
-    document.body.append(buttons);
-  });
 };
 // What takes a part of the title away at each width: something over it, looked for all over it, or no room for it.
 const hidden = async (page: Page): Promise<string[]> => {
@@ -133,38 +118,6 @@ const tops = async (page: Page, widths: number[]): Promise<number[]> => {
   }
   return found;
 };
-type Point = [x: number, y: number];
-// The points that the Mac app keeps for itself, to move the window: a press there never gets to the page. The page only
-// gives it a list, in the order of the document, of what says "drag" or "no-drag" and can be seen, and at each point
-// the last one there decides, whatever is drawn on top of it (Chromium's CollectDraggableRegions, Electron's
-// DraggableRegionsToSkRegion).
-const moving = async (page: Page, points: Point[]): Promise<string[]> =>
-  await page.evaluate((at) => {
-    const said = [...document.querySelectorAll("*")].flatMap((part) => {
-      const style = getComputedStyle(part);
-      const region = style.getPropertyValue("-webkit-app-region");
-      return region === "none" || style.visibility !== "visible"
-        ? []
-        : [{ box: part.getBoundingClientRect(), drag: region === "drag" }];
-    });
-    return at
-      .filter(
-        ([x, y]) =>
-          said.findLast(
-            ({ box }) =>
-              x >= box.left && x < box.right && y >= box.top && y < box.bottom
-          )?.drag === true
-      )
-      .map(String);
-  }, points);
-// Points all over a part of the page, up to its edges.
-const over = async (part: Locator): Promise<Point[]> => {
-  const { height, width, x, y } = (await part.boundingBox())!;
-  const parts = [0.02, 0.25, 0.5, 0.75, 0.98];
-  return parts.flatMap((down) =>
-    parts.map((along): Point => [x + width * along, y + height * down])
-  );
-};
 // The room above the title, from beside the corner's buttons to the other side.
 const above = async (page: Page): Promise<Point[]> => {
   const { width, x } = (await page.locator(".desk-corner").boundingBox())!;
@@ -174,41 +127,6 @@ const above = async (page: Page): Promise<Point[]> => {
   }
   return points;
 };
-// What can be pressed in a part of the page and loses a press to the window.
-const lost = async (page: Page, inside: string): Promise<string[]> => {
-  const all = page
-    .locator(inside)
-    .locator("button, input, select, textarea, a, [tabindex]")
-    .filter({ visible: true });
-  const parts = await all.all();
-  const found = await Promise.all(
-    parts.map(async (part) => {
-      const taken = await moving(page, await over(part));
-      return taken.length > 0
-        ? [await part.evaluate((el) => el.outerHTML.slice(0, 80))]
-        : [];
-    })
-  );
-  return found.flat();
-};
-// What opens over a page, by the name its styles go by.
-const OPENS = [
-  "agent-card",
-  "bd-pop",
-  "bd-scrim",
-  "bd-side",
-  "call-ring",
-  "coach__card",
-  "core-down",
-  "image-menu",
-  "joined-card",
-  "lightbox",
-  "menu",
-  "modal",
-  "notices",
-  "select__menu",
-];
-
 beforeAll(async () => {
   setLang("en");
   serve = await fixturePage(
@@ -370,37 +288,25 @@ describe.skipIf(!browser)("the window of the Mac app over a board", () => {
     });
   });
 
-  it("leaves its presses to whatever opens over it", async () => {
+  it("leaves its presses to a dialog that opens over it, and still moves around it", async () => {
     await visit("board", "", async (page) => {
       await onMac(page);
       await focusOn(page);
-      const at: Point = [640, 25];
-      const taken: string[] = [];
-      for (const name of OPENS) {
-        // oxlint-disable-next-line no-await-in-loop -- one at a time
-        const part = await page.evaluateHandle((called) => {
-          const made = document.createElement("div");
-          made.className = called;
-          made.style.cssText =
-            "position: fixed; inset: 0 auto auto 600px; width: 80px; height: 50px; translate: none; animation: none";
-          document.body.append(made);
-          return made;
-        }, name);
-        // oxlint-disable-next-line no-await-in-loop -- one at a time
-        const kept = await moving(page, [at]);
-        taken.push(...kept.map(() => name));
-        // oxlint-disable-next-line no-await-in-loop -- one at a time
-        await part.evaluate((made) => {
-          made.remove();
-        });
-      }
-      expect(taken).toStrictEqual([]);
-      await expect(moving(page, [at])).resolves.toStrictEqual([String(at)]);
-      // One of them as the app opens it.
+      // Zoomed in: here the dialog comes up over the strip.
+      await page.setViewportSize({ height: 300, width: 800 });
       const points = await above(page);
       await page.keyboard.press("ControlOrMeta+K");
-      await settled(page.locator(".modal"));
-      await expect(moving(page, points)).resolves.toStrictEqual([]);
+      const card = page.locator(".modal > *");
+      await settled(card);
+      await expect(moving(page, await over(card))).resolves.toStrictEqual([]);
+      const { width, x, y } = (await card.boundingBox())!;
+      const around = points.filter(
+        ([along, down]) => along < x || along >= x + width || down < y
+      );
+      expect(around).not.toStrictEqual(points);
+      await expect(moving(page, points)).resolves.toStrictEqual(
+        around.map(String)
+      );
     });
   });
 

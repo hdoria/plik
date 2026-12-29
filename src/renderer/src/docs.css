@@ -172,8 +172,8 @@
 .dc-back { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 60%; padding: 5px 10px 5px 6px; border: 0; border-radius: 8px; background: none; font: inherit; color: var(--text-2); cursor: pointer; }
 .dc-back:hover { background: var(--hover); color: var(--text); }
 .dc-back__name { min-width: 0; overflow-wrap: anywhere; }
-/* The page's drag strip (.hub__drag) lies over the top of the bar, and took the clicks that fell there. */
-.dc-doc__bar > button { position: relative; -webkit-app-region: no-drag; }
+/* The page's drag strip (.hub__drag) lies over the top of the bar and of the details, and took the clicks that fell there. */
+:is(.dc-doc__bar, .dc-side__head) > button { position: relative; -webkit-app-region: no-drag; }
 .dc-doc__bar > :is(.btn, .icon-btn) { flex: none; }
 .dc-doc__scroll { flex: 1; min-height: 0; overflow: auto; padding: 8px 24px 32px; display: flex; justify-content: center; }
 .dc-paper { width: 100%; max-width: 760px; display: flex; flex-direction: column; min-height: 0; }
