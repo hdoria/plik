@@ -16575,9 +16575,6 @@
     "curly": {
       "count": 64
     },
-    "import/consistent-type-specifier-style": {
-      "count": 3
-    },
     "no-console": {
       "count": 3
     },
