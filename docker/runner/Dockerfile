@@ -47,7 +47,7 @@ CMD ["node", "box.ts"]
 FROM base AS desk
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-    adwaita-icon-theme desktop-file-utils fonts-dejavu-core fonts-liberation librsvg2-common shared-mime-info \
+    adwaita-icon-theme at-spi2-core dbus-daemon desktop-file-utils fonts-dejavu-core fonts-liberation librsvg2-common shared-mime-info \
     libreoffice-calc libreoffice-gtk3 libreoffice-impress libreoffice-writer \
     icewm mousepad pcmanfm qpdfview ristretto \
     libjpeg-turbo-progs x11-xkb-utils x11-xserver-utils xdotool xsel xvfb \
@@ -58,6 +58,7 @@ RUN apt-get update \
  && install -d /work /link /screen /opt/desk
 COPY docker/runner/desk/applications /usr/share/applications/
 COPY docker/runner/desk/icewm /opt/desk/icewm/
+COPY docker/runner/desk/bus.conf /opt/desk/
 COPY docker/runner/desk/popos.xcd /usr/lib/libreoffice/share/registry/
 COPY --from=runner /program /opt
 WORKDIR /opt/runner
@@ -65,6 +66,9 @@ WORKDIR /opt/runner
 # one stays from one use to the next (STATE in src/runner/desk/programs.ts).
 RUN sed -i 's|^UserInstallation=.*|UserInstallation=file:///work/.state/office|' /usr/lib/libreoffice/program/bootstraprc \
  && grep -q '^UserInstallation=file:///work/.state/office$' /usr/lib/libreoffice/program/bootstraprc
+# The names of the files are only said in its list (src/runner/desk/tree.ts), not under the pictures.
+RUN sed -i 's/^view_mode=.*/view_mode=list/' /etc/xdg/pcmanfm/default/pcmanfm.conf \
+ && grep -q '^view_mode=list$' /etc/xdg/pcmanfm/default/pcmanfm.conf
 # A shortcut in the folder is a text like any other: with no type of its own, the file manager doesn't start what it
 # names. The programs above are found by their folder.
 RUN node desk/shortcuts.ts && update-mime-database /usr/share/mime && update-desktop-database /usr/share/applications \
