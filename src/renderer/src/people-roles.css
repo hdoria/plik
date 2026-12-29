@@ -520,6 +520,10 @@
 .computers__access {
   margin: 16px 0 0;
 }
+.computers__remove {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
 .computers__key {
   width: 100%;
   margin-bottom: 12px;

@@ -686,7 +686,8 @@ export interface Api {
   addRunner: (p: { name: string }) => { id: string; key: string }
   // Opens a computer there, runs something and closes it. What went wrong is refused, in words.
   checkRunner: (p: { id: string }) => void
-  removeRunner: (p: { id: string }) => void
+  // erase: the files it has of the agents' desktops go first, or it stays.
+  removeRunner: (p: { id: string; erase?: boolean }) => void
   setComputerAccess: (p: { agentId: string; allowed: boolean }) => void
   // An agent's desktop (docs/adr/0021), PostgreSQL's: for whoever may see it and take it. Read again on 'agent_desks'.
   agentDesk: (p: { agentId: string }) => DeskView
