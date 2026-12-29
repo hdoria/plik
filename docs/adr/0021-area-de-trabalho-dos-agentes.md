@@ -223,12 +223,32 @@ O controle termina quando a pessoa devolve, mas também sem ela querer. **Só de
 | --- | --- |
 | Registro e banco | O que a pessoa digita vai pela linha das mãos, e o servidor não a grava nem a põe em erro |
 | Modelo, com a pessoa no controle ou a tela escondida | O agente não recebe imagem nem texto da tela |
-| Modelo, depois de devolver, por texto | Um campo de senha não tem o conteúdo lido |
+| Modelo, depois de devolver, por texto | Um campo de senha não tem o conteúdo lido, e nem o tamanho dele sai da caixa |
 | Modelo, depois de devolver, por imagem | A janela que tem um campo de senha não é mostrada ao agente |
 
 **O que fica sem proteção:** a senha que o próprio programa mostra fora de um campo de senha, como “mostrar senha” ligado ou um arquivo de texto. A tela de devolver pede para conferir isso. No navegador a proteção é mais forte, porque o Chrome diz o que foi digitado em cada campo.
 
-A primeira versão do uso pelo agente é **só por texto**: ele lê a janela pela árvore de acessibilidade, como lista numerada. Essa parte pode ser portada do Tucano (`src/core/apps.ts`), que tem licença compatível. A leitura por imagem fica para depois, com teste próprio desta tabela.
+A primeira versão do uso pelo agente é **só por texto**: ele lê a janela pela árvore de acessibilidade, como lista numerada. A do Tucano (`src/core/apps.ts`) lê janelas do Mac, então a daqui foi escrita para o Linux, com o mesmo comportamento. A leitura por imagem fica para depois, com teste próprio desta tabela.
+
+## O que o agente lê e faz na tela
+
+**Os programas dizem o que há nas janelas deles, e a caixa entrega isso em texto:** os botões, menus, campos e células que aparecem, com nome, conteúdo e posição. Só a janela da frente e o menu aberto sobre ela. Das outras, o programa e o título. O conteúdo de um PDF ou de uma imagem não aparece ali.
+
+**O agente usa as mãos da pessoa**, pelo mesmo portão e com o mesmo turno. Ele não tem outro caminho para agir num programa.
+
+- **A caixa lê de novo antes de cada gesto.** Se a janela, o item ou o que está sob o ponteiro não é mais o que o agente leu, nada é tocado, e ele recebe a leitura nova.
+- **Num campo de senha, ele não digita nem aperta tecla.** Se não dá para saber onde a tecla cairia, também não. Quem escreve senha é uma pessoa.
+- **As teclas são uma lista fechada**, sem letras. Senão ele escreveria letra por letra, por fora dessa regra.
+- **Ele abre um programa da barra ou um arquivo da pasta**, pelo nome, e não escolhe as palavras com que o programa começa.
+
+**Quem lê é um processo à parte**, com o usuário da tela, que não pode nada contra o programa que segura a caixa. Ele tem limite de itens, de texto e de tempo, e é encerrado se passar do tempo. O canal por onde os programas falam é do usuário da tela: os programas não o encerram nem se passam por quem o organiza.
+
+**O que sobra:**
+
+- **Um programa tomado por um arquivo pode mentir** sobre o nome, o tipo e a posição do que mostra. A leitura antes do gesto vem do mesmo programa e não pega isso. O que ela garante, pelo que a própria tela diz, é de que programa é a janela sob o ponteiro.
+- **Entre a leitura e o gesto passa um instante**, em que a janela ainda pode mudar.
+- **Um programa que não responde não é lido.** A leitura sai sem os itens e diz que está incompleta.
+- **Um arquivo pode convencer o agente** a mudar outros arquivos da área ou a responder algo falso.
 
 ## Internet e contas abertas ao mesmo tempo
 
@@ -294,6 +314,8 @@ Medido em 27/12/2026 na caixa `desk`, em três rodadas, fora do servidor do pilo
 
 Dez por segundo custa ao banco pouco mais da metade de 30, e quem digita sem parar vê a tela tão cedo quanto com 30.
 
+**A leitura em texto**, medida em 29/12/2026 na mesma máquina: 38 MB a mais na caixa desde a primeira. Com os sete programas abertos e lidos, os programas ocupam 494 MB, e a caixa chega a 1.080 de 1.536 MB com o que o sistema guarda dos arquivos já lidos. Ler a janela leva de 10 a 60 ms nos programas pequenos, e até 0,6 segundo numa planilha com os outros abertos. Um gesto, com a espera pelo programa e a leitura seguinte, leva de 0,3 a 1,8 segundo, e abrir um programa, até 2,3. Com um programa parado, a leitura espera por ele 2 segundos e diz que não o leu. Uma leitura do LibreOffice tem perto de 100 itens e 13 KB.
+
 **Falta medir**, no PR que constrói cada parte: tamanho do pacote guardado, tempo para fechar guardando e o custo no servidor do piloto. Os limites deste texto (15 minutos, 12 horas, 10 minutos de espera, tamanho do pacote e número de caixas) são confirmados com isso.
 
 Só como referência, o agentes.chat publicou para o desenho dele de 150 a 190 MB com a área parada e cerca de 780 MB com um navegador de duas abas. Como a pasta gravável daqui fica em memória, o pacote guardado soma a esse número.
@@ -306,6 +328,6 @@ Cada parte é um PR, desligado até a última:
 2. A caixa `desk`: imagem com a lista de programas, tela, mãos e sonda, com prova em contêiner.
 3. Quem pode, os turnos, o histórico no banco e a tela de ver, assumir e devolver. Em dois PRs: o servidor e a página. Uma área em uso ainda não cede lugar, porque a pasta não é guardada.
 4. A pasta guardada, o executor de cada área e o apagar.
-5. O uso pelo agente, por texto, e a vez de cada resposta.
+5. O uso pelo agente, por texto, e a vez de cada resposta. Em cinco PRs: a caixa, que lê e age em texto; o servidor, com a espera e a parada; as ferramentas do agente; a página; e os arquivos pela conversa.
 6. A internet com aprovação, depois da #529 e do teste de ataque.
 7. O Chrome na área e a leitura por imagem, cada um com sua revisão.
