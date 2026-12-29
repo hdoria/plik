@@ -567,39 +567,6 @@ describe.skipIf(NOT_ASKED)("the agents' browser", { timeout: 60_000 }, () => {
     }
   );
 
-  // The page cuts its words before what was typed is hidden in them. Hidden, it
-  // takes less room, and that end comes into sight.
-  it("has no half of an emoji where the page's words were cut", async () => {
-    await open("/login-plain");
-    await take();
-    await write("hunter2xyz");
-    await handBack();
-    const pages: View[] = [];
-    for (const end of longAt(20)) {
-      pages.push(
-        // oxlint-disable-next-line no-await-in-loop -- one after the other
-        await open(`/cut-after?end=${encodeURIComponent(end)}`)
-      );
-    }
-    const kept = keptAt(20).map((end) => `••••${end}`);
-    const all = pages.map(({ elements: [one], text, title }) => ({
-      label: one?.label,
-      role: one?.role,
-      text,
-      title,
-      value: one?.value,
-    }));
-    expect(all).toStrictEqual(
-      kept.map((end) => ({
-        label: end,
-        role: end,
-        text: end,
-        title: end,
-        value: end,
-      }))
-    );
-  });
-
   // What the field holds is taken in up to 500, here in the middle of an emoji.
   it("hides the whole emoji a password of any size was taken in up to", async () => {
     const long = `${"Cedar94sug".repeat(50).slice(0, 499)}😀`;
@@ -608,7 +575,7 @@ describe.skipIf(NOT_ASKED)("the agents' browser", { timeout: 60_000 }, () => {
     await point(100, 80);
     await handBack();
     const page = await open(`/welcome?password=${encodeURIComponent(long)}`);
-    expect(page.title).toBe("Hi ••••");
+    expect(page.text).toContain("Your password is ••••.");
   });
 
   it("never goes back to the page a person was on", async () => {
@@ -1079,6 +1046,40 @@ describe.skipIf(NOT_ASKED)(
       },
       120_000
     );
+
+    // The page cuts its words before what was typed is hidden in them. Hidden,
+    // it takes less room, and that end comes into sight. In a browser that knows
+    // no other password: near a cut, what may begin one is hidden too.
+    it("has no half of an emoji where the page's words were cut", async () => {
+      const site = await openSite();
+      const { browser, close } = await openBrowser(["127.0.0.1"]);
+      await browser.act(0, { do: "open", url: site.url("/login-plain") });
+      await browser.take(1);
+      await browser.input(1, [{ kind: "text", text: "hunter2xyz" }]);
+      await browser.handBack(2);
+      const told: Record<string, unknown>[] = [];
+      for (const end of longAt(20)) {
+        const url = site.url(`/cut-after?end=${encodeURIComponent(end)}`);
+        // oxlint-disable-next-line no-await-in-loop -- one after the other
+        const page = await browser.act(2, { do: "open", url });
+        const [field] = page.elements;
+        told.push({
+          label: field?.label,
+          role: field?.role,
+          text: page.text,
+          title: page.title,
+          value: field?.value,
+        });
+      }
+      expect(told).toStrictEqual(
+        keptAt(20).map((kept) => {
+          const end = `••••${kept}`;
+          return { label: end, role: end, text: end, title: end, value: end };
+        })
+      );
+      await close();
+      site.close();
+    }, 120_000);
 
     it("shows a frame of another site, and refuses once Chrome ended", async () => {
       const site = await openSite();

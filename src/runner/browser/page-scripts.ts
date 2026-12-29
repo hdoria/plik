@@ -98,8 +98,8 @@ export const PICK = (ref: number, words: string): string => `(() => {
 // password", and so does whatever this can't see into, such as a sign-in in a
 // frame of another site. others: what the page's other password fields hold, as
 // one it writes by itself when asked to suggest it.
-// What they hold is only looked for, never told. Cut in the middle of a
-// character it stays so: that half still finds the whole one, and hides it.
+// What they hold is only looked for, never told. Cut in the middle of an emoji,
+// it stays so: that half still finds the whole emoji, and hides it.
 export const FOCUSED = `(() => {
   const known = globalThis.__passwords = globalThis.__passwords || new WeakSet()
   const word = (words) => new RegExp('(^|[^a-z])(' + words + ')([^a-z]|$)')
