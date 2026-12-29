@@ -96,7 +96,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { and, eq, isNull, not, notInArray, sql } from 'drizzle-orm'
 import type { Pool, PoolClient } from 'pg'
 import { seesAgent } from '../../shared/access'
-import { AGENT_FILES, agentFiles, type AgentFilesRefusal, chosenRefusal, FILES_CHOSEN, FILES_OTHER_AGENTS, isAgentFileKind, opensWithout } from '../../shared/agent-files'
+import { AGENT_FILES, agentFiles, type AgentFilesRefusal, chosenRefusal, FILES_CHOSEN, FILES_OTHER_AGENTS, isAgentFileKind, isZip, opensWithout } from '../../shared/agent-files'
 import {
   AGENT_LIMITS,
   type AgentLimits,
@@ -420,6 +420,7 @@ const carriesAny = (row: Pick<ReplyRow, 'chosen_files' | 'shares_any_file'>): bo
 // the pictures and PDFs of a message whose option said only those.
 interface SentFile {
   any: boolean
+  zip: boolean
   chosen?: ChosenFile
   data: Buffer
   kind: AttachmentKind
@@ -444,6 +445,7 @@ interface ReplyRow {
   truncated: boolean
   shares_files: boolean
   shares_any_file: boolean
+  shares_zip: boolean
   // Files of earlier messages that the person chose for it (chosen-files.ts), and the message each came with.
   chosen_files: string[] | null
   chosen_from: string[] | null
@@ -463,7 +465,7 @@ interface ReplyRow {
   by_routine: boolean
 }
 
-const COLUMNS = `id, agent_id, conversation_id, request_id, requested_by, thread_id, status, reason, answer_id, parent_reply_id, retry_note, truncated, shares_files, shares_any_file, chosen_files, chosen_from, shares_personal_docs, uses_network, searches_web, web_searches, picked, picked_why, limit_of, finished_at, created_at, thread_archive_order, ${BY_ROUTINE} AS by_routine`
+const COLUMNS = `id, agent_id, conversation_id, request_id, requested_by, thread_id, status, reason, answer_id, parent_reply_id, retry_note, truncated, shares_files, shares_any_file, shares_zip, chosen_files, chosen_from, shares_personal_docs, uses_network, searches_web, web_searches, picked, picked_why, limit_of, finished_at, created_at, thread_archive_order, ${BY_ROUTINE} AS by_routine`
 
 // Whether the pictures and PDFs of its message went to the model with the reply `r`: sent along with any other file, only
 // within AGENT_FILES (filesOf).
@@ -490,6 +492,7 @@ const AGENT_FILES_REFUSALS: Record<AgentFilesRefusal, string> = {
   'too-much': 'core.postgresAgentFiles.tooMuch',
   'chosen-gone': 'core.postgresAgentFiles.chosenGone',
   'chosen-unread': 'core.postgresAgentFiles.chosenUnread',
+  'chosen-zip': 'core.postgresAgentFiles.chosenZip',
   'chosen-kind': 'core.postgresAgentFiles.chosenKind',
   'chosen-too-many': 'core.postgresAgentFiles.chosenTooMany',
   'chosen-too-much': 'core.postgresAgentFiles.chosenTooMuch'
@@ -543,9 +546,23 @@ const senderOf = (file: ChosenFile, a: Asked): string => {
   return a.conversation.kind === 'dm' ? '' : file.author
 }
 
-// Those an agent without a computer gets, with the text of the documents. Of a message whose option said pictures and
-// PDFs, only those.
-const openedHere = <T extends SentFile & { size: number }>(files: readonly T[]) => agentFiles(files.filter((f) => f.any || isAgentFileKind(f.kind)), true)
+// Pictures, PDFs and explicitly shared ZIPs go inline, also with a computer. If the computer went
+// away, read the other documents too when they fit, without displacing the ZIPs.
+const openedHere = <T extends SentFile & { size: number }>(files: readonly T[], computer: boolean) => {
+  const inline = files.filter((f) => f.zip || isAgentFileKind(f.kind) || (!computer && f.any && !isZip(f.name)))
+  const all = agentFiles(inline, true, true)
+  return all.ok || !inline.some((f) => f.zip) ? all : agentFiles(inline, false, true)
+}
+
+// Never make an opted-in ZIP available as raw bytes to a script. Older clients can explicitly give
+// files to a computer, but that choice does not grant the server permission to read their ZIPs.
+const sentFile = (file: Omit<SentFile, 'any' | 'zip'>, any: boolean, sharesZip: boolean): SentFile => {
+  // Even a damaged ZIP with a PDF header must go through the ZIP reader, never as an inline PDF.
+  if (sharesZip && isZip(file.name)) {
+    return { ...file, any: false, kind: 'file', zip: file.chosen?.byAgent !== true }
+  }
+  return { ...file, any, zip: false }
+}
 
 // Whether everyone who will read an answer can open the files of its message, which it may quote: whoever came in
 // meanwhile can't.
@@ -735,6 +752,7 @@ export class AgentReplies implements ChatAgents {
     if (agentInput(s.message.text, !!s.taskAgentId && s.conversation.kind === 'channel').length > this.limits.input) refuseAgent('too-long')
     // Asked to send its files: only with words for the agent, and only what agent-files.ts lets go.
     let anyFile = false
+    let sharesZip = false
     let chosen: ChosenFile[] = []
     if (s.shareFiles === true || s.chosenFiles !== undefined) {
       // The person chose for the agents they saw. No name goes with the refusal: they may not know that agent.
@@ -744,24 +762,41 @@ export class AgentReplies implements ChatAgents {
       if (!s.message.text) refuseAgentFiles('needs-text')
       const attached = s.shareFiles === true ? s.message.attachments ?? [] : []
       chosen = await chosenBy(c, s)
-      const files = agentFiles([...attached, ...chosen])
+      const all = [...attached, ...chosen]
+      if (chosen.some((f) => f.byAgent && isZip(f.name))) {
+        return refuseChosen('chosen-zip')
+      }
+      sharesZip = s.shareZip === true && all.some((f) => isZip(f.name))
+      const files = agentFiles(sharesZip ? all.filter((f) => !isZip(f.name)) : all)
+      if (sharesZip && s.shareFilesWith === undefined) {
+        return refuseAgentFiles(FILES_OTHER_AGENTS)
+      }
+      if (sharesZip && this.options.extract === undefined) {
+        return refuseAgentFiles('nothing')
+      }
       // On a computer any file does, if the person agreed to that. One of them without it, and only what the server reads
       // for it goes too. Without such a document it is as if they had not.
       const agreed = s.shareAnyFile === true && attached.length > 0
       const computes = (agreed || chosen.length > 0) && await this.allCompute(c, agents, s.person.id)
+      if (sharesZip) {
+        const inline = agentFiles(all, agreed && !computes, true)
+        if (!inline.ok) {
+          return refuseAgentFiles(inline.reason)
+        }
+      }
       if (s.shareFiles === true) {
-        const read = agentFiles(attached, agreed && !computes && this.options.extract !== undefined)
+        const read = agentFiles(attached, agreed && !computes && this.options.extract !== undefined, sharesZip)
         if (!read.ok && !(agreed && computes)) return refuseAgentFiles(read.reason)
-        anyFile = agreed && (computes || (read.ok && read.files.some((f) => !isAgentFileKind(f.kind))))
+        anyFile = agreed && (computes || (read.ok && read.files.some((f) => !isAgentFileKind(f.kind) && !isZip(f.name))))
       }
       if (chosen.length > 0) {
         // Chosen one by one, each of them goes or the message doesn't. They count with the attached ones that go too.
-        if (!computes && chosen.some((f) => !isAgentFileKind(f.kind) && (this.options.extract === undefined || !opensWithout(f)))) {
+        if (!computes && chosen.some((f) => !isAgentFileKind(f.kind) && (this.options.extract === undefined || !(opensWithout(f) || (sharesZip && isZip(f.name)))))) {
           return refuseChosen('chosen-kind')
         }
         // Attached ones that the person let go only as pictures and PDFs go to the model alone, within what it takes.
         const most = computes && (agreed || attached.length === 0) ? MESSAGE_ATTACHMENTS : AGENT_FILES
-        const over = chosenRefusal([...attached.filter((f) => isAgentFileKind(f.kind) || (agreed && (computes || opensWithout(f)))), ...chosen], most)
+        const over = chosenRefusal([...attached.filter((f) => isAgentFileKind(f.kind) || (sharesZip && isZip(f.name)) || (agreed && (computes || opensWithout(f)))), ...chosen], most)
         if (over) {
           return refuseChosen(over, most)
         }
@@ -792,8 +827,8 @@ export class AgentReplies implements ChatAgents {
     }
     for (const agent of agents) {
       await c.query(
-        `INSERT INTO agent_replies (id, agent_id, conversation_id, request_id, requested_by, thread_id, status, shares_files, shares_any_file, shares_personal_docs, picked, created_at, searches_web, chosen_files, chosen_from) VALUES ($1, $2, $3, $4, $5, $6, 'pending', $7, $8, $9, $10, $11, $12, $13, $14)`,
-        [randomUUID(), agent.id, s.conversation.id, s.message.id, s.person.id, s.replyThreadId ?? null, !!s.shareFiles, anyFile, !!s.sharePersonalDocs, own?.picked ?? null, now, s.searchWeb === true, chosen.length > 0 ? chosen.map((f) => f.id) : null, chosen.length > 0 ? chosen.map((f) => f.messageId) : null]
+        `INSERT INTO agent_replies (id, agent_id, conversation_id, request_id, requested_by, thread_id, status, shares_files, shares_any_file, shares_zip, shares_personal_docs, picked, created_at, searches_web, chosen_files, chosen_from) VALUES ($1, $2, $3, $4, $5, $6, 'pending', $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+        [randomUUID(), agent.id, s.conversation.id, s.message.id, s.person.id, s.replyThreadId ?? null, !!s.shareFiles, anyFile, sharesZip, !!s.sharePersonalDocs, own?.picked ?? null, now, s.searchWeb === true, chosen.length > 0 ? chosen.map((f) => f.id) : null, chosen.length > 0 ? chosen.map((f) => f.messageId) : null]
       )
     }
     this.queued.set(s.message, { person: s.person.id, conversation: s.conversation.id })
@@ -895,8 +930,8 @@ export class AgentReplies implements ChatAgents {
     }
     const { archiveOrder, createdAt } = await threadAttemptTimes(c, asked.thread_id)
     await c.query(
-      `INSERT INTO agent_replies (id, agent_id, conversation_id, request_id, requested_by, thread_id, parent_reply_id, picked, shares_files, shares_any_file, chosen_files, chosen_from, uses_network, created_at, thread_archive_order)
-       SELECT $2, agent_id, conversation_id, request_id, requested_by, thread_id, id, picked, shares_files, shares_any_file, chosen_files, chosen_from, true, $3, $4 FROM agent_replies WHERE id = $1`,
+      `INSERT INTO agent_replies (id, agent_id, conversation_id, request_id, requested_by, thread_id, parent_reply_id, picked, shares_files, shares_any_file, shares_zip, chosen_files, chosen_from, uses_network, created_at, thread_archive_order)
+       SELECT $2, agent_id, conversation_id, request_id, requested_by, thread_id, id, picked, shares_files, shares_any_file, shares_zip, chosen_files, chosen_from, true, $3, $4 FROM agent_replies WHERE id = $1`,
       [asked.id, randomUUID(), createdAt, archiveOrder]
     )
   }
@@ -1287,7 +1322,7 @@ export class AgentReplies implements ChatAgents {
         state.computer = computes ? this.computerFor(row, call, state) : null
       }
       // Read outside this transaction, and only once the answer was about to go: it then starts again from here.
-      if (carriesAny(row) && !state.computer && state.documents === undefined && this.options.extract !== undefined) {
+      if ((row.shares_zip || (carriesAny(row) && !state.computer)) && state.documents === undefined && this.options.extract !== undefined) {
         return 'unread' as const
       }
       const hasWeb = this.web !== undefined && a.agent.web === true
@@ -1977,7 +2012,7 @@ export class AgentReplies implements ChatAgents {
       const a = await this.permitted(c, row, call)
       return a && await this.attached(c, row, a)
     })
-    const files = openedHere((attached ?? []).map((f) => ({ ...f, size: f.data.length })))
+    const files = openedHere((attached ?? []).map((f) => ({ ...f, size: f.data.length })), !!state.computer)
     state.documents = await this.documentLine.read(files.ok ? files.files.filter((f) => !isAgentFileKind(f.kind)) : [], extract, call.signal)
   }
 
@@ -2019,6 +2054,7 @@ export class AgentReplies implements ChatAgents {
           state.notes = undefined
           state.sentOlder = false
           state.computer = undefined
+          state.documents = undefined
           state.told = false
           state.named = undefined
         }
@@ -2458,7 +2494,7 @@ export class AgentReplies implements ChatAgents {
         ...(await c.query<{ id: string; name: string }>('SELECT id, name FROM agents WHERE id = ANY($1)', [ids])).rows
       ].map((r) => [r.id, r.name])
     )
-    const files = carriesFiles(row) ? await this.filesOf(c, row, a, state.documents) : undefined
+    const files = carriesFiles(row) ? await this.filesOf(c, row, a, state.documents, !!state.computer) : undefined
     if (carriesFiles(row) && !files) {
       return undefined
     }
@@ -2478,7 +2514,7 @@ export class AgentReplies implements ChatAgents {
       const before = m.got ? m.files.filter((kind) => !isAgentFileKind(kind)) : m.files
       const calls = m.id === row.request_id
       const left = own ? '' : filesNote(files && row.shares_files && calls ? files.left : before)
-      const there = files && row.shares_any_file && state.computer && calls ? onComputer(files.there) : ''
+      const there = files && files.there.length > 0 && row.shares_any_file && state.computer && calls ? onComputer(files.there) : ''
       const brought = files && calls ? chosenNote(files.chosen, state.computer ? 'computer' : 'here') : ''
       const note = [there || [left, own ? '' : movedNote(m.moved), own ? '' : removedNote(m.removed)].filter(Boolean).join('\n'), brought].filter(Boolean).join('\n')
       const body = [cut(agentInput(words.get(m.id) ?? m.text, channel && m.task), this.limits.input).text, note].filter(Boolean).join('\n')
@@ -2581,7 +2617,7 @@ export class AgentReplies implements ChatAgents {
   // each one chosen from an earlier message. Undefined when they may not go. If the person agreed to send any file, what
   // the model can't take is no reason to stop, not even when the computer went away since: the agent is told that it can't
   // open it.
-  private async filesOf(c: PoolClient, row: ReplyRow, a: Asked, read: DocumentsRead | undefined): Promise<{ chosen: BroughtFile[]; documents: string; left: AttachmentKind[]; shown: ReplyFile[]; there: string[] } | undefined> {
+  private async filesOf(c: PoolClient, row: ReplyRow, a: Asked, read: DocumentsRead | undefined, computer: boolean): Promise<{ chosen: BroughtFile[]; documents: string; left: AttachmentKind[]; shown: ReplyFile[]; there: string[] } | undefined> {
     const all = await this.attached(c, row, a)
     if (!all) {
       return undefined
@@ -2589,10 +2625,10 @@ export class AgentReplies implements ChatAgents {
     // Sized by the bytes that would leave, not by what the row says.
     const sized = all.map((r) => ({ ...r, size: r.data.length }))
     const seen = agentFiles(sized)
-    if (!seen.ok && !carriesAny(row)) {
+    if (!seen.ok && !carriesAny(row) && !row.shares_zip) {
       return undefined
     }
-    const went = [...(read ? [openedHere(sized)] : []), seen].find((one) => one.ok)
+    const went = [...(read ? [openedHere(sized, computer)] : []), seen].find((one) => one.ok)
     const files = went?.ok === true ? went.files : []
     const documents = files.filter((f) => !isAgentFileKind(f.kind))
     const text = read && documents.length > 0 ? documentsText(documents, read) : ''
@@ -2619,7 +2655,7 @@ export class AgentReplies implements ChatAgents {
       return undefined
     }
     const chosen = row.chosen_files === null ? [] : await chosenToSend(c, { conversation: a.conversation, person: a.person, requestId: row.request_id }, row.chosen_files)
-    return chosen && [...own, ...chosen.map(({ data, ...file }) => ({ any: true, chosen: file, data, kind: file.kind, mime: file.mime, name: file.name }))]
+    return chosen && [...own, ...chosen.map(({ data, ...file }) => sentFile({ chosen: file, data, kind: file.kind, mime: file.mime, name: file.name }, true, row.shares_zip))]
   }
 
   // oxlint-disable-next-line eslint/class-methods-use-this -- it goes with the one above
@@ -2627,12 +2663,12 @@ export class AgentReplies implements ChatAgents {
     if (!(await everyReaderSees(c, a.conversation, row.request_id))) {
       return undefined
     }
-    const { rows } = await c.query<Omit<SentFile, 'any'>>(
+    const { rows } = await c.query<Omit<SentFile, 'any' | 'zip'>>(
       `SELECT f.kind, f.name, f.mime, f.data FROM message_attachments f JOIN messages m ON m.id = f.message_id
         WHERE f.message_id = $1 AND m.conversation_id = $2 AND m.author_kind = 'person' AND m.author_id = $3
         ORDER BY f.ordinal`,
       [row.request_id, a.conversation.id, a.person.id]
     )
-    return rows.length > 0 ? rows.map((f) => ({ ...f, any: row.shares_any_file })) : undefined
+    return rows.length > 0 ? rows.map((f) => sentFile(f, row.shares_any_file, row.shares_zip)) : undefined
   }
 }

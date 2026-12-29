@@ -291,12 +291,27 @@ const went = (i = 0): { files?: readonly string[]; to?: readonly string[] } => {
 };
 
 describe("letting an agent open files of the conversation", () => {
+  it("offers an earlier ZIP only from a person and explains the content before selection", async () => {
+    shows([
+      message(ana, ["bundle.zip"]),
+      message({ id: "a1", kind: "agent" }, ["reply.zip"]),
+    ]);
+    await render("dm1");
+    await types("dm1", "Read it");
+    await press(button());
+    expect(lines()).toHaveLength(1);
+    await ticks(0);
+    expect(list()?.textContent).toContain(L("ui.postgresAgents.shareZipHint"));
+    await submits("dm1");
+    expect(sent[0]?.[11]?.zip).toBeTruthy();
+  });
+
   it("lists those anyone sent there, newest first, and chooses none", async () => {
     shows([
       message(ana, ["old.pdf"]),
       message(bia, ["plan.png", "notes.docx"]),
       message({ id: "a1", kind: "agent" }, ["made.csv"]),
-      message(ana, ["bundle.zip"]),
+      message(ana, ["bundle.bin"]),
       message(bia, ["inside.pdf"], { threadId: "m1" }),
       message(ana, []),
     ]);
@@ -329,7 +344,7 @@ describe("letting an agent open files of the conversation", () => {
   it("isn't there without a file, an agent that answers or a call", async () => {
     await render("dm1");
     expect(button()).toBeNull();
-    shows([message(ana, ["bundle.zip"])]);
+    shows([message(ana, ["bundle.bin"])]);
     await render("dm1");
     expect(button()).toBeNull();
 
@@ -349,7 +364,7 @@ describe("letting an agent open files of the conversation", () => {
 
   it("offers any file while every agent it calls has a computer", async () => {
     server.computers = ["a1"];
-    shows([message(ana, ["bundle.zip"])], "ch1");
+    shows([message(ana, ["bundle.bin"])], "ch1");
     await render("ch1");
     await types("ch1", "@lia look");
     await press(button());
