@@ -84,6 +84,8 @@ interface Published {
   text: string;
 }
 
+type PublicationResult = Published | "publication-timeout" | undefined;
+
 interface PreviousPublication extends Published {
   prompt: string;
 }
@@ -120,11 +122,11 @@ async function publicationTimeout(c: PoolClient, ms: number): Promise<void> {
 
 // A bare no-news phrase can have been posted after a short or failed lookup.
 // Read small pages under one deadline so we can reuse the same phrase check.
-async function publication(
+async function scanPublication(
   c: PoolClient,
   { agent, conversation, routine, seq }: Asked,
   id?: string
-): Promise<Published | undefined> {
+): Promise<PublicationResult> {
   const deadline = performance.now() + PUBLICATION_QUERY_MS;
   const settingsQuery = {
     query_timeout: PUBLICATION_QUERY_MS,
@@ -136,10 +138,11 @@ async function publication(
   const savedTimeout = Number(setting?.setting ?? 0);
   const limit = id === undefined ? 16 : 1;
   let before: string | null = null;
-  let useful: Published | undefined;
+  let useful: PublicationResult;
   for (;;) {
     const remaining = Math.ceil(deadline - performance.now());
     if (remaining <= 0) {
+      useful = "publication-timeout";
       break;
     }
     const allowance = Math.min(remaining, savedTimeout || remaining);
@@ -173,9 +176,39 @@ async function publication(
     }
     before = last.seq;
   }
-  // A failed query rolls back the transaction, including this local setting.
   await publicationTimeout(c, savedTimeout);
   return useful;
+}
+
+async function publication(
+  c: PoolClient,
+  a: Asked,
+  id?: string
+): Promise<PublicationResult> {
+  const checkpoint = async (text: string): Promise<void> => {
+    const query = { query_timeout: PUBLICATION_QUERY_MS, text };
+    await c.query(query);
+  };
+  await checkpoint("SAVEPOINT routine_publication");
+  let result: PublicationResult;
+  try {
+    result = await scanPublication(c, a, id);
+  } catch (error) {
+    // The same SQLSTATE also covers an external cancellation.
+    if (
+      !(error instanceof Error) ||
+      !("code" in error) ||
+      error.code !== "57014" ||
+      error.message !== "canceling statement due to statement timeout"
+    ) {
+      throw error;
+    }
+    // PostgreSQL also restores the earlier statement timeout on this rollback.
+    await checkpoint("ROLLBACK TO SAVEPOINT routine_publication");
+    result = "publication-timeout";
+  }
+  await checkpoint("RELEASE SAVEPOINT routine_publication");
+  return result;
 }
 
 async function publicationReadable(
@@ -199,7 +232,11 @@ export async function previousPublication(
     return undefined;
   }
   const prior = await publication(c, a);
-  if (!prior || !(await publicationReadable(c, a, prior))) {
+  if (
+    prior === undefined ||
+    prior === "publication-timeout" ||
+    !(await publicationReadable(c, a, prior))
+  ) {
     return undefined;
   }
   const excerpt = cut(prior.text, 2000);
@@ -214,11 +251,14 @@ async function publicationStillStands(
   c: PoolClient,
   a: Asked,
   earlier: PreviousPublication
-): Promise<boolean> {
+): Promise<boolean | "publication-timeout"> {
   if (await hasConnectedService(c, a.agent.id)) {
     return false;
   }
   const now = await publication(c, a, earlier.id);
+  if (now === "publication-timeout") {
+    return now;
+  }
   return (
     now?.root === earlier.root &&
     now.text === earlier.text &&
@@ -226,11 +266,11 @@ async function publicationStillStands(
   );
 }
 
-export async function routineHistoryStands(
+export async function recheckRoutineHistory(
   c: PoolClient,
   a: Asked,
   history?: RoutineHistory
-): Promise<boolean> {
+): Promise<boolean | "publication-timeout"> {
   const run = history?.run;
   if (run) {
     const query = {

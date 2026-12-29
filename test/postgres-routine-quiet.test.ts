@@ -23,6 +23,7 @@ import type {
   ReplyRequest,
 } from "../src/core/ai/service";
 import { PostgresAdministration } from "../src/core/postgres/administration";
+import { stillAsked } from "../src/core/postgres/agent-access";
 import { agentChat } from "../src/core/postgres/agent-chat";
 import { PostgresChannels } from "../src/core/postgres/channels";
 import type { ChatDelivery } from "../src/core/postgres/chat";
@@ -30,8 +31,10 @@ import { PostgresConnectors } from "../src/core/postgres/connectors";
 import { openingFor } from "../src/core/postgres/opening";
 import { PostgresReports } from "../src/core/postgres/operations-reports";
 import { PostgresPeople } from "../src/core/postgres/people";
+import { previousPublication } from "../src/core/postgres/routine-context";
 import { PostgresRoutines } from "../src/core/postgres/routines";
 import { sealer } from "../src/core/postgres/sealing";
+import { transaction } from "../src/core/postgres/transaction";
 import { PostgresWiki } from "../src/core/postgres/wiki";
 import { remoteFetch } from "../src/core/remote-mcp/reach";
 import { FILE_TOOL } from "../src/shared/agent-made-files";
@@ -108,6 +111,44 @@ const during =
     await change();
     return outcome;
   };
+
+const publicationFault = (
+  statement = "SET LOCAL statement_timeout = '20ms'; SELECT pg_sleep(0.12)"
+) => {
+  // The spy forwards each overload with the original client and arguments.
+  const client: {
+    query: (this: Client, ...args: unknown[]) => unknown;
+  } = Client.prototype;
+  // oxlint-disable-next-line typescript/unbound-method -- Reflect.apply supplies the original client
+  const { query } = client;
+  let armed = false;
+  let hits = 0;
+  const spy = vi.spyOn(client, "query");
+  spy.mockImplementation(function inject(this: Client, ...args: unknown[]) {
+    const [config] = args;
+    if (
+      armed &&
+      typeof config === "object" &&
+      config !== null &&
+      "text" in config &&
+      typeof config.text === "string" &&
+      config.text.startsWith("SELECT m.id, m.seq, m.text, ask.id AS root")
+    ) {
+      hits += 1;
+      return Reflect.apply(query, this, [statement]);
+    }
+    return Reflect.apply(query, this, args);
+  });
+  return {
+    arm: () => {
+      armed = true;
+    },
+    hits: () => hits,
+    restore: () => {
+      spy.mockRestore();
+    },
+  };
+};
 
 describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
   "a routine's run with nothing new, on PostgreSQL",
@@ -740,6 +781,148 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect.soft(previous(d.sent[2])).toBeUndefined();
       expect.soft(d.sent[2]?.input[0]?.text).toContain(newer);
       expect.soft(d.sent[2]?.input.at(-1)?.text).toBe(prompt);
+    }, 60_000);
+
+    it("runs without the publication when its initial lookup times out", async () => {
+      const d = await setup(say("Earlier report"), say("New report"));
+      const { person, routine } = await d.personal();
+      await d.run(person, routine);
+      const fault = publicationFault();
+      try {
+        fault.arm();
+        await expect(d.run(person, routine)).resolves.toMatchObject({
+          end: { status: "done", text: "New report" },
+        });
+        expect(fault.hits()).toBe(1);
+        expect(d.sent).toHaveLength(2);
+        expect.soft(previous(d.sent[1])).toBeUndefined();
+        expect(d.sent[1]?.instructions).toContain("published a response.");
+      } finally {
+        fault.restore();
+      }
+    }, 60_000);
+
+    it("rebuilds without the publication when the first provider recheck times out", async () => {
+      const fault = publicationFault();
+      try {
+        const sentStale: (boolean | undefined)[] = [];
+        const d = await setup(
+          say("Earlier report"),
+          async (request) => {
+            fault.arm();
+            sentStale.push(await request.still?.());
+            return { ok: false, reason: "timeout" };
+          },
+          say("New report")
+        );
+        const { person, routine } = await d.personal();
+        await d.run(person, routine);
+        await expect(d.run(person, routine)).resolves.toMatchObject({
+          end: { status: "done", text: "New report" },
+        });
+        expect(fault.hits()).toBe(1);
+        expect(sentStale).toStrictEqual([false]);
+        expect(d.sent).toHaveLength(3);
+        expect.soft(previous(d.sent[1])).toContain("Earlier report");
+        expect.soft(previous(d.sent[2])).toBeUndefined();
+        expect(d.sent[2]?.instructions).toContain("published a response.");
+      } finally {
+        fault.restore();
+      }
+    }, 60_000);
+
+    it.each([
+      { response: open, when: "before sending another round" },
+      { response: say("New report"), when: "before publishing" },
+    ])(
+      "stops when the publication recheck times out $when",
+      async ({ response }) => {
+        const fault = publicationFault();
+        try {
+          const d = await setup(say("Earlier report"), async (request) => {
+            fault.arm();
+            return await response(request);
+          });
+          const { person, routine } = await d.personal();
+          await d.run(person, routine);
+          await expect(d.run(person, routine)).resolves.toMatchObject({
+            end: { reason: "revoked", status: "refused", text: null },
+          });
+          expect(fault.hits()).toBe(1);
+          expect(d.sent).toHaveLength(2);
+          expect(previous(d.sent[1])).toContain("Earlier report");
+        } finally {
+          fault.restore();
+        }
+      },
+      60_000
+    );
+
+    it.each([
+      { error: "division by zero", sql: "SELECT 1 / 0" },
+      {
+        error: "query cancellation",
+        sql: "DO $$ BEGIN RAISE EXCEPTION 'canceling statement due to user request' USING ERRCODE = '57014'; END $$",
+      },
+    ])(
+      "does not ignore $error in the publication lookup",
+      async ({ sql }) => {
+        const d = await setup(say("Earlier report"), say("New report"));
+        const { person, routine } = await d.personal();
+        await d.run(person, routine);
+        const fault = publicationFault(sql);
+        try {
+          fault.arm();
+          await expect(d.run(person, routine)).resolves.toMatchObject({
+            end: { reason: "interrupted", status: "failed" },
+          });
+          expect(fault.hits()).toBe(1);
+          expect(d.sent).toHaveLength(1);
+        } finally {
+          fault.restore();
+        }
+      },
+      60_000
+    );
+
+    it("restores the transaction deadline even when the publication lookup times out", async () => {
+      const d = await setup(say("Earlier report"), quiet);
+      const { dm, person, routine } = await d.personal();
+      await d.run(person, routine);
+      const { id } = await d.run(person, routine);
+      await transaction(pool, async (c) => {
+        const a = await stillAsked(c, {
+          agent_id: d.agent.id,
+          conversation_id: dm,
+          request_id: id,
+          requested_by: person,
+        });
+        if (!a) {
+          throw new Error("The routine's request could not be read");
+        }
+        await c.query("SET LOCAL statement_timeout = '2s'");
+        await expect(previousPublication(c, a, 2000)).resolves.toMatchObject({
+          text: "Earlier report",
+        });
+        const deadline = { rows: [{ statement_timeout: "2s" }] };
+        await expect(c.query("SHOW statement_timeout")).resolves.toMatchObject(
+          deadline
+        );
+
+        const fault = publicationFault();
+        try {
+          fault.arm();
+          await expect(
+            previousPublication(c, a, 2000)
+          ).resolves.toBeUndefined();
+          await expect(
+            c.query("SHOW statement_timeout")
+          ).resolves.toMatchObject(deadline);
+          expect(fault.hits()).toBe(1);
+        } finally {
+          fault.restore();
+        }
+      });
     }, 60_000);
 
     it.each(["publication", "conversation"])(

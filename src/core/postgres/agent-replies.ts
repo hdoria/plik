@@ -184,7 +184,7 @@ import { ReplyDrafts } from './reply-drafts'
 import { ALONE, askedIn, asksRun, asksService, asksWeb, callsAgain, exchangeOf, madeIn, outOfTime, readsIn, type Round, roundOf } from './reply-lookups'
 import { ReplySteps, stepOf } from './reply-steps'
 import { shownReplies } from './replies-shown'
-import { NO_PREVIOUS_RUN, PREVIOUS_PUBLICATION_RULE, previousPublication, previousRun, routineHistoryStands } from './routine-context'
+import { NO_PREVIOUS_RUN, PREVIOUS_PUBLICATION_RULE, previousPublication, previousRun, recheckRoutineHistory } from './routine-context'
 import type { RoutineHistory } from './routine-context'
 import { isQuiet, noteReach, noteRound, quietRule, reachRule } from './routine-quiet'
 import type { Missed } from './routine-quiet'
@@ -258,6 +258,7 @@ type Called = NonNullable<ReturnType<typeof proposalOf>>
 interface Reading {
   contextAt: number
   routineHistory?: RoutineHistory
+  omitPreviousPublication?: boolean
   initial?: Pick<ReplyRequest, 'instructions' | 'input'> & { background?: ReplyTurn }
   // What each message said when it first read them. Once some of it went out, one edited meanwhile changes nothing
   // here; the words of one deleted meanwhile are left out from then on (docs/postgres-message-edits.md).
@@ -372,12 +373,19 @@ const weigh = (state: Reading, round: Round): void => {
 const askedBy = (a: Asked): AskedBy => a.routine ? [a.person.id, a.routine.owner] : [a.person.id]
 
 const beforeProviderSend = async (c: PoolClient, a: Asked | undefined, state: Reading): Promise<Asked | undefined> => {
-  if (a && !(await routineHistoryStands(c, a, state.routineHistory))) {
-    // The first provider call waited and never sent this context.
-    state.again = state.rounds === 0
+  if (!a) {
     return undefined
   }
-  return a
+  const history = await recheckRoutineHistory(c, a, state.routineHistory)
+  if (history === true) {
+    return a
+  }
+  // The first provider call waited and never sent this context.
+  state.again = state.rounds === 0
+  if (state.again && history === 'publication-timeout') {
+    state.omitPreviousPublication = true
+  }
+  return undefined
 }
 
 // Whoever asked, as `stillAsked` says, while whoever wrote the routine still reads every message that went with it.
@@ -389,7 +397,7 @@ const stillRead = async (c: PoolClient, row: ReplyRow, state?: Reading, history 
   }
   const taken = state?.taken ?? []
   const read = a && await writerReads(c, a, taken)
-  return a && read?.size === taken.length && await routineHistoryStands(c, a, history) ? a : undefined
+  return a && read?.size === taken.length && await recheckRoutineHistory(c, a, history) === true ? a : undefined
 }
 
 // Only in their DM: in a channel everyone reads the answer, and a proposal is between the agent and whoever asked. Nor
@@ -1258,7 +1266,7 @@ export class AgentReplies implements ChatAgents {
       await shareAdministration(c)
       const a = await stillAsked(c, row)
       // The internet too is asked for again before each round. With no computer connected now, the agent hears it from its script.
-      if (!a || row.uses_network && !(await this.mayGoOnline(c, a)) || !(await routineHistoryStands(c, a, state.routineHistory))) return undefined
+      if (!a || row.uses_network && !(await this.mayGoOnline(c, a)) || await recheckRoutineHistory(c, a, state.routineHistory) !== true) return undefined
       const open = (await c.query<{ status: ReplyStatus }>('SELECT status FROM agent_replies WHERE id = $1 FOR UPDATE', [row.id])).rows[0]
       if (open?.status !== 'running' || this.stopped || call.signal.aborted) return 'ended' as const
       const service = await this.services.resolve(drizzleOn(c), a.agent.ai ?? null, askedBy(a), a.agent.id)
@@ -2544,9 +2552,10 @@ export class AgentReplies implements ChatAgents {
     const sent = notes && keepSent(notes, background)
     const kept = sent && forgotten ? privateContext(sent, undefined, room, '') : background
     if (row.by_routine) {
+      const publicationRoom = state.omitPreviousPublication === true || input.length >= this.limits.contextMessages ? 0 : room
       state.routineHistory ??= {
         run: await previousRun(c, a),
-        publication: await previousPublication(c, a, input.length < this.limits.contextMessages ? room : 0)
+        publication: await previousPublication(c, a, publicationRoom)
       }
     }
     const earlier = state.routineHistory?.publication
