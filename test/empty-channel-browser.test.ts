@@ -131,6 +131,13 @@ describe.skipIf(!browser)("what a channel with nothing said yet says", () => {
     }
   );
 
+  it("is as wide as on a computer where a narrow window has the room", async () => {
+    await visit(WITH_AGENTS, "en", async (page) => {
+      const { message } = await sides(page, 600);
+      expect(message.right - message.left).toBe(440);
+    });
+  });
+
   it("keeps them in a panel too, once, also where the panel has sides of its own", async () => {
     await visit(NO_AGENTS, "en", async (page) => {
       await openPanel(page, GONE);
@@ -149,6 +156,10 @@ describe.skipIf(!browser)("what a channel with nothing said yet says", () => {
     await visit(channel, "en", async (page) => {
       const { message } = await sides(page, 1280);
       expect(message.right - message.left).toBe(wide);
+      const list = page.locator(".messages--empty");
+      await expect(
+        list.evaluate((el) => getComputedStyle(el).scrollbarGutter)
+      ).resolves.toBe("stable");
       // A panel beside the conversation leaves each less than that, and both fill what they have.
       await openPanel(page, GONE);
       await sides(page, 900);
