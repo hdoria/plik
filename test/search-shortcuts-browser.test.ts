@@ -1237,6 +1237,22 @@ describe.skipIf(!browser).each(COMPUTERS)("on $which", ({ key, platform }) => {
       await expect(state()).resolves.toStrictEqual(AS_IT_OPENS);
     });
 
+    it("goes to the page itself also while that drawer still slides away", async () => {
+      await open("c/sales", MESSAGE);
+      // As far as the test goes, it never gets there.
+      await page.addStyleTag({
+        content: ".sidebar { transition-duration: 3600s !important }",
+      });
+      await focusMode();
+      await page.setViewportSize({ height: 900, width: 700 });
+      await goTo(OVER_CONVERSATION);
+      await press("Shift+F");
+      await expect.poll(async () => await hasFocus("main")).toBeTruthy();
+      await expect(state()).resolves.toStrictEqual(AS_IT_OPENS);
+      const { width, x } = (await page.locator(IN_SIDEBAR).boundingBox())!;
+      expect(x + width).toBeGreaterThan(0);
+    });
+
     const click = async (what: string): Promise<void> => {
       // Beside the sidebar, for what is under all of the page.
       await page

@@ -28,9 +28,16 @@ export const focusPage = (): void => {
   page.focus({ preventScroll: true });
 };
 
-// In a narrow window the sidebar is a drawer, and closed it waits beside the page.
+// In a narrow window the sidebar is a drawer (styles.css), and closed it waits beside
+// the page. It takes a moment to slide there, still in sight: what tells is that it's
+// closed, and not where it is.
+const isInClosedDrawer = (el: HTMLElement): boolean =>
+  el.matches(".app:not(.is-nav-open) .sidebar *") &&
+  matchMedia("(max-width: 760px)").matches;
+
 const isOnScreen = (el: HTMLElement): boolean =>
-  el.getBoundingClientRect().right > 0 &&
+  !isInClosedDrawer(el) &&
+  el.getBoundingClientRect().width > 0 &&
   getComputedStyle(el).visibility === "visible";
 
 // The buttons that bring the sidebar out and take it back. One of them at least is
