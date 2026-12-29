@@ -473,6 +473,15 @@ describe.skipIf(!ready)("an agent using a service in the browser", () => {
     await routine.getByRole("button", { name: "Rodar agora" }).click();
     await openDm();
     await pending.waitFor();
+    // The one they decided before it goes on saying how it ended, also after a reload, until they close it.
+    const unknown = page.locator(".tool-proposals__item", {
+      hasText: "O resultado é desconhecido",
+    });
+    await page.reload();
+    await unknown
+      .getByRole("button", { exact: true, name: "Dispensar" })
+      .click();
+    await unknown.waitFor({ state: "detached" });
     // Only the one that waits, and none decided before it.
     await page.reload();
     await pending
