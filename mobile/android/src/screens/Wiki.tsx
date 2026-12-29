@@ -1116,18 +1116,20 @@ export function WikiChangesScreen({ decided = false }: { decided?: boolean }) {
   const [state, setState] = useState('pending');
   const stateNow = useRef(state);
   stateNow.current = state;
+  const loads = useRef(0);
 
-  /** A tab's list. A load that ends after its tab was left is dropped, so a tab never shows another tab's changes. */
+  /** A tab's list. Only the last load counts, so a tab never shows another tab's changes, nor one that was decided since. */
   const load = async () => {
     const asked = stateNow.current;
+    const mine = ++loads.current;
     try {
       const list = asked === 'pending' ? await store.waitingWikiChanges() : [...(await store.wikiChanges(asked))].sort((a, b) => b.at - a.at);
-      if (asked !== stateNow.current) return;
+      if (mine !== loads.current) return;
       setChanges(list);
       setFailed(null);
     } catch (e) {
       if (!(e instanceof Refusal)) return;
-      if (asked !== stateNow.current) return;
+      if (mine !== loads.current) return;
       setFailed(e.why);
     }
   };
@@ -1308,6 +1310,8 @@ export function WikiChangeScreen({ id, waiting = false }: { id: string; waiting?
   const [over, setOver] = useState(false);
   const [busy, setBusy] = useState(false);
   const deciding = useRef(false);
+  const waited = useRef(false);
+  const [late, setLate] = useState(false); // it waited when it was opened, and somebody decided it
   const [failed, setFailed] = useState<string | null>(null); // couldn't read it: says nothing of whether it still waits
   const [error, setError] = useState<string | null>(null);
   const live = store.phase === 'live';
@@ -1315,9 +1319,12 @@ export function WikiChangeScreen({ id, waiting = false }: { id: string; waiting?
   const takes = useStanding(change === null ? '' : `${change.id} ${change.state}`);
 
   const show = (c: WikiChange | null) => {
-    if (waiting && WikiChange.stillWaiting(c) === null) setOver(true);
-    else if (c === null) setFailed(t('Resposta vazia do servidor.'));
-    else setChange(c);
+    const waits = WikiChange.stillWaiting(c) !== null;
+    if (waiting && !waits) return setOver(true);
+    waited.current ||= waits;
+    setLate(waited.current && !waits);
+    setChange(c);
+    if (c === null) setFailed(waited.current ? t('Essa mudança já foi decidida.') : t('Resposta vazia do servidor.'));
   };
   /** What it is now. While this person decides it, the answer to that is the one that counts. */
   const read = async (alive: () => boolean) => {
@@ -1349,7 +1356,6 @@ export function WikiChangeScreen({ id, waiting = false }: { id: string; waiting?
         if (done?.state !== (apply ? 'applied' : 'refused')) { // in conflict, or somebody decided it first
           deciding.current = false;
           setBusy(false);
-          if (done?.state !== 'conflict') setError(t('Essa mudança já foi decidida.'));
           return show(done);
         }
         if (apply) success();
@@ -1395,6 +1401,7 @@ export function WikiChangeScreen({ id, waiting = false }: { id: string; waiting?
         </View>
         {c.ops.map((op, k) => <OpView key={k} op={op} />)}
         {error != null ? <Text style={[body(15), { color: T.danger }]}>{error}</Text> : null}
+        {late ? <Text style={[body(15), { color: T.text2 }]}>{t('Essa mudança já foi decidida.')}</Text> : null}
         {c.state === 'conflict' ? (
           <View style={{ flexDirection: 'row', gap: 6 }}>
             <Icon name={Icons.Warning} size={18} color={T.warn} />

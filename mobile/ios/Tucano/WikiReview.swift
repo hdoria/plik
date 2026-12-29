@@ -10,6 +10,7 @@ struct WikiChangesScreen: View {
     @State private var changes: [WikiChange]?
     @State private var failed: String?
     @State private var state = "pending"
+    @State private var loads = 0
 
     var body: some View {
         List {
@@ -73,17 +74,19 @@ struct WikiChangesScreen: View {
         .animation(.spring(duration: 0.3), value: changes)
     }
 
-    /// A tab's list. Switching tabs fast starts loads that can end out of order: one that ends after
-    /// its tab was left is dropped, so a tab never shows (and swipes) another tab's changes.
+    /// A tab's list. Loads can end out of order, as when switching tabs fast: only the last one counts, so a tab never
+    /// shows (and swipes) another tab's changes, nor one that was decided since.
     private func load() async {
         let asked = state
+        loads += 1
+        let mine = loads
         do {
             let list = asked == "pending" ? try await store.waitingWikiChanges() : try await store.wikiChanges(state: asked).sorted { $0.at > $1.at }
-            guard asked == state else { return }
+            guard mine == loads else { return }
             changes = list
             failed = nil
         } catch {
-            guard asked == state else { return }
+            guard mine == loads else { return }
             failed = error.localizedDescription
         }
     }
@@ -136,6 +139,8 @@ struct WikiChangeScreen: View {
     @State private var change: WikiChange?
     @State private var over = false
     @State private var busy = false
+    @State private var waited = false
+    @State private var late = false // it waited when it was opened, and somebody decided it
     @State private var failed: String? // couldn't read it: says nothing of whether it still waits
     @State private var error: String?
     @State private var standing = Standing()
@@ -163,6 +168,7 @@ struct WikiChangeScreen: View {
                     }
                     ForEach(Array(c.ops.enumerated()), id: \.offset) { _, op in opView(op) }
                     if let error { Text(error).font(.callout).foregroundStyle(Theme.danger) }
+                    if late { Text("Essa mudança já foi decidida.").font(.callout).foregroundStyle(Theme.text2) }
                     if c.state == "conflict" {
                         Label("A página mudou desde que essa mudança foi escrita: ela não se aplica mais do jeito que está.", systemImage: "exclamationmark.triangle.fill").font(.callout).foregroundStyle(Theme.warn)
                     }
@@ -212,9 +218,12 @@ struct WikiChangeScreen: View {
     }
 
     private func show(_ c: WikiChange?) {
-        if waiting, WikiChange.stillWaiting(c) == nil { over = true }
-        else if let c { change = c }
-        else { failed = String(localized: "Resposta vazia do servidor.") }
+        let waits = WikiChange.stillWaiting(c) != nil
+        if waiting, !waits { over = true; return }
+        if waits { waited = true }
+        late = waited && !waits
+        change = c
+        if c == nil { failed = waited ? String(localized: "Essa mudança já foi decidida.") : String(localized: "Resposta vazia do servidor.") }
     }
 
     @ViewBuilder private func opView(_ op: WikiOp) -> some View {
@@ -254,7 +263,6 @@ struct WikiChangeScreen: View {
             let done = apply ? try await store.applyWikiChange(id) : try await store.refuseWikiChange(id)
             if done?.state != (apply ? "applied" : "refused") { // in conflict, or somebody decided it first
                 busy = false
-                if done?.state != "conflict" { error = String(localized: "Essa mudança já foi decidida.") }
                 show(done)
                 return
             }

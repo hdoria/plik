@@ -155,6 +155,20 @@ test('they are read again when the line is back', async () => {
   expect(listed(list())).toEqual(['Page b'])
 })
 
+test('an older read of them that answers last doesn’t bring back one decided since', async () => {
+  const answers: Array<(all: WikiChange[]) => void> = []
+  phone.store.waitingWikiChanges = () => new Promise<WikiChange[]>((answer) => answers.push(answer))
+  const list = (): Piece[] => onScreen(h(WikiChangesScreen))
+  list()
+  elsewhere(change('b', 'conflict', 2))
+  list()
+  answers[1]!(server)
+  await settled()
+  answers[0]!([change('a', 'pending', 3), ...server])
+  await settled()
+  expect(listed(list())).toEqual(['Page b'])
+})
+
 describe('a change opened from what needs this person', () => {
   const screen = (id: string, waiting = true): ReactElement => h(WikiChangeScreen, { id, waiting })
   /** What is there once all it asked for came. */
@@ -274,6 +288,19 @@ describe('a change opened from what needs this person', () => {
     expect([sent, told.mock.calls.length]).toEqual([[], 1])
   })
 
+  test('opened in the wiki and decided somewhere else, says so for as long as it is there', async () => {
+    await shown(screen('a', false))
+    for (let i = 0; i < 2; i += 1) {
+      elsewhere(change('a', 'applied'))
+      const all = await shown(screen('a', false))
+      expect([title(all), listed(all), buttons(all)]).toEqual(['Page a', ['Page a', DECIDED], []])
+    }
+    // Gone altogether, as when its source is removed on an older server.
+    elsewhere()
+    const all = await shown(screen('a', false))
+    expect([buttons(all), all.find((p) => p.type === 'YouUnavailable')!.props.detail]).toEqual([[], DECIDED])
+  })
+
   test('from the list of the decided ones, stays as it is', async () => {
     const all = await shown(screen('c', false))
     expect([title(all), buttons(all), texts(all).includes(DECIDED)]).toEqual(['Page c', [], false])
@@ -292,7 +319,8 @@ test('the iPhone asks the same of its core', () => {
   expect(today).toContain('if let wiki = store.inbox?.wiki { WikiWaitingCard(wiki: wiki).card() }')
   expect(swift('WikiWaiting')).toContain('store.go(.wikiChange(c.id, waiting: true))')
   const review = swift('WikiReview')
-  expect(review).toContain('if waiting, WikiChange.stillWaiting(c) == nil { over = true }')
+  expect(review).toContain('let waits = WikiChange.stillWaiting(c) != nil\n        if waiting, !waits { over = true; return }')
+  expect(review.split('guard mine == loads else { return }')).toHaveLength(3)
   expect(review).toContain('if over { WikiChangesScreen(decided: true) } else { one }')
   expect(review).toContain('asked == "pending" ? try await store.waitingWikiChanges()')
   expect(review).toContain('if waiting, let out {')
