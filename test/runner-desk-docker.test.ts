@@ -1241,7 +1241,11 @@ describe.runIf(process.env.RUNNER_PROOF === "1")("an agent's desktop", () => {
       fs.symlinkSync("notes", "${FILES}/alias");
       fs.symlinkSync("notes/z.txt", "${FILES}/alias.txt");
     `);
-    const { jpeg } = await link.ask("agent", { do: "files", turn: 1 });
+    const { did, error, jpeg } = await link.ask("agent", {
+      do: "files",
+      turn: 1,
+    });
+    expect({ did, error }).toStrictEqual({ did: "yes", error: undefined });
     expect(JSON.parse(jpeg.toString())).toMatchObject({
       files: { whole: false },
     });
