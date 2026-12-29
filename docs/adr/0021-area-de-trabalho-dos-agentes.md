@@ -50,7 +50,7 @@ Consequências, que a tela precisa dizer a quem vai entrar numa conta:
 
 **A área atende uma resposta de cada vez.** Com uma tela só, o sim de internet de uma pessoa valeria para o trabalho da outra, e uma veria o que a outra pediu. Enquanto alguém está no controle, nenhuma resposta começa.
 
-A segunda resposta espera a vez, por ordem de chegada e por até 10 minutos. A conversa mostra que ela está esperando, e dá para parar. Passado esse tempo, o agente responde que a área está em uso, sem dizer com quem nem para quê. Cada pessoa tem uma resposta por vez em áreas de trabalho, como no computador que roda código.
+Até três respostas esperam pela mesma área, por ordem de chegada e por até 10 minutos. A conversa mostra a espera e deixa pará-la. O quarto pedido recebe a mesma resposta de quem esperou os 10 minutos: a área está em uso. A resposta não diz com quem nem para quê. Cada pessoa tem uma resposta por vez em áreas de trabalho, como no computador que roda código. Enquanto espera pela área, o pedido fica fora do limite de quatro respostas simultâneas da instalação.
 
 ### A troca de quem usa a tela
 
@@ -201,7 +201,7 @@ Valem as regras do navegador: um só no controle, um número de turno a cada tro
 
 **O turno fica na memória do servidor, e o histórico no banco.** Uma área não sobrevive ao servidor, então o turno também não precisa. Cada abertura tem um identificador aleatório, que acompanha todo pedido: depois de um reinício, nada do que foi pedido antes vale na área nova, mesmo que o número do turno se repita.
 
-- **Ao assumir**, vale [a regra da troca](#a-troca-de-quem-usa-a-tela): o agente para na hora, e a pessoa só recebe a tela e as mãos quando a internet da resposta acabou. Antes disso, essa saída ainda poderia levar o que ela digitasse. Com a pessoa no controle, o agente não vê nem age, e as outras pessoas não veem a tela.
+- **Ao assumir**, vale [a regra da troca](#a-troca-de-quem-usa-a-tela): o agente para na hora, e a pessoa só recebe a tela e as mãos quando a internet da resposta acabou. Antes disso, essa saída ainda poderia levar o que ela digitasse. Com a pessoa no controle, o agente não vê nem age, e as outras pessoas não veem a tela. A resposta libera sua vaga e espera até 10 minutos, mesmo se a tela ficar escondida. Ao devolver, a área continua reservada enquanto a resposta consegue uma vaga de novo, dentro do prazo da mesma pausa. A soma de todas as pausas de uma resposta é de até 20 minutos. Passado qualquer um desses limites, a resposta termina e quem assumiu continua no controle se ainda estiver usando a área.
 - **Ao devolver**, vale a mesma regra. A área de transferência é esvaziada, e o agente precisa olhar de novo antes de agir.
 
 ### Quando o controle termina

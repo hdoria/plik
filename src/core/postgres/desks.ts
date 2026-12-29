@@ -41,6 +41,12 @@ import {
 } from "../desk-control";
 import type { Ask, Control } from "../desk-control";
 import { chosen, NONE } from "../desk-files.ts";
+import { DeskReplies } from "../desk-replies.ts";
+import type {
+  DeskReplyLimits,
+  DeskReplyTurn,
+  ReplyPlace,
+} from "../desk-replies.ts";
 import { isAdmin } from "../policy-people";
 import { DeskHands } from "../runners/desk-hands";
 import { DeskScreen } from "../runners/desk-screen";
@@ -63,7 +69,7 @@ import { drizzleOn } from "./drizzle";
 import { Computer } from "./open-computer";
 import { SaidRefusal } from "./said-refusal";
 import { agents, computerAccess } from "./schema";
-import { transaction } from "./transaction";
+import { still as stillAllowed, transaction } from "./transaction";
 
 const DESK = "desk";
 
@@ -87,6 +93,16 @@ export interface DeskAsk {
 }
 export type TurnAsk = DeskAsk & { turn: number };
 
+interface DeskReplyRequest {
+  agentId: string;
+  conversationId: string;
+  personId: string;
+  replyId: string;
+  permit: (c: PoolClient) => Promise<boolean>;
+  place: ReplyPlace;
+  signal: AbortSignal;
+}
+
 // Somebody who sees it.
 interface Here {
   // Requests of theirs under way.
@@ -108,6 +124,7 @@ interface Desk {
   hands: DeskHands;
   readonly here: Map<string, Here>;
   readonly id: string;
+  lastReply?: Pick<DeskReplyRequest, "conversationId" | "personId">;
   // It is being closed, and doesn't yet if its files can't be kept.
   isLeaving: boolean;
   // The last copy of its files, whatever came of it. One at a time.
@@ -256,13 +273,29 @@ const isBusy = (one: One | undefined, personId: string): boolean =>
       (one.control.standing.is === "held" &&
         !isHolder(one.control, personId))));
 
+const availableForReply = (
+  { control, isLeaving }: Desk,
+  resumed: boolean
+): boolean => {
+  const { standing, to } = control;
+  return (
+    !isLeaving &&
+    to === undefined &&
+    (standing.is === "shown" ||
+      standing.is === "resting" ||
+      (!resumed && standing.is === "hidden"))
+  );
+};
+
 function stateOf({ control, here, id, unkept }: Desk): DeskState {
   const { standing, to, turn } = control;
   const by = to ?? standing;
+  const rests = standing.is === "reply" || standing.is === "resting";
+  const state = rests ? "hidden" : standing.is;
   return {
     id,
     ...(by.is === "held" ? { personId: by.personId } : {}),
-    state: to === undefined ? standing.is : "changing",
+    state: to === undefined ? state : "changing",
     turn,
     ...(unkept ? { unkept: true } : {}),
     watching: [...here]
@@ -288,19 +321,27 @@ export class PostgresDesks {
   // The agents whose desktop closed for another's, until it opens again.
   private readonly gaveWay = new Set<string>();
   private readonly keeping: DeskKeeping;
+  private readonly replies: DeskReplies;
   private readonly pool: Pool;
   private readonly runners: Runners;
   private readonly sweeps: NodeJS.Timeout;
   private readonly times: Required<DeskTimes>;
+  private stopped = false;
 
   // installation: this server's, which a desktop's files are kept for.
   constructor(
     pool: Pool,
-    o: { installation: string; runners: Runners; times?: DeskTimes }
+    o: {
+      installation: string;
+      runners: Runners;
+      times?: DeskTimes;
+      replies?: Partial<DeskReplyLimits>;
+    }
   ) {
     this.pool = pool;
     this.runners = o.runners;
     this.keeping = new DeskKeeping(pool, o);
+    this.replies = new DeskReplies(o.replies);
     this.times = { ...DESK_LIMITS, ...o.times };
     this.sweeps = setInterval(() => {
       this.sweep();
@@ -344,6 +385,22 @@ export class PostgresDesks {
     if (!(await this.may(personId, agentId))) {
       refuse("not-allowed");
     }
+    try {
+      await this.openFor(personId, agentId, files);
+    } catch (error) {
+      throw said(error);
+    }
+  }
+
+  private async openFor(
+    personId: string,
+    agentId: string,
+    files?: string,
+    signal?: AbortSignal
+  ): Promise<void> {
+    if (this.stopped || signal?.aborted === true) {
+      throw new DeskChangedError();
+    }
     const there = this.desks.get(agentId);
     if (there === "closing") {
       throw refusalOf("busy");
@@ -360,14 +417,126 @@ export class PostgresDesks {
       if (files !== undefined) {
         await this.choose({ agentId, personId }, there, files);
       }
-      this.desks.set(agentId, await this.openAnywhere(personId, agentId));
+      const desk = await this.openAnywhere(personId, agentId, signal);
+      if (this.stopped || signal?.aborted === true) {
+        if (isDesk(desk)) {
+          this.drop(desk);
+        }
+        throw new DeskChangedError();
+      }
+      this.desks.set(agentId, desk);
       this.gaveWay.delete(agentId);
     } catch (error) {
       this.desks.delete(agentId);
-      throw said(error);
+      throw error;
     } finally {
       this.tell();
     }
+  }
+
+  // Internal to the reply worker. The caller supplies its live reply check and
+  // a place from that worker, the same places ordinary replies use.
+  async reply(
+    request: DeskReplyRequest,
+    work: (turn: DeskReplyTurn) => Promise<void>
+  ): ReturnType<DeskReplies["run"]> {
+    const { agentId, conversationId, permit, personId, replyId } = request;
+    const allowed = stillAllowed(this.pool, async (c) => {
+      await shareAdministration(c);
+      return (await mayUseDesk(c, request)) && (await permit(c));
+    });
+    if (request.signal.aborted) {
+      return "ended";
+    }
+    if (!(await allowed())) {
+      refuse("not-allowed");
+    }
+    const known = (): Desk | undefined => {
+      const desk = this.desks.get(agentId);
+      return isDesk(desk) && desk.computer.isOpen ? desk : undefined;
+    };
+    const ready = async (
+      resumed: boolean,
+      signal: AbortSignal
+    ): Promise<boolean> => {
+      const may = await allowed();
+      if (signal.aborted) {
+        return false;
+      }
+      if (!may) {
+        refuse("not-allowed");
+      }
+      const before = this.desks.get(agentId);
+      if (!resumed && before === undefined) {
+        try {
+          await this.openFor(personId, agentId, undefined, signal);
+        } catch (error) {
+          if (signal.aborted) {
+            return false;
+          }
+          if (
+            error instanceof JobError &&
+            (error.code === "taken" || error.code === "no-room")
+          ) {
+            return false;
+          }
+          throw said(error);
+        }
+      }
+      const desk = known();
+      if (desk === undefined && isAsking(this.desks.get(agentId))) {
+        throw new SaidRefusal(() => L("core.desks.nowhere"));
+      }
+      return desk !== undefined && availableForReply(desk, resumed);
+    };
+    return await this.replies.run(
+      request,
+      {
+        allowed,
+        enter: async (resumed, signal) => {
+          const desk = known();
+          if (
+            desk === undefined ||
+            signal.aborted ||
+            !availableForReply(desk, resumed)
+          ) {
+            return null;
+          }
+          const fresh =
+            !resumed &&
+            (desk.control.standing.is === "hidden" ||
+              desk.lastReply?.personId !== personId ||
+              desk.lastReply.conversationId !== conversationId);
+          const granted = await this.pass(
+            desk,
+            { do: "reply", fresh, replyId },
+            async () => !signal.aborted && (await allowed()) && !signal.aborted
+          );
+          if (!granted) {
+            if (!signal.aborted) {
+              refuse("not-allowed");
+            }
+            return null;
+          }
+          desk.lastReply = { conversationId, personId };
+          return { id: desk.id, turn: desk.control.turn };
+        },
+        leave: async () => {
+          const desk = known();
+          const standing = desk?.control.standing;
+          if (
+            desk !== undefined &&
+            standing?.is === "reply" &&
+            standing.replyId === replyId
+          ) {
+            await this.pass(desk, { do: "finish", replyId });
+            await this.keep(desk);
+          }
+        },
+        ready,
+      },
+      work
+    );
   }
 
   async change(
@@ -383,10 +552,19 @@ export class PostgresDesks {
     } else if (step === "take") {
       await this.take(desk, personId);
     } else if (step === "clear") {
+      if (this.replies.has(desk.agentId)) {
+        throw refusalOf("busy");
+      }
       await this.pass(desk, { do: "clear", turn });
     } else {
       const clean = step === "return-clean";
-      await this.pass(desk, { clean, do: "return", personId, turn });
+      await this.pass(desk, {
+        clean,
+        do: "return",
+        personId,
+        reserved: this.replies.has(desk.agentId),
+        turn,
+      });
       void this.keep(desk);
     }
   }
@@ -584,6 +762,8 @@ export class PostgresDesks {
   }
 
   stop(): void {
+    this.stopped = true;
+    this.replies.stop();
     clearInterval(this.sweeps);
     for (const desk of this.desks.values()) {
       if (isDesk(desk)) {
@@ -635,6 +815,9 @@ export class PostgresDesks {
     }
     const { turn } = began.control;
     desk.control = began.control;
+    if (ask.do === "take") {
+      this.replies.pause(desk.agentId);
+    }
     desk.hands.end();
     desk.screen.end();
     desk.here.clear();
@@ -649,22 +832,27 @@ export class PostgresDesks {
     try {
       isGranted = await grant();
     } finally {
-      Object.assign(desk, this.linesFor(desk.computer, turn));
-      desk.control = settle(desk.control, isGranted);
-      desk.usedAt = Date.now();
-      desk.actedAt = desk.usedAt;
-      if (isGranted && ask.do === "take") {
-        const told = Promise.resolve(true);
-        desk.here.set(ask.personId, {
-          asking: 0,
-          at: Date.now(),
-          isNew: false,
-          told,
-        });
+      if (this.desks.get(desk.agentId) === desk) {
+        Object.assign(desk, this.linesFor(desk.computer, turn));
+        desk.control = settle(desk.control, isGranted);
+        desk.usedAt = Date.now();
+        desk.actedAt = desk.usedAt;
+        if (isGranted && ask.do === "take") {
+          delete desk.lastReply;
+          desk.here.set(ask.personId, {
+            asking: 0,
+            at: Date.now(),
+            isNew: false,
+            told: Promise.resolve(true),
+          });
+        }
+        if (ask.do === "clear" || (ask.do === "reply" && !isGranted)) {
+          delete desk.lastReply;
+        }
+        this.tell();
       }
-      this.tell();
     }
-    return isGranted;
+    return isGranted && this.desks.get(desk.agentId) === desk;
   }
 
   private async close(
@@ -716,6 +904,7 @@ export class PostgresDesks {
       desk.isLeaving = false;
     }
     hush(desk);
+    this.replies.end(desk.agentId);
     this.desks.set(desk.agentId, "closing");
     this.tell();
     // With what its programs were still saving. If this fails, the runner tries
@@ -762,6 +951,7 @@ export class PostgresDesks {
     hush(desk);
     desk.computer.close();
     if (this.desks.get(desk.agentId) === desk) {
+      this.replies.end(desk.agentId);
       this.desks.delete(desk.agentId);
       this.tell();
     }
@@ -833,7 +1023,10 @@ export class PostgresDesks {
       return;
     }
     const people = [...desk.here.keys()];
-    const allowed = await this.allowed(desk.agentId, people);
+    const [allowed] = await Promise.all([
+      this.allowed(desk.agentId, people),
+      this.replies.recheck(desk.agentId),
+    ]);
     if (this.desks.get(desk.agentId) !== desk) {
       return;
     }
@@ -847,7 +1040,11 @@ export class PostgresDesks {
         this.leaves(desk, personId);
       }
     }
-    if (desk.here.size > 0 || desk.control.to !== undefined) {
+    if (
+      desk.here.size > 0 ||
+      desk.control.to !== undefined ||
+      this.replies.has(desk.agentId)
+    ) {
       desk.usedAt = now;
     } else if (now - desk.usedAt > this.times.idleMs) {
       // The next try, if it can't yet, is as long after.
@@ -855,7 +1052,10 @@ export class PostgresDesks {
       const { turn } = desk.control;
       await this.leave(
         desk,
-        () => desk.here.size === 0 && desk.control.turn === turn
+        () =>
+          desk.here.size === 0 &&
+          desk.control.turn === turn &&
+          !this.replies.has(desk.agentId)
       );
       return;
     }
@@ -976,7 +1176,8 @@ export class PostgresDesks {
   // Where its files are, or on whichever runner has room.
   private async openAnywhere(
     personId: string,
-    agentId: string
+    agentId: string,
+    signal?: AbortSignal
   ): Promise<Asking | Desk> {
     const where = await this.keeping.where(agentId);
     if ("asks" in where) {
@@ -984,7 +1185,10 @@ export class PostgresDesks {
     }
     const { isFirst, places } = where;
     let last = new JobError(whyFull(places));
-    for (const place of await this.withRoom(places)) {
+    for (const place of await this.withRoom(places, signal)) {
+      if (signal?.aborted === true) {
+        throw new DeskChangedError();
+      }
       try {
         // oxlint-disable-next-line no-await-in-loop -- the next one only if this one had no room
         return await this.openAt({ agentId, isFirst, personId }, place);
@@ -1000,7 +1204,10 @@ export class PostgresDesks {
 
   // The ones with the most room first. With none, the desktop there that nobody
   // has done anything on for the longest closes, unless its files can't be kept.
-  private async withRoom(places: Place[]): Promise<Place[]> {
+  private async withRoom(
+    places: Place[],
+    signal?: AbortSignal
+  ): Promise<Place[]> {
     const free = places
       .filter(({ line }) => line.free(DESK) > 0)
       .toSorted((a, b) => b.line.free(DESK) - a.line.free(DESK));
@@ -1009,15 +1216,21 @@ export class PostgresDesks {
     }
     const parked = [...this.desks.values()]
       .filter(isDesk)
-      .filter(isParked)
+      .filter((desk) => isParked(desk) && !this.replies.has(desk.agentId))
       .toSorted((a, b) => a.actedAt - b.actedAt);
     for (const desk of parked) {
+      if (signal?.aborted === true) {
+        break;
+      }
       const place = places.find(({ runnerId }) => runnerId === desk.runnerId);
       const { turn } = desk.control;
       const left =
         place &&
         // oxlint-disable-next-line no-await-in-loop -- the next one only if this one stays
-        (await this.leave(desk, () => desk.control.turn === turn));
+        (await this.leave(
+          desk,
+          () => desk.control.turn === turn && !this.replies.has(desk.agentId)
+        ));
       if (place !== undefined && left === "closed") {
         this.gaveWay.add(desk.agentId);
         return [place];
@@ -1119,6 +1332,7 @@ export class PostgresDesks {
   }
 
   private tell(): void {
+    this.replies.wake();
     this.changed?.();
   }
 }

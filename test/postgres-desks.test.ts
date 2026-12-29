@@ -23,16 +23,19 @@ import {
   vi,
 } from "vitest";
 
+import type { DeskReplyTurn } from "../src/core/desk-replies.ts";
 import { PostgresAdministration } from "../src/core/postgres/administration";
 import { agentChat } from "../src/core/postgres/agent-chat";
 import { PostgresAiConnections } from "../src/core/postgres/ai-connections";
 import { aiKeys } from "../src/core/postgres/ai-keys";
 import { allowedFor, PostgresComputers } from "../src/core/postgres/computers";
+import { DeskChangedError } from "../src/core/postgres/desk-changed-error";
 import { PostgresDesks } from "../src/core/postgres/desks";
 import type { DeskTimes, TurnAsk } from "../src/core/postgres/desks";
 import { PostgresPeople } from "../src/core/postgres/people";
 import { PostgresTeamHistory } from "../src/core/postgres/team-history";
 import { transaction } from "../src/core/postgres/transaction";
+import { ReplyPlaces } from "../src/core/reply-places.ts";
 import { Runners } from "../src/core/runners/runners.ts";
 import { BOX_LIMITS } from "../src/runner/protocol.ts";
 import type { PostgresRoute } from "../src/server/postgres-chat";
@@ -290,6 +293,143 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         discardRevocations(defaultRevocations(root));
       }
     }, 120_000);
+
+    const startReply = (
+      agentId: string,
+      o: {
+        conversationId?: string;
+        personId?: string;
+        permit?: () => boolean;
+        place?: ReplyPlaces;
+        replyId?: string;
+        work: (turn: DeskReplyTurn) => Promise<void>;
+      }
+    ) => {
+      const places = o.place ?? new ReplyPlaces(1, () => {});
+      const place = places.enter();
+      if (place === undefined) {
+        throw new Error("No reply place");
+      }
+      const stop = new AbortController();
+      const result = desks
+        .reply(
+          {
+            agentId,
+            conversationId: o.conversationId ?? "one",
+            permit: async () => await Promise.resolve(o.permit?.() ?? true),
+            personId: o.personId ?? owner,
+            place,
+            replyId: o.replyId ?? "first",
+            signal: stop.signal,
+          },
+          o.work
+        )
+        .finally(() => {
+          place.give();
+        });
+      return { places, result, stop };
+    };
+
+    it("keeps a reply private, stops it before a human has the screen, and resumes in a new turn", async () => {
+      const { agentId, boss, box } = await opened();
+      const turns: DeskReplyTurn[] = [];
+      const reply = startReply(agentId, {
+        work: async (turn) => {
+          turns.push(turn);
+          if (!turn.resumed) {
+            await once(turn.signal, "abort");
+          }
+        },
+      });
+      await vi.waitFor(() => {
+        expect(turns).toHaveLength(1);
+      }, SOON);
+      const live = await now(owner, agentId);
+      await expect(seen(boss, live)).rejects.toBeInstanceOf(DeskChangedError);
+      const passes = gate();
+      box.holds = passes.until;
+      const taking = take(boss, agentId);
+      try {
+        await vi.waitFor(() => {
+          expect(turns[0]?.signal.aborted).toBeTruthy();
+        }, SOON);
+        expect(reply.places.hasRoom).toBeTruthy();
+        await expect(seen(boss, live)).rejects.toBeInstanceOf(DeskChangedError);
+      } finally {
+        passes.open();
+      }
+      const human = await taking;
+      box.shows = "human's work";
+      await expect(seen(boss, human)).resolves.toBe("human's work");
+      const other = reply.places.enter();
+      if (other === undefined) {
+        throw new Error("No reply place");
+      }
+      await desks.change(boss, { ...human, step: "return" });
+      expect(turns).toHaveLength(1);
+      other.give();
+      await expect(reply.result).resolves.toBe("done");
+      expect(turns).toHaveLength(2);
+      expect(turns[1]?.resumed).toBeTruthy();
+      expect(turns[1]?.turn).toBeGreaterThan(human.turn);
+      expect(box.shows).toBe("human's work");
+      await expect(
+        seen(owner, await now(owner, agentId))
+      ).rejects.toBeInstanceOf(DeskChangedError);
+    });
+
+    it("keeps the windows only for the same requester and conversation", async () => {
+      const { agentId, boss, box } = await opened();
+      const work = async () => {
+        box.shows = "previous work";
+        await Promise.resolve();
+      };
+      await expect(startReply(agentId, { work }).result).resolves.toBe("done");
+      const shown: string[] = [];
+      const read = async () => {
+        shown.push(box.shows);
+        await work();
+      };
+      await expect(startReply(agentId, { work: read }).result).resolves.toBe(
+        "done"
+      );
+      await expect(
+        startReply(agentId, { conversationId: "another", work: read }).result
+      ).resolves.toBe("done");
+      await expect(
+        startReply(agentId, {
+          conversationId: "another",
+          personId: boss,
+          work: read,
+        }).result
+      ).resolves.toBe("done");
+      expect(shown).toStrictEqual(["previous work", "nothing", "nothing"]);
+    });
+
+    it("refuses a reply without desk access and cuts one that loses access to the conversation", async () => {
+      const { agentId } = await opened();
+      const ordinary = await holder();
+      const work = vi.fn<(turn: DeskReplyTurn) => Promise<void>>(
+        async (turn) => {
+          await once(turn.signal, "abort");
+        }
+      );
+      await expect(
+        outcome(startReply(agentId, { personId: ordinary, work }).result)
+      ).resolves.toBe("not-allowed");
+      expect(work).not.toHaveBeenCalled();
+      let hasAccess = true;
+      const reply = startReply(agentId, { permit: () => hasAccess, work });
+      await vi.waitFor(() => {
+        expect(work).toHaveBeenCalledOnce();
+      }, SOON);
+      hasAccess = false;
+      desks.recheck();
+      await expect(reply.result).resolves.toBe("ended");
+      await expect(state(owner, agentId)).resolves.toMatchObject({
+        state: "hidden",
+      });
+    });
 
     it("is for the owner and administrators, and not for whoever made the agent", async () => {
       const { agentId, boss } = await opened();
