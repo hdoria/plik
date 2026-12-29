@@ -420,6 +420,23 @@ describe("the calls that run on a line", () => {
     expect(order).toStrictEqual([1, 2, 3]);
   });
 
+  it("let on every call that waits once there is room for all, not the first alone", () => {
+    const { call, line } = lineWith(room.lineBytes);
+    // None of them is answered here, so none lets on the next.
+    line.slow = true;
+    for (let nth = 0; nth < room.lineCalls; nth += 1) {
+      call();
+    }
+    expect(line).toMatchObject({ answered: 0, ended: false });
+    line.bytes = 0;
+    letOn(line);
+    expect(line).toMatchObject({
+      answered: room.lineCalls,
+      less: [],
+      running: room.lineCalls,
+    });
+  });
+
   it("let on none of those that wait when the line closes", () => {
     const { call, line } = fullOfCalls();
     call();

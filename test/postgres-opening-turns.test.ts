@@ -561,6 +561,85 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       );
     }, 180_000);
 
+    it("counts each of two people with a sleeping line for their own share", async () => {
+      // A share is 8 MB: one person's lines are under the readers' limit,
+      // however many, and two people's are over it.
+      const s = await server({
+        atOnce: 1,
+        room: {
+          readerWaitMs: 2000,
+          readersAloneBelowBytes: 1024 * MB,
+          readersBelowBytes: 12 * MB,
+          softBytes: 64 * MB,
+        },
+      });
+      await sql.query(
+        "INSERT INTO conversation_people (conversation_id, person_id, joined_at) VALUES ('conversation-large', $1, $2)",
+        [caio.id, Date.now()]
+      );
+      try {
+        const page = await s.page(dora, true);
+        for (let nth = 0; nth < 2; nth += 1) {
+          await s.sleeper(eva);
+          // Hers comes once theirs is ready, one at a time.
+          await page.call<Snapshot>("snapshot", {});
+        }
+        await expect(s.read()).resolves.toBe("");
+
+        await s.sleeper(caio);
+        await page.call<Snapshot>("snapshot", {});
+        await expect(s.read()).rejects.toThrow(
+          L("core.postgresDocuments.readersBusy")
+        );
+      } finally {
+        await sql.query(
+          "DELETE FROM conversation_people WHERE conversation_id = 'conversation-large' AND person_id = $1",
+          [caio.id]
+        );
+      }
+    }, 180_000);
+
+    it("reads no file beside another reader while a sleeping line holds more than the readers' limit", async () => {
+      const s = await server({
+        atOnce: 1,
+        room: {
+          readerWaitMs: 2000,
+          readersAloneBelowBytes: 1024 * MB,
+          readersBelowBytes: 10 * MB,
+          softBytes: 64 * MB,
+        },
+      });
+      const dir = mkdtempSync(path.join(tmpdir(), "pg-beside-"));
+      const reader = path.join(dir, "reader.mjs");
+      // Its site never answers. It says that it was asked.
+      writeFileSync(
+        reader,
+        `import { writeFileSync } from "node:fs";
+process.once("message", ({ url }) => writeFileSync(${JSON.stringify(dir)} + new URL(url).pathname, ""));
+process.once("disconnect", () => process.exit());`
+      );
+      const asker = new AbortController();
+      const link = linkReader(reader, 120_000)(
+        "https://example.com/first",
+        ANY_DESTINATION,
+        asker.signal
+      );
+      await waitFor("the site to be asked", () =>
+        existsSync(path.join(dir, "first"))
+      );
+      await s.sleeper(eva);
+      const page = await s.page(dora, true);
+      await page.call<Snapshot>("snapshot", {});
+      await expect(s.read()).rejects.toThrow(
+        L("core.postgresDocuments.readersBusy")
+      );
+
+      asker.abort();
+      await expect(link).resolves.toBeUndefined();
+      // Alone now, and hers counts for her share.
+      await expect(s.read()).resolves.toBe("");
+    }, 180_000);
+
     it("gives a reading one of the turns the openings take", async () => {
       // Eva's opening stays with the server, over the hard limit: nobody's
       // turn comes, a reading's neither, though the readers' own limit is far.
@@ -822,6 +901,33 @@ process.once("disconnect", () => process.exit());`
 
       await open();
       await expect(stuck).resolves.toHaveProperty("messages");
+    }, 60_000);
+
+    it("lets no other call of a line run before the answer of one that ran is counted", async () => {
+      // One call at a time, and an answer far over what the system takes for a
+      // line nobody reads.
+      const s = await server({
+        room: { callBytes: MB, lineBytes: MB },
+      });
+      const large = randomBytes(12 * MB).toString("base64");
+      const begun: string[] = [];
+      s.register("wikiSchema", async () => {
+        begun.push("large");
+        return large;
+      });
+      s.register("wikiChanges", async () => {
+        begun.push("next");
+        return "Its words";
+      });
+      const asleep = await s.sleeper(dora);
+      await asleep.call("wikiSchema");
+      await asleep.call("wikiChanges");
+      await waitFor("the large answer", () => begun.includes("large"));
+      await wait(3000);
+      expect(begun).toStrictEqual(["large"]);
+
+      void asleep.wake();
+      await waitFor("the call that waited", () => begun.includes("next"));
     }, 60_000);
 
     it("never answers a call that waited when its line closes", async () => {
