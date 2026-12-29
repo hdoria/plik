@@ -116,6 +116,7 @@ export interface SentMessage {
   shareFilesWith?: readonly string[]
   // And every other file of it, to a computer all of them have (docs/agent-computers.md).
   shareAnyFile?: boolean
+  shareZip?: boolean
   // Files already in the conversation that those agents read with it (chosen-files.ts). Never none.
   chosenFiles?: readonly string[]
   sharePersonalDocs?: boolean
@@ -192,7 +193,7 @@ export async function conversationsAt(c: PoolClient, ids: readonly string[]): Pr
 
 // What a message's transaction decided to write, and by whom: a person, whose message `agents` see, or an agent,
 // through its gate. A person's send with an id of the page's own leaves its receipt with it.
-type Writing = { conversation: Conversation; text: string; threadId?: string } & ({ by: 'person'; person: Person; attachments: NewAttachment[]; shareFiles: boolean; shareFilesWith?: readonly string[]; shareAnyFile?: boolean; chosenFiles?: readonly string[]; sharePersonalDocs?: boolean; searchWeb?: boolean; question?: QuestionAnswer; task?: { newDm: boolean; agentId: string }; receipt?: { clientId: string; contentHash: string } } | { by: 'routine'; shared: boolean; agentId: string; person: Person; id: string; run: NonNullable<Message['routine']>; revision: number } | { by: 'agent'; agentId: string; attachments: NewAttachment[]; withoutFiles: string; gate: AgentGate; picked?: Message['picked']; pickedWhy?: string; failed?: boolean; asked?: boolean })
+type Writing = { conversation: Conversation; text: string; threadId?: string } & ({ by: 'person'; person: Person; attachments: NewAttachment[]; shareFiles: boolean; shareFilesWith?: readonly string[]; shareAnyFile?: boolean; shareZip?: boolean; chosenFiles?: readonly string[]; sharePersonalDocs?: boolean; searchWeb?: boolean; question?: QuestionAnswer; task?: { newDm: boolean; agentId: string }; receipt?: { clientId: string; contentHash: string } } | { by: 'routine'; shared: boolean; agentId: string; person: Person; id: string; run: NonNullable<Message['routine']>; revision: number } | { by: 'agent'; agentId: string; attachments: NewAttachment[]; withoutFiles: string; gate: AgentGate; picked?: Message['picked']; pickedWhy?: string; failed?: boolean; asked?: boolean })
 
 // A send whose id found the receipt of one already written: what it wrote, and nothing is written now.
 interface SentBefore {
@@ -439,7 +440,7 @@ export class PostgresChat {
       // Files chosen here are of the messages here: it stays where it was written, and a question of a thread waits there.
       const question = chosen && target === undefined && asked?.threadId !== undefined ? undefined : asked
       const threadId = target ?? question?.threadId
-      return { by: 'person', person, conversation, text: typed, attachments, shareFiles: !!p.shareFiles, ...(p.shareFilesWith === undefined ? {} : { shareFilesWith: p.shareFilesWith }), shareAnyFile: p.shareAnyFile === true, ...(chosen && p.chosenFiles ? { chosenFiles: p.chosenFiles } : {}), sharePersonalDocs: !!p.sharePersonalDocs, searchWeb: p.searchWeb === true, ...(question ? { question } : {}), ...(threadId ? { threadId } : {}), ...(receipt ? { receipt } : {}) }
+      return { by: 'person', person, conversation, text: typed, attachments, shareFiles: !!p.shareFiles, ...(p.shareFilesWith === undefined ? {} : { shareFilesWith: p.shareFilesWith }), shareAnyFile: p.shareAnyFile === true, shareZip: p.shareZip === true, ...(chosen && p.chosenFiles ? { chosenFiles: p.chosenFiles } : {}), sharePersonalDocs: !!p.sharePersonalDocs, searchWeb: p.searchWeb === true, ...(question ? { question } : {}), ...(threadId ? { threadId } : {}), ...(receipt ? { receipt } : {}) }
     })
   }
 
@@ -774,7 +775,7 @@ export class PostgresChat {
           if (message.text || conv.kind === 'dm' || w.shareFiles || w.chosenFiles !== undefined) {
             const team = at.everyone.length > 1
             const replyThreadId = replyThread(conv, message, team)
-            await this.options.agents?.sent(c, { person: w.person, conversation: conv, message, team, replyThreadId, ...(w.task ? { taskAgentId: w.task.agentId } : {}), ...(w.question ? { question: w.question } : {}), ownerId: at.ownerId, ...(w.shareFilesWith === undefined ? {} : { shareFilesWith: w.shareFilesWith }), ...(w.shareFiles ? { shareFiles: true, shareAnyFile: w.shareAnyFile === true } : {}), ...(w.chosenFiles === undefined ? {} : { chosenFiles: w.chosenFiles }), ...(w.sharePersonalDocs ? { sharePersonalDocs: true } : {}), ...(w.searchWeb === true ? { searchWeb: true } : {}) }, now)
+            await this.options.agents?.sent(c, { person: w.person, conversation: conv, message, team, replyThreadId, ...(w.task ? { taskAgentId: w.task.agentId } : {}), ...(w.question ? { question: w.question } : {}), ownerId: at.ownerId, ...(w.shareFilesWith === undefined ? {} : { shareFilesWith: w.shareFilesWith }), ...(w.shareFiles ? { shareFiles: true, shareAnyFile: w.shareAnyFile === true } : {}), ...(w.shareZip === true ? { shareZip: true } : {}), ...(w.chosenFiles === undefined ? {} : { chosenFiles: w.chosenFiles }), ...(w.sharePersonalDocs ? { sharePersonalDocs: true } : {}), ...(w.searchWeb === true ? { searchWeb: true } : {}) }, now)
           }
           // A to-do leaves the board only with its agent's request queued here: otherwise nothing of it stays.
           if (w.task && !(await c.query('SELECT 1 FROM agent_replies WHERE request_id = $1 AND agent_id = $2 AND parent_reply_id IS NULL', [message.id, w.task.agentId])).rows.length) {

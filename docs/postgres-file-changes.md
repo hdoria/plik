@@ -12,7 +12,7 @@ Keep the [file consent and access rules](postgres-agents.md#files-sent-to-an-age
 | picture-versions and work-ui.test group by agent, conversation, source and marked requests. | PostgreSQL calls every attachment source anexo. Use the message author, the actual chosen file on the reply and matching filenames in the same thread. No overwrites and no new table. |
 | The reference can send the words alone if drawing fails. | Do not fall back to text. Model checks use the effective service, including the installation default, without revealing its configuration. |
 
-The native phone clients do not have Tucano's work panel or the conversation file picker. Their existing attachment options keep their scope. The ZIP draft #1400 also touches the agent file checks. This change does not enable ZIP, change ordinary upload consent or depend on pending migrations.
+The native phone clients do not have Tucano's work panel or the conversation file picker. Their existing attachment options keep their scope. The ZIP support from #1400 has its own consent. A change request never opts into ZIP sharing or changes ordinary upload consent. It needs no migration.
 
 ## Verifying delivery
 

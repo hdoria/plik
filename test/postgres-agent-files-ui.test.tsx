@@ -79,7 +79,7 @@ const ana: Person = { id: 'ana', name: 'Ana', role: 'member', about: '' }
 const bia: Person = { id: 'bia', name: 'Bia', role: 'member', about: '' }
 const picture = { name: 'foto.png', mime: 'image/png', data: 'iVBORw0KGgo=', url: 'blob:foto' }
 // Only an agent with a computer opens it.
-const bundle = { name: 'notas.zip', mime: '', data: 'eA==', url: '' }
+const bundle = { name: 'notas.bin', mime: '', data: 'eA==', url: '' }
 const sheet = { name: 'vendas.xlsx', mime: '', data: 'eA==', url: '' }
 const pdf = { name: 'nota.pdf', mime: '', data: 'JVBERi0=', url: '' }
 
@@ -189,6 +189,27 @@ const agentsNow = async (agents: Agent[]): Promise<void> => {
 const attachedAs = (...names: string[]) => names.map((name) => ({ name, picture: name.endsWith('.png') }))
 
 describe('sending pictures and PDFs to an agent', () => {
+  it('names the recipient and ZIP contents before a one-message choice', async () => {
+    await render('dm1', [lia])
+    const archive = { ...bundle, name: 'notas.ZIP' }
+    await act(async () => {
+      draftFor('dm1').setText('leia')
+      draftFor('dm1').setItems([archive])
+    })
+    expect(choice()).toMatchObject({ checked: false })
+    expect(named()).toContain('Lia')
+    expect(described()?.hidden).toBeFalsy()
+    expect(described()?.textContent).toContain(L('ui.postgresAgents.shareZipHint'))
+    await tick()
+    await attachTo('dm1', [archive, sheet])
+    expect(choice()).toMatchObject({ checked: false })
+    await tick()
+    await submit()
+    expect(sent[0]?.[8]).toMatchObject({ zip: true, to: ['a1'] })
+    await attachTo('dm1', [archive])
+    expect(choice()).toMatchObject({ checked: false })
+  })
+
   it('is offered in an agent DM once a picture or PDF is attached, and starts off', async () => {
     await render('dm1', [lia])
     expect(choice()).toBeNull()
@@ -791,11 +812,11 @@ describe('sending pictures and PDFs to an agent', () => {
   })
 
   it('knows how far what is attached would go', () => {
-    expect(filesReach(attachedAs('a.zip'), 0, 1)).toBeUndefined()
-    expect(filesReach(attachedAs('a.zip'), 1, 2)).toBeUndefined()
+    expect(filesReach(attachedAs('a.bin'), 0, 1)).toBeUndefined()
+    expect(filesReach(attachedAs('a.bin'), 1, 2)).toBeUndefined()
     expect(filesReach([], 1, 1)).toBeUndefined()
-    expect(filesReach(attachedAs('a.zip', 'b.PDF'), 0, 1)).toBe('seen')
-    expect(filesReach(attachedAs('a.zip', 'b.PDF'), 1, 2)).toBe('seen')
+    expect(filesReach(attachedAs('a.bin', 'b.PDF'), 0, 1)).toBe('seen')
+    expect(filesReach(attachedAs('a.bin', 'b.PDF'), 1, 2)).toBe('seen')
     expect(filesReach(attachedAs('a.png'), 0, 1)).toBe('seen')
     // A picture stays one, whatever it is called.
     expect(filesReach([{ name: 'a.txt', picture: true }], 0, 1)).toBe('seen')

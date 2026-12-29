@@ -10027,7 +10027,7 @@
       "count": 4
     },
     "curly": {
-      "count": 73
+      "count": 72
     },
     "import/consistent-type-specifier-style": {
       "count": 21
@@ -15462,13 +15462,13 @@
       "count": 1
     },
     "curly": {
-      "count": 45
+      "count": 40
     },
     "no-await-in-loop": {
       "count": 1
     },
     "no-inline-comments": {
-      "count": 4
+      "count": 3
     },
     "no-loop-func": {
       "count": 1
@@ -15480,22 +15480,22 @@
       "count": 6
     },
     "no-sequences": {
-      "count": 4
+      "count": 2
     },
     "no-unused-expressions": {
-      "count": 4
+      "count": 2
     },
     "no-use-before-define": {
       "count": 1
     },
     "prefer-named-capture-group": {
-      "count": 2
+      "count": 1
     },
     "require-unicode-regexp": {
-      "count": 12
+      "count": 9
     },
     "typescript/no-non-null-assertion": {
-      "count": 4
+      "count": 3
     },
     "typescript/no-unnecessary-type-assertion": {
       "count": 1
@@ -15531,10 +15531,10 @@
       "count": 6
     },
     "unicorn/prefer-string-replace-all": {
-      "count": 8
+      "count": 7
     },
     "unicorn/text-encoding-identifier-case": {
-      "count": 4
+      "count": 3
     }
   },
   "src/core/wiki-git.ts": {
@@ -16031,12 +16031,9 @@
       "count": 1
     },
     "unicorn/numeric-separators-style": {
-      "count": 7
+      "count": 6
     },
     "unicorn/prefer-string-replace-all": {
-      "count": 1
-    },
-    "unicorn/text-encoding-identifier-case": {
       "count": 1
     }
   },
