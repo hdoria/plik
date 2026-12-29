@@ -13,6 +13,7 @@ import { L, setLang } from "../src/shared/lang";
 import type { Agent } from "../src/shared/types";
 import type { OtherSaves, RefuseSaves } from "./fixtures/agent-page";
 import { FIXTURE_PAGE, fixturePage, untilReady } from "./helpers/fixture-page";
+import { untilStill } from "./helpers/still-page";
 
 declare global {
   interface Window {
@@ -39,13 +40,21 @@ setLang("en");
 
 let serve: Awaited<ReturnType<typeof fixturePage>>;
 
+// `pace` is how fast what moves in the page goes: at 0.1 it takes ten times as
+// long.
 const visit = async (
   width: number,
   check: (page: Page) => Promise<void>,
-  height = 800
+  height = 800,
+  pace = 1
 ): Promise<void> => {
   const page = await browser!.newPage({ viewport: { height, width } });
   page.setDefaultTimeout(60_000);
+  if (pace !== 1) {
+    const session = await page.context().newCDPSession(page);
+    await session.send("Animation.enable");
+    await session.send("Animation.setPlaybackRate", { playbackRate: pace });
+  }
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   try {
@@ -57,6 +66,9 @@ const visit = async (
     await page.evaluate(async () => {
       await document.fonts.ready;
     });
+    // The page rises 4px into place, and until it lands .main overflows by what
+    // is left of the rise. On a busy machine it lands late.
+    await untilStill(page);
     await check(page);
     expect(errors).toStrictEqual([]);
   } finally {
@@ -236,6 +248,25 @@ describe.skipIf(!browser)("an agent's page longer than the window", () => {
 
   afterAll(async () => {
     await browser?.close();
+  });
+
+  it("is measured in its place, however long it takes to get there", async () => {
+    await visit(
+      1280,
+      async (page) => {
+        await expect(placeOf(page)).resolves.toStrictEqual({
+          at: 0,
+          held: { at: 0, more: 0 },
+        });
+        // It did come in slowly: what moves goes by a clock behind the page's.
+        const pace = await page.evaluate(
+          () => Number(document.timeline.currentTime) / performance.now()
+        );
+        expect(pace).toBeLessThan(0.5);
+      },
+      800,
+      0.1
+    );
   });
 
   it.each([
