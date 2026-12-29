@@ -300,7 +300,9 @@ const measured = (panel: Element): Panel => {
       const letters = document.createRange();
       letters.setStart(text, index);
       letters.setEnd(text, index + word.length);
-      if (letters.getClientRects().length > 1) {
+      // A title cut with an ellipsis has more than one box, all on its line.
+      const [first, ...rest] = letters.getClientRects();
+      if (rest.some(({ top }) => top > first!.top + first!.height / 2)) {
         broken.push(word);
       }
     }
