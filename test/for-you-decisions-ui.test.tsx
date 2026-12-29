@@ -748,10 +748,10 @@ describe(
       for (const [where, id, at] of [
         ["dm", "p1", 1],
         ["room", "r1", 2],
-        ["dm", "p2", 3],
-        ["room", "r2", 4],
-        ["dm", "p3", 5],
-        ["room", "r3", 6],
+        ["room", "r2", 3],
+        ["room", "r3", 4],
+        ["dm", "p2", 5],
+        ["dm", "p3", 6],
       ] as const) {
         const next = channel(id, at);
         const before = over[where] ?? [];
@@ -764,7 +764,7 @@ describe(
         await hear(where, over[where]);
       }
       // That page scrolls: there, each stays.
-      expect(cards()).toStrictEqual(["p1", "r1", "p2", "r2", "p3", "r3"]);
+      expect(cards()).toStrictEqual(["p1", "r1", "r2", "r3", "p2", "p3"]);
       await go(<AgentReplyStatus conversationId="room" />);
       expect(cards()).toStrictEqual(["r3"]);
       await reloadInto("dm");
