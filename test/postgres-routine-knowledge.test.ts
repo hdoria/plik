@@ -91,6 +91,12 @@ const cut: Step = () => ({
   text: "The first half",
   tokens: 1,
 });
+const nothingNew: Step = () => ({
+  cut: false,
+  ok: true,
+  text: "Nothing new.",
+  tokens: 1,
+});
 // What a run says that called for a to-do, and asked for none.
 const missed = (why: "together" | "unclear"): string =>
   routineRunNote({ called: ["create_task"], why }, false, "yes");
@@ -313,6 +319,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         due,
         enabled,
         folder,
+        // What the provider does next.
+        next: (...more: Step[]) => {
+          steps.push(...more);
+        },
         replies,
         run,
         save,
@@ -403,6 +413,86 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(reply?.text).toContain("Harbour in their-thread");
       expect(JSON.stringify(d.sent)).not.toContain("another-dm");
     }, 60_000);
+
+    it("ends with nothing new only when the documents or the threads it looked through came whole", async () => {
+      const actor = await join("member");
+      const d = await setup();
+      const dm = await d.agents.openDm(actor, d.agent.id);
+      const folder = await d.folder("orchard calls", actor);
+      const routine = await d.save(actor, dm.id);
+      const add = async (name: string) => {
+        await docs.add(owner, {
+          data: data("orchard calls"),
+          folderId: folder.id,
+          name,
+        });
+      };
+      // Whether the run said something, though the agent answers only the phrase.
+      const speaks = async (step: Step): Promise<boolean> => {
+        d.next(step, nothingNew);
+        const reply = await d.run(actor, routine.id);
+        expect(reply).toMatchObject({ reason: null, status: "done" });
+        return reply?.text === "Nothing new.";
+      };
+      const list = lookup("docs_list", { folder: folder.id });
+      const search = files("orchard");
+      for (let i = 1; i < 16; i += 1) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- the documents take one change at a time
+        await add(`calls-${i}.txt`);
+      }
+      // Sixteen files are all shown. One more isn't, and may be the new one.
+      await expect(speaks(list)).resolves.toBeFalsy();
+      await expect(speaks(search)).resolves.toBeFalsy();
+      await add("newest.txt");
+      await expect(speaks(list)).resolves.toBeTruthy();
+      await expect(speaks(search)).resolves.toBeTruthy();
+      expect(JSON.stringify(d.sent.at(-1)?.reads)).not.toContain("newest.txt");
+
+      const threads = lookup("search_threads", { query: "harbour" });
+      for (const id of ["one", "two", "three", "four", "five"]) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- one message after the other
+        await discussed(dm.id, actor, `calls-${id}`);
+      }
+      await expect(speaks(threads)).resolves.toBeFalsy();
+      await discussed(dm.id, actor, "calls-six");
+      await expect(speaks(threads)).resolves.toBeTruthy();
+      // The thread that was left out goes before the run ends: it sent nothing
+      // of it, so what it says still counts.
+      d.next(
+        threads,
+        during(
+          async () =>
+            await pool.query("DELETE FROM messages WHERE id = ANY($1)", [
+              ["calls-one", "calls-one-answer"],
+            ]),
+          nothingNew
+        )
+      );
+      await expect(d.run(actor, routine.id)).resolves.toMatchObject({
+        reason: null,
+        status: "done",
+        text: "Nothing new.",
+      });
+
+      const parent = await d.folder("orchard folders", actor);
+      const inside = lookup("docs_list", { folder: parent.id });
+      const nest = async (name: string) => {
+        await docs.saveFolder(owner, {
+          access: null,
+          name,
+          needsApproval: false,
+          parentId: parent.id,
+          rule: "",
+        });
+      };
+      for (let i = 0; i < 16; i += 1) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- the documents take one change at a time
+        await nest(`Orchard ${i}`);
+      }
+      await expect(speaks(inside)).resolves.toBeFalsy();
+      await nest("Orchard 16");
+      await expect(speaks(inside)).resolves.toBeTruthy();
+    }, 120_000);
 
     it("looks nothing up in a new attempt, but for the wiki after a page it had read was edited", async () => {
       const d = await setup(

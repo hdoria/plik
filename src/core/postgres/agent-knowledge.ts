@@ -34,6 +34,10 @@ const DOCS: ReadTool[] = ['docs_list', 'docs_search', 'docs_read']
 const ITEMS = 16
 const TEXT = 8000
 
+// Said beside what a list or a search brings when it found more than it shows, as `truncated` says of a text: the agent
+// can say so, and a routine's run doesn't take it for all there is (routine-quiet.ts).
+const moreThan = (shown: number, found: readonly unknown[]): { truncated?: true } => found.length > shown ? { truncated: true } : {}
+
 type Page = { key: string; hash: string }
 type File = { id: string; folder: string; name: string; path: string; version: number }
 type Folder = Pick<DocFolder, 'id' | 'name'> & { path: string; fileCount: number }
@@ -119,13 +123,16 @@ async function wikiResult(db: Tx, call: Extract<ReadCall, { name: 'wiki_index' |
     const { key, hash, ...source } = page
     return { call, output: JSON.stringify(source), pages: [{ key, hash }] }
   }
-  const rows = call.name === 'wiki_search'
-    ? await searchWiki(db, searchWords(call.query), ITEMS)
+  // The index brings the pages changed last first, so what is new is among them, however many more there are.
+  const found = call.name === 'wiki_search'
+    ? await searchWiki(db, searchWords(call.query), ITEMS + 1)
     : await db.select({ key: wikiPages.key, hash: wikiPages.hash, title: wikiPages.title, summary: sql<string>`left(${wikiPages.summary}, 200)` })
       .from(wikiPages).orderBy(desc(wikiPages.updatedAt), asc(wikiPages.key)).limit(ITEMS)
+  const rows = found.slice(0, ITEMS)
   const pages = rows.map(({ key, hash }) => ({ key, hash }))
   const sources = rows.map(({ key, hash, ...source }) => source)
-  return { call, output: JSON.stringify(sources), pages }
+  const more = moreThan(ITEMS, found)
+  return { call, output: JSON.stringify(more.truncated ? { pages: sources, ...more } : sources), pages }
 }
 
 // A team file must never expose personal revisions from before it was shared.
@@ -192,24 +199,24 @@ async function documentResult(db: Tx, folders: DocFolder[], call: Extract<ReadCa
       excerpt: documentSnippet(body, call.query)
     } : {})
   }).from(files).leftJoin(old, official)
-    .where(scope).orderBy(asc(files.name), asc(files.id)).limit(ITEMS)
-  const documents = rows.flatMap(row => {
+    .where(scope).orderBy(asc(files.name), asc(files.id)).limit(ITEMS + 1)
+  const documents = rows.slice(0, ITEMS).flatMap(row => {
     const version = readableVersion(row)
     if (!version) return []
     const { status, officialVersion, trashedAt, ...source } = row
     return [{ ...source, name: shownName(row.name), path: pathOf({ folderId: row.folder, name: row.name }), version }]
   })
   if (call.name === 'docs_read') return { call, documents, output: documents[0] ? JSON.stringify(documents[0]) : missing }
-  if (call.name === 'docs_search') return { call, selectedFolder, documents, output: JSON.stringify({ documents }) }
+  if (call.name === 'docs_search') return { call, selectedFolder, documents, output: JSON.stringify({ documents, ...moreThan(ITEMS, rows) }) }
   // A child may have its own access. Never expose an invisible parent's id or title. Its path is the string a later
   // call may give back to name it (resolveDocFolder).
-  const listed = folders.filter(f => visibleParent(f, allowed) === selectedFolder)
-    .sort((a, b) => a.id.localeCompare(b.id)).slice(0, ITEMS)
+  const inside = folders.filter(f => visibleParent(f, allowed) === selectedFolder)
+  const listed = inside.sort((a, b) => a.id.localeCompare(b.id)).slice(0, ITEMS)
   const counts = await fileCounts(db, listed.map(f => f.id))
   const children = listed.map(({ id, name }) => ({
     id, name: shownName(name), path: folderDisplayPath(folders, id, allowed), fileCount: counts.get(id) ?? 0
   }))
-  return { call, selectedFolder, folders: children, documents, output: JSON.stringify({ folders: children, documents }) }
+  return { call, selectedFolder, folders: children, documents, output: JSON.stringify({ folders: children, documents, ...moreThan(ITEMS, rows), ...moreThan(ITEMS, inside) }) }
 }
 
 // Revalidate only the sources sent to the provider. Unrelated edits must

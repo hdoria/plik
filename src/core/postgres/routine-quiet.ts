@@ -4,6 +4,7 @@
 import { SERVICE_TOOLS } from "../../shared/agent-service-tools";
 import { L } from "../../shared/lang";
 import { isNoNews, noNewsPhrase } from "../../shared/routine-news";
+import { isRecord } from "../ai/service";
 import { asksService } from "./reply-lookups";
 import type { Ask, Lookup, Round } from "./reply-lookups";
 import type { OutOfReach } from "./routine-reach";
@@ -17,7 +18,7 @@ export const quietRun = (reply: string): string =>
 // What the run is told: the phrase in the server's language, and the rest in
 // English, as everything else an agent is told by it.
 export const quietRule = (): string =>
-  `${L("core.runs.ifTheresNothingNewToReport", { noNewsPhrase: noNewsPhrase() })}\nA lookup that failed is not nothing new: say then what you could not check.`;
+  `${L("core.runs.ifTheresNothingNewToReport", { noNewsPhrase: noNewsPhrase() })}\nA lookup that failed, found no such page or file, or came back cut or truncated is not nothing new: say then what you could not check.`;
 
 // And in a round where something it was given is out of its reach. Never which:
 // not everyone who reads the answer may know what the agent was given.
@@ -67,19 +68,37 @@ function pathOf({ ask: made, tool, wanted }: Sought): string[] {
     : [...service, ask.tool, JSON.stringify(ask.arguments)];
 }
 
-// Where a lookup fell short, or nothing when it came back with what it asked.
-function shortOf(sought: Sought, output: string): string[] | undefined {
-  const told: unknown = output === "" ? null : JSON.parse(output);
+// Where a lookup fell short, or nothing when it came back with all it asked.
+function shortOf(sought: Sought, told: unknown): string[] | undefined {
   if (typeof told !== "object" || told === null) {
     return pathOf(sought);
   }
   if ("error" in told) {
     return pathOf(sought).slice(0, SLIPS[String(told.error)]);
   }
-  // The team's own knowledge, asked for a page or a folder that isn't there.
-  return "available" in told && told.available === false
-    ? pathOf(sought).slice(0, 1)
-    : undefined;
+  // A page, a file or a folder that isn't there, and what came cut: what is new
+  // may be in it, so nothing makes up for it but the same one, whole.
+  const whole =
+    !("available" in told && told.available === false) &&
+    !("cut" in told && told.cut === true) &&
+    !("truncated" in told && told.truncated === true);
+  return whole ? undefined : pathOf(sought);
+}
+
+// What a lookup that came whole makes up for: the same one and, for a file,
+// the ones that gave its name or its path. Two files may have it, and the agent
+// then hears to ask for one by its id.
+function gotBy(sought: Sought, told: unknown): string[][] {
+  const names =
+    sought.ask?.name === "docs_read" && isRecord(told)
+      ? [told.name, told.path].filter((name) => typeof name === "string")
+      : [];
+  return [
+    pathOf(sought),
+    ...names.map((document) =>
+      pathOf({ ask: { document, name: "docs_read" } })
+    ),
+  ];
 }
 
 // What the agent hears of a round, before it goes on. One that worked makes up
@@ -95,11 +114,13 @@ export function noteRound(
   const got: string[][] = [];
   for (const [i, lookup] of lookups.entries()) {
     if (lookup.same === undefined) {
-      const path = shortOf(lookup, outputs[i] ?? "");
+      const output = outputs[i] ?? "";
+      const told: unknown = output === "" ? null : JSON.parse(output);
+      const path = shortOf(lookup, told);
       if (path !== undefined) {
         short.set(JSON.stringify(path), path);
       } else if (lookup.ask?.name !== "service_tools") {
-        got.push(pathOf(lookup));
+        got.push(...gotBy(lookup, told));
       }
     }
   }
