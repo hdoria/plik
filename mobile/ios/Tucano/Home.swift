@@ -29,7 +29,22 @@ struct Home: View {
         var settings = false
     }
 
+    /// In three parts, `screen`, `asking` and this one: all of it in one expression is more than the compiler can check.
     var body: some View {
+        asking
+        #if DEBUG
+        // Development only: an invite link's screen, to look at it in the simulator.
+        .onAppear { if let link = ProcessInfo.processInfo.environment["TUCANO_INVITE"], let p = Pairing.parse(link), p.invite != nil { picking = true; inviting = p } }
+        #endif
+        .onChange(of: servers.list) { if active == nil, let only = servers.list.last { current = only.id.uuidString; picking = false } }
+        // A tapped notification of another Tucano on this phone: that one opens.
+        .onChange(of: PushCenter.shared.opening?.server) { _, id in
+            if let id, servers.list.contains(where: { $0.id.uuidString == id }), id != current { current = id; picking = false }
+        }
+    }
+
+    /// What is on, and what covers all of it: the wait, the camera and an invite.
+    private var screen: some View {
         Group {
             if let s = active, let token = servers.token(for: s), !picking {
                 // A new key for the same Tucano (connected again) starts it over, with the new key.
@@ -64,6 +79,11 @@ struct Home: View {
         .fullScreenCover(item: $inviting, onDismiss: openArrived) { p in
             InviteSheet(pairing: p) { s in current = s.id.uuidString; picking = false }.environment(servers)
         }
+    }
+
+    /// The screen, with a link from outside, the questions about it and what went wrong.
+    private var asking: some View {
+        screen
         // tucano://connect…, from a message, a QR code read by the Camera app, a web page.
         // Any page can ask the system to open one, so it's never paired without asking.
         .onOpenURL(perform: opened)
@@ -98,15 +118,6 @@ struct Home: View {
             Button("Conectar") { connect(typed) }
             Button("Cancelar", role: .cancel) {}
         } message: { Text("Não consegui ler o que você copiou. Cole o link neste campo.") }
-        #if DEBUG
-        // Development only: an invite link's screen, to look at it in the simulator.
-        .onAppear { if let link = ProcessInfo.processInfo.environment["TUCANO_INVITE"], let p = Pairing.parse(link), p.invite != nil { picking = true; inviting = p } }
-        #endif
-        .onChange(of: servers.list) { if active == nil, let only = servers.list.last { current = only.id.uuidString; picking = false } }
-        // A tapped notification of another Tucano on this phone: that one opens.
-        .onChange(of: PushCenter.shared.opening?.server) { _, id in
-            if let id, servers.list.contains(where: { $0.id.uuidString == id }), id != current { current = id; picking = false }
-        }
     }
 
     /// Something is over the screen, or about to be.
