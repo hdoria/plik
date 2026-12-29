@@ -10,9 +10,34 @@ import {
   getState,
   reportAdmin,
   rereadWikiCapture,
+  subscribe,
   toast,
   useStore,
 } from "../store";
+
+async function confirmCapture(
+  name: string,
+  stillCurrent: () => boolean
+): Promise<boolean> {
+  if (!stillCurrent()) {
+    return false;
+  }
+  // Keep every setting change, including one that is undone before React renders.
+  let valid = true;
+  const stop = subscribe(() => {
+    valid &&= stillCurrent();
+  });
+  try {
+    const confirmed = await confirmDialog({
+      body: L("ui.wiki.captureBody"),
+      confirm: L("ui.wiki.captureConfirm"),
+      title: L("ui.wiki.captureQuestion", { name }),
+    });
+    return confirmed && valid;
+  } finally {
+    stop();
+  }
+}
 
 export function WikiCapture({ id }: { id: string }): ReactNode {
   const [busy, setBusy] = useState(false);
@@ -32,7 +57,7 @@ export function WikiCapture({ id }: { id: string }): ReactNode {
   const change = async (): Promise<void> => {
     const revision = conversationRevision(id);
     const { you } = getState();
-    const current = (): boolean => {
+    const current = (expected?: boolean): boolean => {
       const state = getState();
       return (
         !state.coreDown &&
@@ -45,24 +70,16 @@ export function WikiCapture({ id }: { id: string }): ReactNode {
             c.id === id &&
             c.name === conv.name &&
             !c.people &&
-            c.archived !== true
+            c.archived !== true &&
+            (expected === undefined || (c.wikiCapture === true) === expected)
         )
       );
     };
     try {
-      if (
-        !on &&
-        !(await confirmDialog({
-          body: L("ui.wiki.captureBody"),
-          confirm: L("ui.wiki.captureConfirm"),
-          title: L("ui.wiki.captureQuestion", { name: conv.name }),
-        }))
-      ) {
+      if (!on && !(await confirmCapture(conv.name, () => current(on)))) {
         return;
       }
-      // A live update can change the setting and change it back while the
-      // confirmation is open. Only send from the channel version shown then.
-      if (current() && getState().conversations.includes(conv)) {
+      if (current(on)) {
         await callWithTimeout(15_000, "setWikiCapture", {
           conversationId: id,
           on: !on,

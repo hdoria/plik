@@ -691,6 +691,16 @@ describe("the automatic wiki notice beside the field", () => {
     expect(at.textContent).toBe("");
   });
 
+  it("keeps the confirmation when another administrator only edits the topic", async () => {
+    timed.mockResolvedValueOnce(undefined);
+    await click(L("ui.wiki.enable"));
+    await someoneElse({ topic: "Revised plans" });
+    await click(L("ui.wiki.captureConfirm"));
+    expect(timed.mock.calls).toStrictEqual([
+      [15_000, "setWikiCapture", { conversationId: "c", on: true }],
+    ]);
+  });
+
   it("asks again after another administrator has enabled and disabled capture", async () => {
     await click(L("ui.wiki.enable"));
     await someoneElse({ wikiCapture: true });
