@@ -18,6 +18,7 @@ import { call } from '../rpc'
 import { initials, inviteLink, openDialog, roleLabel, setMyLanguage, setMySkin, setMyTheme, setMyTyping, toast, useStore, youPerson } from '../store'
 import { onPostgres, serves } from '../served'
 import { productName } from '../brand'
+import { usePersonRemoval } from '../person-removal'
 import { radioKeys } from '../radio-keys'
 import { AccessOriginsButton, LoadFailed } from './AccessOrigins'
 import { AgentComputersCard } from './AgentComputers'
@@ -126,6 +127,7 @@ export function PeopleRolesPage(): ReactNode {
   }, [mayInvite, invitesRev, people, invitesTries])
   useKeptInvite(invites.list)
   const shared = useSharedInvite(mayInvite && admin && serves('sharedInvite'))
+  const removal = usePersonRemoval(access?.role === 'owner' || access?.role === 'admin')
 
   return (
     <Page title={L('ui.peopleRoles.title')}>
@@ -146,12 +148,13 @@ export function PeopleRolesPage(): ReactNode {
         {connects && !down && onPostgres() && serves('agentComputers') && <AgentComputersCard key={`computers-${me?.id}`} />}
         {connects && me?.role === 'owner' && !down && onPostgres() && serves('companySignIn') && <CompanySignInCard key={`company-${me.id}`} />}
         {admin && !down && onPostgres() && serves('whatsappState') && <TeamWhatsApp key={me.id} />}
+        {removal.dialog}
         <LoadFailed lost={lost} name={L('ui.peopleRoles.title')} retry={() => { setTries((n) => n + 1) }} />
         {access && (
           <>
             <YouCard access={access} canLeave={loaded?.people === people && access.role !== 'owner' && serves('leave')} />
-            <PeopleCard access={access} view={view} profiles={mayScope ? people : []} seen={seen} onSuspended={(id) => setLanding({ list: 'suspended', id })} />
-            {suspends() && <SuspendedCard key={`suspended-${access.id}`} access={access} people={view.suspended ?? []} remove={confirmRemoval} onOpen={(id) => setLanding({ list: 'people', id })} />}
+            <PeopleCard access={access} view={view} profiles={mayScope ? people : []} seen={seen} remove={removal.remove} onSuspended={(id) => setLanding({ list: 'suspended', id })} />
+            {suspends() && <SuspendedCard key={`suspended-${access.id}`} access={access} people={view.suspended ?? []} remove={removal.remove} onOpen={(id) => setLanding({ list: 'people', id })} />}
             {onPostgres() && serves('teams') && <TeamsCard key={access.id} access={access} people={view.people} />}
             {mayInvite && <InvitesCard access={access} invites={invites} retry={() => { setInvitesTries((n) => n + 1) }} shared={shared} people={view.people} canIssue={verified && !restricted(me)} mayScope={mayScope} />}
             {(abilities(access).editRoles || view.roles.length > 0) && <RolesCard access={access} view={view} />}
@@ -284,13 +287,8 @@ function Permissions({ list }: { list: readonly Permission[] }): ReactNode {
 
 // ---------- people ----------
 
-const confirmRemoval = (p: PersonView): void =>
-  void confirmDialog({ title: L('ui.people.removeName', { name: p.name }), body: L('ui.peopleRoles.removeBody'), confirm: L('ui.people.removeName2', { name: p.name }), danger: true }).then((ok) => {
-    if (ok) void call('removePerson', { id: p.id }).catch(failed)
-  })
-
 // `profiles`: the people whose selection this reader may edit. `seen`: those whose access the server sent them.
-function PeopleCard({ access, view, profiles, seen, onSuspended }: { access: AccessView; view: PeopleAndRoles; profiles: Person[]; seen: Person[]; onSuspended: (id: string) => void }): ReactNode {
+function PeopleCard({ access, view, profiles, seen, remove, onSuspended }: { access: AccessView; view: PeopleAndRoles; profiles: Person[]; seen: Person[]; remove: (p: PersonView) => void; onSuspended: (id: string) => void }): ReactNode {
   const [editing, setEditing] = useState<string | null>(null)
   const [limiting, setLimiting] = useState<string | null>(null)
   const limits = (access.role === 'owner' || access.role === 'admin') && setsAiLimits()
@@ -332,7 +330,7 @@ function PeopleCard({ access, view, profiles, seen, onSuspended }: { access: Acc
                 {suspends() && mayAct(access, p, 'manage_members') && (
                   <RowAction icon="pause" label={L('ui.suspension.suspend')} name={L('ui.suspension.suspendName', { name: p.name })} onClick={() => void suspend(access, p).then((done) => done && onSuspended(p.id))} />
                 )}
-                {mayAct(access, p, 'manage_members') && <RowAction danger icon="trash" label={L('ui.people.remove')} name={L('ui.people.removeName2', { name: p.name })} onClick={() => confirmRemoval(p)} />}
+                {mayAct(access, p, 'manage_members') && <RowAction danger icon="trash" label={L('ui.people.remove')} name={L('ui.people.removeName2', { name: p.name })} onClick={() => remove(p)} />}
               </div>
             </div>
           )

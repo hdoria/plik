@@ -53,6 +53,7 @@ import {
   deskFiles,
   deskHome,
   desksOnRunners,
+  desksTakenBy,
   eraseDesk,
   settleDesk,
 } from "./desk-homes";
@@ -236,6 +237,15 @@ const isDesk = (one: One | undefined): one is Desk =>
 const isAsking = (one: One | undefined): one is Asking =>
   typeof one === "object" && "asks" in one;
 
+// Whoever is in control of it. Nobody, when it is on its way to somebody else.
+const holderOf = (one: One | undefined): string | undefined => {
+  if (!isDesk(one) || one.control.standing.is !== "held") {
+    return undefined;
+  }
+  const { standing, to } = one.control;
+  return to === undefined || to.is === "hidden" ? standing.personId : undefined;
+};
+
 // Somebody else is in control of it, or it is on its way somewhere.
 const isBusy = (one: One | undefined, personId: string): boolean =>
   one === "closing" ||
@@ -388,8 +398,10 @@ export class PostgresDesks {
     if (!mayErase) {
       refuse("not-allowed");
     }
+    const lost = await this.lostBy(agentId);
     const there = this.desks.get(agentId);
-    if (isBusy(there, personId)) {
+    const isLost = lost !== undefined && holderOf(there) === lost;
+    if (!isLost && isBusy(there, personId)) {
       throw refusalOf("busy");
     }
     // First, so that no copy gets a mark after this. The one its runner makes on
@@ -414,6 +426,14 @@ export class PostgresDesks {
       this.tell();
     }
     this.sweep(agentId);
+  }
+
+  // Whoever is in control of it, once they may not be. It may still be on its way
+  // to being hidden from them.
+  private async lostBy(agentId: string): Promise<string | undefined> {
+    const holder = holderOf(this.desks.get(agentId));
+    const isAllowed = holder === undefined || (await this.may(holder, agentId));
+    return isAllowed ? undefined : holder;
   }
 
   // The files of the desktops on a runner, before it is removed: all of them, or
@@ -448,6 +468,21 @@ export class PostgresDesks {
       throw new SaidRefusal(() => L("core.desks.notErased"));
     }
     this.tell();
+  }
+
+  // The agents on whose desktops somebody may have left an account open, for
+  // whoever is about to remove them.
+  async takenBy(
+    personId: string,
+    whose: string
+  ): Promise<{ id: string; name: string }[]> {
+    return await transaction(this.pool, async (c) => {
+      await shareAdministration(c);
+      if (!(await isAdministrator(c, personId))) {
+        refuse("not-allowed");
+      }
+      return await desksTakenBy(c, whose);
+    });
   }
 
   // The picture after the last this person saw, once there is one. Undefined:
