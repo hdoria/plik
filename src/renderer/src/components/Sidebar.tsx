@@ -62,6 +62,7 @@ import { UpdateNote } from './Update'
 import { message as errorText } from './Invite'
 import { SidebarFoot, WorkspaceMenu } from './Workspaces'
 import { useDesktopLayout } from './DesktopBar'
+import { pressOnce } from '../held-key'
 import { Rail } from './Rail'
 import { Landscape } from './Landscape'
 import { useSkin } from '../skin'
@@ -521,6 +522,7 @@ export function Sidebar(): ReactNode {
                 aria-label={sidebarToggleLabel}
                 title={`${sidebarToggleLabel} · ${shortcut(platform, 'Shift+B')}`}
                 onClick={desktop.toggle}
+                onKeyDown={pressOnce}
               >
                 <Icon name="panel" size={15} />
               </button>

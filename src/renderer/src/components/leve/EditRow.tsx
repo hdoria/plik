@@ -1,6 +1,7 @@
 import { useState } from "react";
-import type { KeyboardEvent, ReactNode } from "react";
+import type { ReactNode } from "react";
 
+import { pressOnce } from "../../held-key";
 import { Icon } from "../ui";
 import type { IconName } from "../ui";
 import { useNextFocus } from "./use-next-focus";
@@ -15,14 +16,6 @@ interface EditRowProps {
   title: string;
   value: string;
 }
-
-// The Enter that kept what was typed gives the row the focus. Still held down, it
-// would open the field again.
-const pressOnce = (event: KeyboardEvent): void => {
-  if (event.key === "Enter" && event.repeat) {
-    event.preventDefault();
-  }
-};
 
 // A name and a chevron; a tap turns it into a field in its own place. Enter or
 // leaving keeps what was typed, and Esc gives it up. From the keyboard, the focus

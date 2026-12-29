@@ -127,9 +127,8 @@ const PLACES = [
   },
 ];
 
-// By a click on the page: Esc would close the page too.
 const closeMenu = async (): Promise<void> => {
-  await page.locator(PAGE).getByText("Seeds go up in March.").first().click();
+  await page.keyboard.press("Escape");
   await gone(MENU);
 };
 // What opens over a page of the wiki. Only the first two are `aria-modal`, and the bell's list and the menus are no
@@ -321,13 +320,34 @@ describe.skipIf(!browser)("the keys of the wiki", () => {
     ).resolves.toBe("Seeds go up in March.");
   });
 
-  it("esc closes the page together with a menu over it", async () => {
-    await open("wiki/page/Prices", PAGE);
-    await page.locator(".rail__me").click();
-    await page.locator(`${MENU} :focus`).waitFor();
-    await expect(press("Escape")).resolves.toBeTruthy();
-    await expect(page.locator(`${MENU}, ${PAGE}`).count()).resolves.toBe(0);
-  });
+  describe.each(WINDOWS.filter(({ there }) => there === MENU))(
+    "esc, with $what over a page",
+    ({ show }) => {
+      it("closes only the menu, held down too, and then the page", async () => {
+        await open("wiki/page/Prices", PAGE);
+        await show();
+        await hold("Escape");
+        await gone(MENU);
+        await expect(page.locator(PAGE).count()).resolves.toBe(1);
+        await page.keyboard.up("Escape");
+        await expect(press("Escape")).resolves.toBeTruthy();
+        await expect(page.locator(PAGE).count()).resolves.toBe(0);
+      });
+
+      it("closes the search that opened over the menu before both", async () => {
+        await open("wiki/page/Prices", PAGE);
+        await show();
+        await page.keyboard.press("Control+k");
+        await page.locator(".wk-palette input:focus").waitFor();
+        await page.keyboard.press("Escape");
+        await gone(".wk-palette");
+        await expect(page.locator(MENU).count()).resolves.toBe(1);
+        await page.keyboard.press("Escape");
+        await gone(MENU);
+        await expect(page.locator(PAGE).count()).resolves.toBe(1);
+      });
+    }
+  );
 
   describe.each(WINDOWS)("under $what", ({ close, show, there }) => {
     it.each([
