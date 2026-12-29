@@ -28107,7 +28107,7 @@
       "count": 3
     },
     "typescript/no-confusing-void-expression": {
-      "count": 45
+      "count": 44
     },
     "typescript/no-meaningless-void-operator": {
       "count": 4

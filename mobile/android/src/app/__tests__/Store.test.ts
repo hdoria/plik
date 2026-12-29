@@ -191,7 +191,7 @@ describe('archiving a thread', () => {
     expect(store.problem).toBe(answer === 'lost access' ? null : answer === 'refusal' ? 'Gone' : t('Não deu para confirmar a alteração na thread.'))
   })
 
-  test('a new snapshot takes precedence over a late confirmation read', async () => {
+  test.each([false, true])('a new snapshot takes precedence over a late confirmation read, already archived: %s', async (archived) => {
     let finish = () => {}
     const call = line.call
     line.call = (method, params) => {
@@ -201,11 +201,33 @@ describe('archiving a thread', () => {
     }
     const done = store.archiveThread(store.messageById(root.id)!, true)
     await settled()
+    server.snapshot = { conversations: [{ id: 'c', kind: 'dm' }], messages: [archived ? { ...marked, threadArchivedAt: 5 } : root, reply] }
     await store.reload()
     finish()
     await done
-    expect(store.messageById(root.id)?.threadArchivedAt).toBeNull()
-    expect(store.problem).toBe(t('Não deu para confirmar a alteração na thread.'))
+    expect(store.messageById(root.id)?.threadArchivedAt).toBe(archived ? 5 : null)
+    expect(store.problem).toBe(archived ? null : t('Não deu para confirmar a alteração na thread.'))
+  })
+
+  test('a new sign-in to the same conversation ignores a late refusal', async () => {
+    let finish = () => {}
+    const call = line.call
+    line.call = (method, params) => {
+      if (method === 'archiveThread') return new Promise((_, reject) => { finish = () => reject(new Refused('Gone')) })
+      return call(method, params)
+    }
+    const done = store.archiveThread(store.messageById(root.id)!, true)
+    await settled()
+    await line.hear({ kind: 'notify', title: '', body: 'signed-out', conversationId: null })
+    expect(store.phase).toBe('signedOut')
+    await line.hear({ kind: 'hello', client: 'y' })
+    await settled()
+    expect(store.phase).toBe('live')
+    expect(store.messageById(root.id)).not.toBeNull()
+    finish()
+    await done
+    expect(store.problem).toBeNull()
+    expect(asked('threadMessages')).toEqual([])
   })
 
   test('drops a late answer after losing the conversation', async () => {
