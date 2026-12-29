@@ -156,8 +156,8 @@ const shown = async (): Promise<{ page: number; wide: number }> => ({
   page: await page.locator(PAGE).count(),
   wide: await page.locator(WIDE).count(),
 });
-// The search lists the pages of the wiki, which come after the map is there. Until they do it has no row: Tab would leave
-// it, and Enter would close it with no page picked.
+// The search lists the pages that the answer to `wiki` brings, and neither the place of the map nor an open page waits for
+// that. Until it comes the search has no row: Tab would leave it, and Enter would close it with no page picked.
 const listed = async (): Promise<void> => {
   await page.locator(ROW).first().waitFor();
 };
