@@ -95,16 +95,20 @@ vi.mock("../StartPieces", () => ({
 vi.mock("../StartScanner", () => named("StartScanner"));
 
 const CODE = "c".repeat(32);
-const linkTo = (host: string): string =>
-  `tucano://connect?url=${encodeURIComponent(`https://${host}`)}&code=${CODE}`;
+const NEWER = "d".repeat(32);
+const linkTo = (host: string, code = CODE): string =>
+  `tucano://connect?url=${encodeURIComponent(`https://${host}`)}&code=${code}`;
 const LINK = linkTo("acme.example");
+const OTHER = linkTo("other.example");
 const ADDRESS = "Conectar ao servidor em %@?|acme.example";
+const OTHER_ADDRESS = "Conectar ao servidor em %@?|other.example";
 const WARNING =
   "Esse link dá acesso a um servidor: quem tem o link controla os agentes de lá. Conecte só se foi você quem criou esse servidor ou se confia em quem mandou.";
 const CALLS_ITSELF =
   "O servidor diz que se chama “%@”. Quem cuida dele escolhe esse nome, então confira o endereço.|Acme Works";
 const WAIT = "Conectando ao seu servidor…";
 const BUTTONS = ["Cancelar", "Conectar"];
+const WAY_BACK = "popos://sign-in-return?from=nowhere";
 
 const isIn = (piece: Piece, type: string): boolean =>
   piece.within.some((around) => around.type === type);
@@ -114,13 +118,17 @@ describe("a connection link from outside", () => {
   let answers: (response: Partial<HttpResponse>) => void;
   let used: Pairing[];
   let connected: () => void;
+  let refused: () => void;
   // The clock of a phone never goes back, as a new one for each test would.
   let clock = 0;
   const servers = {
     add: async (link: Pairing) => {
       used.push(link);
-      await new Promise<void>((resolve) => {
+      await new Promise<void>((resolve, reject) => {
         connected = resolve;
+        refused = () => {
+          reject(new Error("used"));
+        };
       });
       return { id: "acme" };
     },
@@ -327,10 +335,138 @@ describe("a connection link from outside", () => {
     button("Conectar")();
     says("Acme Works");
     await settles(600);
-    await opens("popos://sign-in-return?from=nowhere");
+    await opens(WAY_BACK);
     expect(question()).toStrictEqual([ADDRESS, CALLS_ITSELF]);
     button("Cancelar")();
     await settles();
     expect(question()).toContain("Não deu pra terminar a entrada");
+  });
+
+  describe("while the question about another one is open", () => {
+    beforeEach(async () => {
+      await opens(LINK);
+      await opens(OTHER);
+    });
+
+    it("leaves it as it is, and is asked about after a no", async () => {
+      expect(question()).toStrictEqual([ADDRESS, WARNING]);
+      button("Cancelar")();
+      await settles();
+      expect(question()).toStrictEqual([OTHER_ADDRESS, WARNING]);
+      // This one just opened too, in the same place.
+      button("Conectar")();
+      await settles(READING);
+      expect([question()[0], asked, used]).toStrictEqual([
+        OTHER_ADDRESS,
+        [],
+        [],
+      ]);
+      button("Cancelar")();
+      await settles(5000);
+      expect([question(), asked, used]).toStrictEqual([[], [], []]);
+    });
+
+    it("gets nothing of a yes, which is to the address in the question", async () => {
+      button("Conectar")();
+      await settles();
+      expect(asked.map(({ url }) => url)).toStrictEqual([
+        "https://acme.example/brand.json",
+      ]);
+      says("Plik", false);
+      await settles(5000);
+      expect(used.map(({ origin }) => origin)).toStrictEqual([
+        "https://acme.example",
+      ]);
+      expect([question(), waits()]).toStrictEqual([[], true]);
+      connected();
+      await settles();
+      expect(question()).toStrictEqual([OTHER_ADDRESS, WARNING]);
+      expect([asked.length, used.length]).toStrictEqual([1, 1]);
+    });
+
+    it("waits for the person to read what a service's way back had to say", async () => {
+      button("Conectar")();
+      await settles();
+      says("Plik", false);
+      await settles();
+      await arrives(WAY_BACK);
+      expect(question()).toStrictEqual([]);
+      connected();
+      await settles(5000);
+      expect(question()[0]).toBe("Não deu pra terminar a entrada");
+      button("OK")();
+      await settles();
+      expect(question()).toStrictEqual([OTHER_ADDRESS, WARNING]);
+    });
+
+    it("gives its turn to the last one that comes, also an invite", async () => {
+      await opens(
+        "popos://connect?url=https%3A%2F%2Fthird.example&invite=i123456789012345"
+      );
+      const invite = (): Piece | undefined =>
+        home().find(({ type }) => type === "InviteSheet");
+      expect([question()[0], invite()]).toStrictEqual([ADDRESS, undefined]);
+      button("Cancelar")();
+      await settles();
+      expect(question()).toStrictEqual([]);
+      const { pairing } = invite()?.props as { pairing?: Pairing };
+      expect(pairing?.origin).toBe("https://third.example");
+    });
+
+    it("still waits after a service's way back, which is read at once and leaves the question open", async () => {
+      await opens(WAY_BACK);
+      const said = question();
+      expect(said.slice(0, 2)).toStrictEqual([ADDRESS, WARNING]);
+      expect(said).toContain("Não deu pra terminar a entrada");
+      button("OK")();
+      await settles();
+      expect(question()).toStrictEqual([ADDRESS, WARNING]);
+      await settles(READING);
+      button("Cancelar")();
+      await settles();
+      expect(question()).toStrictEqual([OTHER_ADDRESS, WARNING]);
+    });
+  });
+
+  describe("to the server of the question that is open, with a newer code", () => {
+    beforeEach(async () => {
+      await opens(LINK);
+      await opens(linkTo("acme.example", NEWER));
+      button("Conectar")();
+      await settles();
+      says("Plik", false);
+      await settles();
+      expect(used.map(({ code }) => code)).toStrictEqual([CODE]);
+    });
+
+    it("is let go once the first one connects", async () => {
+      connected();
+      await settles(5000);
+      expect([question(), waits(), used.length]).toStrictEqual([[], false, 1]);
+    });
+
+    it("can be used when the first one is refused, after the person reads that", async () => {
+      refused();
+      await settles(5000);
+      expect(question()[0]).toBe("Não deu pra conectar");
+      expect(question()).not.toContain(ADDRESS);
+      button("OK")();
+      await settles(READING);
+      expect(question()).toStrictEqual([ADDRESS, WARNING]);
+      await settles(READING);
+      button("Conectar")();
+      await settles();
+      says("Plik", false);
+      await settles();
+      expect(used.map(({ code }) => code)).toStrictEqual([CODE, NEWER]);
+    });
+  });
+
+  it("is asked about once when it comes twice", async () => {
+    await opens(LINK);
+    await opens(LINK);
+    button("Cancelar")();
+    await settles(5000);
+    expect(question()).toStrictEqual([]);
   });
 });

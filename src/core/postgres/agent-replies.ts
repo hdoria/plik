@@ -1309,7 +1309,7 @@ export class AgentReplies implements ChatAgents {
         state.exchanges.push(exchange)
         state.looked.push(...looked)
         if (row.by_routine) {
-          noteRound(state.missed, state.next, exchange.results.map(r => r.output))
+          noteRound(state.missed, state.next, exchange.results.map(r => r.output), knowledge.results)
         }
       }
       // External text cannot start a write here or pose a question, but for what
