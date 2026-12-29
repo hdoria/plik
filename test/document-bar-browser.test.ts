@@ -3,6 +3,7 @@
 // long the folder's name, clear of the menu's button on a phone and of the ones in the corner in focus. Playwright's
 // Chromium when this machine has it, otherwise the Chrome installed; with neither, skipped.
 import { existsSync } from "node:fs";
+import { setTimeout as wait } from "node:timers/promises";
 
 import { chromium } from "playwright";
 import type { Browser, Locator, Page } from "playwright";
@@ -10,6 +11,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { L, setLang } from "../src/shared/lang";
 import { FIXTURE_PAGE, fixturePage, untilReady } from "./helpers/fixture-page";
+import { untilStill } from "./helpers/still-page";
 
 const FIXTURE = "test/fixtures/open-document.ts";
 const SHORT = "Contratos";
@@ -29,7 +31,12 @@ const launch = async (): Promise<Browser | undefined> => {
   }
 };
 const browser = await launch();
-vi.setConfig({ hookTimeout: 120_000, testTimeout: 120_000 });
+// What is waited for (test/helpers/still-page.ts) ends when the page is drawn, which on a busy machine may take seconds.
+vi.setConfig({
+  expect: { poll: { timeout: 10_000 } },
+  hookTimeout: 120_000,
+  testTimeout: 120_000,
+});
 
 let serve: Awaited<ReturnType<typeof fixturePage>>;
 
@@ -45,10 +52,21 @@ interface Asked {
 interface Opening extends Asked {
   // The folder, instead of the document in it.
   head?: boolean;
+  // How long after it is open the page is first drawn, in milliseconds.
+  late?: number;
   width: number;
 }
+// What moves in the page stays where it begins, as on a machine too busy to draw it, until it is let go.
+const hold = async (page: Page): Promise<() => Promise<void>> => {
+  const pace = await page.context().newCDPSession(page);
+  await pace.send("Animation.enable");
+  await pace.send("Animation.setPlaybackRate", { playbackRate: 0 });
+  return async () => {
+    await pace.send("Animation.setPlaybackRate", { playbackRate: 1 });
+  };
+};
 const visit = async (
-  { head = false, width, ...asked }: Opening,
+  { head = false, late = 0, width, ...asked }: Opening,
   check: (page: Page) => Promise<void>
 ): Promise<void> => {
   const page = await browser!.newPage({
@@ -61,6 +79,7 @@ const visit = async (
   setLang(asked.lang ?? "en");
   try {
     await serve(page.context());
+    const letGo = late > 0 ? await hold(page) : undefined;
     await untilReady(page, "document open", async () => {
       const query = new URLSearchParams({ folder: SHORT, ...asked });
       const at = head ? "folder" : "folder/doc";
@@ -73,7 +92,16 @@ const visit = async (
     await page.evaluate(async () => {
       await document.fonts.ready;
     });
-    await check(page);
+    const draw = async (): Promise<void> => {
+      await wait(late);
+      await letGo?.();
+    };
+    const look = async (): Promise<void> => {
+      // The page rises a little as it comes in, and what is fixed in it, as the full screen is, rises along.
+      await untilStill(page);
+      await check(page);
+    };
+    await Promise.all([draw(), look()]);
     expect(errors).toStrictEqual([]);
   } finally {
     setLang("en");
@@ -423,6 +451,16 @@ describe.skipIf(!browser)("the bar over an open document", () => {
         });
         expect({ inside, title }).toStrictEqual({ inside: true, title: true });
       }
+    });
+  });
+
+  it("is at the top in full screen, however late the page is drawn", async () => {
+    await visit({ late: 400, width: PHONE }, async (page) => {
+      await page
+        .getByRole("button", { exact: true, name: namesOf()[1]! })
+        .click();
+      const bar = await page.locator(".dc-full__bar").boundingBox();
+      expect(bar?.y).toBe(0);
     });
   });
 
