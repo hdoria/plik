@@ -7,6 +7,7 @@ import { L } from '../../../../shared/lang'
 import { docUrl, type Doc, type DocFolder, type DocHit, type DocsTree } from '../../../../shared/docs'
 import { call } from '../../rpc'
 import { navigate, teamMode, useStore } from '../../store'
+import { NoAnswerCame, Place, WhatCame } from '../agent-answer'
 import { FileViewer } from '../FileViewer'
 import { message } from '../Invite'
 import { askable, useAsk } from '../docs/DocAsk'
@@ -29,30 +30,27 @@ const useFilesName = (): string => (useStore(teamMode) ? L('ui.leve.folder.files
 
 // A folder or a file, from the view; gone or not seen any more: back to Meus arquivos, with a word.
 export function LeveDocs({ folderId, docId }: { folderId?: string; docId?: string }): ReactNode {
-  const { tree, loading, error, retry } = useDocs()
+  const { tree, loading, error, lost, retry } = useDocs()
   const home = useFilesName()
+  // Around the whole page: what comes takes the place of what failed.
+  const around = (page: ReactNode): ReactNode => <WhatCame lost={tree ? 0 : lost} name={home}>{page}</WhatCame>
   if (!tree)
-    return (
+    return around(
       <div className="lv-page">
         <Back to={{ kind: 'arquivos' }} label={home} />
         {loading ? (
           <p className="lv-calm">{L('ui.leve.folder.opening')}</p>
         ) : (
-          <p className="lv-calm">
-            {L('ui.leve.folder.iCouldntOpenYourFiles')} {error}{' '}
-            <button className="lv-link" onClick={retry}>
-              {L('ui.leve.folder.tryAgain')}
-            </button>
-          </p>
+          <NoAnswerCame buttonClassName="lv-link" className="lv-calm" lost={lost} onRetry={retry} text={`${L('ui.leve.folder.iCouldntOpenYourFiles')} ${error}`} tryAgain={L('ui.leve.folder.tryAgain')} />
         )}
       </div>
     )
   const doc = docId ? tree.docs.find((d) => d.id === docId && !d.trashedAt) : undefined
   // An open file brings its own folder: after a move, the page follows the file.
   const folder = folderOf(tree, doc?.folderId ?? folderId)
-  if (doc && folder) return <LeveDoc key={doc.id} tree={tree} doc={doc} folder={folder} />
-  if (folder && !docId) return <LeveFolder key={folder.id} tree={tree} folder={folder} />
-  return (
+  if (doc && folder) return around(<LeveDoc key={doc.id} tree={tree} doc={doc} folder={folder} />)
+  if (folder && !docId) return around(<LeveFolder key={folder.id} tree={tree} folder={folder} />)
+  return around(
     <div className="lv-page">
       <Back to={{ kind: 'arquivos' }} label={home} />
       <p className="lv-calm">{L('ui.leve.folder.thatFileOrFolderIsntHere')}</p>
@@ -307,24 +305,22 @@ export function LeveSearch({ tree, q }: { tree: DocsTree; q: string }): ReactNod
     <>
       {question && (
         <section className="lv-sec">
-          <div className="lv-card lv-answer" role="status">
-            {s.status === 'busy' || s.status === 'idle' ? (
-              <p className="lv-calm">{L('ui.leve.folder.readingTheFiles')}</p>
-            ) : s.status === 'error' ? (
-              <p className="lv-calm">
-                {s.text}{' '}
-                <button className="lv-link" onClick={asking.retry}>
-                  {L('ui.leve.folder.tryAgain')}
-                </button>
-              </p>
-            ) : (
-              s.answer.answer
-                .replace(/\s*\[\d+\]/g, '')
-                .split(/\n{2,}/)
-                .filter((p) => p.trim())
-                .map((p, i) => <p key={i}>{p}</p>)
-            )}
-          </div>
+          <Place className="lv-card lv-answer" name={L('ui.docs.docAsk.answer')}>
+            {/* It says all that comes here: the wait, the failure, which is no alert then, and the answer. */}
+            <div role="status">
+              {s.status === 'busy' || s.status === 'idle' ? (
+                <p className="lv-calm">{L('ui.leve.folder.readingTheFiles')}</p>
+              ) : s.status === 'error' ? (
+                <NoAnswerCame buttonClassName="lv-link" lost={1} onRetry={asking.retry} render={(reason, again) => <p className="lv-calm">{reason} {again}</p>} text={s.text} tryAgain={L('ui.leve.folder.tryAgain')} />
+              ) : (
+                s.answer.answer
+                  .replace(/\s*\[\d+\]/g, '')
+                  .split(/\n{2,}/)
+                  .filter((p) => p.trim())
+                  .map((p, i) => <p key={i}>{p}</p>)
+              )}
+            </div>
+          </Place>
           {sources.length > 0 && (
             <>
               <h2 className="lv-h3 lv-answer__from">

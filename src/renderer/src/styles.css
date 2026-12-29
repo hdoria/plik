@@ -2155,8 +2155,8 @@ p.group-start__title {
   background: var(--hover);
   outline: none;
 }
-.steps__rail:hover + .steps__list,
-.steps__rail:focus-visible + .steps__list {
+.steps__rail:hover ~ .steps__list,
+.steps__rail:focus-visible ~ .steps__list {
   border-left-color: var(--accent);
 }
 /* One row of pills under the chain: a control is a pill in this row, not a row of its own, so the
@@ -17543,7 +17543,8 @@ button.agent-card__now:hover {
 .bd-side { position: fixed; z-index: 41; top: max(10px, env(safe-area-inset-top, 0px)); right: max(10px, env(safe-area-inset-right, 0px)); bottom: max(10px, env(safe-area-inset-bottom, 0px)); width: min(480px, calc(100% - 20px)); border-radius: 22px; background: var(--panel); box-shadow: var(--bd-lift), inset 0 0 0 1px var(--bd-line); display: flex; flex-direction: column; animation: bd-slide var(--duration-slow) var(--ease-smooth-out); overflow: hidden; }
 @keyframes bd-slide { from { transform: translateX(60px); opacity: 0; filter: blur(var(--blur-small)); } } /* a panel: slow and smooth, no bounce */
 @keyframes bd-fade { from { opacity: 0; } }
-.bd-side-body { flex: 1; overflow: auto; padding: 22px 24px 18px; }
+/* Positioned, as .page__scroll is: a note only for a screen reader scrolls with it. */
+.bd-side-body { position: relative; flex: 1; overflow: auto; padding: 22px 24px 18px; }
 .bd-side-top { display: flex; align-items: center; gap: 12px; }
 /* Who does it takes the room that is left, the name in two lines at most: the close button stays in the panel. */
 .bd-side-top > div { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -18519,6 +18520,11 @@ button.agent-card__now:hover {
   height: auto;
   min-height: 0;
   animation: rise var(--dur-enter) var(--ease-out) backwards;
+}
+/* What a page only says to a screen reader (components/agent-answer.tsx) isn't the page. */
+.hub__body > .sr-only {
+  height: 1px;
+  animation: none;
 }
 /* The page inside sits under the tabs, from the same left edge as the title. */
 .hub .sheet__drag {
@@ -24499,8 +24505,8 @@ input.onb-card__name:focus, input.onb-card__role:focus { border-color: var(--acc
   color: var(--warn);
   background: none;
 }
-.conversation .steps__rail:hover + .steps__list,
-.conversation .steps__rail:focus-visible + .steps__list {
+.conversation .steps__rail:hover ~ .steps__list,
+.conversation .steps__rail:focus-visible ~ .steps__list {
   border-left-color: var(--border-strong);
 }
 /* Inside a reply's activity each turn's steps show as they are: no second toggle, no second line. */
