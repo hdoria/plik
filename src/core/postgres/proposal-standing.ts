@@ -2,7 +2,9 @@
 // message and the agent go. One rule for the approval, for the call that leaves after it and for a change of who is in
 // a channel or answers there (channels.ts): what could be approved until that change, and no longer can, ends with it,
 // as when the agent is archived. What could be approved neither before nor after isn't its doing: whoever asked
-// may call agents again by then, and an @ called that one from outside the channel too. It waits, within its time.
+// may call agents again by then, and an @ called that one from outside the channel too. It waits, within its time. So does
+// what the only agent of someone alone proposed, while another agent or person is there: it ends once that agent leaves or
+// another way of answering leaves it out.
 import { and, eq, inArray, sql } from "drizzle-orm";
 import type { PoolClient } from "pg";
 
@@ -70,8 +72,17 @@ export async function stillProposed(
   return asked && { asked, personal: reply.personal, reply };
 }
 
-// The proposals waiting in that channel that may be approved now, held until the commit: those of these agents, or of
-// any. In the transaction of the change, before it, which holds the administration lock and the conversation's row, as
+// As if nobody but whoever asked and that agent had come where nobody chose who answers: what it proposed there could be
+// approved again once they go.
+const asIfAlone = (at: ProposedReads, agentId: string): ProposedReads => ({
+  ...at,
+  others: async () => await Promise.resolve(false),
+  soleAgent: async (members) =>
+    await Promise.resolve(members.includes(agentId) ? agentId : undefined),
+});
+
+// The proposals waiting in that channel that may be approved now, or could once whoever came goes, held until the
+// commit: those of these agents, or of any. In the transaction of the change, before it, which holds the administration lock and the conversation's row, as
 // an approval does before it takes the proposal.
 export async function standingIn(
   c: PoolClient,
@@ -94,10 +105,12 @@ export async function standingIn(
       )
     )
     .for("update");
+  const at = proposedReads(c);
   const standing: Proposed[] = [];
   for (const row of waiting) {
     // oxlint-disable-next-line no-await-in-loop -- one after the other, on the transaction's connection
-    if ((await stillProposed(c, row)) !== undefined) {
+    const still = await stillProposed(c, row, asIfAlone(at, row.agentId));
+    if (still !== undefined) {
       standing.push(row);
     }
   }

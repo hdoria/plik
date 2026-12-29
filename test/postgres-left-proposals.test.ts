@@ -508,6 +508,68 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(stored(only)).resolves.toStrictEqual(REVOKED);
     });
 
+    // Nobody chose who answers: only the one agent of someone alone does, and it proposed while that held.
+    const heldBy: [
+      why: string,
+      come: (at: { boss: Page; first: Agent; id: string }) => Promise<Agent[]>,
+    ][] = [
+      [
+        "a second agent came",
+        async ({ boss, first, id }) => {
+          const second = await make(boss);
+          await members(boss, id, first, second);
+          return [second];
+        },
+      ],
+      [
+        "someone else came",
+        async () => {
+          await alone(false);
+          return await Promise.resolve([]);
+        },
+      ],
+    ];
+
+    it.each(heldBy)(
+      "ends what the only agent proposed once it leaves, though %s before",
+      async (_why, come) => {
+        const boss = await pageOf(owner);
+        const first = await make(boss);
+        await alone(true);
+        const id = await room(boss, [first], null);
+        const one = await proposed(boss, id, "Abre um canal?");
+        const named = await proposed(
+          boss,
+          id,
+          `@${first.handle} abre um canal?`
+        );
+        const stay = await come({ boss, first, id });
+        // It may still be given back: nothing is over yet.
+        await expect(stored(one)).resolves.toStrictEqual(PENDING);
+        await members(boss, id, ...stay);
+        await expect(stored(one)).resolves.toStrictEqual(REVOKED);
+        await approved(boss, named);
+      }
+    );
+
+    it("ends what the only agent proposed once, of two, the other is chosen, and not when it is", async () => {
+      const boss = await pageOf(owner);
+      const [first, second] = [await make(boss), await make(boss)];
+      await alone(true);
+      const both = async (): Promise<{ id: string; one: string }> => {
+        const id = await room(boss, [first], null);
+        const one = await proposed(boss, id, "Abre um canal?");
+        await members(boss, id, first, second);
+        return { id, one };
+      };
+      const lost = await both();
+      await answers(boss, lost.id, second);
+      await expect(stored(lost.one)).resolves.toStrictEqual(REVOKED);
+      const kept = await both();
+      await answers(boss, kept.id, first);
+      await approved(boss, kept.one);
+    });
+
     it("leaves what may still be approved: called with an @, elsewhere, or by another agent", async () => {
       const boss = await pageOf(owner);
       const bia = await pageOf(member);
