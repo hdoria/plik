@@ -30,6 +30,8 @@ import {
 import { isScreen } from "../src/core/runners/desk-screen";
 import { ACT_LIMITS } from "../src/runner/desk/act-limits.ts";
 import { LETTERS } from "../src/runner/desk/letters.ts";
+import { HIDDEN, lookOf } from "../src/runner/desk/look.ts";
+import type { Item, Kind, Look } from "../src/runner/desk/look.ts";
 import { PASSING } from "../src/runner/desk/passing.ts";
 import { SIZE } from "../src/runner/desk/picture.ts";
 import {
@@ -245,6 +247,7 @@ const does = {
     }
   },
   pass: async ({ fresh, turn }) => { await box.pass(env, turn, fresh); },
+  agent: async (what) => await asked("agent", what),
   hands: async (what) => await asked("hands", what),
   screen: async (what) => await asked("screen", what),
   // As the link does, but in its memory.
@@ -302,11 +305,31 @@ for await (const said of createInterface({ input: process.stdin })) {
 }`;
 
 interface Answer {
+  // Of an agent's, whose look or files are in place of a picture.
+  did: unknown;
   error: unknown;
   jpeg: Buffer;
   seq: number;
   took: number;
 }
+
+const NONE: Look = { front: undefined, items: [], whole: false, windows: [] };
+const LOOK = { do: "look" };
+const itemIn = (look: Look, kind: Kind, name: RegExp | string): Item => {
+  const found = look.items.find(
+    (one) =>
+      one.kind === kind &&
+      (typeof name === "string" ? one.name === name : name.test(one.name))
+  );
+  if (found === undefined) {
+    throw new Error(
+      `No ${kind} ${String(name)} in ${JSON.stringify(look.items.map((one) => [one.kind, one.name]))}`
+    );
+  }
+  return found;
+};
+const focused = ({ items }: Look): Item | undefined =>
+  items.find(({ is }) => is.includes("focused") && is.includes("writable"));
 
 class Link {
   private readonly child: ChildProcessByStdio<Writable, Readable, null>;
@@ -329,13 +352,51 @@ class Link {
     if (!isRecord(said)) {
       throw new Error("No answer");
     }
-    const { error, jpeg } = said;
+    const { did, error, jpeg } = said;
     return {
+      did,
       error,
       jpeg: Buffer.from(typeof jpeg === "string" ? jpeg : "", "base64"),
       seq: Number(said.seq),
       took: Number(said.took),
     };
+  }
+
+  // What an agent does, with what is there after it.
+  async agent(
+    turn: number,
+    what: Record<string, unknown>
+  ): Promise<{ did: unknown; error: unknown; look: Look; took: number }> {
+    const { did, error, jpeg, took } = await this.ask("agent", {
+      turn,
+      ...what,
+    });
+    const inside: unknown = JSON.parse(jpeg.toString() || "{}");
+    const look = lookOf(isRecord(inside) ? inside.look : undefined) ?? NONE;
+    return { did, error, look, took };
+  }
+
+  // Of one that has to be done: what is there after it.
+  async sees(
+    turn: number,
+    what: Record<string, unknown> = LOOK
+  ): Promise<Look> {
+    const { did, error, look } = await this.agent(turn, what);
+    if (did !== "yes") {
+      throw new Error(`The agent heard: ${JSON.stringify(did ?? error)}`);
+    }
+    return look;
+  }
+
+  // On what was read, as an agent does.
+  async clicks(
+    turn: number,
+    look: Look,
+    kind: Kind,
+    name: RegExp | string
+  ): Promise<Look> {
+    const item = itemIn(look, kind, name);
+    return await this.sees(turn, { do: "click", item, window: look.front });
   }
 
   // An act that has to be done.
@@ -1107,6 +1168,186 @@ describe.runIf(process.env.RUNNER_PROOF === "1")("an agent's desktop", () => {
     await link.does({ do: "click", times: 2, turn: 1, x: 0.162, y: 0.15 });
     await shows("mousepad", "pcmanfm");
     expect(windows()).not.toContain("qpdfview");
+  }, 120_000);
+
+  // ---------- in words, for an agent ----------
+
+  it("says what its windows have, and does what is asked of what it said", async () => {
+    await opened();
+    await link.ask("pass", { fresh: true, turn: 1 });
+    write("nota.txt", "Olá");
+    await expect(link.sees(1)).resolves.toStrictEqual({
+      front: undefined,
+      items: [],
+      whole: true,
+      windows: [],
+    });
+    const { jpeg } = await link.ask("agent", { do: "files", turn: 1 });
+    expect(JSON.parse(jpeg.toString())).toMatchObject({
+      files: {
+        files: [{ isFolder: false, name: "nota.txt", size: 4 }],
+        whole: true,
+      },
+    });
+
+    const first = await link.sees(1, { do: "open", file: "nota.txt" });
+    expect(first).toMatchObject({ front: { program: "text" }, whole: true });
+    expect(focused(first)?.text).toBe("Olá");
+    const window = first.front;
+    const end = await link.agent(1, { do: "key", key: "ctrl+end", window });
+    expect(end.did).toBe("yes");
+    // It is over when the program is, and not after all the time there is.
+    expect(end.took).toBeLessThan(1500);
+    const typed = await link.sees(1, { do: "type", text: " mundo", window });
+    expect(focused(typed)?.text).toBe("Olá mundo");
+
+    // Its title says now that it wasn't saved: what was read isn't there.
+    const save = { do: "key", key: "ctrl+s" };
+    const old = await link.agent(1, { ...save, window });
+    expect(old.did).toBe("changed");
+    const menu = await link.clicks(1, typed, "menu", "File");
+    const saved = await link.clicks(1, menu, "menu item", /^Save$/u);
+    expect(contents("nota.txt")).toBe("Olá mundo");
+
+    // A menu left open has the letters, also with another program in front.
+    const item = focused(saved);
+    const right = { button: "right", do: "click", item, window: saved.front };
+    await link.sees(1, right);
+    const both = await link.sees(1, { do: "open", program: "files" });
+    expect(both.front?.program).toBe("files");
+    expect(itemIn(both, "menu item", "Undo").over).toBeTruthy();
+    await link.sees(1, { do: "key", key: "escape", window: both.front });
+    const back = await link.sees(1, { do: "front", window: saved.front });
+    expect(back.items.some(({ over }) => over)).toBeFalsy();
+    expect(focused(back)?.text).toBe("Olá mundo");
+
+    // Taken over, and then empty.
+    await link.ask("pass", { fresh: false, turn: 2 });
+    const over = await link.agent(1, { ...save, window: back.front });
+    expect(over).toMatchObject({ did: undefined, error: "turn" });
+    await expect(link.sees(2)).resolves.toMatchObject({ front: back.front });
+    await link.ask("pass", { fresh: true, turn: 3 });
+    await expect(link.sees(3)).resolves.toMatchObject({ front: undefined });
+  }, 120_000);
+
+  it("clicks where things really are in Writer, and says no password", async () => {
+    await opened();
+    await link.ask("pass", { fresh: true, turn: 1 });
+    const page = await link.sees(1, { do: "open", program: "documents" });
+    const window = page.front;
+    const typed = await link.sees(1, { do: "type", text: "One\nTwo", window });
+    expect(
+      typed.items
+        .filter(({ kind }) => kind === "paragraph")
+        .map(({ text }) => text)
+    ).toStrictEqual(["One", "Two"]);
+    const bold = await link.clicks(1, typed, "toggle", "Bold");
+    expect(itemIn(bold, "toggle", "Bold").is).toContain("on");
+    const list = await link.clicks(1, bold, "combo box", "Paragraph style");
+    const title = await link.clicks(1, list, "cell", "Title");
+    expect(itemIn(title, "field", "Paragraph style").text).toBe("Title");
+
+    const saving = await link.sees(1, { do: "key", key: "ctrl+s", window });
+    const { front: dialog } = saving;
+    // The name, which is selected, takes one line.
+    const lines = { do: "type", text: "a\nb", window: dialog };
+    await expect(link.agent(1, lines)).resolves.toMatchObject({ did: "lines" });
+    const asks = await link.clicks(
+      1,
+      saving,
+      "check box",
+      "Save with password"
+    );
+    const secret = await link.clicks(1, asks, "button", "Save");
+    const field = itemIn(secret, "password", "Enter password to open");
+    expect(field).toMatchObject({ text: HIDDEN });
+    expect(field.is).toContain("focused");
+    // A person writes it, and the agent hears the same as before.
+    await link.types(1, "segredo");
+    await settles();
+    const after = await link.sees(1);
+    expect(itemIn(after, "password", field.name)).toStrictEqual(field);
+    expect(JSON.stringify(after)).not.toMatch(/segredo|[•●*]{2}|\b7\b/u);
+    expect(after.items.some(({ name }) => /show/iu.test(name))).toBeFalsy();
+    for (const what of [
+      { do: "type", text: "x" },
+      { do: "key", key: "backspace" },
+      { do: "key", key: "ctrl+v" },
+    ]) {
+      // oxlint-disable-next-line no-await-in-loop -- one after the other
+      const no = await link.agent(1, { ...what, window: after.front });
+      expect(no.did).toBe("secret");
+    }
+  }, 120_000);
+
+  it("is read in time also while a program stands still", async () => {
+    await opened();
+    await link.ask("pass", { fresh: true, turn: 1 });
+    write("nota.txt", "Olá");
+    const { front: window } = await link.sees(1, {
+      do: "open",
+      file: "nota.txt",
+    });
+    holds(9000);
+    const held = await link.agent(1, LOOK);
+    expect(held.look).toStrictEqual({
+      front: window,
+      items: [],
+      whole: false,
+      windows: [],
+    });
+    expect(held.took).toBeLessThan(PASSING.eyesMs);
+    const typed = await link.agent(1, { do: "type", text: "x", window });
+    expect(typed.did).toBe("focus");
+    await vi.waitFor(async () => {
+      const look = await link.sees(1);
+      expect(focused(look)?.text).toBe("Olá");
+    }, 20_000);
+  }, 60_000);
+
+  it("lets no program of the desktop's end the bus, or pass for its list", async () => {
+    await opened();
+    await link.ask("pass", { fresh: true, turn: 1 });
+    await link.sees(1, { do: "open", program: "text" });
+    const own: unknown = JSON.parse(
+      asUser(`(async () => {
+        const { Bus, ITSELF } = await import("/opt/runner/desk/bus.ts");
+        const bus = await Bus.open();
+        const said = {};
+        for (const name of ["org.a11y.atspi.Registry", "org.example.Mine"]) {
+          // Also in the place of who has it.
+          said[name] = await bus.ask({ ...ITSELF, member: "RequestName",
+            words: [["s", name], ["u", 6]] }).catch((error) => error.message);
+        }
+        const kill = (of) => { try {
+          process.kill(fs.readdirSync("/proc").find((pid) => { try {
+            return fs.readFileSync("/proc/" + pid + "/comm", "utf8").startsWith(of);
+          } catch {} })); } catch (error) { return error.code; } };
+        said.kills = ["dbus-daemon", "at-spi2-registr"].map(kill);
+        bus.end();
+        console.log(JSON.stringify(said));
+      })();`)
+    );
+    expect(own).toStrictEqual({
+      kills: ["EPERM", "EPERM"],
+      "org.a11y.atspi.Registry": "Refused",
+      "org.example.Mine": "Refused",
+    });
+    await expect(link.sees(1)).resolves.toMatchObject({
+      front: { program: "text" },
+    });
+    // Of all that came with it, that user runs nothing.
+    const came = must([
+      "exec",
+      DESK,
+      "sh",
+      "-c",
+      'dpkg -L at-spi2-core dbus-daemon | while read -r f; do [ -f "$f" ] && [ -x "$f" ] && echo "$f"; done; true',
+    ]).split("\n");
+    expect(came).toContain("/usr/libexec/at-spi-bus-launcher");
+    const runs = asUser(`console.log(JSON.stringify(${JSON.stringify(came)}
+      .filter((one) => { try { fs.accessSync(one, fs.constants.X_OK); return true; } catch { return false; } })))`);
+    expect(JSON.parse(runs)).toStrictEqual([]);
   }, 120_000);
 
   it("runs nothing that isn't on its list, wherever it comes from", async () => {
