@@ -9,6 +9,7 @@ import type { Role, Skill, SkillVersion } from '../src/shared/types'
 import { isRecord } from '../src/core/ai/service'
 import { FailedError, NoAnswer, Refused } from '../src/renderer/src/rpc-errors'
 import { setServed } from '../src/renderer/src/served'
+import type { PendingSkillImports } from '../src/renderer/src/skill-batch'
 
 const { window, document } = parseHTML('<html><body><div id="root"></div></body></html>')
 Object.assign(globalThis, {
@@ -434,6 +435,7 @@ async function reviewFiles(files: File[]): Promise<void> {
     Object.assign(input, { files })
     input.dispatchEvent(new window.Event('change', { bubbles: true }))
   })
+  await vi.waitFor(() => { expect(el.querySelector('.skill-add__step [role=status]')).toBeNull() })
 }
 
 test('reviews files locally, keeps selections across searches and never grants every agent implicitly', async () => {
@@ -487,22 +489,32 @@ test.each([Array.from({ length: 65 }, () => packFile('a')), Array.from({ length:
 
 test('waits for a receipt after a lost reply, checks again before retry and starts afresh only on refusal', async () => {
   const { sendBatch } = await import('../src/renderer/src/skill-batch')
-  const pending = new Map<string, string>()
+  const pending: PendingSkillImports = new Map()
   const send = async () => await sendBatch([{ name: 'SKILL.md', data: 'QQ==' }], [], pending, () => true)
   const lost = new NoAnswer('no answer')
   call.mockRejectedValueOnce(lost).mockRejectedValueOnce(lost)
   await expect(send()).resolves.toStrictEqual({ error: L('ui.skills.batch.unknown') })
+  const files = [{ name: 'SKILL.md', data: 'QQ==' }]
+  await expect(sendBatch(files, ['desk'], pending, () => true)).resolves.toStrictEqual({ error: L('ui.skills.batch.unknown') })
+  expect(call).toHaveBeenCalledTimes(2)
   call.mockRejectedValueOnce(lost)
   await expect(send()).resolves.toStrictEqual({ error: L('ui.skills.batch.unknown') })
+  let reviewOpen = true
+  call.mockImplementationOnce(async () => {
+    reviewOpen = false
+    return ['imported']
+  })
+  await sendBatch(files, [], pending, () => reviewOpen)
+  expect(pending.size).toBe(1)
   call.mockResolvedValueOnce(null).mockRejectedValueOnce(new Refused('Denied', 'not-allowed'))
   await expect(send()).resolves.toStrictEqual({ error: 'Denied' })
   call.mockRejectedValueOnce(lost).mockResolvedValueOnce(['imported'])
   await expect(send()).resolves.toStrictEqual({ results: ['imported'] })
   const calls = call.mock.calls.flatMap(([m, p]) => m === 'importSkills' && isRecord(p) ? [p] : [])
-  expect(calls.map(p => p.check)).toStrictEqual([false, true, true, true, false, false, true])
-  expect(new Set(calls.slice(0, 5).map(p => p.clientId)).size).toBe(1)
-  expect(calls[0]?.clientId).not.toBe(calls[5]?.clientId)
-  expect(calls[5]?.clientId).toBe(calls[6]?.clientId)
+  expect(calls.map(p => p.check)).toStrictEqual([false, true, true, true, true, false, false, true])
+  expect(new Set(calls.slice(0, 6).map(p => p.clientId)).size).toBe(1)
+  expect(calls[0]?.clientId).not.toBe(calls[6]?.clientId)
+  expect(calls[6]?.clientId).toBe(calls[7]?.clientId)
   expect(pending.size).toBe(0)
 })
 
@@ -534,7 +546,7 @@ test('does not read or count an oversized recipe against the remaining files', a
 
 test('keeps the batch id on a generic failure and gives a slow upload and receipt enough time', async () => {
   const { sendBatch } = await import('../src/renderer/src/skill-batch')
-  const pending = new Map<string, string>()
+  const pending: PendingSkillImports = new Map()
   const data = Buffer.alloc(250 * 1024).toString('base64')
   const files = Array.from({ length: 15 }, () => ({ name: 'SKILL.md', data }))
   const send = async () => await sendBatch(files, [], pending, () => true)
@@ -575,6 +587,62 @@ test('keeps the same selection when the library reports a creation before its an
   expect(new Set(calls.map(p => p.clientId)).size).toBe(1)
 })
 
+test('recovers the original receipt after closing and reopening a committed import', async () => {
+  const files = [packFile('reopened')]
+  await reviewFiles(files)
+  await click('Tick all 1')
+  await click('All agents')
+  let receive!: (results: string[]) => void
+  call.mockRejectedValueOnce(new NoAnswer('lost'))
+    .mockReturnValueOnce(new Promise<string[]>(resolve => { receive = resolve }))
+  await act(async () => {
+    await click('Import and activate (1)')
+    await vi.waitFor(() => { expect(call).toHaveBeenCalledTimes(2) })
+  })
+  const sent = call.mock.calls.find(([method]) => method === 'importSkills')?.[1]
+  if (!isRecord(sent)) {
+    throw new Error('Missing import request')
+  }
+  const close = el.querySelector(`[title="${L('ui.modal.close')}"]`)
+  if (!close) {
+    throw new Error('Missing close button')
+  }
+  let finishClosing!: () => void
+  const closing = new Promise<void>(resolve => { finishClosing = resolve })
+  vi.stubGlobal('getComputedStyle', () => ({ getPropertyValue: () => '' }))
+  const shade = close.closest('.modal')!
+  Object.assign(shade, { animate: () => ({ finished: closing }) })
+  Object.assign(shade.firstElementChild!, { animate: () => ({ finished: closing }) })
+  await click(close)
+  await act(async () => { receive(['imported']) })
+  expect(el.querySelector('.modal[inert]')).toBeTruthy()
+  expect(store.getState().skillImports.pending.size).toBe(1)
+  await act(async () => { finishClosing() })
+  expect(el.querySelector('[role=dialog]')).toBeNull()
+  rows = [...rows, { ...skill, id: 'reopened', name: 'reopened' }]
+  await update(skill)
+  const different = new File([await files[0]!.text(), ' Changed.'], 'SKILL.md')
+  await reviewFiles([different, ...files])
+  expect(el.querySelectorAll('.skill-add__item input:enabled')).toHaveLength(1)
+  await click('Tick all 1')
+  await click('Selected agents')
+  call.mockClear()
+  await click('Import and activate (1)')
+  await vi.waitFor(() => { expect(text()).toContain(L('ui.skills.batch.unknown')) })
+  expect(call).not.toHaveBeenCalled()
+  await click('All agents')
+  call.mockResolvedValueOnce(null)
+  await click('Import and activate (1)')
+  await vi.waitFor(() => { expect(text()).toContain(L('ui.skills.batch.unknown')) })
+  expect(call).toHaveBeenCalledExactlyOnceWith('importSkills', expect.objectContaining({ check: true }))
+  call.mockResolvedValueOnce(['imported'])
+  await click('Import and activate (1)')
+  await vi.waitFor(() => { expect(text()).toContain('Imported') })
+  const calls = call.mock.calls.flatMap(([method, params]) => method === 'importSkills' && isRecord(params) ? [params] : [])
+  expect(calls.map(params => params.check)).toStrictEqual([true, true])
+  expect(calls.map(params => params.clientId)).toStrictEqual([sent.clientId, sent.clientId])
+})
+
 test('identifies an archived agent in a pending selection and blocks activation', async () => {
   await reviewFiles([packFile('notes')])
   await click('Tick all 1')
@@ -591,7 +659,7 @@ test.each(['tucano:reloading', 'tucano:signed-out', 'snapshot', 'coreDown'])('wi
   await reviewFiles([packFile('private-recipe')])
   expect(text()).toContain('private-recipe')
   const session = store.getState().skillImports
-  session.pending.set('digest', 'request')
+  session.pending.set('digest', { clientId: 'request', fileDigests: [] })
   await act(async () => {
     if (event === 'coreDown') {
       coreDown()

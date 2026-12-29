@@ -66,6 +66,14 @@ async function ask(batch: SkillBatch): Promise<SkillOutcome[] | null> {
   return response;
 }
 
+export type PendingSkillImports = Map<
+  string,
+  { clientId: string; fileDigests: string[] }
+>;
+
+export const skillUploadDigest = async (file: SkillUpload): Promise<string> =>
+  await digestOf(batchContent([file], []));
+
 type Answer = { results: SkillOutcome[] } | { error: string };
 
 // Only digests and ids survive closing the review. Reopening it and asking for
@@ -73,16 +81,28 @@ type Answer = { results: SkillOutcome[] } | { error: string };
 export async function sendBatch(
   files: SkillUpload[],
   agents: string[],
-  pending: Map<string, string>,
-  current: () => boolean
+  pending: PendingSkillImports,
+  current: () => boolean,
+  receiptOnly = false
 ): Promise<Answer> {
   const unknown = { error: L("ui.skills.batch.unknown") };
-  const key = await digestOf(batchContent(files, agents));
+  const [key, fileDigests] = await Promise.all([
+    digestOf(batchContent(files, agents)),
+    Promise.all(files.map(skillUploadDigest)),
+  ]);
   const previous = pending.get(key);
+  if (
+    previous === undefined &&
+    [...pending.values()].some((entry) =>
+      entry.fileDigests.some((digest) => fileDigests.includes(digest))
+    )
+  ) {
+    return unknown;
+  }
   const batch = {
     files,
     agents,
-    clientId: previous ?? crypto.randomUUID(),
+    clientId: previous?.clientId ?? crypto.randomUUID(),
     check: false,
   };
   const lookup = async () => await ask({ ...batch, check: true });
@@ -92,14 +112,16 @@ export async function sendBatch(
       return unknown;
     }
     if (results) {
-      pending.delete(key);
+      if (current()) {
+        pending.delete(key);
+      }
       return { results };
     }
   }
-  if (!current()) {
+  if (receiptOnly || !current()) {
     return unknown;
   }
-  pending.set(key, batch.clientId);
+  pending.set(key, { clientId: batch.clientId, fileDigests });
   let results: SkillOutcome[] | null;
   try {
     results = await ask(batch);
@@ -113,6 +135,8 @@ export async function sendBatch(
   if (!results) {
     return unknown;
   }
-  pending.delete(key);
+  if (current()) {
+    pending.delete(key);
+  }
   return { results };
 }

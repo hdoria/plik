@@ -5,6 +5,7 @@ import type { EnvPair, KeyRequestAnswer, VaultKey, VaultKeyInput, VaultLogin, Va
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { ThoughtCache, type RetainedThought } from './thoughts'
 import { archiveSelectedSkills } from './skill-archive'
+import type { PendingSkillImports } from './skill-batch'
 import type { Connectable, HarnessConnect, HarnessKey, HarnessLevel, McpInfo } from '../../shared/harness-keys'
 import { L, lang, langName, setLang } from '../../shared/lang'
 import type { Lang } from '../../shared/lang'
@@ -207,7 +208,7 @@ export interface State {
   channelSummaryRev: number // access changes invalidate every open summary
   channelSummaryChanges: Record<string, number> // an edit invalidates only its own channel
   reportsRev: number // discard aggregates, pages and in-flight reads when the viewer's access changes
-  skillImports: { revision: number; pending: Map<string, string> }
+  skillImports: { revision: number; pending: PendingSkillImports }
   selectedSkills: ReadonlySet<string>
   skillArchive: { ids: ReadonlySet<string>; phase: 'confirming' | 'archiving' } | null
   wikiRev: number // goes up when a wiki page changes: the wiki screens read again

@@ -10,7 +10,7 @@ import {
 import type { SkillUpload } from "../../../../shared/skill-import";
 import { MAX_SERVER_SKILL_BYTES } from "../../../../shared/skills";
 import { onPostgres, serves } from "../../served";
-import { importNote, sendBatch } from "../../skill-batch";
+import { importNote, sendBatch, skillUploadDigest } from "../../skill-batch";
 import { getState, isTeam, reportAdmin, useStore } from "../../store";
 import { Modal } from "../Modal";
 import { AgentPicker } from "./SkillPeople";
@@ -20,6 +20,7 @@ interface Row {
   name: string;
   description: string;
   file?: SkillUpload;
+  digest?: string;
   note?: string;
 }
 
@@ -51,26 +52,33 @@ async function read(file: File, index: number): Promise<Row> {
       name: inspected.recipe.name,
       description: inspected.recipe.description,
       file: upload,
+      digest: await skillUploadDigest(upload),
     };
   } catch {
     return { ...base, note: L("ui.fileViewer.iCouldntOpenThisFile") };
   }
 }
 
-function review(rows: Row[], activeNames: string[]): Row[] {
-  const taken = new Set(activeNames);
+function review(
+  rows: Row[],
+  activeNames: Set<string>,
+  pending: Set<string>
+): Row[] {
+  const seen = new Set<string>();
   return rows.map((row) => {
     if (!row.file) {
       return row;
     }
-    if (taken.has(row.name)) {
+    const active = activeNames.has(row.name);
+    const canCheckReceipt = row.digest !== undefined && pending.has(row.digest);
+    if (seen.has(row.name) || (active && !canCheckReceipt)) {
       return {
         ...row,
         file: undefined,
         note: importNote("duplicate", row.name),
       };
     }
-    taken.add(row.name);
+    seen.add(row.name);
     return row;
   });
 }
@@ -78,6 +86,7 @@ function review(rows: Row[], activeNames: string[]): Row[] {
 interface Choice {
   files: File[];
   ignored: number;
+  id: symbol;
 }
 
 function selectionError(files: File[]): string {
@@ -90,18 +99,26 @@ function selectionError(files: File[]): string {
   return overLimit ? L("shared.skills.batchLimit") : "";
 }
 
-function Review({ files, ignored }: Choice): ReactNode {
+function Review({
+  files,
+  ignored,
+  isClosing,
+}: Omit<Choice, "id"> & { isClosing: () => boolean }): ReactNode {
   const [items, setItems] = useState<Row[]>([]);
   const library = useStore((s) => s.skills);
+  const activeNames = new Set(
+    library
+      .filter((skill) => skill.state === "active")
+      .map((skill) => skill.name)
+  );
+  const session = useStore((s) => s.skillImports);
+  const pending = new Set(
+    [...session.pending.values()].flatMap((item) => item.fileDigests)
+  );
   // Recheck the library as it arrives. Keep the exact request available
   // while its outcome is unknown, even if our own commit changed the list.
   const [submitted, setSubmitted] = useState(false);
-  const rows = submitted
-    ? items
-    : review(
-        items,
-        library.filter((k) => k.state === "active").map((k) => k.name)
-      );
+  const rows = submitted ? items : review(items, activeNames, pending);
   const [picked, setPicked] = useState(new Set<string>());
   const [query, setQuery] = useState("");
   const [agents, setAgents] = useState<string[] | null>(null);
@@ -113,9 +130,9 @@ function Review({ files, ignored }: Choice): ReactNode {
   const limit = selectionError(files);
   const [error, setError] = useState(limit);
   const active = useRef(false);
-  const session = useStore((s) => s.skillImports);
   const current = () =>
     active.current &&
+    !isClosing() &&
     getState().skillImports === session &&
     reportAdmin(getState()) &&
     onPostgres() &&
@@ -176,7 +193,8 @@ function Review({ files, ignored }: Choice): ReactNode {
       chosen,
       agents,
       session.pending,
-      current
+      current,
+      rows.some((row) => selection.has(row.label) && activeNames.has(row.name))
     ).catch(() => ({ error: L("ui.skills.batch.unknown") }));
     if (!current()) {
       return;
@@ -318,6 +336,7 @@ function Review({ files, ignored }: Choice): ReactNode {
 
 function Picker(): ReactNode {
   const [choice, setChoice] = useState<Choice | null>(null);
+  const closing = useRef<symbol | undefined>(undefined);
   const input = useRef<HTMLInputElement>(null);
   const folder = useRef<HTMLInputElement>(null);
   const choose = (event: ChangeEvent<HTMLInputElement>) => {
@@ -329,7 +348,11 @@ function Picker(): ReactNode {
         event.target === folder.current
           ? [...list].filter((file) => file.name === "SKILL.md")
           : [...list];
-      setChoice({ files, ignored: list.length - files.length });
+      setChoice({
+        files,
+        ignored: list.length - files.length,
+        id: Symbol("skill import review"),
+      });
     }
     event.target.value = "";
   };
@@ -369,11 +392,18 @@ function Picker(): ReactNode {
         <Modal
           className="skill-add"
           title={L("ui.skills.importMarkdown")}
+          onClosing={() => {
+            closing.current = choice.id;
+          }}
           onClose={() => {
             setChoice(null);
           }}
         >
-          <Review files={choice.files} ignored={choice.ignored} />
+          <Review
+            files={choice.files}
+            ignored={choice.ignored}
+            isClosing={() => closing.current === choice.id}
+          />
         </Modal>
       )}
     </>
