@@ -30,6 +30,8 @@ import {
 import { CHANNEL_NAMES_LOCK } from "../src/core/postgres/channels";
 import { openAiService } from "../src/core/postgres/openai-responses";
 import type { Transport } from "../src/core/postgres/openai-responses";
+import { canApprove } from "../src/core/postgres/tool-approvals";
+import { transaction } from "../src/core/postgres/transaction";
 import { serveChannels } from "../src/server/postgres-channels";
 import { PostgresChatPages } from "../src/server/postgres-chat";
 import { MEMBER_DEFAULTS } from "../src/shared/administration";
@@ -1045,6 +1047,27 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         ]);
       }
     );
+
+    it("counts a proposal as one to approve only for whoever asked", async () => {
+      const boss = await pageOf(owner);
+      const bia = await pageOf(member);
+      const agent = await make(boss);
+      const one = await proposed(
+        bia,
+        await room(boss, [agent]),
+        "Abre um canal?"
+      );
+      const may = async (who: Person): Promise<boolean> =>
+        await transaction(
+          pool,
+          async (c) => await canApprove(c, who.id, one, Date.now(), {})
+        );
+      expect([await may(member), await may(owner)]).toStrictEqual([
+        true,
+        false,
+      ]);
+      await approved(bia, one);
+    });
 
     it("asks the database as much for many that wait as for one", async () => {
       const boss = await pageOf(owner);

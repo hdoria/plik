@@ -146,7 +146,7 @@ export const heldBack = async (c: PoolClient, personId: string, rows: readonly R
 // wiki changed since, its card says only once they decide.
 export async function canApprove(c: PoolClient, personId: string, id: string, now: number, by: Carriers): Promise<boolean> {
   const [row] = await drizzleOn(c).select().from(toolApprovals).where(eq(toolApprovals.id, id))
-  if (row === undefined) {
+  if (row?.requestedBy !== personId) {
     return false
   }
   const held = await heldBack(c, personId, [row], now, by)
