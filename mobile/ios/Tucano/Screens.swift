@@ -200,7 +200,8 @@ struct ChatsScreen: View {
         } else if let a = store.agent(c.name) {
             AgentFace(agent: a, size: 52, working: busy)
         } else if let p = store.person(c.name) {
-            PersonFace(person: p, size: 52)
+            // The title is the agent's name, and of a person only "Conversa".
+            PersonFace(person: p, size: 52, alone: true)
         } else {
             AgentFace(agent: nil, size: 52)
         }
@@ -220,6 +221,7 @@ struct ChatsScreen: View {
 }
 
 /// A channel's face: two of its members, one over the other's corner, as a group shows in a chat list.
+/// Beside it is the channel's name and never theirs, so it says them.
 struct GroupFace: View {
     let agents: [Agent]
     var size: CGFloat = 52
@@ -448,7 +450,7 @@ struct AgentScreen: View {
                 VStack(spacing: 0) {
                     hero(a)
                     VStack(alignment: .leading, spacing: 22) {
-                        AgentInTest(agent: a)
+                        if a.shownInTest { AgentInTestOnPage(agent: a) }
                         if let last = store.messages.values.filter({ $0.author.agentId == a.id && $0.isAnswer }).max(by: { $0.at < $1.at }) {
                             Button { store.openResult(last) } label: {
                                 VStack(alignment: .leading, spacing: 8) {
@@ -743,7 +745,7 @@ struct RoutinesScreen: View {
             ForEach(store.routines.sorted { $0.name < $1.name }) { r in
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
-                        AgentFace(agent: store.agent(r.agentId), size: 28)
+                        AgentFace(agent: store.agent(r.agentId), size: 28, alone: true)
                         VStack(alignment: .leading, spacing: 0) {
                             Text(r.name).font(.headline)
                             if store.isShared { Text(r.isTeams ? "do canal" : r.owner == nil || r.owner == store.you ? "sua" : "de \(store.name(ofPerson: r.owner))").font(.caption2).foregroundStyle(Theme.text3) }

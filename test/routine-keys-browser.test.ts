@@ -41,6 +41,8 @@ const LIST = ".notices";
 const FORM = ".form-modal";
 // The routine that is open, beside what was clicked.
 const ROUTINE = ".cal-pop";
+// The card of the board that is open, beside the columns.
+const CARD = ".bd-side";
 // The routines' filter of agents, and its list.
 const AGENTS = ".rt-agent [role=combobox]";
 const CHOICES = ".select__menu";
@@ -135,6 +137,48 @@ const hold = async (key: string): Promise<void> => {
     await page.waitForTimeout(50);
   }
 };
+// From the keyboard, as a press of the mouse closes a routine. A browser asks for the menu of a right click with a key too.
+const showFromKeys = async ({ opener }: Menu): Promise<void> => {
+  if (opener === undefined) {
+    await page.locator(".channel-row .nav-item").focus();
+    await page.locator(".channel-row .nav-item").dispatchEvent("contextmenu");
+  } else {
+    await page.locator(opener).focus();
+    await page.keyboard.press("Enter");
+  }
+  await page.locator(MENU).waitFor();
+};
+// Esc held down with a menu open over `behind`, and pressed once more: what is left each time, and whether the keyboard is
+// on the button that opened the menu again.
+interface Left {
+  behind: number;
+  isBack: boolean;
+  menus: number;
+}
+const afterEsc = async (
+  { opener = "body" }: Menu,
+  behind: string
+): Promise<Left[]> => {
+  const left = async (): Promise<Left> => {
+    await page.waitForTimeout(150);
+    return {
+      behind: await page.locator(behind).count(),
+      isBack: (await page.locator(`${opener}:focus`).count()) === 1,
+      menus: await page.locator(MENU).count(),
+    };
+  };
+  await hold("Escape");
+  const held = await left();
+  await page.keyboard.up("Escape");
+  await page.keyboard.press("Escape");
+  return [held, await left()];
+};
+const oneAtATime = ({ opener }: Menu): Left[] =>
+  [1, 0].map((behind) => ({
+    behind,
+    isBack: opener !== undefined,
+    menus: 0,
+  }));
 
 const KEYS = [
   { does: THIS_WEEK, key: "ArrowLeft" },
@@ -149,10 +193,17 @@ const closeMenu = async (): Promise<void> => {
   await page.keyboard.press("Escape");
   await gone(MENU);
 };
-// The first two take the keyboard. The third leaves it where it was, on the page.
-const MENUS = [
+// The first two take the keyboard from the button that opens them. The third leaves it where it was, on the page.
+interface Menu {
+  close: () => Promise<void>;
+  opener?: string;
+  show: () => Promise<void>;
+  what: string;
+}
+const MENUS: Menu[] = [
   {
     close: closeMenu,
+    opener: ".rail__me",
     show: async (): Promise<void> => {
       await page.locator(".rail__me").click();
       await page.locator(`${MENU} :focus`).waitFor();
@@ -161,6 +212,7 @@ const MENUS = [
   },
   {
     close: closeMenu,
+    opener: ".workspace-picker__button",
     show: async (): Promise<void> => {
       await page.locator(".workspace-picker__button").click();
       await page.locator(`${MENU} :focus`).waitFor();
@@ -328,6 +380,10 @@ describe.skipIf(!browser)("the keys of the routines and of the report", () => {
       await expect(shown()).resolves.toStrictEqual(NEXT_WEEK);
       await page.keyboard.press("Escape");
       await gone(MENU);
+      // The keyboard is not taken back to the button.
+      await expect(
+        page.locator(`${menu!.opener!}:focus`).count()
+      ).resolves.toBe(0);
       await press("ArrowRight");
       await expect.poll(shown).toStrictEqual(AFTER_IT);
     });
@@ -514,16 +570,43 @@ describe.skipIf(!browser)("the keys of the routines and of the report", () => {
       await gone(ROUTINE);
     });
 
-    it("closes it together with a menu over it", async () => {
-      await look();
-      await page.locator(".rail__me").focus();
-      await page.keyboard.press("Enter");
-      await page.locator(`${MENU} :focus`).waitFor();
-      await expect(page.locator(ROUTINE).count()).resolves.toBe(1);
-      await expect(press("Escape")).resolves.toBeTruthy();
-      await expect(page.locator(`${MENU}, ${ROUTINE}`).count()).resolves.toBe(
-        0
-      );
+    describe.each(MENUS)("with $what over it", (menu) => {
+      it("closes only the menu, held down too, and then the routine", async () => {
+        await look();
+        await showFromKeys(menu);
+        await expect(afterEsc(menu, ROUTINE)).resolves.toStrictEqual(
+          oneAtATime(menu)
+        );
+      });
+
+      it("closes a window that opened over the menu before both", async () => {
+        await look();
+        await showFromKeys(menu);
+        await page.keyboard.press("Control+/");
+        await page.locator(WINDOW).waitFor();
+        await page.keyboard.press("Escape");
+        await gone(WINDOW);
+        await expect(page.locator(MENU).count()).resolves.toBe(1);
+        await page.keyboard.press("Escape");
+        await gone(MENU);
+        await expect(page.locator(ROUTINE).count()).resolves.toBe(1);
+        await page.keyboard.press("Escape");
+        await gone(ROUTINE);
+      });
+
+      it("closes the list of the bell that opened over the menu before it", async () => {
+        await open();
+        await menu.show();
+        await page.keyboard.press("Control+k");
+        await page.locator(`${SEARCH} input`).fill("notifications");
+        await page.keyboard.press("Enter");
+        await page.locator(LIST).waitFor();
+        await page.keyboard.press("Escape");
+        await gone(LIST);
+        await expect(page.locator(MENU).count()).resolves.toBe(1);
+        await page.keyboard.press("Escape");
+        await gone(MENU);
+      });
     });
 
     it("is heard under the search of the app too", async () => {
@@ -537,7 +620,19 @@ describe.skipIf(!browser)("the keys of the routines and of the report", () => {
     });
   });
 
-  describe.each(MENUS)("on the board, under $what", ({ close, show }) => {
+  describe.each(MENUS)("on the board, under $what", (menu) => {
+    const { close, show } = menu;
+
+    it("esc closes only it, held down too, and then the card that is open", async () => {
+      await start("?sqlite#/board", ".bd [data-card]");
+      await page.locator(".bd-c-title").first().click();
+      await page.locator(CARD).waitFor();
+      await show();
+      await expect(afterEsc(menu, CARD)).resolves.toStrictEqual(
+        oneAtATime(menu)
+      );
+    });
+
     it.each(["n", "/", "ArrowDown"])(
       "%s does nothing until it closes",
       async (key) => {

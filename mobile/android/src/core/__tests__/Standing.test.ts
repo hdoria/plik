@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { Finger, Standing } from '../Standing'
+import { Finger, Standing, Stops } from '../Standing'
 
 test('a card takes no decision when it has just come up, nor when what is around it has just changed', () => {
   const card = new Standing()
@@ -48,4 +48,26 @@ test('a time that cannot be of this tap is not used', () => {
   expect(finger.tapped(1900)).toBe(1900)
   finger.down(Number.NaN)
   expect(finger.tapped(1900)).toBe(1900)
+})
+
+test.each([
+  ['with the first one gone', 'r1,r2', 'r2'],
+  ['with the first one still there, moved by one that has just begun', 'r1', 'r1,r2'],
+])('the second tap of a double one does not stop the reply that came to the place of the first, %s', (_, before, after) => {
+  const stops = new Stops()
+  expect(stops.takes('r1', before, 1000)).toBe(true)
+  expect([1200, 1599, 1600].map((now) => stops.takes('r2', after, now))).toEqual([false, false, true])
+})
+
+test('a quick tap on each stops both while both are where they were, and one that did not stop is asked again', () => {
+  const stops = new Stops()
+  const taps: [string, string, number][] = [['r1', 'r1,r2', 1000], ['r2', 'r1,r2', 1200], ['r2', 'r1,r2,r3', 1300]]
+  expect(taps.map((tap) => stops.takes(...tap))).toEqual([true, true, true])
+})
+
+test('the list changes by itself, and a tap right after that still stops', () => {
+  const stops = new Stops()
+  expect(stops.takes('r1', 'r1', 100)).toBe(true)
+  // The one stopped long ago is gone, and another has just begun.
+  expect(stops.takes('r2', 'r2', 5000)).toBe(true)
 })

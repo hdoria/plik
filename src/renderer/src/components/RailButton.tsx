@@ -1,7 +1,7 @@
 // A button of the rail (Rail.tsx): an icon with its name beside it on hover or
 // keyboard focus. The name is always in the button, so a screen reader reads it
 // with the count.
-import type { MouseEvent, ReactNode } from "react";
+import type { KeyboardEvent, MouseEvent, ReactNode } from "react";
 
 import { L } from "../../../shared/lang";
 
@@ -22,6 +22,7 @@ interface RailButtonProps {
   /** It opens a menu, and whether that menu is open. */
   menuOpen?: boolean;
   onClick: (e: MouseEvent<HTMLButtonElement>) => void;
+  onKeyDown?: (e: KeyboardEvent<HTMLButtonElement>) => void;
   onMouseDown?: (e: MouseEvent<HTMLButtonElement>) => void;
 }
 
@@ -38,6 +39,7 @@ export const RailButton = ({
   label,
   menuOpen,
   onClick,
+  onKeyDown,
   onMouseDown,
 }: RailButtonProps): ReactNode => (
   <button
@@ -47,6 +49,7 @@ export const RailButton = ({
     className={`rail__item ${active ? "is-active" : ""} ${className}`}
     data-hub={hub}
     onClick={onClick}
+    onKeyDown={onKeyDown}
     onMouseDown={onMouseDown}
     type="button"
   >

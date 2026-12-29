@@ -122,6 +122,12 @@ describe("the profile, while it is saved", () => {
     };
   });
 
+  it("says whose picture is over the field: their name isn't written beside it", async () => {
+    expect(await all("PersonFace")).toMatchObject([
+      { alone: true, person: { name: "Ana" } },
+    ]);
+  });
+
   it("takes nothing else, and doesn't go away", async () => {
     const [name, about] = await all("Field");
     name?.onValueChange?.("Ana Prado");

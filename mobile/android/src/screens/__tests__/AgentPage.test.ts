@@ -1,11 +1,12 @@
 import { createElement as h, type ReactElement } from 'react'
-import { beforeEach, describe, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { Agent, Conversation, Routine } from '../../core/Models'
+import { followsFinger } from '../../ui/Standing'
 import { ChannelSettings, MemberPicker, NewChannelSheet } from '../Channels'
 import { AgentScreen, RoutinesScreen } from '../Team'
 import { clearScreen, onScreen, type Piece } from './onScreen'
 
-const phone = vi.hoisted(() => ({ store: {} as Record<string, unknown> }))
+const phone = vi.hoisted(() => ({ store: {} as Record<string, unknown>, shown: true }))
 const named = vi.hoisted(() => (...names: string[]) => Object.fromEntries(names.map((name) => [name, name])))
 // The pictures are required, not imported: Metro makes a number of each.
 vi.hoisted(() => {
@@ -17,8 +18,8 @@ vi.mock('react-native', () => ({ ...named('ActivityIndicator', 'FlatList', 'Pres
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) }))
 vi.mock('react-native-svg', () => ({ default: 'Svg', Rect: 'Rect' }))
 vi.mock('expo-image', () => named('Image'))
-vi.mock('../../app/Nav', () => ({ Route: {}, useNav: () => ({ back: () => {} }), useTabShown: () => true }))
-vi.mock('../../app/Store', () => ({ Refusal: class {}, useStore: () => phone.store }))
+vi.mock('../../app/Nav', () => ({ Route: {}, useNav: () => ({ back: () => {} }), useTabShown: () => phone.shown }))
+vi.mock('../../app/Store', () => ({ Refusal: class {}, useStore: () => phone.store, useStoreRef: () => phone.store }))
 vi.mock('../../ui/Avatars', () => named('DrawnAgent'))
 vi.mock('../../ui/Components', () => named('AgentFace'))
 vi.mock('../../ui/Design', () => ({ ...named('GroupLabel', 'Icon', 'IconTile', 'WorkingRing'), Icons: { AutoMirrored: { Rounded: {} } } }))
@@ -29,7 +30,6 @@ vi.mock('../../ui/Theme', () => ({ alpha: () => '', body: () => ({}), display: (
 vi.mock('../../ui/When', () => ({ When: { ago: () => '' } }))
 vi.mock('../AgentEditor', () => ({ ...named('AgentEditor'), effortName: (x: string) => x }))
 vi.mock('../AgentMemories', () => named('AgentMemoriesOf'))
-vi.mock('../AgentTest', () => named('AgentInTest', 'TestBadge'))
 vi.mock('../AgentTransfer', () => named('AgentExport', 'AgentImport'))
 vi.mock('../Chat', () => named('Spinner'))
 vi.mock('../Computers', () => ({ computerWord: (x: string) => x }))
@@ -49,9 +49,10 @@ let offer: 'edit' | 'restore' | null
 beforeEach(() => {
   clearScreen()
   offer = null
+  phone.shown = true
   phone.store = {
     get agents() { return team }, get team() { return team }, agent: (id: string) => team.find((a) => a.id === id) ?? null,
-    agentsOff: null, offers: () => offer, serves: () => true, exportsAgents: false, isAdmin: false,
+    agentsOff: null, offers: () => offer, releases: () => false, serves: () => true, exportsAgents: false, isAdmin: false,
     messages: new Map(), connectors: [], routines: [], computers: { read: () => {}, standing: () => null },
   }
 })
@@ -84,6 +85,79 @@ describe('the page of an agent', () => {
     expect(pencil()).toBeUndefined()
     offer = 'edit'
     expect(pencil()).toBeDefined()
+  })
+})
+
+describe('an agent in test, on its page', () => {
+  const RELEASE = 'Liberar para a equipe'
+  const IGNORED = 'Toque ignorado: o cartão tinha acabado de aparecer ou de mudar de lugar. Confira e toque de novo.'
+  let now: number
+  let manages: boolean
+  let released: string[]
+  let told: string[]
+  const page = (): Piece[] => onScreen(h(AgentScreen, { agentId: 'a' }))
+  const tap = (): void => page().find(({ props }) => props.title === RELEASE)!.props.onClick!()
+  const touch = (): void => followsFinger.onTouchStartCapture({ nativeEvent: { timestamp: now } })
+  /** The page stays as it is for longer than a double tap takes. */
+  const stays = (): void => { page(); now += 700 }
+  beforeEach(() => {
+    now = 0
+    manages = true
+    released = []
+    told = []
+    team = [agent({ testing: true })]
+    vi.spyOn(performance, 'now').mockImplementation(() => now)
+    Object.assign(phone.store, {
+      releases: (a: Agent) => manages && a.raw.testing === true && !a.archived, releasing: () => false,
+      launch: (work: () => Promise<void>) => work(), releaseAgent: (id: string) => { released.push(id); return Promise.resolve(false) },
+      tell: (text: string) => told.push(text),
+    })
+  })
+  afterEach(() => {
+    followsFinger.onTouchEnd()
+    vi.restoreAllMocks()
+  })
+
+  describe.each([
+    ['by a tap on its card, in a search or on a link', () => {}],
+    ['by making it, when it gets to the phone after its page opened', () => { team = []; stays(); team = [agent({ testing: true })] }],
+    ['by bringing it back from the archive', () => { team = [agent({ testing: true, archived: true })]; stays(); team = [agent({ testing: true })] }],
+    ['by letting the person manage agents', () => { manages = false; stays(); manages = true }],
+    ['by closing the screen that was over the page', () => { stays(); phone.shown = false; stays(); phone.shown = true }],
+  ])('put under the finger %s', (_, comes) => {
+    beforeEach(() => { comes(); page() })
+
+    test('is not released by the second tap of a double tap, which says so', () => {
+      now += 100
+      tap()
+      expect([released, told]).toEqual([[], [IGNORED]])
+      now += 499
+      tap()
+      expect([released, told]).toEqual([[], [IGNORED, IGNORED]])
+    })
+
+    test('nor by one that a busy app gets to much later', () => {
+      now += 100
+      touch()
+      now += 900
+      tap()
+      expect([released, told]).toEqual([[], [IGNORED]])
+    })
+
+    test.each(['a finger', 'a screen reader'])('is released by a tap of its own, by %s', (by) => {
+      now += 600
+      if (by === 'a finger') { touch(); now += 80 }
+      tap()
+      expect([released, told]).toEqual([['a'], []])
+    })
+  })
+
+  test('takes the tap that comes right after the page scrolled, or after something over it grew', () => {
+    stays()
+    for (const { props } of page()) props.onLayout?.({ nativeEvent: { layout: { x: 20, y: 40, width: 360, height: 120 } } })
+    now += 100
+    tap()
+    expect([released, told]).toEqual([['a'], []])
   })
 })
 

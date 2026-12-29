@@ -68,7 +68,10 @@ export interface Props {
   placeholder?: string
   confirmEnabled?: boolean
   message?: string
+  accessible?: boolean
+  accessibilityLabel?: string
   accessibilityLiveRegion?: string
+  importantForAccessibility?: string
   autoFocus?: boolean
   enabled?: boolean
   numberOfLines?: number
@@ -138,6 +141,21 @@ export function onScreen(node: ReactNode): Piece[] {
     if (!changed) return pieces
   }
   throw new Error('It never stops drawing')
+}
+
+const wordsOf = (node: ReactNode): string => (Array.isArray(node) ? node.map(wordsOf).join('') : typeof node === 'string' || typeof node === 'number' ? String(node) : '')
+
+/**
+ * What a screen reader says of these, in order: a label in place of what is in it, but for what is `accessible` too, which
+ * it stops at by itself, and nothing of what is hidden from it.
+ */
+export function spoken(pieces: readonly Piece[]): string[] {
+  return pieces.flatMap(({ type, props, within }) => {
+    const mute = [props, ...within.map((outer) => outer.props)].some((p) => p.importantForAccessibility === 'no-hide-descendants')
+    if (mute || (within.some((outer) => outer.props.accessibilityLabel) && !props.accessible)) return []
+    const said = props.accessibilityLabel || (type === 'Text' ? wordsOf(props.children) : '')
+    return said === '' ? [] : [said]
+  })
 }
 
 /** Something asked for another drawing since the last one: a phone would show it by itself. */

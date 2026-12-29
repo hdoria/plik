@@ -9,7 +9,7 @@ import { followEnter, isHeldOrComposing } from '../held-enter'
 import { searchClosed, used } from '../usage'
 import { WorkspaceManager } from './WorkspaceManager'
 import { WorkspacePage } from './WorkspacePage'
-import { Modal, takeKeyboard } from './Modal'
+import { Modal, takeEsc, takeKeyboard } from './Modal'
 import { CallPreview } from './CallPreview'
 import { NewAgentDialog } from './NewAgent'
 import { AgentArchiveDialog } from './AgentArchive'
@@ -908,20 +908,23 @@ export function ContextMenu({ menu, onClose }: { menu: MenuState; onClose: () =>
     if (!menu) return
     used('context_menu')
     const close = (): void => onClose()
-    const esc = (e: KeyboardEvent): void => {
-      if (e.key !== 'Escape') return
-      menu.from?.focus()
-      onClose()
-    }
     window.addEventListener('mousedown', close)
     window.addEventListener('blur', close)
-    window.addEventListener('keydown', esc)
     return () => {
       window.removeEventListener('mousedown', close)
       window.removeEventListener('blur', close)
-      window.removeEventListener('keydown', esc)
     }
   }, [menu, onClose])
+  // The one given last: each time the page is drawn, it may be another. Esc is taken once for each menu, and not again with
+  // each of these: a window that opened over the menu would count as one from before.
+  const close = useRef(onClose)
+  useEffect(() => {
+    close.current = onClose
+  }, [onClose])
+  useEffect(() => (menu ? takeEsc(() => {
+    menu.from?.focus()
+    close.current()
+  }) : undefined), [menu])
   // It stays on the page while closed.
   const isOpen = menu !== null
   useLayoutEffect(() => (isOpen ? followEnter() : undefined), [isOpen])

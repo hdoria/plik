@@ -321,6 +321,21 @@ it('on the iPhone, a link the app may not read goes in a field', () => {
   expect(home).toMatch(/\n {8}problem = nil\n {8}typing = false\n {8}guard let p = Pairing\.parse\(url\.absoluteString\)/)
 })
 
+// What comes after the first yes, and when, is the Core's to say (LinkDeskTests.swift). Android's screen is run (Home.test.ts).
+it('on the iPhone, a link from outside is used after the yes to its address, and to the name its server says', () => {
+  const home = readFileSync(join(mobile, 'ios/Tucano/Home.swift'), 'utf8')
+  expect(home).toMatch(/\.alert\(item: \$pending\) \{ p in\s+Alert\(\s+title: Text\("Conectar ao servidor em \\\(p\.name\)\?"\),\n[^\n]*\n\s+primaryButton: \.default\(Text\("Conectar"\)\) \{ desk\.agreed\(to: p, use: pair\) \}/)
+  expect(home).toMatch(
+    /\n {8}\.alert\(\n {12}desk\.asking\.map \{ String\(localized: "Conectar ao servidor em \\\(\$0\.link\.name\)\?"\) \} \?\? "",\n {12}isPresented: Binding\(get: \{ desk\.asking != nil \}, set: \{ if !\$0 \{ desk\.asking = nil \} \}\), presenting: desk\.asking\n {8}\) \{ named in\n {12}Button\("Conectar"\) \{ pair\(named\.link\) \}\n {12}Button\("Cancelar", role: \.cancel\) \{\}\n {8}\} message: \{ named in\n {12}Text\(String\(localized: "O servidor diz que se chama “\\\(named\.name\)”\. Quem cuida dele escolhe esse nome, então confira o endereço\."\)\)\n/,
+  )
+  // Of the alerts made with an `Alert`, a view may show only the last.
+  expect(home.match(/\bAlert\(/g)).toHaveLength(1)
+  // Meanwhile there is a wait on the screen, no other link takes its place, and what came waits for the end of it.
+  expect(home).toMatch(/\.overlay \{ if busy \|\| desk\.reading \{ connecting/)
+  expect(home).toMatch(/LinkTurn\(url\.absoluteString, pairing: busy \|\| desk\.busy, covered: /)
+  expect(home).toMatch(/\.onChange\(of: busy \|\| desk\.busy\) \{ if !\$1 \{ openArrived\(\) \} \}/)
+})
+
 /** What the iPhone's sheet of an invite asks of the core (JoinDesk). Android's is run (Join.test.ts). */
 const COMING_IN: Record<string, RegExp> = {
   'it opens by reading the invite, and leaving lets go of it': /\n {8}\.task \{ await desk\.open\(\) \}\n {8}\.onDisappear \{ desk\.close\(\) \}\n/,
@@ -1041,9 +1056,16 @@ it.each([
   ['the conversation has the one that asks', 'Chat.swift', /\n {16}if let c = store\.conversation\(conversationId\), !c\.isChannel, let a = store\.agent\(c\.name\), a\.shownInTest \{ AgentInTestOver\(agent: a\) \}\n/],
   ['which asks of a tap where it is and since when it is there', 'AgentTest.swift', /struct AgentInTestOver: View \{(?:(?!\n\}\n)[^])*\n {8}AgentInTest\(agent: agent\) \{ standing\.takes\(store, place: place\) \}\n {12}\.ends\(\$place\)\n {12}\.stands\(\$standing, among: agent\.id\)\n/],
   ['before it releases the agent', 'AgentTest.swift', /Button\("Liberar para a equipe"\) \{ if takes\(\) \{ Task \{ await release\(\) \} \} \}/],
-  ['but on the page of the agent, where nothing moves it, any tap does', 'AgentTest.swift', /struct AgentInTest: View \{(?:(?!\n\}\n)[^])*\n {4}var takes: \(\) -> Bool = \{ true \}\n/],
-  ['which has it so', 'Screens.swift', /\n {24}AgentInTest\(agent: a\)\n/],
+  ['and no screen has one that does not ask', 'AgentTest.swift', /\nprivate struct AgentInTest: View \{(?:(?!\n\}\n)[^])*\n {4}let takes: \(\) -> Bool\n/],
 ])('an agent in test over the field, on the iPhone: %s', (_, file, code) => {
+  expect(readFileSync(join(mobile, 'ios/Tucano', file), 'utf8')).toMatch(code)
+})
+
+// And on its page, where only since when it is there counts. Android's is run (AgentPage.test.ts).
+it.each([
+  ['the page has the one that asks, made anew when the notice comes back', 'Screens.swift', /struct AgentScreen: View \{(?:(?!\n\}\n)[^])*\n {24}if a\.shownInTest \{ AgentInTestOnPage\(agent: a\) \}\n/],
+  ['which asks of a tap since when the button is on screen, and not where', 'AgentTest.swift', /struct AgentInTestOnPage: View \{(?:(?!\n\}\n)[^])*\n {8}AgentInTest\(agent: agent\) \{ standing\.takes\(store\) \}\n {12}\.stands\(\$standing, among: "\\\(shows\) \\\(tabShown\) \\\(store\.releases\(agent\)\)"\)\n {12}\.onAppear \{ shows \+= 1 \}\n {4}\}\n/],
+])('an agent in test on its page, on the iPhone: %s', (_, file, code) => {
   expect(readFileSync(join(mobile, 'ios/Tucano', file), 'utf8')).toMatch(code)
 })
 
@@ -1053,5 +1075,14 @@ it.each([
   ['it hears which ones are on screen', /\.onChange\(of: lines\.map\(\\\.id\), initial: true\) \{ _, ids in away\.seen\(ids, at: ProcessInfo\.processInfo\.systemUptime\) \}/],
   ['only it puts one away, and a tap that did nothing is said', /Button \{ dismiss\(reply\) \} label: \{\s+Image\(systemName: "xmark"\)[^]*func dismiss\(_ reply: AgentReply\) \{\s+if !away\.put\(reply\.id, at: ProcessInfo\.processInfo\.systemUptime\) \{ store\.tellIgnoredTap\(\) \}\s+\}/],
 ])('a reply that failed, on the iPhone: %s', (_, code) => {
+  expect(readFileSync(join(mobile, 'ios/Tucano/Replies.swift'), 'utf8')).toMatch(code)
+})
+
+// Whether a tap on Stop was meant for the reply is the Core's (StandingTests.swift). Android's is run (Replies.test.ts).
+it.each([
+  ['its Stop says which ones are on screen', /let going = store\.goingReplies\(conversationId, thread: thread\)\n {8}ForEach\(going\) \{ reply in\n[^]*ReplyPill\(title: "Parar"[^\n]*\{ stop\(reply, of: going\) \}\n/],
+  ['a tap meant for another stops nothing, and is said', /func stop\(_ reply: AgentReply, of going: \[AgentReply\]\) \{\n {8}guard stops\.takes\(reply\.id, among: going\.map\(\\\.id\), at: ProcessInfo\.processInfo\.systemUptime\) else \{ return store\.tellIgnoredTap\(\) \}\n/],
+  ['and nowhere else is one stopped', /^(?:(?!store\.stop\()[^])*stopping\.insert\(reply\.id\)\n {8}Task \{\n {12}await store\.stop\(reply\)\n(?:(?!store\.stop\()[^])*$/],
+])('a reply on its way, on the iPhone: %s', (_, code) => {
   expect(readFileSync(join(mobile, 'ios/Tucano/Replies.swift'), 'utf8')).toMatch(code)
 })

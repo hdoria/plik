@@ -388,7 +388,7 @@ export function NameSheet({ onDismiss }: { onDismiss: () => void }) {
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 8, paddingBottom: 24 }}>
         {known ? (
           <View style={{ alignItems: 'center', gap: 6, paddingBottom: 16 }}>
-            <PersonFace person={me} size={88} />
+            <PersonFace person={me} size={88} alone />
             <View style={{ flexDirection: 'row', gap: 8 }}>
               <QuietButton title={me?.picture == null ? t('Escolher foto') : t('Trocar foto')} style={{ alignSelf: 'auto', paddingHorizontal: 12 }} enabled={!busy} onClick={pick} />
               {me?.picture == null ? null : <QuietButton title={t('Tirar foto')} style={{ alignSelf: 'auto', paddingHorizontal: 12 }} enabled={!busy} onClick={() => save(() => store.setMyPicture(null))} />}
