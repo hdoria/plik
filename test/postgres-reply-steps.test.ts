@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import type { Pool } from "pg";
+import { Pool } from "pg";
 import {
   afterAll,
   afterEach,
@@ -26,6 +26,7 @@ import { READ_TOOLS, readCall } from "../src/shared/agent-knowledge-tools";
 import type { AgentReplyView, ReplyStep } from "../src/shared/agents";
 import {
   cleanProof,
+  connection,
   defaultRevocations,
   discardRevocations,
   FIXTURE,
@@ -244,7 +245,39 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await server.replies.start();
       await d.settle();
       await expect(d.views()).resolves.toStrictEqual([ended]);
+      await pool.query(
+        "UPDATE messages SET deleted_at = $2, text = '', edited_at = NULL WHERE id = $1",
+        [ended?.requestId, Date.now()]
+      );
+      const [removed] = await d.views();
+      expect(removed?.work).toBeUndefined();
     });
+
+    it("interrupts before a tool call if its stage cannot be recorded", async () => {
+      const d = await setup("step-unwritable");
+      const admin = new Pool({
+        ...connection(alpha, "admin"),
+        statement_timeout: 5000,
+      });
+      try {
+        await admin.query(
+          "ALTER TABLE agent_replies ADD CONSTRAINT no_stages CHECK (work_stages IS NULL) NOT VALID"
+        );
+        d.round(reads("wiki_index"));
+        d.round(says("This round must not run"));
+        await d.send();
+        await d.settle();
+        expect(d.seen).toHaveLength(1);
+        await expect(d.views()).resolves.toMatchObject([
+          { reason: "interrupted", status: "failed" },
+        ]);
+      } finally {
+        await admin.query(
+          "ALTER TABLE agent_replies DROP CONSTRAINT IF EXISTS no_stages"
+        );
+        await admin.end();
+      }
+    }, 60_000);
 
     it("says what it went to read while the answer is written, and nothing once it ended", async () => {
       const d = await setup("step-reader");
@@ -350,6 +383,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           { status: "running", step: { kind: "wiki" } },
         ]);
       });
+      await pool.query(
+        "UPDATE agent_replies SET created_at = created_at - 121000 WHERE conversation_id = $1",
+        [d.dm.id]
+      );
       await server?.replies.stop();
       server = d.open();
       const [left] = await d.views();
@@ -360,6 +397,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const [ended] = await d.views();
       expect(ended).toMatchObject({ reason: "interrupted", status: "failed" });
       expect(ended).not.toHaveProperty("step");
+      expect(ended?.work?.stages.map((s) => s.kinds)).toStrictEqual([["wiki"]]);
+      expect(ended?.work).toStrictEqual(left?.work);
     }, 60_000);
   }
 );

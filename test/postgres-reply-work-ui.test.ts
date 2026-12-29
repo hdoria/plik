@@ -1,0 +1,191 @@
+// Only the AI provider is local. The built server, queue, SSE and both
+// browser sessions use a disposable PostgreSQL installation.
+import { randomBytes } from "node:crypto";
+import { existsSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+
+import { chromium } from "playwright";
+import type { Browser, Page } from "playwright";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import { hashSecret } from "../src/core/people-rules";
+import type { AgentReplyView } from "../src/shared/agents";
+import { builtServer, builtServerReady } from "./helpers/built-server";
+import type { BuiltServer } from "./helpers/built-server";
+import { firstNavigation } from "./helpers/first-navigation";
+import { withoutFirstSetup } from "./helpers/first-setup";
+import { pageErrors } from "./helpers/page-errors";
+import { openPage, waitFor } from "./helpers/postgres-page";
+import type { Page as Line } from "./helpers/postgres-page";
+
+const settings = {
+  NODE_OPTIONS: [
+    process.env.NODE_OPTIONS,
+    ...["reply-work-provider.ts", "openai-in-parts.ts"].map(
+      (name) =>
+        `--import=${pathToFileURL(path.join(import.meta.dirname, "helpers", name)).href}`
+    ),
+  ].join(" "),
+  TUCANO_OPENAI_API_KEY: "fixture-only-not-a-key",
+};
+const ready =
+  builtServerReady &&
+  (process.env.GITHUB_ACTIONS === "true" ||
+    existsSync(chromium.executablePath()));
+
+describe.skipIf(!ready)("following a request on PostgreSQL", () => {
+  let server: BuiltServer;
+  let browser: Browser;
+  let owner: Line;
+  let member: Line;
+  let tab: Page;
+  let channel: string;
+  let errors: () => string[];
+  let ownerKey: string;
+  let memberKey: string;
+  const line = async (key: string) =>
+    await openPage(server.url, { cookie: `tucano=${key}` });
+  const keyFor = async (id: string) => {
+    const key = `p_${randomBytes(32).toString("base64url")}`;
+    await server.admin.query(
+      "INSERT INTO person_keys (hash, person_id, created_at) VALUES ($1, $2, $3)",
+      [hashSecret(key), id, Date.now()]
+    );
+    return key;
+  };
+  const replies = async () =>
+    await member.call<AgentReplyView[]>("agentReplies", {
+      conversationId: channel,
+    });
+  const send = async (text: string) => {
+    await member.call("sendMessage", { conversationId: channel, text });
+  };
+
+  beforeAll(async () => {
+    server = await builtServer("Work");
+    server.command("owner", "Ana Prado");
+    await server.start(settings);
+    await withoutFirstSetup(server.admin);
+    const { rows } = await server.admin.query<{ id: string }>(
+      "SELECT id FROM people WHERE role = 'owner'"
+    );
+    await server.admin.query(
+      `INSERT INTO people (id, name, role, prefs, created_at) VALUES ('person-bia', 'Bia', 'member', '{"seenVersion":"99.0.0"}', 1)`
+    );
+    const id = rows[0]?.id ?? "";
+    ownerKey = await keyFor(id);
+    memberKey = await keyFor("person-bia");
+    owner = await line(ownerKey);
+    member = await line(memberKey);
+    const lia = await owner.call<{ id: string }>("createAgent", {
+      name: "Lia",
+      handle: "lia",
+    });
+    const tom = await owner.call<{ id: string }>("createAgent", {
+      name: "Tom",
+      handle: "tom",
+    });
+    channel = await owner.call<string>("createChannel", {
+      name: "projeto",
+      people: [id, "person-bia"],
+      agentIds: [lia.id, tom.id],
+    });
+    browser = await chromium.launch();
+    const context = await browser.newContext({
+      locale: "pt-BR",
+      serviceWorkers: "block",
+      viewport: { height: 850, width: 1280 },
+    });
+    await context.addCookies([
+      { httpOnly: true, name: "tucano", url: server.url, value: memberKey },
+    ]);
+    tab = await context.newPage();
+    errors = pageErrors(tab);
+    tab.setDefaultTimeout(15_000);
+    await firstNavigation(tab, `${server.url}/#/c/${channel}`);
+    await tab.locator(".composer__field textarea").waitFor();
+  }, 180_000);
+
+  afterAll(async () => {
+    member?.close();
+    owner?.close();
+    await browser?.close();
+    await server?.clean();
+  }, 120_000);
+
+  it("shows one card, stops one participant, recovers without replay and withdraws the open panel", async () => {
+    const card = tab.locator(".reply-work");
+    const panel = card.locator(".reply-work__panel");
+    await send("@lia Bom dia");
+    await waitFor("short answer", async () => {
+      const [first] = await replies();
+      return first?.status === "done";
+    });
+    await expect(card.count()).resolves.toBe(0);
+    await send("@lia @tom Revisem devagar os prazos da campanha");
+    await waitFor("both agents", async () => {
+      const list = await replies();
+      return list.filter((r) => r.status === "running").length === 2;
+    });
+    await waitFor(
+      "both dispatches",
+      () => server.log().split("[test] work provider called").length === 4
+    );
+    await card.waitFor();
+    await expect(card.locator(".reply-work__person").count()).resolves.toBe(2);
+    await expect(
+      owner.call("agentReplies", { conversationId: channel })
+    ).resolves.toStrictEqual([]);
+    await tab.reload();
+    await card.waitFor();
+    await card.locator("button[aria-expanded]").click();
+    await panel.waitFor();
+    const shots = process.env.WORK_SHOTS;
+    if (shots !== undefined) {
+      await tab.screenshot({ path: path.join(shots, "live.png") });
+      writeFileSync(
+        path.join(shots, "live.json"),
+        JSON.stringify(await replies())
+      );
+    }
+    await card.locator(".reply-work__person button").first().click();
+    await waitFor("stop", async () => {
+      const list = await replies();
+      return list.some((r) => r.status === "cancelled");
+    });
+    await expect
+      .poll(
+        async () => await card.locator(".reply-work__person button").count()
+      )
+      .toBe(1);
+    member.close();
+    owner.close();
+    await server.stop();
+    await server.start(settings);
+    member = await line(memberKey);
+    owner = await line(ownerKey);
+    await tab.reload();
+    await card.waitFor();
+    await expect(card.count()).resolves.toBe(1);
+    const ended = await replies();
+    expect(ended.map((r) => r.status).toSorted()).toStrictEqual([
+      "cancelled",
+      "done",
+      "failed",
+    ]);
+    expect(ended.find((r) => r.status === "failed")?.reason).toBe(
+      "interrupted"
+    );
+    if (shots !== undefined) {
+      writeFileSync(path.join(shots, "ended.json"), JSON.stringify(ended));
+    }
+    await card.locator("button[aria-expanded]").click();
+    await panel.waitFor();
+    await owner.call("setChannelPeople", { id: channel, people: [] });
+    await card.waitFor({ state: "detached" });
+    await expect(replies()).rejects.toThrow(/.+/u);
+    expect(server.log().split("[test] work provider called")).toHaveLength(4);
+    expect(errors()).toStrictEqual([]);
+  }, 120_000);
+});

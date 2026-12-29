@@ -124,7 +124,7 @@ vi.mock("../OpenRoutine", () => ({
 }));
 vi.mock("../Paused", () => named("AgentsPaused", "PausedNow", "PausedOver"));
 vi.mock("../Proposals", () => named("ChatProposal"));
-vi.mock("../Replies", () => named("GoingReplies", "NoNews", "ReplyAttempts"));
+vi.mock("../Replies", () => named("FinishedWork", "GoingReplies", "NoNews", "ReplyAttempts"));
 vi.mock("../RoutineEditor", () => named("RoutineEditor"));
 vi.mock("../TalkComposer", () => named("Composer"));
 vi.mock("../TalkText", async () => {

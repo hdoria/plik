@@ -11,7 +11,7 @@ import { actionLabel, innerActions, isRunner } from '../../../shared/composio'
 import { alwaysRules, whatsappAlways } from '../../../shared/always'
 import { ruleTool, runnerRules } from '../../../shared/classify'
 import { kindLabel, actionVerb, COMPUTADOR, shellActions, takenAway } from '../../../shared/actions'
-import { isValidElement, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type DragEvent, type ReactNode, type RefObject } from 'react'
+import { Fragment, isValidElement, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type DragEvent, type ReactNode, type RefObject } from 'react'
 import { StreamingMarkdown } from './StreamingMarkdown'
 import Markdown, { type ExtraProps } from 'react-markdown'
 import { StudyScreen } from './SpecialtyParts'
@@ -196,7 +196,7 @@ import { channelHandle } from '../channel-handle'
 import { onPostgres, serves } from '../served'
 import { openAgentSettings } from './AgentArchive'
 import { AgentReplyStatus, talkTo } from './PostgresAgents'
-import { ReplyRows } from './ReplyRows'
+import { FinishedWork, ReplyRows } from './ReplyRows'
 import { WebPages, WebSearches } from './WebPages'
 import { useAgentsOff } from '../agents-off'
 import { useAgentsWithComputer } from '../agents-with-computer'
@@ -1068,10 +1068,13 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
           !m.run &&
           m.author.kind !== 'system' &&
           m.author.kind !== 'routine'
-        return <MessageRow key={m.id} message={m} grouped={grouped} replies={replies && (replies.get(m.id) ?? NO_REPLIES)} ask={item.ask} askReplies={item.ask && replies?.get(item.ask.id)} fold={m.id !== latestReply} earlier={chain.earlier.get(m.id)} />
+        return <Fragment key={m.id}>
+          <MessageRow message={m} grouped={grouped} replies={replies && (replies.get(m.id) ?? NO_REPLIES)} ask={item.ask} askReplies={item.ask && replies?.get(item.ask.id)} fold={m.id !== latestReply} earlier={chain.earlier.get(m.id)} />
+          {m.author.kind === 'person' && <FinishedWork File={ArtifactCard} message={m} />}
+        </Fragment>
       })}
       {windowed.bottom > 0 && <div aria-hidden="true" className="row-space" style={{ height: windowed.bottom }} />}
-      <ReplyRows conversationId={conversationId} rootId={rootId} threadOpen={threadOpen} threads={!!replies} words={draftWords} />
+      <ReplyRows File={ArtifactCard} conversationId={conversationId} rootId={rootId} threadOpen={threadOpen} threads={!!replies} words={draftWords} />
       {farFromBottom && (
         <div className="messages__jump">
           <button className="messages__jump-btn" title={L('ui.conversation.goToTheEnd')} aria-label={L('ui.conversation.goToTheEndOfTheConversation')} onClick={() => ref.current?.scrollTo({ top: ref.current.scrollHeight, behavior: windowed.bottom || matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })}>

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import { Route } from '../app/Nav';
 import { Refusal, useLive, useStore, type Store } from '../app/Store';
@@ -10,6 +10,7 @@ import { t } from '../ui/L10n';
 import { Sheet } from '../ui/Scaffolds';
 import { useStanding, useStops } from '../ui/Standing';
 import { body, useTheme } from '../ui/Theme';
+import { ArtifactStrip } from './Artifacts';
 import { TalkText } from './TalkText';
 
 // The replies this person asked for (Replies.swift): what is being written, with Stop, at the end of
@@ -48,6 +49,79 @@ function Words({ reply }: { reply: AgentReply }) {
   return text.trim().length > 0 ? <TalkText text={text} size={16} boxes={T.panel} /> : null;
 }
 
+const stepLabel = (kind: string | undefined): string => {
+  switch (kind) {
+    case 'wiki': return t('Lendo a wiki');
+    case 'file': return t('Escrevendo o arquivo');
+    case 'computer': return t('Executando código');
+    case 'documents': return t('Lendo documentos');
+    case 'memories': return t('Consultando memórias');
+    case 'search': return t('Pesquisando na web');
+    case 'web': return t('Lendo uma página');
+    case 'threads': return t('Lendo threads anteriores');
+    case 'skills': return t('Lendo uma skill');
+    case 'service': return t('Usando um serviço conectado');
+    default: return t('Pensando…');
+  }
+};
+
+function progress(reply: AgentReply): string {
+  if (reply.status === 'pending') return t('Na fila');
+  if (reply.status === 'done') return t('Concluído');
+  if (reply.status === 'cancelled' || reply.reason === 'interrupted') return t('Interrompido');
+  if (!reply.going) return t('Não terminou');
+  if (reply.draft) return t('Escrevendo…');
+  return stepLabel(reply.work?.current);
+}
+
+function elapsed(from: number, to: number): string {
+  const seconds = Math.max(0, Math.floor((to - from) / 1000));
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+}
+
+function WorkCard({ crew, now, stop, stopping, inChannel }: {
+  crew: AgentReply[]; now: number; stop?: (r: AgentReply) => void; stopping?: ReadonlySet<string>; inChannel?: boolean;
+}) {
+  const store = useStore();
+  const T = useTheme();
+  const [open, setOpen] = useState(false);
+  const root = inChannel ? crew[0]?.threadId : null;
+  return (
+    <View style={{ marginHorizontal: 16, marginTop: 12, padding: 14, borderRadius: 14, backgroundColor: T.panel, gap: 10 }}>
+      <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} onPress={() => setOpen(!open)} style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+        <Text style={[body(16, 'bold'), { color: T.text, flex: 1 }]}>{t('Trabalho')}</Text>
+        <Text style={[body(14), { color: T.actionText }]}>{open ? t('Recolher') : t('Ver etapas')}</Text>
+      </Pressable>
+      {crew.map((reply) => {
+        const work = reply.work;
+        if (!work) return null;
+        const end = work.end ?? now;
+        const files = open && reply.answerId ? store.artifactsOf(reply.answerId) : [];
+        return (
+          <View key={reply.id} style={{ gap: 8 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <AgentFace agent={store.agent(reply.agentId)} size={24} working={reply.going} />
+              <Text style={[body(15), { color: T.text, flex: 1 }]}>{nameOf(store, reply)} · {progress(reply)} · {elapsed(work.start, end)}</Text>
+              {reply.going && stop && store.serves('cancelAgentReply') ? <PillButton title={t('Parar')} label={t('Parar a resposta de %@', nameOf(store, reply))} icon={Icons.Stop} fill={T.chip} text={T.text} enabled={!stopping?.has(reply.id)} onClick={() => stop(reply)} /> : null}
+            </View>
+            {reply.going && !root ? <Words reply={reply} /> : null}
+            {open ? work.stages.map((stage, i) => (
+              <Text key={i} style={[body(14), { color: T.text2 }]}>{stage.kinds.map(stepLabel).join(' · ') || stepLabel(undefined)} · {elapsed(stage.at, work.stages[i + 1]?.at ?? end)}</Text>
+            )) : null}
+            {files.length ? <ArtifactStrip artifacts={files} /> : null}
+          </View>
+        );
+      })}
+      {root ? <PillButton title={t('Abrir a thread')} icon={Icons.Forum} fill={T.accentSoft} text={T.actionText} onClick={() => store.go(Route.Thread(crew[0]!.conversationId, root))} /> : null}
+    </View>
+  );
+}
+
+export function FinishedWork({ message }: { message: Message }) {
+  const crew = useStore().replyWork(message.conversationId, message.id);
+  return crew.length && crew.every((r) => !r.going && r.work?.end != null) ? <WorkCard crew={crew} now={0} /> : null;
+}
+
 /** What is waiting or being written, each with its Stop. */
 export function GoingReplies({ conversationId, threadRootId }: { conversationId: string; threadRootId: string | null }) {
   const store = useStore();
@@ -64,7 +138,21 @@ export function GoingReplies({ conversationId, threadRootId }: { conversationId:
       setStopping((now) => new Set([...now].filter((id) => id !== reply.id)));
     });
   };
+  const [now, setNow] = useState(Date.now);
+  const ticking = going.some((r) => r.work !== null);
+  useEffect(() => {
+    if (!ticking) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [ticking]);
+  const shown = new Set<string>();
   return going.map((reply) => {
+    if (reply.work && now >= reply.work.showAt) {
+      if (shown.has(reply.requestId)) return null;
+      shown.add(reply.requestId);
+      return <WorkCard key={reply.requestId} crew={store.replyWork(conversationId, reply.requestId)} now={now} stop={stop} stopping={stopping} inChannel={inChannel} />;
+    }
     const { threadId } = reply;
     return (
       <View key={reply.id} style={{ paddingHorizontal: 16, paddingTop: 12, flexDirection: 'row', alignItems: 'flex-start', gap: 10 }}>

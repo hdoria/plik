@@ -48,7 +48,7 @@ import { AgentInTestOver } from './AgentTest';
 import { Composer } from './TalkComposer';
 import { TalkText } from './TalkText';
 import { ChatProposal } from './Proposals';
-import { GoingReplies, NoNews, ReplyAttempts } from './Replies';
+import { FinishedWork, GoingReplies, NoNews, ReplyAttempts } from './Replies';
 import { PausedOver } from './Paused';
 import { ArtifactStrip } from './Artifacts';
 import { SummarySheet } from './AgentPanels';
@@ -626,6 +626,7 @@ export function MessageList({ conversationId, threadRootId, all }: { conversatio
               inThread={threadRootId != null}
               openThread={() => store.go(Route.Thread(conversationId, m.id))}
             />
+            {store.isMine(m.author) && (threadRootId || !m.threadArchivedAt) ? <FinishedWork message={m} /> : null}
             {threadRootId != null && i === 0 && all.length > 1 ? (
               <View style={{ alignSelf: 'stretch', paddingHorizontal: 20, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                 <View style={{ flex: 1, height: 1, backgroundColor: T.border }} />

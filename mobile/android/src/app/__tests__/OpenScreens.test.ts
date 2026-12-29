@@ -193,7 +193,7 @@ vi.mock("../../screens/Paused", () => named("PausedOver"));
 vi.mock("../../screens/People", () => ({}));
 vi.mock("../../screens/Proposals", () => named("ChatProposal"));
 vi.mock("../../screens/Replies", () =>
-  named("GoingReplies", "NoNews", "ReplyAttempts")
+  named("FinishedWork", "GoingReplies", "NoNews", "ReplyAttempts")
 );
 vi.mock("../../screens/Skills", () => ({}));
 vi.mock("../../screens/TalkComposer", () => named("Composer"));

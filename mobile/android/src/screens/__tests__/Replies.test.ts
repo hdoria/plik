@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { type JSON as Json, Message } from '../../core/Models'
 import { AgentReply } from '../../core/Replies'
 import { followsFinger } from '../../ui/Standing'
-import { GoingReplies, NoNews, ReplyAttempts } from '../Replies'
+import { FinishedWork, GoingReplies, NoNews, ReplyAttempts } from '../Replies'
 import { clearScreen, onScreen } from './onScreen'
 
 const { phone } = vi.hoisted(() => ({ phone: { store: {} as Record<string, unknown> } }))
@@ -16,6 +16,7 @@ vi.mock('../../ui/Design', () => ({ Field: 'Field', Icon: 'Icon', Icons: {}, Pil
 vi.mock('../../ui/L10n', () => ({ t: (x: string, ...args: unknown[]) => args.reduce<string>((out, arg) => out.replace('%@', String(arg)), x) }))
 vi.mock('../../ui/Scaffolds', () => ({ Sheet: 'Sheet' }))
 vi.mock('../../ui/Theme', () => ({ body: () => ({}), useTheme: () => ({}) }))
+vi.mock('../Artifacts', () => ({ ArtifactStrip: 'ArtifactStrip' }))
 vi.mock('../TalkText', () => ({ TalkText: 'TalkText' }))
 
 const text = (node: ReactElement): string[] => onScreen(node).filter((p) => p.type === 'Text').map((p) => String(p.props.children))
@@ -161,6 +162,37 @@ describe('Stop, on each reply on its way', () => {
   afterEach(() => {
     followsFinger.onTouchEnd()
     vi.restoreAllMocks()
+  })
+
+  test('one clock reveals the card, with two stop buttons and only the delivered files in the panel', async () => {
+    const work = { showAt: Date.now() + 1000, stages: [{ at: Date.now(), kinds: ['wiki'] }] }
+    going = [reply('Ana', { work, step: { kind: 'wiki' }, createdAt: Date.now() - 119000 })]
+    const draw = () => onScreen(h(GoingReplies, { conversationId: 'c', threadRootId: null }))
+    const panels = () => draw().filter((p) => p.type === 'Pressable' && p.props.accessibilityRole === 'button')
+    phone.store.replyWork = () => going
+    vi.useFakeTimers()
+    try {
+      expect(panels()).toHaveLength(0)
+      vi.advanceTimersByTime(2000)
+      expect(panels()).toHaveLength(1)
+      going.push(reply('Beto', { work, createdAt: Date.now() - 119000 }))
+      expect(panels()).toHaveLength(1)
+      expect(buttons()).toHaveLength(2)
+      expect(draw().some((p) => String(p.props.children).includes('Lendo a wiki'))).toBe(true)
+      panels()[0]!.props.onPress!()
+      expect(draw().some((p) => String(p.props.children).includes('Lendo a wiki'))).toBe(true)
+      going = []
+      expect(panels()).toHaveLength(0)
+      phone.store.replyWork = () => [reply('Ana', { work, createdAt: 1, finishedAt: Date.now(), answerId: 'sent', status: 'done' })]
+      phone.store.artifactsOf = (id: string) => id === 'sent' ? [{ id: 'picture' }, { id: 'sheet' }] : []
+      const ended = () => onScreen(h(FinishedWork, { message: Message.decode({ id: 'm', conversationId: 'c' }) }))
+      ended().find((p) => p.type === 'Pressable')!.props.onPress!()
+      expect(ended().find((p) => p.type === 'ArtifactStrip')?.props.artifacts).toEqual([{ id: 'picture' }, { id: 'sheet' }])
+      phone.store.replyWork = () => []
+      expect(ended()).toEqual([])
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   test.each([

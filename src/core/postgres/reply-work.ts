@@ -52,7 +52,7 @@ export function stagesOf(value: unknown): ReplyStage[] {
   if (!Array.isArray(value)) {
     return [];
   }
-  return value.flatMap((item: unknown) => {
+  const rounds = value.flatMap((item: unknown) => {
     if (
       item === null ||
       typeof item !== "object" ||
@@ -71,6 +71,11 @@ export function stagesOf(value: unknown): ReplyStage[] {
     const safe = names.filter(category);
     return safe.length ? [{ at, kinds: safe }] : [];
   });
+  // Consecutive rounds of the same kind are one continuous stage, as
+  // they are on a live page that receives no new step for a repeat.
+  return rounds.filter(
+    (round, i) => round.kinds.join(",") !== rounds[i - 1]?.kinds.join(",")
+  );
 }
 
 // Only visible participants count. A finished short answer never grows a

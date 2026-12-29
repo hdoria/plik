@@ -94,8 +94,8 @@ export function addProgress(progress: BoardReplyProgress[]): void {
   wake()
 }
 
-const stepsOf = (list: AgentReplyView[]): string => JSON.stringify(list.map((r) => [r.step, r.draft]))
-const restOf = (list: AgentReplyView[]): string => JSON.stringify(list.map(({ step: _step, draft: _draft, ...rest }) => rest))
+const stepsOf = (list: AgentReplyView[]): string => JSON.stringify(list.map((r) => [r.step, r.draft, r.work]))
+const restOf = (list: AgentReplyView[]): string => JSON.stringify(list.map(({ step: _step, draft: _draft, work: _work, ...rest }) => rest))
 
 // Whether all this news says is what a reply went to read or wrote so far. Asked before agentNews takes it in.
 export function onlyStepsMoved(e: Extract<CoreEvent, { type: 'agent_replies' }>): boolean {

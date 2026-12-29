@@ -100,7 +100,7 @@ vi.mock("../../ui/When", () => ({ When: { ago: () => "agora" } }));
 vi.mock("../AgentPanels", () => named("SummarySheet"));
 vi.mock("../Artifacts", () => named("ArtifactStrip"));
 vi.mock("../Channels", () => named("ChannelSettings"));
-vi.mock("../Replies", () => named("GoingReplies", "NoNews", "ReplyAttempts"));
+vi.mock("../Replies", () => named("FinishedWork", "GoingReplies", "NoNews", "ReplyAttempts"));
 vi.mock("../TalkComposer", () => named("Composer"));
 vi.mock("../TalkText", () => named("TalkText"));
 

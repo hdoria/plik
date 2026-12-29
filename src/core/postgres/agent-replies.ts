@@ -1879,8 +1879,7 @@ export class AgentReplies implements ChatAgents {
   // Record a whole round before it leaves the process. A lost write ends the reply
   // through the worker's interruption path. It must never replay the tool.
   private async progress(row: ReplyRow, state: Reading, steps: NonNullable<AgentReplyView['step']>[]): Promise<boolean> {
-    const [first] = steps
-    if (!first) { return true }
+    if (!steps.length) { return true }
     const recorded = await transaction(this.pool, async c => {
       await shareAdministration(c)
       return !!(await stillAsked(c, row)) && await recordStage(c, row.id, steps)
@@ -1890,7 +1889,7 @@ export class AgentReplies implements ChatAgents {
       await this.lose(row, state.routineHistory)
       return false
     }
-    if (this.steps.went(row.id, first) || steps.length > 1) { this.tell(row.requested_by, row.conversation_id) }
+    if (this.steps.went(row.id, steps)) { this.tell(row.requested_by, row.conversation_id) }
     return true
   }
 
