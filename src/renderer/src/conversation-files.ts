@@ -6,7 +6,7 @@
 // offers it.
 import { useState } from "react";
 
-import { opensWithout } from "../../shared/agent-files";
+import { isZip, opensWithout } from "../../shared/agent-files";
 import type { Artifact, Message } from "../../shared/types";
 import type { FilesReach } from "./files-choice";
 import { conversationIndex, repliesOf, timelineOf, useStore } from "./store";
@@ -85,7 +85,10 @@ export const useConversationFiles = (
 export const openable = (
   files: readonly ConversationFile[],
   everywhere: boolean
-): ConversationFile[] => files.filter((f) => everywhere || opensWithout(f));
+): ConversationFile[] =>
+  files.filter((f) =>
+    isZip(f.name) ? f.author.kind === "person" : everywhere || opensWithout(f)
+  );
 
 // How far they go, with so many of these agents having a computer.
 export const reachHere = (computers: number, agents: number): FilesReach => {
@@ -100,6 +103,7 @@ export const reachHere = (computers: number, agents: number): FilesReach => {
 // field is there to say so. `again`: the agents it calls changed, so it takes
 // a new choice.
 export interface ChosenLeave {
+  zip?: boolean;
   files: readonly string[];
   refused: (why: string, again: boolean) => boolean;
   to: readonly string[];
