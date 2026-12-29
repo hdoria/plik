@@ -72,7 +72,7 @@ vi.mock("expo-haptics", () => ({
   },
 }));
 vi.mock("../../app/Help", () => ({ Help: {} }));
-vi.mock("../../app/Nav", () => ({ Route: {} }));
+vi.mock("../../app/Nav", () => ({ Route: {}, useTabShown: () => true }));
 vi.mock("../../app/ReadAloud", () => ({}));
 vi.mock("../../app/Store", () => ({
   Refusal: class {},
@@ -249,7 +249,9 @@ beforeEach(() => {
     },
     releases: () => true,
     releasing: () => false,
+    sawProposal: () => null,
     serverZone: "UTC",
+    showsEnds: () => () => null,
     tell: (words: string) => told.push(words),
     wordsOver: () => null,
     wordsTyped: () => null,
