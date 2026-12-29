@@ -387,6 +387,13 @@ const dragTo = async (
   await expect
     .poll(async () => await page.locator(".bd-clone").count())
     .toBe(0);
+  // The board takes a click this soon after a drop for the end of the drag.
+  await page.evaluate(
+    async () =>
+      await new Promise((resolve) => {
+        setTimeout(resolve, 60);
+      })
+  );
 };
 const BUY = '[data-card="t:buy"]';
 const CEDAR = '.bd-now [data-who="cedar"]';
@@ -1792,20 +1799,24 @@ describe.skipIf(!browser)("the keys of the board", () => {
       });
     });
 
-    it("does not start when the agent it was let go on could not be saved", async () => {
+    it("does not start when the agent it was let go on could not be saved, also moved after that", async () => {
       await visit("pg", async (page) => {
         await noOneOn(page);
         await hold(page, "saveTask");
         await dragTo(page, CEDAR);
+        await dragTo(page, BUY);
         await dragToDoing(page);
         await startIs(page, "off");
         await page.evaluate(() => {
           window.board?.refuse("Not now", "saveTask");
-          window.board?.letGo();
+          window.board?.letOneGo();
+          window.board?.refuse();
         });
         await saysNotSaved(page);
+        await letGo(page);
+        await isKept(page, { ...AS_IT_WAS, position: -1 });
         await startIs(page, "on");
-        await expect(told(page)).resolves.toStrictEqual([]);
+        await expect(told(page)).resolves.toStrictEqual([`save ${WAS}`]);
         await expect(page.locator(".bd-pop").count()).resolves.toBe(0);
       });
     });
@@ -1831,24 +1842,66 @@ describe.skipIf(!browser)("the keys of the board", () => {
       });
     });
 
-    it("stays there while the place before is answered", async () => {
+    it("stays there while the places before are answered", async () => {
       await visit("pg", async (page) => {
+        const top = ["t:water", "t:buy"];
         await hold(page, "saveTask");
         await dragTo(page, BUY);
         await dragTo(page, '[data-card="r:seeds"]');
+        await dragTo(page, BUY);
+        await expect(inOrder(page)).resolves.toStrictEqual(top);
         await letOneGo(page);
         await isKept(page, { agentId: "cedar", position: -1, title: WAS });
-        await expect(inOrder(page)).resolves.toStrictEqual([
-          "t:buy",
-          "t:water",
-        ]);
-        await letGo(page);
+        await expect(inOrder(page)).resolves.toStrictEqual(top);
+        await isWaiting(page, 1);
+        await letOneGo(page);
         await isKept(page, { agentId: "cedar", position: 1, title: WAS });
+        await expect(inOrder(page)).resolves.toStrictEqual(top);
+        await letGo(page);
+        await isKept(page, { agentId: "cedar", position: -1, title: WAS });
         await settle(page);
-        await expect(inOrder(page)).resolves.toStrictEqual([
-          "t:buy",
-          "t:water",
-        ]);
+        await expect(inOrder(page)).resolves.toStrictEqual(top);
+      });
+    });
+
+    it("keeps the title just written in it, closed before all of it is saved", async () => {
+      await visit("pg", async (page) => {
+        await noOneOn(page);
+        await hold(page, "saveTask");
+        await write(page, "water", WORDS);
+        await dragTo(page, BUY);
+        await dragTo(page, CEDAR);
+        await page.keyboard.press("Escape");
+        await letOneGo(page);
+        await expect.poll(async () => await panel(page)).toBeNull();
+        await isWaiting(page, 1);
+        await letGo(page);
+        await isKept(page, { agentId: "cedar", position: -1, title: WORDS });
+        await expect(told(page)).resolves.toStrictEqual(
+          Array.from({ length: 3 }, () => `save ${WORDS}`)
+        );
+      });
+    });
+
+    it("goes to who is picked in it after that", async () => {
+      await visit("", async (page) => {
+        await noOneOn(page);
+        await hold(page, "saveTask");
+        await write(page, "water", WORDS);
+        await dragTo(page, CEDAR);
+        await page
+          .locator(".bd-side .bd-pick")
+          .getByRole("button", { exact: true, name: "Rowan" })
+          .click();
+        await settle(page);
+        await isWaiting(page, 1);
+        await letOneGo(page);
+        await isWaiting(page, 1);
+        await letGo(page);
+        await isKept(page, { agentId: "rowan", position: 1, title: WORDS });
+        await expect(told(page)).resolves.toStrictEqual(
+          Array.from({ length: 3 }, () => `save ${WORDS}`)
+        );
       });
     });
 
