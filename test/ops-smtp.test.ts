@@ -242,7 +242,10 @@ test("a server that never answers holds nobody", async () => {
   expect(late.message).toMatch(/connecting: it took too long$/u);
   // One that agrees to TLS and then says nothing.
   const half = await scripted(["220 hi", "250 STARTTLS", "220 go"]);
+  const began = performance.now();
   const stuck = await why(send(half.port, "starttls", { stepMs: 500 }));
+  // Its own time, and not that of everything together, 3 seconds here.
+  expect(performance.now() - began).toBeLessThan(2500);
   expect(stuck.message).toMatch(/securing the connection: it took too long$/u);
   const stop = new AbortController();
   const stopped = send(silent.port, "none", { signal: stop.signal });
@@ -256,22 +259,22 @@ test("the last answer may take longer, and nothing goes on without end", async (
   const talk = ["220 hi", "250 AUTH LOGIN", "334 a", "334 b", "235 in"];
   const rest = ["250 a", "250 b", "354 go"];
   const slow = await scripted([...talk, ...rest, "250 taken"], false, (said) =>
-    said === "250 taken" ? 1500 : 0
+    said === "250 taken" ? 700 : 0
   );
-  await send(slow.port, "none", { stepMs: 1000 });
+  await send(slow.port, "none", { stepMs: 500 });
   expect(slow.heard.at(7)).toMatch(/^Date: /u);
   // The email is there, and nobody knows whether it was taken.
   const mute = await scripted([...talk, ...rest]);
-  const lost = await why(send(mute.port, "none", { stepMs: 200 }));
+  const lost = await why(send(mute.port, "none", { stepMs: 300 }));
   expect(lost.message).toMatch(/giving the email: it took too long$/u);
   expect(lost.perhaps).toBeTruthy();
   // Each answer in time, and all of them together too late.
   const dragging = await scripted(
     [...talk, ...rest, "250 taken"],
     false,
-    () => 400
+    () => 160
   );
-  const late = await why(send(dragging.port, "none", { stepMs: 500 }));
+  const late = await why(send(dragging.port, "none", { stepMs: 200 }));
   expect(late.message).toMatch(/it took too long$/u);
 });
 
