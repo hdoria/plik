@@ -497,7 +497,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         await d.run(person, routine);
         const newest = await d.run(person, routine);
         await pool.query(
-          `UPDATE messages SET deleted_at = $2 WHERE id = (
+          `UPDATE messages SET deleted_at = $2, text = '', edited_at = NULL WHERE id = (
             SELECT CASE WHEN $3 = 'request' THEN request_id ELSE answer_id END
               FROM agent_replies WHERE id = $1)`,
           [newest.end?.id, Date.now(), deleted]
