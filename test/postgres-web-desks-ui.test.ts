@@ -12,7 +12,7 @@ import path from "node:path";
 
 import { chromium } from "playwright";
 import type { Browser, Locator, Page } from "playwright";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { PostgresAdministration } from "../src/core/postgres/administration";
 import { PostgresPeople } from "../src/core/postgres/people";
@@ -25,7 +25,7 @@ import { FakeDesk } from "./helpers/fake-desk";
 import { firstNavigation } from "./helpers/first-navigation";
 import { withoutFirstSetup } from "./helpers/first-setup";
 import { makeAgent } from "./helpers/make-agent";
-import { pageErrors } from "./helpers/page-errors";
+import { errorsByCase } from "./helpers/page-errors";
 import { pastTheEdge } from "./helpers/past-the-edge";
 
 const LATE = 180_000;
@@ -148,7 +148,7 @@ describe.skipIf(!ready)("an agent's desktop, in the browser", () => {
   const stop = new AbortController();
   const box = new FakeDesk("1");
   let disk = "";
-  const wrong: (() => string[])[] = [];
+  const errors = errorsByCase();
 
   const newPage = async (): Promise<Page> => {
     const context = await browser.newContext({
@@ -160,7 +160,7 @@ describe.skipIf(!ready)("an agent's desktop, in the browser", () => {
     });
     const page = await context.newPage();
     page.setDefaultTimeout(20_000);
-    wrong.push(pageErrors(page));
+    errors.watch(page);
     return page;
   };
   const shows = (words: Shown): void => {
@@ -265,6 +265,10 @@ describe.skipIf(!ready)("an agent's desktop, in the browser", () => {
     await bruno.getByRole("tab", { name: "Perfil" }).waitFor();
   }, 300_000);
 
+  afterEach(() => {
+    errors.check();
+  });
+
   afterAll(async () => {
     stop.abort();
     await link;
@@ -283,7 +287,8 @@ describe.skipIf(!ready)("an agent's desktop, in the browser", () => {
         viewport: WIDE,
       });
       const page = await settings.newPage();
-      await page.goto(`${server.url}/`);
+      errors.watch(page);
+      await firstNavigation(page, `${server.url}/`);
       await page.getByRole("button", { name: "Pessoas e papéis" }).click();
       const card = page.locator(".card").filter({
         has: page.getByRole("heading", { name: "Computador dos agentes" }),
@@ -590,7 +595,6 @@ describe.skipIf(!ready)("an agent's desktop, in the browser", () => {
       await says(ana, "Está fechada");
       expect(box.env).toBeUndefined();
 
-      expect(wrong.flatMap((ofPage) => ofPage())).toStrictEqual([]);
       for (const typed of ["segredo", "de novo", "comprido"]) {
         expect(server.log()).not.toContain(typed);
       }

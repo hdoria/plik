@@ -47,8 +47,9 @@ export class Stops {
 export class Finger {
   private since: number | null = null
 
-  down(at: number): void {
-    this.since = at
+  /** `joins`: others are down already. What the first one is on gets them all, and is pressed as the last one goes up. */
+  down(at: number, joins = false): void {
+    if (!joins || this.since === null) this.since = at
   }
 
   up(): void {

@@ -8,14 +8,14 @@ import path from "node:path";
 
 import { chromium } from "playwright";
 import type { Browser, BrowserContextOptions, Locator, Page } from "playwright";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { TAB_TEXTS } from "../src/shared/tab-texts";
 import { builtServer, builtServerReady } from "./helpers/built-server";
 import type { BuiltServer } from "./helpers/built-server";
 import { firstNavigation } from "./helpers/first-navigation";
 import { skipFirstSetup } from "./helpers/first-setup";
-import { pageErrors } from "./helpers/page-errors";
+import { errorsByCase } from "./helpers/page-errors";
 
 const FIELD = ".composer__field textarea";
 const COMPUTER = { viewport: { height: 860, width: 1280 } };
@@ -79,7 +79,7 @@ describe.skipIf(!builtServerReady || !existsSync(chromium.executablePath()))(
   () => {
     let server: BuiltServer;
     let browser: Browser;
-    const wrong: (() => string[])[] = [];
+    const errors = errorsByCase();
 
     beforeAll(async () => {
       server = await builtServer("Pomar");
@@ -87,6 +87,10 @@ describe.skipIf(!builtServerReady || !existsSync(chromium.executablePath()))(
       await server.start({});
       browser = await chromium.launch({ headless: true });
     }, 300_000);
+
+    afterEach(() => {
+      errors.check();
+    });
 
     afterAll(async () => {
       await browser?.close();
@@ -98,7 +102,7 @@ describe.skipIf(!builtServerReady || !existsSync(chromium.executablePath()))(
       const context = await browser.newContext({ locale: "pt-BR", ...options });
       const page = await context.newPage();
       page.setDefaultTimeout(20_000);
-      wrong.push(pageErrors(page));
+      errors.watch(page);
       await firstNavigation(
         page,
         /^http\S+$/mu.exec(server.command("pair"))?.[0] ?? ""
@@ -196,7 +200,6 @@ describe.skipIf(!builtServerReady || !existsSync(chromium.executablePath()))(
       await sent.waitFor();
       await phone.reload();
       await sent.waitFor();
-      expect(wrong.flatMap((ofPage) => ofPage())).toStrictEqual([]);
       await computer.context().close();
       await phone.context().close();
     }, 180_000);
@@ -242,7 +245,6 @@ describe.skipIf(!builtServerReady || !existsSync(chromium.executablePath()))(
       await wayIn(phone);
       await shoot(phone, "phone-way-in");
       await expect(opens(key)).resolves.toStrictEqual([401, 401, 401, 401]);
-      expect(wrong.flatMap((ofPage) => ofPage())).toStrictEqual([]);
       await phone.context().close();
     }, 180_000);
   }
