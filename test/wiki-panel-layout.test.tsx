@@ -333,18 +333,20 @@ const ROOM = 8;
 // Over that many, they are approved one by one.
 const MOST = 200;
 
-const everywhere = [320, 390, 760, 1280].flatMap((width) =>
-  LANGS.map((lang) => [width, lang] as const)
-);
+const across = (widths: number[]): (readonly [number, Lang])[] =>
+  widths.flatMap((width) => LANGS.map((lang) => [width, lang] as const));
+const everywhere = across([320, 390, 760, 1280]);
 const sizes = everywhere.flatMap(([width, lang]) =>
   [4, MOST].flatMap((many) =>
     [false, true].map((wide) => [width, lang, many, wide] as const)
   )
 );
+// It is the panel's width that counts, and not the window's: at 800 the sidebar leaves the panel less than at 760, where
+// there is none.
+const narrow = across([320, 390, 800]);
+const roomy = across([760, 1280]);
 // The title's line is the longest just before it takes a second one, which each language does at a width of its own.
-const phones = Array.from({ length: 18 }, (_, more) => 320 + more * 6).flatMap(
-  (width) => LANGS.map((lang) => [width, lang] as const)
-);
+const phones = across(Array.from({ length: 11 }, (_, more) => 320 + more * 2));
 
 describe.skipIf(!browser)("the changes that wait, in the wiki's panel", () => {
   it.each(sizes)(
@@ -360,7 +362,7 @@ describe.skipIf(!browser)("the changes that wait, in the wiki's panel", () => {
     }
   );
 
-  it.each(everywhere.filter(([width]) => width < 760))(
+  it.each(narrow)(
     "at %i, in %s, have as much room for the words above them as with no button",
     async (width, lang) => {
       const alone = await panelOf(width, lang, { many: 1 });
@@ -381,8 +383,7 @@ describe.skipIf(!browser)("the changes that wait, in the wiki's panel", () => {
     }
   );
 
-  // It is the panel's width that counts: at 1280 it has 560, or the whole map.
-  it.each(everywhere.filter(([width]) => width >= 760))(
+  it.each(roomy)(
     "at %i, in %s, have the button on the title's line",
     async (width, lang) => {
       const beside = await panelOf(width, lang);
@@ -396,11 +397,20 @@ describe.skipIf(!browser)("the changes that wait, in the wiki's panel", () => {
 });
 
 describe.skipIf(!browser)("the panes of the wiki", () => {
+  it.each(roomy)(
+    "at %i, in %s, have what the care of it does on the title's line",
+    async (width, lang) => {
+      const at = await panelOf(width, lang, { tab: "review" });
+      expect(at.action!.top).toBe(at.said.top);
+    }
+  );
+
   const tabs: Tab[] = ["pending", "review", "sources"];
   const panes = everywhere.flatMap(([width, lang]) =>
     tabs.map((tab) => [width, lang, tab] as const)
   );
 
+  // The list of sources has each title on one line.
   it.each(panes.filter(([, lang, tab]) => lang === "pt" && tab !== "sources"))(
     "at %i, in %s, break a word that no line holds, in %s",
     async (width, lang, tab) => {

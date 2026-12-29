@@ -11963,7 +11963,7 @@ button.wk-pill.is-on { box-shadow: 0 0 0 1.5px var(--k); background: color-mix(i
 .wk-folder { display: flex; gap: 8px; align-items: center; padding: 10px 12px; border-radius: 9px; background: var(--code-bg); font: 12.5px var(--mono); color: var(--text-2); word-break: break-all; }
 
 /* panes: waiting, sources, care */
-.wk-pane { padding: 30px 32px 40px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-content: start; overflow-wrap: anywhere; }
+.wk-pane { padding: 30px 32px 40px; display: grid; gap: 14px; align-content: start; overflow-wrap: anywhere; }
 .wk-pane-head { padding-right: 36px; }
 .wk-pane-head { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start; margin-bottom: 6px; }
 .wk-pane-head__icon { flex: none; width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent); }
