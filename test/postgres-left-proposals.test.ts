@@ -17,11 +17,21 @@ import path from "node:path";
 
 import { Client, Pool } from "pg";
 import type { PoolClient } from "pg";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 
 import { CHANNEL_NAMES_LOCK } from "../src/core/postgres/channels";
 import { openAiService } from "../src/core/postgres/openai-responses";
 import type { Transport } from "../src/core/postgres/openai-responses";
+import { canApprove } from "../src/core/postgres/tool-approvals";
+import { transaction } from "../src/core/postgres/transaction";
 import { serveChannels } from "../src/server/postgres-channels";
 import { PostgresChatPages } from "../src/server/postgres-chat";
 import { MEMBER_DEFAULTS } from "../src/shared/administration";
@@ -508,6 +518,68 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(stored(only)).resolves.toStrictEqual(REVOKED);
     });
 
+    // Nobody chose who answers: only the one agent of someone alone does, and it proposed while that held.
+    const heldBy: [
+      why: string,
+      come: (at: { boss: Page; first: Agent; id: string }) => Promise<Agent[]>,
+    ][] = [
+      [
+        "a second agent came",
+        async ({ boss, first, id }) => {
+          const second = await make(boss);
+          await members(boss, id, first, second);
+          return [second];
+        },
+      ],
+      [
+        "someone else came",
+        async () => {
+          await alone(false);
+          return await Promise.resolve([]);
+        },
+      ],
+    ];
+
+    it.each(heldBy)(
+      "ends what the only agent proposed once it leaves, though %s before",
+      async (_why, come) => {
+        const boss = await pageOf(owner);
+        const first = await make(boss);
+        await alone(true);
+        const id = await room(boss, [first], null);
+        const one = await proposed(boss, id, "Abre um canal?");
+        const named = await proposed(
+          boss,
+          id,
+          `@${first.handle} abre um canal?`
+        );
+        const stay = await come({ boss, first, id });
+        // It may still be given back: nothing is over yet.
+        await expect(stored(one)).resolves.toStrictEqual(PENDING);
+        await members(boss, id, ...stay);
+        await expect(stored(one)).resolves.toStrictEqual(REVOKED);
+        await approved(boss, named);
+      }
+    );
+
+    it("ends what the only agent proposed once, of two, the other is chosen, and not when it is", async () => {
+      const boss = await pageOf(owner);
+      const [first, second] = [await make(boss), await make(boss)];
+      await alone(true);
+      const both = async (): Promise<{ id: string; one: string }> => {
+        const id = await room(boss, [first], null);
+        const one = await proposed(boss, id, "Abre um canal?");
+        await members(boss, id, first, second);
+        return { id, one };
+      };
+      const lost = await both();
+      await answers(boss, lost.id, second);
+      await expect(stored(lost.one)).resolves.toStrictEqual(REVOKED);
+      const kept = await both();
+      await answers(boss, kept.id, first);
+      await approved(boss, kept.one);
+    });
+
     it("leaves what may still be approved: called with an @, elsewhere, or by another agent", async () => {
       const boss = await pageOf(owner);
       const bia = await pageOf(member);
@@ -870,6 +942,130 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         L("core.agentPause.paused")
       );
       await boss.call("pauseAgents", { paused: false });
+      await approved(bia, one);
+    });
+
+    it("takes an agent out with as many queries whatever waits there, and tells apart what each asked", async () => {
+      const boss = await pageOf(owner);
+      const caio = await pageOf(admin);
+      const bia = await pageOf(member);
+      const left = async (
+        ask: (id: string, gone: Agent) => Promise<string[]>
+      ): Promise<{ asked: number; made: string[] }> => {
+        const [gone, stays] = [await make(boss), await make(boss)];
+        const id = await room(boss, [gone, stays]);
+        const made = await ask(id, gone);
+        // In the change itself: what tells each person of it comes after.
+        let asked = 0;
+        const { pages } = running[0] ?? {};
+        const change = pages?.chat.changeChannel.bind(pages.chat);
+        if (pages === undefined || change === undefined) {
+          throw new Error("No server");
+        }
+        const counting = vi
+          .spyOn(pages.chat, "changeChannel")
+          .mockImplementation(async (at, edit) => {
+            await change(at, async (c) => {
+              let out: Awaited<ReturnType<typeof edit>> = [];
+              asked = await queries(async () => {
+                out = await edit(c);
+              });
+              return out;
+            });
+          });
+        try {
+          await members(boss, id, stays);
+        } finally {
+          counting.mockRestore();
+        }
+        return { asked, made };
+      };
+
+      const few = await left(async (id) => [
+        await proposed(bia, id, "Abre um canal?"),
+      ]);
+      await expect(ends(few.made)).resolves.toStrictEqual([REVOKED]);
+      const many = await left(async (id, gone) => [
+        await proposed(bia, id, "Abre um canal?"),
+        await proposed(caio, id, "Abre outro?"),
+        await proposed(bia, id, `@${gone.handle} abre mais um?`),
+        await proposed(caio, id, `@${gone.handle} abre o meu?`),
+        await proposed(boss, id, "E um para mim?"),
+        await proposed(bia, id, "E o último?"),
+      ]);
+      await expect(ends(many.made)).resolves.toStrictEqual([
+        REVOKED,
+        REVOKED,
+        PENDING,
+        PENDING,
+        REVOKED,
+        REVOKED,
+      ]);
+      expect(few.asked).toBeGreaterThan(0);
+      expect(many.asked).toBe(few.asked);
+    });
+
+    const apart: [why: string, take: (id: string) => Promise<unknown>][] = [
+      [
+        "came in again after asking",
+        async (id) =>
+          await sql.query(
+            "UPDATE conversation_people SET kept_access = false, joined_after_seq = (SELECT max(seq) FROM messages) WHERE conversation_id = $1 AND person_id = $2",
+            [id, member.id]
+          ),
+      ],
+      [
+        "may call no agent",
+        async () => {
+          await allowed("post");
+        },
+      ],
+    ];
+
+    it.each(apart)(
+      "looks at each person who asked apart, when one of them %s",
+      async (_why, take) => {
+        const boss = await pageOf(owner);
+        const caio = await pageOf(admin);
+        const bia = await pageOf(member);
+        const gone = await make(boss);
+        serial += 1;
+        const id = await boss.call<string>("createChannel", {
+          agentIds: [gone.id],
+          name: `room-${serial}`,
+          people: [admin.id, member.id],
+        });
+        await answers(boss, id, gone);
+        const hers = await proposed(bia, id, "Abre um canal?");
+        const his = await proposed(caio, id, "Abre outro?");
+        await take(id);
+        await members(boss, id);
+        // Hers couldn't be approved before either: this change isn't what took it.
+        await expect(ends([hers, his])).resolves.toStrictEqual([
+          PENDING,
+          REVOKED,
+        ]);
+      }
+    );
+
+    it("counts a proposal as one to approve only for whoever asked", async () => {
+      const boss = await pageOf(owner);
+      const bia = await pageOf(member);
+      const agent = await make(boss);
+      const one = await proposed(
+        bia,
+        await room(boss, [agent]),
+        "Abre um canal?"
+      );
+      const may = async (who: Person): Promise<boolean> =>
+        await transaction(
+          pool,
+          async (c) => await canApprove(c, who.id, one, Date.now(), {})
+        );
+      expect([await may(member), await may(owner)]).toStrictEqual([
+        true,
+        false,
+      ]);
       await approved(bia, one);
     });
 
