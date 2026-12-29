@@ -248,9 +248,17 @@ const saveSkill = (p: { expectedAt?: number; skill: Skill }): Skill => {
 };
 const setMembers = (p: AddRemove & { id: string }): void => {
   takes(p.id);
-  db.channels = db.channels.map((c) =>
-    c.id === p.id ? { ...c, members: afterChange(c.members, p, () => true) } : c
-  );
+  db.channels = db.channels.map((c) => {
+    if (c.id !== p.id) {
+      return c;
+    }
+    const { lead, ...rest } = c;
+    const members = afterChange(c.members, p, () => true);
+    // Without its lead, only who is mentioned answers.
+    return lead !== undefined && !members.includes(lead)
+      ? { ...rest, answers: "mention" as const, members }
+      : { ...c, members };
+  });
   heard(p.id);
   const now = db.channels.find((c) => c.id === p.id);
   if (now !== undefined) {
@@ -563,6 +571,28 @@ const saving = async (): Promise<void> => {
   await save();
   expect(document.activeElement).toBe(document.body);
 };
+
+// What the page says under the channels it is turned off in.
+const warning = (name: string): string =>
+  L("ui.agentPage.nobodyAnswers", { channel: name });
+const warned = (): string[] =>
+  [...at.querySelectorAll(".agent-page__pick-warning")]
+    .map((p) => p.textContent ?? "")
+    .filter((said) => said !== "");
+// Each channel as the server has it from here on.
+const channelsNow = async (...now: Conversation[]): Promise<void> => {
+  db.channels = [
+    ...db.channels.filter((c) => !now.some((n) => n.id === c.id)),
+    ...now,
+  ];
+  await settle(() => {
+    for (const conversation of now) {
+      emit({ conversation, type: "conversation" });
+    }
+  });
+};
+const led = (id: string, lead: string): Conversation =>
+  channel(id, ["books", "desk"], { answers: "lead", lead });
 
 describe("the channels and skills on an agent's page", () => {
   beforeAll(async () => {
@@ -1198,6 +1228,128 @@ describe("the channels and skills on an agent's page", () => {
     });
     expect(text()).not.toContain("greet");
     expect(text()).not.toContain(L("ui.agentPage.otherChannels"));
+  });
+
+  describe("a channel where it is the one that answers", () => {
+    afterEach(async () => {
+      await settle(() => {
+        for (const id of ["ours", "sales", "theirs"]) {
+          emit({ for: "fern", id, type: "conversation_removed" });
+        }
+      });
+    });
+
+    it("says before the save that no agent will answer there, in each one, until it is turned back", async () => {
+      await channelsNow(led("ours", "desk"), led("sales", "desk"));
+      expect(warned()).toStrictEqual([]);
+      await flip("#ours");
+      expect(warned()).toStrictEqual([warning("#ours")]);
+      await flip("#sales");
+      expect(warned()).toStrictEqual([warning("#ours"), warning("#sales")]);
+      await flip("#ours");
+      expect(warned()).toStrictEqual([warning("#sales")]);
+      expect(sent).toStrictEqual([]);
+      await click(L("ui.teams.discard"));
+      expect(warned()).toStrictEqual([]);
+    });
+
+    it("says nothing where another agent answers, or none does", async () => {
+      await channelsNow(
+        led("theirs", "books"),
+        channel("ours", ["desk"], { answers: "mention" }),
+        channel("sales", ["books", "desk"])
+      );
+      await flip("#theirs");
+      await flip("#ours");
+      await flip("#sales");
+      await flip("#buying");
+      expect(unsaved()).toBeTruthy();
+      expect(warned()).toStrictEqual([]);
+    });
+
+    it("says it where the AI had only this one to choose, for whoever sees every agent", async () => {
+      const auto = { answers: "auto", createdBy: "fern" } as const;
+      await channelsNow(
+        channel("ours", ["desk"], auto),
+        channel("sales", ["books", "desk"], auto)
+      );
+      await flip("#ours");
+      await flip("#sales");
+      expect(warned()).toStrictEqual([warning("#ours")]);
+      // To a member, there may be one there that the page isn't told of.
+      await as("member");
+      expect(editsOf("desk")).toMatchObject({ "channel:ours": false });
+      expect(warned()).toStrictEqual([]);
+    });
+
+    it("says nothing under a channel it isn't in, even one with no agent", async () => {
+      await channelsNow(channel("ours", [], { answers: "auto" }));
+      await others();
+      expect(switches()).toHaveProperty("#ours", false);
+      expect(warned()).toStrictEqual([]);
+      // Put in and out again before the save, it was never there.
+      await flip("#ours");
+      await flip("#ours");
+      expect(warned()).toStrictEqual([]);
+    });
+
+    it("says it to someone alone, whose only agent there answers though nobody chose it", async () => {
+      await settle(() => {
+        emit({ people: [person("fern", "owner")], type: "people" });
+      });
+      await flip("#buying");
+      expect(warned()).toStrictEqual([warning("#buying")]);
+      // Another one there: neither answers by itself.
+      await channelsNow(channel("buying", ["books", "desk"]));
+      expect(warned()).toStrictEqual([]);
+    });
+
+    it("reaches a screen reader, on the page before its words and with the switch", async () => {
+      await channelsNow(led("ours", "desk"));
+      const place = at.querySelector(".agent-page__pick-warning");
+      expect(place?.getAttribute("role")).toBe("status");
+      expect(switchOf("#ours").hasAttribute("aria-describedby")).toBeFalsy();
+      await flip("#ours");
+      expect(place?.textContent).toBe(warning("#ours"));
+      expect(at.contains(place)).toBeTruthy();
+      expect(switchOf("#ours").getAttribute("aria-describedby")).toBe(
+        place?.getAttribute("id")
+      );
+    });
+
+    it("lets the save go, and is gone with it", async () => {
+      await channelsNow(led("ours", "desk"));
+      await flip("#ours");
+      await save();
+      expect(sent).toStrictEqual([
+        ["setChannelMembers", { id: "ours", remove: ["desk"] }],
+      ]);
+      expect(unsaved()).toBeFalsy();
+      expect(warned()).toStrictEqual([]);
+      // It comes back as any other agent, and not as the lead.
+      await click(L("ui.agentPage.otherChannels"));
+      await flip("#ours");
+      await save();
+      await flip("#ours");
+      expect(warned()).toStrictEqual([]);
+    });
+
+    it("stays while a refused change is still to save", async () => {
+      await channelsNow(led("ours", "desk"));
+      refused.set("ours", "Not now");
+      await flip("#ours");
+      await save();
+      expect(why()).toBe("#ours: Not now");
+      expect(warned()).toStrictEqual([warning("#ours")]);
+    });
+
+    it("goes when someone else has another one answer meanwhile", async () => {
+      await channelsNow(led("ours", "desk"));
+      await flip("#ours");
+      await channelsNow(led("ours", "books"));
+      expect(unsaved()).toBeTruthy();
+      expect(warned()).toStrictEqual([]);
+    });
   });
 
   it("changes nothing of an archived agent", async () => {

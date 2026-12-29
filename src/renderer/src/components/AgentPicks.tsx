@@ -35,7 +35,7 @@ export const usePickRows = (agent: Agent, heard: boolean): AgentPickRows => {
   const skills = useStore((s) => s.skills);
   const you = useStore((s) => s.you);
   return {
-    channels: channelRows({ conversations, people, you }, agent),
+    channels: channelRows({ agents, conversations, people, you }, agent),
     services: serviceRows({ people, services, you }, agent),
     skills: skillRows({ agents, people, skills, you }, agent),
   };
@@ -103,7 +103,10 @@ const Row = ({
   onOpen: () => void;
   row: PickRow;
 }): ReactNode => {
+  const id = useId();
   const note = noteOf(agent, row);
+  const on = edits[row.key] ?? row.on;
+  const leaves = row.answersAlone && !on;
   if (!row.may) {
     return <OpenRow name={row.name} note={note} onOpen={onOpen} />;
   }
@@ -120,15 +123,22 @@ const Row = ({
       </button>
       <Toggle
         label={row.name}
-        on={edits[row.key] ?? row.on}
-        onChange={(on) => {
-          if (row.last && !on) {
+        on={on}
+        onChange={(next) => {
+          if (row.last && !next) {
             void explainLast(agent, row);
           } else {
-            editAgent(agent, asPicks([[row.key, on]]));
+            editAgent(agent, asPicks([[row.key, next]]));
           }
         }}
+        {...(leaves ? { describedBy: id } : {})}
       />
+      {/* There before its words, for a screen reader to hear them come. */}
+      {row.answersAlone && (
+        <p className="agent-page__pick-warning small" id={id} role="status">
+          {leaves && L("ui.agentPage.nobodyAnswers", { channel: row.name })}
+        </p>
+      )}
     </div>
   );
 };
