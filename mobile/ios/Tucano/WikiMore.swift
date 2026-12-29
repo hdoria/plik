@@ -243,7 +243,7 @@ struct WikiHistoryScreen: View {
     }
 
     private func by(_ who: String?) -> String {
-        switch who { case "me": String(localized: "Você"); case "outside": String(localized: "Em outro app"); case "auto": String(localized: "O curador"); case let id? where store.person(id) != nil: store.name(ofPerson: id); case let id?: store.agent(id)?.name ?? String(localized: "Um agente"); default: "" }
+        switch who { case "me": String(localized: "Você"); case "outside": String(localized: "Em outro app"); case "auto": String(localized: "O curador"); case "review": String(localized: "A revisão"); case "import": String(localized: "Veio do Obsidian"); case let id? where store.person(id) != nil: store.name(ofPerson: id); case let id?: store.agent(id)?.name ?? String(localized: "Um agente"); default: "" }
     }
 }
 

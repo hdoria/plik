@@ -995,6 +995,8 @@ export function WikiHistoryScreen({ title }: { title: string }) {
       case 'me': return t('Você');
       case 'outside': return t('Em outro app');
       case 'auto': return t('O curador');
+      case 'review': return t('A revisão');
+      case 'import': return t('Veio do Obsidian');
       case null: return '';
       default: return store.person(who) !== null ? store.name(who) : store.agent(who)?.name ?? t('Um agente');
     }
