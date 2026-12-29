@@ -198,10 +198,12 @@ describe("text sizes in the iPhone app", () => {
 
     expect(forms).toStrictEqual([
       "AgentEditor.swift: 1",
+      "AgentTransfer.swift: 1",
       "AiAccountScreens.swift: 1",
       "RoutineSources.swift: 1",
       // What it asks for, and the wait for the sign-in.
       "ServiceSheet.swift: 2",
+      "WikiMore.swift: 1",
       "WikiReview.swift: 1",
     ]);
 
@@ -214,6 +216,12 @@ describe("text sizes in the iPhone app", () => {
     expect(source).toContain("large && cut ? title : nil");
   });
 
+  it("a long title above an independently scrolling view leaves room for its body", () => {
+    const forms = read("Forms.swift");
+    expect(forms).toContain("ViewThatFits(in: .vertical)");
+    expect(forms).toContain(".frame(maxHeight: height / 3)");
+  });
+
   it("every invite sheet shows its full title when large text no longer fits in the bar", () => {
     expect(
       read("Invites.swift").match(
@@ -222,7 +230,7 @@ describe("text sizes in the iPhone app", () => {
     ).toHaveLength(3);
     const forms = read("Forms.swift");
     expect(forms).toMatch(
-      /\.safeAreaInset\(edge: \.top, spacing: 0\) \{\s+if large && cut && !scrolls \{\s+TitleInFull\(title: title\)/u
+      /\.safeAreaInset\(edge: \.top, spacing: 0\) \{\s+if large && cut && !scrolls \{\s+ViewThatFits\(in: \.vertical\) \{\s+fullTitle/u
     );
     expect(forms).toContain("SheetTitle(title: title, scrolls: false)");
   });
@@ -237,6 +245,7 @@ describe("text sizes in the iPhone app", () => {
     expect(stopped).toStrictEqual([
       // A picture.
       "Artifacts.swift: 280, alignment: .leading",
+      "Forms.swift: height / 3",
       // The messages not sent yet. With larger text it leaves room for what can be done with one.
       "Offline.swift: max(items.count == 1 ? 80 : 150, size.isAccessibilitySize ? one + line : one)",
       // A proposal over the field of its conversation.

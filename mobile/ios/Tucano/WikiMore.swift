@@ -80,8 +80,14 @@ struct WikiSourcesScreen: View {
         .task(id: "\(store.wikiRevision)\(store.phase == .live)") { guard store.phase == .live else { return }; sources = ((try? await store.request(.wikiSources, as: [WikiSource].self)) ?? []).sorted { ($0.addedAt ?? 0) > ($1.addedAt ?? 0) } }
         .sheet(isPresented: Binding(get: { reading != nil }, set: { if !$0 { reading = nil } })) {
             NavigationStack {
-                ScrollView { MarkdownView(text: reading?.text ?? "", style: .body).padding(20).frame(maxWidth: .infinity, alignment: .leading) }.background(Theme.bg)
-                    .sheetTitle(reading?.title ?? "")
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        WholeTitle()
+                        MarkdownView(text: reading?.text ?? "", style: .body)
+                    }.padding(20).frame(maxWidth: .infinity, alignment: .leading)
+                }
+                    .background(Theme.bg)
+                    .formTitle(reading?.title ?? "")
                     .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fechar") { reading = nil } } }
             }
         }

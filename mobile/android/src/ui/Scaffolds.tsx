@@ -336,9 +336,12 @@ export function Sheet({
               {confirm != null ? <BarAction title={confirm} enabled={confirmEnabled} busy={spins} doing={working ?? undefined} onClick={onConfirm} /> : null}
             </View>
           </View>
-          {/* Said whole under the bar, unless the content says it. */}
-          {larger && cut && !titleScrolls ? <TitleInFull title={title} style={{ paddingTop: 4, paddingBottom: 12 }} /> : null}
         </View>
+        {larger && cut && !titleScrolls ? (
+          <ScrollView style={{ flexGrow: 0, maxHeight: Math.max(0, (height - insets.top - keyboard) / 3) }} keyboardShouldPersistTaps="handled">
+            <TitleInFull title={title} style={{ paddingTop: 4, paddingBottom: 12 }} />
+          </ScrollView>
+        ) : null}
         <CutTitle.Provider value={larger && cut ? title : null}>
           <View style={{ flex: 1 }}>{children}</View>
         </CutTitle.Provider>

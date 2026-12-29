@@ -770,8 +770,9 @@ export function WikiSourcesScreen() {
         </View>
       </Screen>
       {reading != null ? (
-        <Sheet onDismiss={() => setReading(null)} title={reading[0]} cancel={t('Fechar')}>
+        <Sheet onDismiss={() => setReading(null)} title={reading[0]} cancel={t('Fechar')} titleScrolls>
           <ScrollView contentContainerStyle={{ padding: 20 }}>
+            <WholeTitle style={{ paddingHorizontal: 0, paddingBottom: 12 }} />
             <MarkdownView text={reading[1]} size={15} />
           </ScrollView>
         </Sheet>

@@ -82,7 +82,7 @@ describe('the whole title', () => {
       phone.fontScale = 2
       sheet()
       lay(2)
-      expect(titles().map((p) => [p.props.numberOfLines, hidden(p), p.within.some((x) => x.type === 'ScrollView')])).toEqual([[1, false, false], [undefined, true, scrolls[which]]])
+      expect(titles().map((p) => [p.props.numberOfLines, hidden(p), p.within.some((x) => x.type === 'ScrollView')])).toEqual([[1, false, false], [undefined, true, true]])
       expect(hidden(measured()!)).toBe(true)
     })
 
@@ -103,6 +103,19 @@ describe('the whole title', () => {
     })
   })
 
+  test('limits the space for a long title when the sheet body scrolls on its own', () => {
+    phone.fontScale = 2
+    const title = 'Long file title '.repeat(12) + 'final report title.pdf'
+    const preview = () => onScreen(createElement(Sheet, { onDismiss: () => {}, title }, createElement('WebView')))
+    const probe = preview().find((p) => 'onTextLayout' in p.props)!
+    ;(probe.props as { onTextLayout: (e: object) => void }).onTextLayout({ nativeEvent: { lines: Array.from({ length: 12 }) } })
+    const pieces = preview()
+    const titleScroll = pieces.find((p) => p.type === 'ScrollView')
+    expect(titleScroll?.props.style).toMatchObject({ maxHeight: expect.any(Number), flexGrow: 0 })
+    expect((titleScroll?.props.style as { maxHeight: number }).maxHeight).toBeLessThanOrEqual(800 / 3)
+    expect(pieces.find((p) => p.type === 'WebView')?.within).not.toContain(titleScroll)
+  })
+
   // A sheet told that its form says it, whose form doesn't, says it nowhere.
   test('is in the form of each sheet that leaves it there', () => {
     const screens = path.join(import.meta.dirname, '..')
@@ -110,7 +123,7 @@ describe('the whole title', () => {
       const found = readFileSync(path.join(screens, file), 'utf8').match(words)?.length ?? 0
       return found > 0 ? [[file, found]] : []
     }))
-    expect(count(/\btitleScrolls\b/g)).toEqual({ 'AgentEditor.tsx': 1, 'AiAccounts.tsx': 1, 'Connectors.tsx': 1, 'RoutineSources.tsx': 1, 'Wiki.tsx': 1 })
+    expect(count(/\btitleScrolls\b/g)).toEqual({ 'AgentEditor.tsx': 1, 'AgentTransfer.tsx': 1, 'AiAccounts.tsx': 1, 'Connectors.tsx': 1, 'RoutineSources.tsx': 1, 'Wiki.tsx': 2 })
     expect(count(/<WholeTitle\b/g)).toEqual(count(/\btitleScrolls\b/g))
   })
 })

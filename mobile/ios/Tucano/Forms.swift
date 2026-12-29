@@ -59,6 +59,7 @@ private struct SheetTitle: ViewModifier {
     let scrolls: Bool
     @Environment(\.dynamicTypeSize) private var chosen
     @State private var cut = false
+    @State private var height: CGFloat = 0
 
     func body(content: Content) -> some View {
         let large = chosen > .large
@@ -66,9 +67,15 @@ private struct SheetTitle: ViewModifier {
             .environment(\.cutTitle, large && cut ? title : nil)
             .safeAreaInset(edge: .top, spacing: 0) {
                 if large && cut && !scrolls {
-                    TitleInFull(title: title).padding(.horizontal, 20).padding(.top, 4).padding(.bottom, 12).background(Theme.bg)
+                    ViewThatFits(in: .vertical) {
+                        fullTitle
+                        ScrollView { fullTitle }
+                    }
+                    .frame(maxHeight: height / 3)
+                    .background(Theme.bg)
                 }
             }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
             .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 if large {
@@ -81,6 +88,10 @@ private struct SheetTitle: ViewModifier {
                     }
                 }
             }
+    }
+
+    private var fullTitle: some View {
+        TitleInFull(title: title).padding(.horizontal, 20).padding(.top, 4).padding(.bottom, 12)
     }
 }
 

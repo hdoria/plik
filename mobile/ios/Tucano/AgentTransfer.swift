@@ -337,6 +337,7 @@ private struct Whole: View {
         NavigationStack {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
+                    WholeTitle().padding(.bottom, 12)
                     ForEach(parts.indices, id: \.self) { i in
                         Text(verbatim: parts[i].hasSuffix("\n") ? String(parts[i].dropLast()) : parts[i]).textStyle(.detail).foregroundStyle(Theme.text).textSelection(.enabled)
                     }
@@ -344,7 +345,7 @@ private struct Whole: View {
                 .padding(20)
             }
             .background(Theme.bg)
-            .sheetTitle(oneLine(title))
+            .formTitle(oneLine(title))
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Voltar") { dismiss() } } }
         }
         .tint(Theme.accent)
