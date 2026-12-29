@@ -104,7 +104,8 @@ export async function changeInBrowser(
   );
   await shot("compare");
   await panel.getByRole("button", { name: "Versão 1" }).click();
-  const point = panel.locator(".picture__image");
+  // A key press, unlike a click, does not wait for a disabled button.
+  const point = panel.locator(".picture__image:enabled");
   await point.press("ArrowLeft");
   await point.press("Enter");
   await note("Use verde na barra de Natal");
