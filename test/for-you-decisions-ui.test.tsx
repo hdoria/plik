@@ -738,41 +738,54 @@ const reloadInto = async (conversationId: string) => {
   await go(<Reopened conversationId={conversationId} />);
 };
 
-describe("a conversation opened after a reload", { timeout: 30_000 }, () => {
-  it("doesn't fill with all they decided in For you, one after the other", async () => {
-    await opened();
-    const over: ToolProposalView[] = [];
-    for (const at of [1, 2, 3]) {
-      const id = `p${at}`;
-      const next = channel(id, at);
-      // oxlint-disable-next-line no-await-in-loop -- one after the other
-      await hear("dm", [next, ...over], listed(next));
-      // oxlint-disable-next-line no-await-in-loop -- one after the other
-      await decide(id);
-      over.unshift(made(id, at));
-      // oxlint-disable-next-line no-await-in-loop -- one after the other
-      await hear("dm", over);
-    }
-    // That page scrolls: there, each stays.
-    expect(cards()).toStrictEqual(["p1", "p2", "p3"]);
-    await reloadInto("dm");
-    expect(cards()).toStrictEqual(["p3"]);
-    expect(outcome("p3")).toBe(doneWithLink("p3"));
-  });
+describe(
+  "a conversation opened after deciding in For you",
+  { timeout: 30_000 },
+  () => {
+    it("doesn't fill with all they decided in For you, one after the other", async () => {
+      await opened();
+      const over: Record<string, ToolProposalView[]> = { dm: [], room: [] };
+      for (const [where, id, at] of [
+        ["dm", "p1", 1],
+        ["room", "r1", 2],
+        ["dm", "p2", 3],
+        ["room", "r2", 4],
+        ["dm", "p3", 5],
+        ["room", "r3", 6],
+      ] as const) {
+        const next = channel(id, at);
+        const before = over[where] ?? [];
+        // oxlint-disable-next-line no-await-in-loop -- one after the other
+        await hear(where, [next, ...before], listed(next, where));
+        // oxlint-disable-next-line no-await-in-loop -- one after the other
+        await decide(id);
+        over[where] = [made(id, at), ...before];
+        // oxlint-disable-next-line no-await-in-loop -- one after the other
+        await hear(where, over[where]);
+      }
+      // That page scrolls: there, each stays.
+      expect(cards()).toStrictEqual(["p1", "r1", "p2", "r2", "p3", "r3"]);
+      await go(<AgentReplyStatus conversationId="room" />);
+      expect(cards()).toStrictEqual(["r3"]);
+      await reloadInto("dm");
+      expect(cards()).toStrictEqual(["p3"]);
+      expect(outcome("p3")).toBe(doneWithLink("p3"));
+    });
 
-  it("still tells of one that ended with the next one already there", async () => {
-    const next = channel("p2", 2);
-    await opened(listed(issue()));
-    await decide("p1");
-    const running = issue({ state: "approved", status: "running" });
-    await hear("dm", [running]);
-    await hear("dm", [next, running], listed(next));
-    const failed = issue({ state: "approved", status: "failed" });
-    await hear("dm", [next, failed], listed(next));
-    await decide("p2");
-    await hear("dm", [made("p2", 2), failed]);
-    await reloadInto("dm");
-    expect(cards()).toStrictEqual(["p1", "p2"]);
-    expect(outcome("p1")).toBe(L("ui.toolApprovals.serviceFailed"));
-  });
-});
+    it("still tells of one that ended with the next one already there", async () => {
+      const next = channel("p2", 2);
+      await opened(listed(issue()));
+      await decide("p1");
+      const running = issue({ state: "approved", status: "running" });
+      await hear("dm", [running]);
+      await hear("dm", [next, running], listed(next));
+      const failed = issue({ state: "approved", status: "failed" });
+      await hear("dm", [next, failed], listed(next));
+      await decide("p2");
+      await hear("dm", [made("p2", 2), failed]);
+      await reloadInto("dm");
+      expect(cards()).toStrictEqual(["p1", "p2"]);
+      expect(outcome("p1")).toBe(L("ui.toolApprovals.serviceFailed"));
+    });
+  }
+);
