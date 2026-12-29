@@ -11,6 +11,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { L, setLang } from "../src/shared/lang";
 import { FIXTURE_PAGE, fixturePage, untilReady } from "./helpers/fixture-page";
+import { untilStill } from "./helpers/still-page";
 import { lost, moving, onMac, over, settled } from "./helpers/window-strips";
 import type { Point } from "./helpers/window-strips";
 
@@ -61,6 +62,8 @@ const visit = async (
       await page.goto(`${FIXTURE_PAGE}?${query.toString()}#/${at}`);
       await page.locator(".bd").getByText("Medir").waitFor();
     });
+    // The page comes up from 4 px below its place.
+    await untilStill(page);
     await check(page);
     expect(errors).toStrictEqual([]);
   } finally {
