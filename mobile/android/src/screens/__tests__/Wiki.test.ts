@@ -205,8 +205,8 @@ describe('a version of a page', () => {
     expect(phone.nav.close).toHaveBeenCalledExactlyOnceWith(Route.WikiHistory('Hours'))
   })
 
-  test('says who made it: a person by their name, an agent by its own', async () => {
-    const wrote = ['ana', 'bia', 'vera', 'gone', 'auto']
+  test('says who made it: a person by their name, an agent by its own, what no one wrote by what it was', async () => {
+    const wrote = ['ana', 'bia', 'vera', 'gone', 'auto', 'review', 'import']
     phone.store.wikiDesk = new WikiDesk({ request: async (method: string, params: Record<string, Json>) => method === 'wikiHistory' ? wrote.map((by, id) => ({ id, at: id, by, action: 'edit', after: 'x' })) : request(method, params) })
     phone.store.agent = (id: string) => (id === 'vera' ? { name: 'Vera' } : null)
     phone.store.person = (id: string) => (id === 'ana' || id === 'bia' ? { id } : null)
@@ -215,7 +215,7 @@ describe('a version of a page', () => {
     await settled()
     const said = draw().filter((p) => p.type === 'Text').map((p) => p.props.children as unknown)
     // The newest first, each after its own line of what and when.
-    expect(wrote.map((_, i) => said[2 * i + 1]).reverse()).toEqual(['Você', 'Bia', 'Vera', 'Um agente', 'O curador'])
+    expect(wrote.map((_, i) => said[2 * i + 1]).reverse()).toEqual(['Você', 'Bia', 'Vera', 'Um agente', 'O curador', 'A revisão', 'Veio do Obsidian'])
   })
 
   test('that nobody can tell came back says so in the sheet, and nothing else', async () => {
@@ -387,6 +387,14 @@ test.each([
 test('on the iPhone, a version of a page says the name of the person who made it', () => {
   const code = readFileSync(new URL('../../../../ios/Tucano/WikiMore.swift', import.meta.url), 'utf8')
   expect(code.includes('case let id? where store.person(id) != nil: store.name(ofPerson: id)')).toBe(true)
+})
+
+test.each([
+  ['review', 'A revisão'],
+  ['import', 'Veio do Obsidian'],
+])('on the iPhone, a wiki version by %s has its own name', (author, label) => {
+  const code = readFileSync(new URL('../../../../ios/Tucano/WikiMore.swift', import.meta.url), 'utf8')
+  expect(code).toContain(`case "${author}": String(localized: "${label}")`)
 })
 
 test.each(['WikiScreens.swift', 'WikiMore.swift'])('on the iPhone (%s), that a change is on its way is said no more once it is done', (file) => {

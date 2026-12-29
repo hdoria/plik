@@ -256,9 +256,9 @@ it("inviting, the iPhone's screens do what the core decides", () => {
 // The phone's language may be another one. Android's follow the app's by themselves (L10n.locale).
 it("inviting, the iPhone's screens say every date in the language of the account", () => {
   const screen = readFileSync(join(mobile, 'ios/Tucano/Invites.swift'), 'utf8')
-  const dates = screen.split('\n').filter((line) => /\.formatted\(|DateFormatter|style: \.(?:date|time|relative)/.test(line))
+  const dates = screen.split('\n').filter((line) => /\.(?:said|formatted)\(|DateFormatter|style: \.(?:date|time|relative)/.test(line))
   expect(dates).toHaveLength(2)
-  expect(dates.filter((line) => !line.includes('.locale(Spoken.shared.locale))'))).toEqual([])
+  expect(dates.filter((line) => !line.includes('.said('))).toEqual([])
 })
 
 it.each([
@@ -587,7 +587,7 @@ it.each([
 // The rule is the Core's (RoutineForm.nextRun), and Android's screen is drawn (RoutineEditor.test.ts).
 it("on the iPhone, an advanced schedule's next run is the one the core says, and no other", () => {
   const editor = readFileSync(join(mobile, 'ios/Tucano/RoutineEditor.swift'), 'utf8')
-  expect(editor).toMatch(/if form\.keepsSchedule \{\s+Section\("Quando"\) \{\s+Text\("Este agendamento avançado[^\n]*\n\s+if let at = form\.nextRun\(fields\) \{ Text\(Date\(timeIntervalSince1970: at \/ 1000\)\.formatted\(\)\) \}\n/)
+  expect(editor).toMatch(/if form\.keepsSchedule \{\s+Section\("Quando"\) \{\s+Text\("Este agendamento avançado[^\n]*\n\s+if let at = form\.nextRun\(fields\) \{ Text\(Date\(timeIntervalSince1970: at \/ 1000\)\.said\(\)\) \}\n/)
   expect(editor).not.toContain('nextAt')
 })
 
@@ -628,7 +628,7 @@ it('the ways into the wiki, the memory, the skills and the routines go with them
   expect(team).toMatch(/\.\.\.\(store\.has\('wiki'\) \? \[t\('Wiki'\)\] : \[\]\)/)
   expect(screens).toMatch(/\(store\.has\(\.wiki\) \? \[String\(localized: "Wiki"\)\] : \[\]\)/)
   expect(readFileSync(join(mobile, 'android/src/app/Root.tsx'), 'utf8')).toMatch(/if \(area !== null && !store\.has\(area\)\) return <NotServed /)
-  expect(root).toMatch(/if let area = route\.area, !store\.has\(area\) \{ NotServed\(\) \}/)
+  expect(root).toMatch(/if let area = route\.area, !store\.has\(area\) \{\s+NotServed\(\)\.lineNotice\(at: \.bottom\)\s+\}/)
 })
 
 // What the Core decides has its tests there (PreferencesTests.swift). That the app asks it, and when, is read here.

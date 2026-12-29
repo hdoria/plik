@@ -1,5 +1,6 @@
 // What a page may send while the agent drives, told by the request itself: a
 // page can call its button anything (docs/adr/0017).
+import { cut } from "../../shared/cut.ts";
 import { CUT } from "./typed-secrets.ts";
 import { list, record, text } from "./values.ts";
 
@@ -95,9 +96,9 @@ export function describeWrite(request: Record<string, unknown>): Write {
     fields: [...new Set(names)]
       .filter((name) => name !== "")
       .slice(0, MOST_FIELDS)
-      .map((name) => name.slice(0, CUT.words)),
-    method: text(request.method).slice(0, CUT.words),
-    url: `${url.origin}${url.pathname}`.slice(0, CUT.url),
+      .map((name) => cut(name, CUT.words).text),
+    method: cut(text(request.method), CUT.words).text,
+    url: cut(`${url.origin}${url.pathname}`, CUT.url).text,
   };
 }
 
