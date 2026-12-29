@@ -38,7 +38,7 @@ const LOOKS = [...SKINS, "desktop"].flatMap((skin) =>
 
 const visit = async (
   check: (page: Page) => Promise<void>,
-  width = 1400
+  { search = "", width = 1400 } = {}
 ): Promise<void> => {
   const page = await browser!.newPage({
     // Two dots to a pixel: half a pixel of a line is one of them.
@@ -52,7 +52,7 @@ const visit = async (
   try {
     await serve(page.context());
     await untilReady(page, "to-do", async () => {
-      await page.goto(FIXTURE_PAGE);
+      await page.goto(`${FIXTURE_PAGE}?${search}`);
       await page.waitForSelector('[data-card="t:water"]');
     });
     await check(page);
@@ -68,7 +68,8 @@ interface Edge {
   left: Color[];
   top: Color[];
 }
-const AROUND = 8;
+// The line, and not that of the card above.
+const AROUND = 5;
 // Past the round corner.
 const ALONG = 24;
 const INSIDE = 6;
@@ -113,15 +114,20 @@ const edgeOf = async (page: Page, card: string): Promise<Edge> => {
     }
   );
 };
+const wear = async (
+  page: Page,
+  look: { skin: string; theme: string }
+): Promise<void> => {
+  await page.evaluate((to) => {
+    Object.assign(document.documentElement.dataset, to);
+  }, look);
+  await untilStill(page);
+};
 const inEveryLook = async (page: Page, card: string): Promise<Edge[]> => {
   const edges: Edge[] = [];
   for (const look of LOOKS) {
     // oxlint-disable-next-line no-await-in-loop -- one look at a time
-    await page.evaluate(({ skin, theme }) => {
-      Object.assign(document.documentElement.dataset, { skin, theme });
-    }, look);
-    // oxlint-disable-next-line no-await-in-loop -- one look at a time
-    await untilStill(page);
+    await wear(page, look);
     // oxlint-disable-next-line no-await-in-loop -- one look at a time
     edges.push(await edgeOf(page, card));
   }
@@ -140,22 +146,33 @@ const contrast = (one: Color, other: Color): number => {
 };
 // What can be told apart from what is beside it, by who sees less (WCAG 1.4.11).
 const SEEN = 3;
-// How many lines the card has now, on its way in, that it had not before. A line is seen both over what was there and
-// over the card.
-const linesOf = (now: Color[], before: Color[]): number =>
-  now
-    .map(
-      (color, at) =>
-        contrast(color, before[at]!) >= SEEN &&
-        contrast(color, before.at(-1)!) >= SEEN
-    )
-    .filter((isLine, at, all) => isLine && all[at - 1] !== true).length;
-// The looks in which the card has any other number of lines around it than this one.
-const without = (lines: number, now: Edge[], before: Edge[]): string[] =>
-  LOOKS.flatMap(({ skin, theme }, at) =>
+// How thick each line is, in dots, that the card has now on its way in and had not before. A line is seen both over what
+// was there and over the card.
+const linesOf = (now: Color[], before: Color[]): number[] => {
+  const lines: number[] = [];
+  let thick = 0;
+  for (const [at, color] of now.entries()) {
+    const isLine =
+      contrast(color, before[at]!) >= SEEN &&
+      contrast(color, before.at(-1)!) >= SEEN;
+    if (thick > 0 && !isLine) {
+      lines.push(thick);
+    }
+    thick = isLine ? thick + 1 : 0;
+  }
+  return thick > 0 ? [...lines, thick] : lines;
+};
+// Four dots, and one less where it is between two of them.
+const WHOLE = 3;
+// Where the card has any other number of lines around it than this one, or a line that is cut.
+const wrong = (lines: number, now: Edge[], before: Edge[]): string[] =>
+  now.flatMap((edge, at) =>
     (["left", "top"] as const).flatMap((side) => {
-      const drawn = linesOf(now[at]![side], before[at]![side]);
-      return drawn === lines ? [] : [`${skin} ${theme}, ${side}: ${drawn}`];
+      const drawn = linesOf(edge[side], before[at]![side]);
+      const { skin, theme } = LOOKS[at]!;
+      return drawn.length === lines && drawn.every((dots) => dots >= WHOLE)
+        ? []
+        : [`${skin} ${theme}, ${side}: ${drawn.join(" and ") || "none"}`];
     })
   );
 
@@ -190,21 +207,33 @@ const goTo = async (page: Page, card: string, key: string): Promise<void> => {
   }
   throw new Error(`${key} never got to ${card}`);
 };
-// A click with the mouse, which then goes away: under it a card is drawn in another way.
 const click = async (page: Page, card: string): Promise<void> => {
   await page.locator(`[data-card="${card}"] .bd-c-title`).click();
+};
+// Under the mouse a card is drawn in another way.
+const takeMouseAway = async (page: Page): Promise<void> => {
   await page.mouse.move(0, 0);
 };
+// From the card itself to the first button in it.
+const onButtonOf = async (page: Page, card: string): Promise<Edge[]> => {
+  await page.keyboard.press("Tab");
+  await expect(keyboard(page, card)).resolves.toBe("in it");
+  await isMarked(page, card);
+  return await inEveryLook(page, card);
+};
+// How much of its column is in sight around the card.
+const room = async (page: Page, card: string): Promise<number> =>
+  await page.locator(`[data-card="${card}"]`).evaluate((el) => {
+    const [mine, all] = [el, el.closest("[data-col]")!].map((part) =>
+      part.getBoundingClientRect()
+    );
+    return Math.min(mine!.top - all!.top, all!.bottom - mine!.bottom);
+  });
 
 const DONE = "m:q-sown";
+const DUG = "m:q-dug";
 const ROUTINE = "r:seeds";
 const WATER = "t:water";
-const KINDS = [
-  { card: WATER, kind: "a to-do" },
-  { card: "m:q-dug", kind: "one an agent is on" },
-  { card: "m:q-one", kind: "one that waits for the person" },
-  { card: DONE, kind: "one that is done" },
-];
 
 describe.skipIf(!browser)("the card the person is on", () => {
   beforeAll(async () => {
@@ -219,66 +248,102 @@ describe.skipIf(!browser)("the card the person is on", () => {
     await browser?.close();
   });
 
-  it.each(KINDS)(
-    "has a line around it while its window is open: $kind",
+  it.each([
+    { card: WATER, kind: "a to-do" },
+    { card: DUG, kind: "one an agent is on" },
+    { card: "m:q-one", kind: "one that waits for the person" },
+    { card: DONE, kind: "one that is done" },
+  ])(
+    "has one line around it with its window open, and with the keyboard on it or on a button in it: $kind",
     async ({ card }) => {
       await visit(
         async (page) => {
           const before = await inEveryLook(page, card);
-          await click(page, card);
-          await page.locator(".bd-side").waitFor();
+          await goTo(page, card, "Tab");
           await isMarked(page, card);
+          const onIt = await inEveryLook(page, card);
+          // What is done has no button.
+          const inIt = card === DONE ? [] : await onButtonOf(page, card);
+          await click(page, card);
+          await takeMouseAway(page);
+          await page.locator(".bd-side button").first().focus();
           await expect(keyboard(page, card)).resolves.toBe("elsewhere");
-          const now = await inEveryLook(page, card);
-          expect(without(1, now, before)).toStrictEqual([]);
+          await isMarked(page, card);
+          const beside = await inEveryLook(page, card);
+          expect({
+            beside: wrong(1, beside, before),
+            inIt: wrong(1, inIt, before),
+            onIt: wrong(1, onIt, before),
+          }).toStrictEqual({ beside: [], inIt: [], onIt: [] });
         },
         // The window opens over the last column, but for the start of it on a page as wide as this.
-        card === DONE ? 2700 : undefined
+        { width: card === DONE ? 2700 : 1400 }
       );
     }
   );
 
-  it.each(KINDS.filter(({ card }) => card !== DONE))(
-    "has a line around it with the keyboard on a button in it: $kind",
-    async ({ card }) => {
-      await visit(async (page) => {
-        const before = await inEveryLook(page, card);
-        await goTo(page, card, "Tab");
-        await page.keyboard.press("Tab");
-        await expect(keyboard(page, card)).resolves.toBe("in it");
-        await isMarked(page, card);
-        const now = await inEveryLook(page, card);
-        expect(without(1, now, before)).toStrictEqual([]);
-      });
-    }
-  );
-
-  it.each([...KINDS, { card: ROUTINE, kind: "a routine" }])(
-    "has one line, and not two, with the keyboard on it: $kind",
-    async ({ card }) => {
-      await visit(async (page) => {
-        const before = await inEveryLook(page, card);
-        // Tab goes past a routine.
-        await goTo(page, card, card === ROUTINE ? "ArrowDown" : "Tab");
-        await isMarked(page, card);
-        const now = await inEveryLook(page, card);
-        expect(without(1, now, before)).toStrictEqual([]);
-      });
-    }
-  );
-
-  it("has a line around it after a click that opens nothing, and none once the person leaves it", async () => {
+  it("has one around a routine, clicked or with the keyboard on it, and none once the person leaves it", async () => {
     await visit(async (page) => {
       const before = await inEveryLook(page, ROUTINE);
       await click(page, ROUTINE);
+      await takeMouseAway(page);
       await isMarked(page, ROUTINE);
-      const now = await inEveryLook(page, ROUTINE);
-      expect(without(1, now, before)).toStrictEqual([]);
+      const clicked = await inEveryLook(page, ROUTINE);
       await page.keyboard.press("ArrowUp");
       await isMarked(page, WATER);
-      const after = await inEveryLook(page, ROUTINE);
-      expect(without(0, after, before)).toStrictEqual([]);
+      const left = await inEveryLook(page, ROUTINE);
+      await page.keyboard.press("ArrowDown");
+      await isMarked(page, ROUTINE);
+      const onIt = await inEveryLook(page, ROUTINE);
+      expect({
+        clicked: wrong(1, clicked, before),
+        left: wrong(0, left, before),
+        onIt: wrong(1, onIt, before),
+      }).toStrictEqual({ clicked: [], left: [], onIt: [] });
     });
+  });
+
+  it("has all of it with the mouse still on the first card of a column", async () => {
+    await visit(async (page) => {
+      await wear(page, LOOKS[0]!);
+      const before = await edgeOf(page, DUG);
+      await click(page, DUG);
+      await isMarked(page, DUG);
+      await untilStill(page);
+      const now = await edgeOf(page, DUG);
+      expect(wrong(1, [now], [before])).toStrictEqual([]);
+    });
+  });
+
+  it("has all of it as the arrows take the column along", async () => {
+    await visit(
+      async (page) => {
+        const marked = async (): Promise<string> =>
+          await page.evaluate(
+            () =>
+              document.querySelector<HTMLElement>("[data-card].focus")?.dataset
+                .card ?? ""
+          );
+        // Down to the foot of what is in sight and past it, and then up past the top.
+        for (const [key, times] of [
+          ["ArrowDown", 16],
+          ["ArrowUp", 12],
+        ] as const) {
+          for (let press = 0; press < times; press += 1) {
+            // oxlint-disable-next-line no-await-in-loop -- one key after the other
+            await page.keyboard.press(key);
+          }
+          // oxlint-disable-next-line no-await-in-loop -- one way after the other
+          const card = await marked();
+          // Two of distance and two of line.
+          // oxlint-disable-next-line no-await-in-loop -- one way after the other
+          await expect
+            .poll(async () => await room(page, card))
+            .toBeGreaterThanOrEqual(4);
+        }
+      },
+      { search: "long" }
+    );
   });
 
   it("has none on its way with the pointer, nor in the place it left, and has it again once let go", async () => {
