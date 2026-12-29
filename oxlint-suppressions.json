@@ -17516,7 +17516,7 @@
       "count": 7
     },
     "curly": {
-      "count": 73
+      "count": 69
     },
     "eqeqeq": {
       "count": 3
@@ -17590,9 +17590,6 @@
     "react/todo": {
       "count": 1
     },
-    "require-await": {
-      "count": 1
-    },
     "require-unicode-regexp": {
       "count": 7
     },
@@ -17603,7 +17600,7 @@
       "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 74
+      "count": 72
     },
     "typescript/no-floating-promises": {
       "count": 1
@@ -17621,9 +17618,6 @@
       "count": 8
     },
     "typescript/promise-function-async": {
-      "count": 2
-    },
-    "typescript/return-await": {
       "count": 2
     },
     "typescript/strict-boolean-expressions": {
@@ -18129,12 +18123,6 @@
     "import/consistent-type-specifier-style": {
       "count": 1
     },
-    "no-sequences": {
-      "count": 1
-    },
-    "no-unused-expressions": {
-      "count": 1
-    },
     "react/button-has-type": {
       "count": 2
     },
@@ -18154,7 +18142,7 @@
       "count": 2
     },
     "typescript/no-confusing-void-expression": {
-      "count": 7
+      "count": 4
     }
   },
   "src/renderer/src/components/Dialogs.tsx": {
@@ -20689,7 +20677,7 @@
       "count": 1
     },
     "curly": {
-      "count": 13
+      "count": 12
     },
     "import/consistent-type-specifier-style": {
       "count": 7
@@ -20707,16 +20695,16 @@
       "count": 15
     },
     "no-void": {
-      "count": 5
+      "count": 4
     },
     "prefer-destructuring": {
       "count": 1
     },
     "promise/always-return": {
-      "count": 3
+      "count": 2
     },
     "promise/no-nesting": {
-      "count": 3
+      "count": 2
     },
     "promise/prefer-catch": {
       "count": 4

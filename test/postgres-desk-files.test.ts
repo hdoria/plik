@@ -700,6 +700,79 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       ]);
     }, 60_000);
 
+    it("are said of whoever was in control of them, until they are erased", async () => {
+      const one = await machine();
+      const boss = await administrator();
+      const [theirs, erased, watched, deleted] = [
+        await agent(),
+        await agent(),
+        await agent(),
+        await agent(),
+      ];
+      const by = async (
+        personId: string,
+        agentId: string,
+        step: DeskStep
+      ): Promise<void> => {
+        await desks.change(personId, { ...(await now(agentId)), step });
+      };
+      for (const agentId of [theirs, erased, deleted]) {
+        // oxlint-disable-next-line no-await-in-loop -- one desktop there at a time
+        await works(one, agentId, "a letter");
+        // oxlint-disable-next-line no-await-in-loop -- as above
+        await by(boss, agentId, "take");
+        // oxlint-disable-next-line no-await-in-loop -- as above
+        await by(boss, agentId, "close");
+        // oxlint-disable-next-line no-await-in-loop -- as above
+        await free(one);
+      }
+      // Somebody else's, which this one only opened.
+      await desks.open(boss, watched);
+      await by(owner, watched, "take");
+      await by(owner, watched, "close");
+      await free(one);
+      const idsOf = async (whose: string): Promise<string[]> => {
+        const found = await desks.takenBy(owner, whose);
+        return found.map(({ id }) => id);
+      };
+      await expect(idsOf(boss)).resolves.toHaveLength(3);
+      await desks.erase(owner, erased);
+      await agents.archive(owner, theirs, true);
+      await agents.archive(owner, deleted, true);
+      await agents.delete(owner, deleted);
+      await expect(idsOf(boss)).resolves.toStrictEqual([theirs]);
+      await expect(idsOf(owner)).resolves.toStrictEqual([watched]);
+      await expect(outcome(desks.takenBy(member, boss))).resolves.toBe(
+        "not-allowed"
+      );
+      // What somebody else kept there since isn't this one's.
+      await isEmptied(one, erased);
+      await leaves(one, erased, "a list");
+      await expect(idsOf(boss)).resolves.toStrictEqual([theirs]);
+    }, 90_000);
+
+    it("are erased at once when whoever was in control is removed", async () => {
+      // Nobody looks again by itself meanwhile.
+      await stop();
+      await start({ checkMs: 60_000 });
+      const one = await machine();
+      const boss = await administrator();
+      const agentId = await agent();
+      await works(one, agentId, "a letter");
+      await desks.change(boss, { ...(await now(agentId)), step: "take" });
+      await expect(outcome(desks.erase(owner, agentId))).resolves.toBe(
+        L("core.desks.busy")
+      );
+      await admin.removePerson(owner, boss);
+      await expect(desks.takenBy(owner, boss)).resolves.toMatchObject([
+        { id: agentId },
+      ]);
+      await desks.erase(owner, agentId);
+      await free(one);
+      await isEmptied(one, agentId);
+      await expect(desks.takenBy(owner, boss)).resolves.toStrictEqual([]);
+    }, 60_000);
+
     it("are erased when their runner comes, and are nobody's until then", async () => {
       const one = await machine();
       const agentId = await agent();

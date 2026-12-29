@@ -181,6 +181,28 @@ const heldSave = (): (() => Promise<void>) => {
   }
 }
 
+// The fields of the open to-do, and what they say.
+const titleField = (): HTMLInputElement => panel()!.querySelector<HTMLInputElement>('input.title-in')!
+const notesField = (): HTMLTextAreaElement => panel()!.querySelector('textarea')!
+const shows = (): string[] => [titleField().value, notesField().value]
+// The to-dos change on another device.
+const elsewhere = async (words: Partial<Task>): Promise<void> => {
+  await act(async () => {
+    list = list.map((t) => ({ ...t, ...words }))
+    told()
+  })
+}
+const leaveField = async (field: HTMLElement): Promise<void> => {
+  await act(async () => {
+    field.dispatchEvent(new window.Event('focusout', { bubbles: true }))
+  })
+  await flush()
+}
+const close = async (): Promise<void> => {
+  await press('Escape')
+  await flush()
+}
+
 describe('the board on PostgreSQL', () => {
   let root: ReturnType<typeof createRoot>
   const open = async (opts: { methods?: Method[]; agents?: Agent[]; service?: 'available' | 'unavailable'; tasks?: Task[]; view?: View; conversations?: unknown[] } = {}): Promise<void> => {
@@ -379,7 +401,7 @@ describe('the board on PostgreSQL', () => {
     await press('Escape')
     await flush()
     expect(panel()).toBeNull()
-    expect(of('saveTask')).toEqual([{ task: { id: 't1', title: 'Título novo', notes: '' } }])
+    expect(of('saveTask')).toEqual([{ task: { id: 't1', title: 'Título novo' } }])
     expect(card('t1')?.textContent).toContain('Título novo')
   })
 
@@ -401,7 +423,7 @@ describe('the board on PostgreSQL', () => {
       expect(card('t1').querySelector('.bd-go')!.getAttribute('aria-disabled')).toBe('true')
       await saved()
       expect(calls.filter((c) => c.method !== 'tasks')).toStrictEqual([
-        { method: 'saveTask', params: { task: { id: 't1', title: 'Título novo', notes: '' } } },
+        { method: 'saveTask', params: { task: { id: 't1', title: 'Título novo' } } },
         { method: 'startTask', params: { id: 't1' } }
       ])
       expect(state().view).toStrictEqual({ kind: 'conversation', id: 'dm-desk' })
@@ -459,7 +481,7 @@ describe('the board on PostgreSQL', () => {
       await saved()
       expect(of('startTask')).toStrictEqual([])
       await saved()
-      expect(of('saveTask')).toStrictEqual(['Título novo', 'Tarefa t1'].map((words) => ({ task: { id: 't1', title: words, notes: '' } })))
+      expect(of('saveTask')).toStrictEqual(['Título novo', 'Tarefa t1'].map((words) => ({ task: { id: 't1', title: words } })))
       expect(of('startTask')).toStrictEqual([{ id: 't1' }])
       expect(list[0]?.title).toBe('Tarefa t1')
     })
@@ -474,7 +496,7 @@ describe('the board on PostgreSQL', () => {
       await type(title, ' ')
       await startOpen()
       await saved()
-      expect(of('saveTask')).toStrictEqual([{ task: { id: 't1', title: 'Título novo', notes: '' } }])
+      expect(of('saveTask')).toStrictEqual([{ task: { id: 't1', title: 'Título novo' } }])
       expect(of('startTask')).toStrictEqual([{ id: 't1' }])
     })
 
@@ -500,6 +522,176 @@ describe('the board on PostgreSQL', () => {
     })
   })
 
+  describe('the open to-do, when it changes on another device', () => {
+    const NEWER = 'De outro aparelho'
+    const NEWER_NOTES = 'Também o sótão.'
+    beforeEach(async () => {
+      await open({ tasks: [task('t1', { agentId: 'a1', notes: 'Só o térreo.' })] })
+      await click(card('t1'))
+      calls.length = 0
+    })
+
+    it('shows its new title and details, and saves nothing when it is left', async () => {
+      await elsewhere({ title: NEWER, notes: NEWER_NOTES })
+      expect(shows()).toStrictEqual([NEWER, NEWER_NOTES])
+      await leaveField(titleField())
+      await leaveField(notesField())
+      await elsewhere({ notes: '' })
+      expect(shows()).toStrictEqual([NEWER, ''])
+      await close()
+      expect(panel()).toBeNull()
+      expect(of('saveTask')).toStrictEqual([])
+    })
+
+    it('keeps the new title when only its details are written here', async () => {
+      await elsewhere({ title: NEWER })
+      await type(notesField(), 'Só o jardim.')
+      await close()
+      expect(of('saveTask')).toStrictEqual([{ task: { id: 't1', title: NEWER, notes: 'Só o jardim.' } }])
+      expect(list[0]).toMatchObject({ title: NEWER, notes: 'Só o jardim.' })
+    })
+
+    it('keeps the new details when only its title is written here', async () => {
+      await elsewhere({ notes: NEWER_NOTES })
+      await type(titleField(), 'Título novo')
+      await close()
+      expect(of('saveTask')).toStrictEqual([{ task: { id: 't1', title: 'Título novo' } }])
+      expect(list[0]).toMatchObject({ title: 'Título novo', notes: NEWER_NOTES })
+    })
+
+    it('takes the title it has by the time its details go, after what was on its way and did not go', async () => {
+      const saved = heldSave()
+      await click(panel()!.querySelector('.bd-pick button')!)
+      await flush()
+      await type(notesField(), 'Só o jardim.')
+      await leaveField(notesField())
+      expect(of('saveTask')).toHaveLength(1)
+      await elsewhere({ title: NEWER })
+      refuseSave = 'Não consegui salvar a tarefa.'
+      await saved()
+      refuseSave = undefined
+      await saved()
+      expect(of('saveTask').at(-1)).toStrictEqual({ task: { id: 't1', title: NEWER, notes: 'Só o jardim.' } })
+      expect(list[0]?.title).toBe(NEWER)
+    })
+
+    it('leaves what is being written in it, and that is what stays', async () => {
+      await type(titleField(), 'Título n')
+      await elsewhere({ title: NEWER, notes: NEWER_NOTES })
+      expect(shows()).toStrictEqual(['Título n', NEWER_NOTES])
+      await type(titleField(), 'Título novo')
+      await elsewhere({ title: 'De novo', notes: 'De novo.' })
+      expect(shows()).toStrictEqual(['Título novo', 'De novo.'])
+      await close()
+      expect(of('saveTask')).toStrictEqual([{ task: { id: 't1', title: 'Título novo' } }])
+      expect(list[0]).toMatchObject({ title: 'Título novo', notes: 'De novo.' })
+    })
+
+    it('leaves what is written in it while the words before are being saved', async () => {
+      const saved = heldSave()
+      await type(notesField(), 'Só o jardim.')
+      await leaveField(notesField())
+      await type(notesField(), 'Só o jardim e o portão.')
+      await saved()
+      await elsewhere({ title: NEWER })
+      expect(shows()).toStrictEqual([NEWER, 'Só o jardim e o portão.'])
+      onSave = undefined
+      await close()
+      expect(of('saveTask').at(-1)).toStrictEqual({ task: { id: 't1', title: NEWER, notes: 'Só o jardim e o portão.' } })
+    })
+
+    it('follows it again once the words written here are saved', async () => {
+      await type(titleField(), 'Título novo')
+      await leaveField(titleField())
+      await elsewhere({ title: NEWER })
+      expect(shows()).toStrictEqual([NEWER, 'Só o térreo.'])
+      await type(notesField(), 'Só o jardim.')
+      await close()
+      expect(of('saveTask')).toStrictEqual([
+        { task: { id: 't1', title: 'Título novo' } },
+        { task: { id: 't1', title: NEWER, notes: 'Só o jardim.' } }
+      ])
+    })
+
+    it('takes words put back as they were for no change', async () => {
+      await type(titleField(), 'Tarefa t1!')
+      await elsewhere({ title: NEWER })
+      await type(titleField(), 'Tarefa t1')
+      await leaveField(titleField())
+      expect(shows()).toStrictEqual([NEWER, 'Só o térreo.'])
+      await close()
+      expect(of('saveTask')).toStrictEqual([])
+    })
+
+    it('goes on following it in a field whose words were put back and that was not left', async () => {
+      await type(notesField(), 'Só o térreo. E')
+      await type(notesField(), 'Só o térreo.')
+      await elsewhere({ title: NEWER, notes: NEWER_NOTES })
+      expect(shows()).toStrictEqual([NEWER, NEWER_NOTES])
+      await type(notesField(), 'Só o jardim.')
+      await close()
+      expect(of('saveTask')).toStrictEqual([{ task: { id: 't1', title: NEWER, notes: 'Só o jardim.' } }])
+    })
+
+    it('follows it in a field with only a space or a new line more, and leaves them while that field stays the same', async () => {
+      await type(titleField(), 'Tarefa t1 ')
+      await type(notesField(), 'Só o térreo.\n')
+      await elsewhere({ title: NEWER })
+      expect(shows()).toStrictEqual([NEWER, 'Só o térreo.\n'])
+      await elsewhere({ notes: NEWER_NOTES })
+      expect(shows()).toStrictEqual([NEWER, NEWER_NOTES])
+      await type(notesField(), `${NEWER_NOTES} E o portão.`)
+      await close()
+      expect(of('saveTask')).toStrictEqual([{ task: { id: 't1', title: NEWER, notes: `${NEWER_NOTES} E o portão.` } }])
+    })
+
+    it('keeps the words that could not be saved, whatever it says by then', async () => {
+      refuseSave = 'Não consegui salvar a tarefa.'
+      await type(notesField(), 'Só o jardim.')
+      await leaveField(notesField())
+      await elsewhere({ title: NEWER, notes: NEWER_NOTES })
+      expect(shows()).toStrictEqual([NEWER, 'Só o jardim.'])
+      await close()
+      expect(panel()).not.toBeNull()
+      refuseSave = undefined
+      await close()
+      expect(panel()).toBeNull()
+      expect(of('saveTask').at(-1)).toStrictEqual({ task: { id: 't1', title: NEWER, notes: 'Só o jardim.' } })
+    })
+
+    it('saves what was written since then when the words before were refused, and says why once', async () => {
+      const saved = heldSave()
+      await type(titleField(), 'Título')
+      await leaveField(titleField())
+      await type(titleField(), 'Título novo')
+      await press('Escape')
+      refuseSave = 'Não consegui salvar a tarefa.'
+      await saved()
+      expect(panel()).not.toBeNull()
+      refuseSave = undefined
+      await saved()
+      expect(panel()).toBeNull()
+      expect(of('saveTask')).toStrictEqual(['Título', 'Título novo'].map((title) => ({ task: { id: 't1', title } })))
+      expect(toasts).toStrictEqual(['Não consegui salvar a tarefa.'])
+    })
+
+    it('saves the words written in one field and then in the other, each once', async () => {
+      const saved = heldSave()
+      await type(titleField(), 'Título novo')
+      await leaveField(titleField())
+      await type(notesField(), 'Só o jardim.')
+      await leaveField(notesField())
+      await press('Escape')
+      await saved()
+      await saved()
+      expect(panel()).toBeNull()
+      expect(of('saveTask')).toStrictEqual([
+        { task: { id: 't1', title: 'Título novo' } },
+        { task: { id: 't1', title: 'Título novo', notes: 'Só o jardim.' } }
+      ])
+    })
+  })
+
   it('saves all that is written in the open to-do, also while it is being saved, before another that started takes the person to its DM', async () => {
     let answer!: (v: { conversationId: string }) => void
     onStart = async () => await new Promise((resolve) => { answer = resolve })
@@ -517,7 +709,7 @@ describe('the board on PostgreSQL', () => {
     await saved()
     expect(state().view).toStrictEqual({ kind: 'board' })
     await saved()
-    expect(of('saveTask')).toStrictEqual(['Título', 'Título novo'].map((words) => ({ task: { id: 't2', title: words, notes: '' } })))
+    expect(of('saveTask')).toStrictEqual(['Título', 'Título novo'].map((words) => ({ task: { id: 't2', title: words } })))
     expect(state().view).toStrictEqual({ kind: 'conversation', id: 'dm-desk' })
   })
 

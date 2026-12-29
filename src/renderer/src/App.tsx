@@ -313,6 +313,7 @@ export function App(): ReactNode {
         </Suspense>
         </ScreenGuard>
         {onPostgres() && <JoinedNotice />}
+        <div className="desk-hold" />
       </main>
       <CallRings />
       <CoachLayer />

@@ -441,6 +441,7 @@ export const COUNTED: Record<Method, boolean> = {
   openDesk: false,
   changeDesk: false,
   eraseDesk: false,
+  desksTaken: false,
   addRunner: false,
   checkRunner: false,
   removeRunner: false,

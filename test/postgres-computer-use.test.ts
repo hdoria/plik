@@ -1193,25 +1193,72 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(other?.proposal).not.toHaveProperty("ranCode");
     }, 60_000);
 
+    // The message that called this answer.
+    const calledBy = async (reply?: AgentReplyView): Promise<string> => {
+      const { rows } = await sql.query<{ messageId: string }>(
+        `SELECT request_id AS "messageId" FROM agent_replies WHERE id = $1`,
+        [reply?.id]
+      );
+      return rows[0]?.messageId ?? "";
+    };
+
     // Someone and an agent that may ask that service for changes, with a
     // computer only where it is asked for.
     const asking = async (s: Server, o: { computer?: boolean } = {}) => {
       const d = await desk(s, { agent: o.computer === true });
       const its = await tracker(s);
       await its.allows(d.agent.id);
-      // The person deletes the message that called this answer.
+      const edits = new PostgresMessageEdits(pool, s.chat, () => {});
+      // The person deletes the message that called this answer, or changes its
+      // words.
       const deletes = async (reply?: AgentReplyView) => {
-        const { rows } = await sql.query<{ messageId: string }>(
-          `SELECT request_id AS "messageId" FROM agent_replies WHERE id = $1`,
-          [reply?.id]
-        );
-        await new PostgresMessageEdits(pool, s.chat, () => {}).delete(
+        await edits.delete(
           d.person.id,
-          { messageId: rows[0]?.messageId ?? "" },
+          { messageId: await calledBy(reply) },
           Date.now()
         );
       };
-      return { ...d, ...its, deletes };
+      const rewords = async (words: string, reply?: AgentReplyView) => {
+        await edits.edit(
+          d.person.id,
+          { messageId: await calledBy(reply), text: words },
+          Date.now()
+        );
+      };
+      return { ...d, ...its, deletes, rewords };
+    };
+
+    // The addresses kept with an answer.
+    const pagesOf = async (
+      reply?: AgentReplyView
+    ): Promise<string[] | null> => {
+      const { rows } = await sql.query<{ pages: string[] | null }>(
+        "SELECT m.web_pages AS pages FROM agent_replies r JOIN messages m ON m.id = r.answer_id WHERE r.id = $1",
+        [reply?.id]
+      );
+      return rows[0]?.pages ?? null;
+    };
+
+    const roundsOf = async (reply?: AgentReplyView): Promise<number> => {
+      const { rowCount } = await sql.query(
+        "SELECT 1 FROM reply_receipts WHERE reply_id = $1",
+        [reply?.id]
+      );
+      return rowCount ?? 0;
+    };
+
+    // While `work` runs, no round of an answer can be written down.
+    const withoutReceipts = async (work: () => Promise<void>) => {
+      await sql.query(
+        "ALTER TABLE reply_receipts ADD CONSTRAINT refuse_receipt CHECK (false) NOT VALID"
+      );
+      try {
+        await work();
+      } finally {
+        await sql.query(
+          "ALTER TABLE reply_receipts DROP CONSTRAINT refuse_receipt"
+        );
+      }
     };
 
     it("says on what it asks of a service that it was sent a picture or a PDF", async () => {
@@ -1321,16 +1368,118 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(cameBefore(again)).toStrictEqual(READ_ONE);
     }, 60_000);
 
+    it("goes on saying so once the words that asked for the page are others", async () => {
+      const page = "https://example.com/plans";
+      const s = await server({ limits: { contextMessages: 1 } });
+      const d = await asking(s);
+      await s.agents.update(owner, d.agent.id, { web: true });
+      const read = await d.ask(
+        [calling("web_read", { url: page }), say("May I?")],
+        { text: `Read ${page}` }
+      );
+      await expect(pagesOf(read)).resolves.toStrictEqual([page]);
+      await d.rewords("What do the plans cost?", read);
+      await expect(pagesOf(read)).resolves.toBeNull();
+      const yes = await d.ask([d.propose], { text: "Yes" });
+      expect(cameBefore(yes)).toStrictEqual(READ_ONE);
+    }, 60_000);
+
+    it("says so when an earlier answer opened two web pages at once", async () => {
+      const pages = ["https://example.com/plans", "https://example.com/terms"];
+      const s = await server({ limits: { contextMessages: 1 } });
+      const d = await asking(s);
+      await s.agents.update(owner, d.agent.id, { web: true });
+      const both: Step = async (sent) => {
+        const asked = await Promise.all(
+          pages.map(async (url) => await calling("web_read", { url })(sent))
+        );
+        return { calls: asked.flatMap((a) => a.calls ?? []) };
+      };
+      const read = await d.ask([both, say("May I?")], {
+        text: `Read ${pages.join(" and ")}`,
+      });
+      await expect(pagesOf(read)).resolves.toStrictEqual(pages);
+      const yes = await d.ask([d.propose], { text: "Yes" });
+      expect(cameBefore(yes)).toStrictEqual(READ_ONE);
+      // Nor does it depend on the addresses, which go with the message.
+      await d.deletes(read);
+      const again = await d.ask([d.propose], { text: "Yes, again" });
+      expect(cameBefore(again)).toStrictEqual(READ_ONE);
+    }, 60_000);
+
+    it("says so when an earlier answer opened a web page and its rounds could not be written down", async () => {
+      const page = "https://example.com/plans";
+      const s = await server({ limits: { contextMessages: 1 } });
+      const [d, other] = [await asking(s), await asking(s)];
+      await s.agents.update(owner, d.agent.id, { web: true });
+      await withoutReceipts(async () => {
+        await other.ask([say("Hello")]);
+        const read = await d.ask(
+          [calling("web_read", { url: page }), say("May I?")],
+          { text: `Read ${page}` }
+        );
+        expect(s.sent.at(-1)).toContain("Ten a month");
+        await expect(roundsOf(read)).resolves.toBe(0);
+      });
+      const yes = await d.ask([d.propose], { text: "Yes" });
+      expect(cameBefore(yes)).toStrictEqual(READ_ONE);
+      // Where nothing was read, a round that was lost says nothing.
+      const plain = await other.ask([other.propose], { text: "Yes" });
+      expect(cameBefore(plain)).toStrictEqual(NOTHING);
+    }, 60_000);
+
+    // A server whose agents may search, and what answers its searches.
+    const searching = async (fake: Awaited<ReturnType<typeof fakeSearch>>) => {
+      const key = Buffer.from(alpha.secrets.serverKey, "base64");
+      const search = new PostgresWebSearch(pool, {
+        fetch: fake.fetch,
+        sealer: sealer(key, alpha.identity.id, "web search v1"),
+      });
+      await search.connect(owner, "search-key-that-opens-nothing-1234");
+      return await server({ limits: { contextMessages: 1 }, search });
+    };
+
+    it("says so when an earlier answer searched the web and its rounds could not be written down", async () => {
+      const fake = await fakeSearch();
+      try {
+        const s = await searching(fake);
+        const [d, failed] = [await asking(s), await asking(s)];
+        const looks = calling("web_search", { query: "plans" });
+        const asked = { searchWeb: true, text: "Find me plans" };
+        await withoutReceipts(async () => {
+          for (const [who, then] of [
+            [d, say("May I?")],
+            // One that ended with no words of its own.
+            [failed, say("")],
+          ] as const) {
+            // oxlint-disable-next-line no-await-in-loop -- they share the AI's steps
+            await s.agents.update(owner, who.agent.id, {
+              web: true,
+              webSearch: true,
+            });
+            // oxlint-disable-next-line no-await-in-loop -- they share the AI's steps
+            const read = await who.ask([looks, then], asked);
+            expect(s.sent.at(-1)).toContain("Ten a month");
+            // oxlint-disable-next-line no-await-in-loop -- they share the AI's steps
+            await expect(roundsOf(read)).resolves.toBe(0);
+            // oxlint-disable-next-line no-await-in-loop -- they share the AI's steps
+            await expect(pagesOf(read)).resolves.toBeNull();
+          }
+        });
+        for (const who of [d, failed]) {
+          // oxlint-disable-next-line no-await-in-loop -- they share the AI's steps
+          const yes = await who.ask([who.propose], { text: "Yes" });
+          expect(cameBefore(yes)).toStrictEqual(READ_ONE);
+        }
+      } finally {
+        await fake.close();
+      }
+    }, 60_000);
+
     it("says so when an earlier answer searched the web", async () => {
       const fake = await fakeSearch();
       try {
-        const key = Buffer.from(alpha.secrets.serverKey, "base64");
-        const search = new PostgresWebSearch(pool, {
-          fetch: fake.fetch,
-          sealer: sealer(key, alpha.identity.id, "web search v1"),
-        });
-        await search.connect(owner, "search-key-that-opens-nothing-1234");
-        const s = await server({ limits: { contextMessages: 1 }, search });
+        const s = await searching(fake);
         const d = await asking(s);
         await s.agents.update(owner, d.agent.id, {
           web: true,

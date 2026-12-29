@@ -176,6 +176,7 @@ private struct InviteForm: View {
         .onChange(of: now, initial: true) { _, rights in desk.follow(rights) }
         .closedOut(store) { desk.close() }
         .sharedInvite(shared, store, now)
+        .announces(shared.unsure && !shared.sending ? Self.sharedDoubt : nil)
         .task(id: tries) {
             guard store.serves("teams") else { return }
             teamsLost = false
@@ -380,8 +381,6 @@ private struct InviteForm: View {
             do {
                 if try await shared.make(draft, opened: opened, now: now, here: here, seen: link) != nil {
                     UINotificationFeedbackGenerator().notificationOccurred(.success)
-                } else if shared.unsure {
-                    AccessibilityNotification.Announcement(Self.sharedDoubt).post()
                 }
             } catch { store.problem = words(error) }
         }

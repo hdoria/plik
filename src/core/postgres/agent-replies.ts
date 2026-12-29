@@ -1832,18 +1832,20 @@ export class AgentReplies implements ChatAgents {
   // a service or of Documents it knows by itself, and it read no page: after one an answer asks for nothing
   // (docs/adr/0018-paginas-da-web.md). The receipts tell of what was asked, and of the documents of a message the server
   // read for an answer, even once the document is gone, or the page's
-  // address with the words it was in (message-edits.ts). `also`: what else counts once another looked it up. The wiki does
-  // for the internet, since what an answer quoted from it is in what may be sent out.
+  // address with the words it was in (message-edits.ts). One may not have been written (receiptFailed): what an answer
+  // searched the web for, and the pages kept with it, tell of those too. `also`: what else counts once another looked it
+  // up. The wiki does for the internet, since what an answer quoted from it is in what may be sent out.
   private async cameBefore(row: ReplyRow, { computer, documents, results, uses }: Reading, also: ReceiptEntry['tool'][] = []): Promise<{ ranCode?: true; readOutside?: true }> {
     const { rows } = await this.pool.query<{ ran: boolean; read: boolean }>(
       // Sent along with any other file, there may have been none of them. With the message deleted, nobody can tell.
       `SELECT ${askedElsewhere('run_code')} AS ran,
               ${askedElsewhere(...READS_DOCUMENTS, ...also, FILES_READ, 'service_read', 'web_read', 'web_search')}
-                OR EXISTS (SELECT 1 FROM agent_replies r WHERE r.conversation_id = $1 AND r.id <> $2 AND r.uses_network)
-                OR EXISTS (SELECT 1 FROM agent_replies r WHERE r.conversation_id = $1 AND (r.id = $2 OR r.status = 'done') AND r.chosen_files IS NOT NULL)
+                OR EXISTS (SELECT 1 FROM agent_replies r WHERE r.conversation_id = $1
+                  AND ((r.id <> $2 AND (r.uses_network OR r.web_searches IS NOT NULL)) OR ((r.id = $2 OR r.status = 'done') AND r.chosen_files IS NOT NULL)))
                 OR EXISTS (SELECT 1 FROM agent_replies r
                 WHERE r.conversation_id = $1 AND (r.id = $2 OR r.status = 'done') AND ${FILES_WENT}
-                  AND (SELECT count(*) = 0 OR bool_or(f.kind IN ('image', 'pdf')) FROM message_attachments f WHERE f.message_id = r.request_id)) AS read`,
+                  AND (SELECT count(*) = 0 OR bool_or(f.kind IN ('image', 'pdf')) FROM message_attachments f WHERE f.message_id = r.request_id))
+                OR EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = $1 AND m.web_pages IS NOT NULL) AS read`,
       [row.conversation_id, row.id]
     )
     const ran = computer?.ran === true || rows[0]?.ran === true
