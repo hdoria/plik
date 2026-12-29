@@ -58797,7 +58797,7 @@
       "count": 1
     },
     "vitest/require-mock-type-parameters": {
-      "count": 2
+      "count": 1
     }
   },
   "test/servers-files.test.ts": {
