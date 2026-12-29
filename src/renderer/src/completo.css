@@ -591,6 +591,7 @@ button.in-room__row:is(:hover, [aria-expanded='true']) {
 }
 
 /* ---------- an agent's page (AgentHero.tsx) ---------- */
+/* What goes over the face goes over nothing outside: hence `isolation`. */
 .agent-hero {
   max-width: 780px;
   margin-bottom: 24px;
@@ -626,10 +627,10 @@ button.in-room__row:is(:hover, [aria-expanded='true']) {
   z-index: 1;
   height: auto;
   min-height: 30px;
+  background: var(--panel);
   white-space: normal;
 }
 .agent-hero__band :is(.save-state.is-error, .field__error) {
-  background: var(--panel);
   color: var(--danger);
 }
 .agent-hero__band :is(.agent-hero__back, .agent-hero__more) {
