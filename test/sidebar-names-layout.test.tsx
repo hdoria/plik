@@ -133,7 +133,7 @@ let stage = "";
 let caseBegan = 0;
 const reached = (step: string): void => {
   const seconds = (performance.now() - caseBegan) / 1000;
-  stage = `${step}, ${seconds.toFixed(1)} s into the case`;
+  stage = `${step}, since ${seconds.toFixed(1)} s into the case`;
 };
 beforeEach(({ onTestFailed }) => {
   stage = "";
