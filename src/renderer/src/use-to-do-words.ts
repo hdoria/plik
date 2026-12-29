@@ -15,25 +15,27 @@ interface Written {
   over: string;
   text: string;
 }
-type Words = Partial<Record<Field, Written>>;
+type Words = Partial<Record<Field, Written | undefined>>;
 
 const NOTHING: Words = {};
-// The spaces around a title are never kept.
-const isWritten = (field: Field, words: Written | undefined): boolean =>
-  words !== undefined &&
-  (field === "title"
-    ? words.text.trim() !== words.over.trim()
-    : words.text !== words.over);
+// As the server keeps it: no spaces around it, and one at a time in a title.
+const tidy = (field: Field, text: string): string =>
+  (field === "title" ? text.replaceAll(/\s+/gu, " ") : text).trim();
+const isWritten = (field: Field, { over, text }: Written): boolean =>
+  tidy(field, text) !== tidy(field, over);
+// While the keyboard is in the field, the space just typed after a word stays for the next one, though it isn't kept.
+const stays = (field: Field, words: Written, at: Element | null): boolean =>
+  isWritten(field, words) ||
+  (at === document.activeElement && words.text !== tidy(field, words.text));
 // An empty title keeps the one there is.
-const toSave = (words: Words): Pick<Partial<TaskInput>, Field> => {
-  const title = isWritten("title", words.title) ? words.title?.text.trim() : "";
-  return {
-    ...(title === undefined || title === "" ? {} : { title }),
-    ...(words.notes && isWritten("notes", words.notes)
-      ? { notes: words.notes.text }
-      : {}),
-  };
-};
+const toSave = ({ notes, title }: Words): Pick<Partial<TaskInput>, Field> => ({
+  ...(title && isWritten("title", title) && title.text.trim() !== ""
+    ? { title: tidy("title", title.text) }
+    : {}),
+  ...(notes && isWritten("notes", notes)
+    ? { notes: tidy("notes", notes.text) }
+    : {}),
+});
 const isSaved = (words: Words): boolean =>
   Object.keys(toSave(words)).length === 0;
 
@@ -60,9 +62,10 @@ export const useToDoWords = (
   const saving = useRef<{ done: Promise<boolean>; words: Words } | null>(null);
   const titleRef = useRef<HTMLInputElement>(null);
   const notesRef = useRef<HTMLTextAreaElement>(null);
+  const now = { notes: t.notes ?? "", title: t.title };
   const shown = {
-    notes: written.notes?.text ?? t.notes ?? "",
-    title: written.title?.text ?? t.title,
+    notes: written.notes?.text ?? now.notes,
+    title: written.title?.text ?? now.title,
   };
 
   const keep = (words: Words): void => {
@@ -71,27 +74,23 @@ export const useToDoWords = (
   };
   const write = (field: Field, text: string): void => {
     const over = unsaved.current[field]?.over ?? shown[field];
-    keep({ ...unsaved.current, [field]: { over, text } });
+    // Put back as the to-do is, with nothing on its way that would change it, there is nothing written.
+    const none = !saving.current && text === now[field];
+    keep({ ...unsaved.current, [field]: none ? undefined : { over, text } });
   };
-  // A field with nothing left to save shows the to-do again. Not the one with the keyboard: what it says would change
-  // under the person's hands, if only for the space they just typed after a word.
+  // A field with nothing left to save shows the to-do again.
   const settle = ({ notes, title }: Words): void => {
-    const at = document.activeElement;
     keep({
-      ...(notes && (isWritten("notes", notes) || at === notesRef.current)
-        ? { notes }
-        : {}),
-      ...(title && (isWritten("title", title) || at === titleRef.current)
-        ? { title }
-        : {}),
+      ...(notes && stays("notes", notes, notesRef.current) ? { notes } : {}),
+      ...(title && stays("title", title, titleRef.current) ? { title } : {}),
     });
   };
 
   const send = async (): Promise<boolean> => {
     const sent = toSave(unsaved.current);
-    const kept = await save((now) => ({
-      id: now.id,
-      title: now.title,
+    const kept = await save((asItIs) => ({
+      id: asItIs.id,
+      title: asItIs.title,
       ...sent,
     }));
     saving.current = null;

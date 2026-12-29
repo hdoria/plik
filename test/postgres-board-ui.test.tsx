@@ -623,6 +623,16 @@ describe('the board on PostgreSQL', () => {
       expect(of('saveTask')).toStrictEqual([])
     })
 
+    it('goes on following it with the keyboard in a field whose words were put back', async () => {
+      await type(notesField(), 'Só o térreo. E')
+      await type(notesField(), 'Só o térreo.')
+      await elsewhere({ title: NEWER, notes: NEWER_NOTES })
+      expect(shows()).toStrictEqual([NEWER, NEWER_NOTES])
+      await type(notesField(), 'Só o jardim.')
+      await close()
+      expect(of('saveTask')).toStrictEqual([{ task: { id: 't1', title: NEWER, notes: 'Só o jardim.' } }])
+    })
+
     it('keeps the words that could not be saved, whatever it says by then', async () => {
       refuseSave = 'Não consegui salvar a tarefa.'
       await type(notesField(), 'Só o jardim.')

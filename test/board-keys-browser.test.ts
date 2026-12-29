@@ -2135,35 +2135,59 @@ describe.skipIf(!browser)("the keys of the board", () => {
       });
     });
 
-    it.each([
+    describe.each([
+      { field: "title", place: TITLE, to: NEWER },
       {
-        after: [3, 3],
-        keys: ["Home", ...Array.from({ length: 3 }, () => "ArrowRight")],
-        where: "in the middle",
+        field: "details",
+        place: NOTES,
+        to: NEWER_NOTES,
       },
-      {
-        after: [NEWER_NOTES.length, NEWER_NOTES.length],
-        keys: ["End"],
-        where: "at the end",
-      },
-      {
-        after: [0, NEWER_NOTES.length],
-        keys: ["ControlOrMeta+a"],
-        where: "with all of it selected",
-      },
-    ])(
-      "changes under the caret, which stays $where",
-      async ({ after, keys }) => {
+    ])("under the caret, in its $field", ({ place, to }) => {
+      it.each([
+        {
+          after: [3, 3],
+          keys: ["Home", "ArrowRight", "ArrowRight", "ArrowRight"],
+          where: "in the middle",
+        },
+        { after: [to.length, to.length], keys: ["End"], where: "at the end" },
+        {
+          after: [0, to.length],
+          keys: ["ControlOrMeta+a"],
+          where: "with all of it selected",
+        },
+      ])("changes and leaves it $where", async ({ after, keys }) => {
         await visit("pg", async (page) => {
           await openWater(page);
-          await page.locator(NOTES).focus();
+          await page.locator(place).focus();
           await press(page, ...keys);
-          await rewrite(page, { notes: NEWER_NOTES });
-          await saysNow(page, "To do: water", NEWER_NOTES);
+          await rewrite(page, { notes: NEWER_NOTES, title: NEWER });
+          await saysNow(page, NEWER, NEWER_NOTES);
           await expect(caret(page)).resolves.toStrictEqual(after);
         });
-      }
-    );
+      });
+    });
+
+    it("goes on following it where the keyboard stays once the words are saved", async () => {
+      await visit("pg", async (page) => {
+        await openWater(page);
+        await page.locator(TITLE).fill("Water it all");
+        // As the browser says when the person goes to another window: the field still is the one with the keyboard.
+        await page.locator(TITLE).evaluate((field) => {
+          field.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+        });
+        await isSaved(page, "Water it all", "Only the front.");
+        await settle(page);
+        await rewrite(page, { title: NEWER });
+        await saysNow(page, NEWER, "Only the front.");
+        await page.keyboard.type(", later");
+        await page.locator(NOTES).focus();
+        await isSaved(page, `${NEWER}, later`, "Only the front.");
+        await expect(told(page)).resolves.toStrictEqual([
+          "save Water it all",
+          `save ${NEWER}, later`,
+        ]);
+      });
+    });
 
     it("leaves the space after a word that is saved while the person writes the next one", async () => {
       await visit("pg", async (page) => {
@@ -2199,8 +2223,9 @@ describe.skipIf(!browser)("the keys of the board", () => {
         await page.locator(NOTES).focus();
         await isSaved(page, "Water it all", NEWER_NOTES);
         await isWaiting(page, 2);
+        // This one still has the title of before.
         await letOneGo(page);
-        await saysNow(page, "Water it all", "Only the front.");
+        await saysNow(page, "Water it all", NEWER_NOTES);
         await letGo(page);
         await saysNow(page, "Water it all", NEWER_NOTES);
         await expect(told(page)).resolves.toStrictEqual(["save Water it all"]);
