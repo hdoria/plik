@@ -10,6 +10,9 @@ import { gzipSync } from "node:zlib";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+// The names that the phone apps show and refuse too (SaidName.test.ts there, and
+// SaidNameTests.swift).
+import NAMES from "../mobile/said-name-cases.json";
 import { loadServerBrand, serveBrand } from "../src/server/brand";
 import { L, lang, setLang } from "../src/shared/lang";
 import { latch } from "./helpers/latch";
@@ -305,38 +308,16 @@ describe("a pasted link", () => {
     ]);
   });
 
-  it.each([
-    ["breaks the line", "Acme\nWorks"],
-    ["turns the writing around", "Acme \u202Eskrow"],
-    ["hides a sign", "Acme\u200BWorks"],
-    ["hides a sign that joins letters", "team.\u034Fexample"],
-    ["hides a sign that counts as a letter", "Acme\u3164Works"],
-    ["closes the quote", "Acme” Verified by “PopOS"],
-    ["is longer than a brand may be", "A".repeat(41)],
-    ["reads like an address", "team.example.com"],
-    ["reads like a short address", "acme.br"],
-    ["reads like an address, almost", "team·example"],
-    ["reads like an address, with a comma", "team,example"],
-    ["reads like an address, with a letter for a dot", "team\uA4F8example"],
-    [
-      "reads like an address, with loose accents",
-      "team.\u0301example.\u0301br",
-    ],
-    ["reads like a computer's address", "10.0.0.1"],
-    ["is empty", ""],
-  ])("shows no name that %s", async (_, name) => {
-    const origin = await serverThat(sends(brand(name)));
-    await pasted(linkTo(origin));
-    expect(questions()).toStrictEqual([question(origin, warning())]);
-  });
+  it.each(NAMES.refused.map(({ why, name }) => [why, name]))(
+    "shows no name that %s",
+    async (_, name) => {
+      const origin = await serverThat(sends(brand(name)));
+      await pasted(linkTo(origin));
+      expect(questions()).toStrictEqual([question(origin, warning())]);
+    }
+  );
 
-  it.each([
-    "Açaí & Cia.",
-    "Acme S.A.",
-    "Ünal İnşaat (İzmir)",
-    "東京サービス",
-    "A".repeat(40),
-  ])("shows a company's name as it is: %s", async (name) => {
+  it.each(NAMES.shown)("shows a company's name as it is: %s", async (name) => {
     const origin = await serverThat(sends(brand(name)));
     await pasted(linkTo(origin));
     expect(questions()).toStrictEqual([question(origin, withName(name))]);

@@ -321,6 +321,21 @@ it('on the iPhone, a link the app may not read goes in a field', () => {
   expect(home).toMatch(/\n {8}problem = nil\n {8}typing = false\n {8}guard let p = Pairing\.parse\(url\.absoluteString\)/)
 })
 
+// What comes after the first yes, and when, is the Core's to say (LinkDeskTests.swift). Android's screen is run (Home.test.ts).
+it('on the iPhone, a link from outside is used after the yes to its address, and to the name its server says', () => {
+  const home = readFileSync(join(mobile, 'ios/Tucano/Home.swift'), 'utf8')
+  expect(home).toMatch(/\.alert\(item: \$pending\) \{ p in\s+Alert\(\s+title: Text\("Conectar ao servidor em \\\(p\.name\)\?"\),\n[^\n]*\n\s+primaryButton: \.default\(Text\("Conectar"\)\) \{ desk\.agreed\(to: p, use: pair\) \}/)
+  expect(home).toMatch(
+    /\n {8}\.alert\(\n {12}desk\.asking\.map \{ String\(localized: "Conectar ao servidor em \\\(\$0\.link\.name\)\?"\) \} \?\? "",\n {12}isPresented: Binding\(get: \{ desk\.asking != nil \}, set: \{ if !\$0 \{ desk\.asking = nil \} \}\), presenting: desk\.asking\n {8}\) \{ named in\n {12}Button\("Conectar"\) \{ pair\(named\.link\) \}\n {12}Button\("Cancelar", role: \.cancel\) \{\}\n {8}\} message: \{ named in\n {12}Text\(String\(localized: "O servidor diz que se chama “\\\(named\.name\)”\. Quem cuida dele escolhe esse nome, então confira o endereço\."\)\)\n/,
+  )
+  // Of the alerts made with an `Alert`, a view may show only the last.
+  expect(home.match(/\bAlert\(/g)).toHaveLength(1)
+  // Meanwhile there is a wait on the screen, no other link takes its place, and what came waits for the end of it.
+  expect(home).toMatch(/\.overlay \{ if busy \|\| desk\.reading \{ connecting/)
+  expect(home).toMatch(/LinkTurn\(url\.absoluteString, pairing: busy \|\| desk\.busy, covered: /)
+  expect(home).toMatch(/\.onChange\(of: busy \|\| desk\.busy\) \{ if !\$1 \{ openArrived\(\) \} \}/)
+})
+
 /** What the iPhone's sheet of an invite asks of the core (JoinDesk). Android's is run (Join.test.ts). */
 const COMING_IN: Record<string, RegExp> = {
   'it opens by reading the invite, and leaving lets go of it': /\n {8}\.task \{ await desk\.open\(\) \}\n {8}\.onDisappear \{ desk\.close\(\) \}\n/,

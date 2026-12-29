@@ -26,6 +26,7 @@ import { useOpening } from '../app/Notifications'
 import { RootView } from '../app/Root'
 import { redeemErrorWords, useServers, type Server, type Servers } from '../app/Servers'
 import { SignInReturn, whenRead, whereToFinish } from '../core/Connections'
+import { LinkDesk } from '../core/LinkDesk'
 import { Agent } from '../core/Models'
 import { Pairing } from '../core/Pairing'
 import { AgentFace } from '../ui/Components'
@@ -81,11 +82,14 @@ export function Home({ servers }: { servers: Servers }) {
   const [pasteAfterScan, setPasteAfterScan] = useState(false) // or "Colar um link" there
   const [problem, setProblem] = useState<HomeProblem | null>(null)
   const [inviting, setInviting] = useState<Pairing | null>(null) // an invite: a name first, then in
-  const [pending, setPending] = useState<Pairing | null>(null) // a link that came from outside: asked about first
+  const [pending, setPending] = useState<Pairing | null>(null) // a link that came from outside: asked about first, by its address
   const [arrived, setArrived] = useState<string | null>(null) // a link from outside while a cover was up: read once it's closed
   const [returned, setReturned] = useState<SignInReturn | null>(null) // back from a service's sign-in, for the open Tucano to finish
   const [busy, setBusy] = useState(false) // a code being traded at the server
   const busyNow = useRef(false) // the same, at once (two taps in one frame)
+  const [, redraw] = useState(0)
+  const [desk] = useState(() => new LinkDesk(() => redraw((n) => n + 1))) // the link from outside, once the person agreed to its address
+  const underWay = busy || desk.busy
 
   const active = list.find((s) => s.id === current) ?? (list.length === 1 ? list[0] : null)
 
@@ -142,7 +146,7 @@ export function Home({ servers }: { servers: Servers }) {
 
   /** A link from outside. Over the camera or an invite, that closes first, and the link is read after. */
   const opened = (url: string) => {
-    const when = whenRead(url, { pairing: busyNow.current, covered: scanning || inviting != null })
+    const when = whenRead(url, { pairing: busyNow.current || desk.busy, covered: scanning || inviting != null })
     if (when === 'never') return
     if (when === 'after') {
       setArrived(url)
@@ -242,8 +246,8 @@ export function Home({ servers }: { servers: Servers }) {
     if (inviting == null) openArrived()
   }, [inviting]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    if (!busy) openArrived()
-  }, [busy]) // eslint-disable-line react-hooks/exhaustive-deps
+    if (!underWay) openArrived()
+  }, [underWay]) // eslint-disable-line react-hooks/exhaustive-deps
   // A server added or forgotten: with none open, the newest opens.
   const seen = useRef(list)
   useEffect(() => {
@@ -269,6 +273,7 @@ export function Home({ servers }: { servers: Servers }) {
     }
   }, [openingServer]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  const named = desk.asking
   const s = active
   const token = s != null ? servers.token(s) : null
   let content: ReactNode
@@ -326,7 +331,7 @@ export function Home({ servers }: { servers: Servers }) {
             onDismiss={() => setInviting(null)}
           />
         ) : null}
-        <Appear visible={busy} how="fade">
+        <Appear visible={busy || desk.reading} how="fade">
           <Connecting />
         </Appear>
       </View>
@@ -336,7 +341,17 @@ export function Home({ servers }: { servers: Servers }) {
           message={t('Esse link dá acesso a um servidor: quem tem o link controla os agentes de lá. Conecte só se foi você quem criou esse servidor ou se confia em quem mandou.')}
           action={t('Conectar')}
           onDismiss={() => setPending(null)}
-          onConfirm={() => pair(pending)}
+          onConfirm={() => void desk.agreed(pending, pair)}
+        />
+      ) : null}
+      {named != null ? (
+        <Confirm
+          key="named"
+          title={t('Conectar ao servidor em %@?', named.link.name)}
+          message={t('O servidor diz que se chama “%@”. Quem cuida dele escolhe esse nome, então confira o endereço.', named.name)}
+          action={t('Conectar')}
+          onDismiss={() => desk.answered()}
+          onConfirm={() => pair(named.link)}
         />
       ) : null}
       {problem != null ? <Notice title={problem.title} message={problem.text} onDismiss={() => setProblem(null)} /> : null}

@@ -1,5 +1,5 @@
 /** How long a card stays as it is before it takes a decision, in milliseconds. */
-const SETTLING = 600
+export const SETTLING = 600
 
 /**
  * Whether a card has been where it is long enough to be the one a tap was meant for. When one is decided the next takes
