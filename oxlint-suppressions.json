@@ -12078,9 +12078,6 @@
     "require-unicode-regexp": {
       "count": 1
     },
-    "typescript/consistent-return": {
-      "count": 1
-    },
     "typescript/promise-function-async": {
       "count": 1
     },
@@ -29666,9 +29663,6 @@
     },
     "require-await": {
       "count": 2
-    },
-    "typescript/no-confusing-void-expression": {
-      "count": 1
     },
     "typescript/no-unnecessary-type-assertion": {
       "count": 1

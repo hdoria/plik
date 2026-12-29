@@ -705,6 +705,8 @@ export interface Inbox {
   limits?: InboxLimit[]
   // The team's room for files, nearly full, for the same people and in the same way (PostgreSQL).
   fileRoom?: InboxFileRoom
+  // What waits in the wiki, for whoever decides there (PostgreSQL).
+  wiki?: InboxWiki
   joined?: { personId: string; at: number; restored?: boolean }[] // whoever came in with an invite I made, in the last 14 days, until I dismiss it
 }
 
@@ -728,6 +730,23 @@ export interface InboxLimit {
   limit: number
   used: number
   short?: true
+}
+
+// The changes proposed to the wiki that wait: `total` of them, of which the newest are listed.
+export interface InboxWiki {
+  total: number
+  newest: InboxWikiChange[]
+}
+
+// One of them, without what it writes. `pages`: the titles of the first ones it changes, and `more` how many others.
+// `source`: the title of what it came from. `conflict`: a page changed since, so it can only be refused or asked again.
+export interface InboxWikiChange {
+  id: string
+  at: number
+  pages: string[]
+  more?: number
+  source?: string
+  conflict?: true
 }
 
 // 80% or more of the room for files is taken: `used` of `limit` bytes, since it rose to that at `since`.

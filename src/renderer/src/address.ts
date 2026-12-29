@@ -27,6 +27,9 @@ export function viewToHash(view: View): string | undefined {
     case 'wiki':
       if (view.source) return `#/wiki/source/${part(view.source)}`
       if (view.title) return `#/wiki/page/${part(view.title)}`
+      if (view.change !== undefined) {
+        return `#/wiki/change/${part(view.change)}`
+      }
       if (view.tab) return `#/wiki/tab/${view.tab}`
       return '#/wiki'
     case 'documents':
@@ -79,6 +82,9 @@ export function hashToView(hash: string): View | undefined {
     const value = rest.join('/')
     if (a === 'source' && value) return { kind: 'wiki', source: value }
     if (a === 'page' && value) return { kind: 'wiki', title: value }
+    if (a === 'change' && value) {
+      return { kind: 'wiki', tab: 'pending', change: value }
+    }
     if (a === 'tab' && (WIKI_TABS as readonly string[]).includes(value)) return { kind: 'wiki', tab: value as (typeof WIKI_TABS)[number] }
     return { kind: 'wiki' }
   }
