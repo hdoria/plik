@@ -59,6 +59,12 @@ const reload = async (page: Page): Promise<void> => {
     await text(page).waitFor();
   });
 };
+const openThread = async (page: Page, nth: number): Promise<void> => {
+  const message = page.locator(`${CHANNEL} .msg`).nth(nth);
+  await message.hover();
+  await message.locator(".msg__reply").click();
+  await text(page, THREAD).waitFor();
+};
 // What a screen reader is told by the message fields since the page opened: only
 // what changes inside a region that was already there.
 const heard = async (page: Page): Promise<string[]> =>
@@ -235,19 +241,47 @@ describe.skipIf(!browser)("a page reloaded with files in a message", () => {
 
   it("says it in a thread, and not in its channel", async () => {
     await visit("", async (page) => {
-      const open = async (): Promise<void> => {
-        await page.locator(".msg").first().hover();
-        await page.locator(".msg__reply").first().click();
-        await text(page, THREAD).waitFor();
-      };
-      await open();
+      await openThread(page, 0);
       await attach(page, FILES, THREAD);
       await reload(page);
       if ((await text(page, THREAD).count()) === 0) {
-        await open();
+        await openThread(page, 0);
       }
       await notice(page, THREAD).getByText(TWO).waitFor();
       await expect(notice(page).count()).resolves.toBe(0);
+    });
+  });
+
+  // From one thread to another the message field is the same one, unlike from one conversation to another.
+  it("says it anew in the next thread they open", async () => {
+    await visit("", async (page) => {
+      const go = async (nth: number, wrote: string): Promise<void> => {
+        await openThread(page, nth);
+        await vi.waitFor(
+          async () => {
+            await expect(text(page, THREAD).inputValue()).resolves.toBe(wrote);
+          },
+          { timeout: 20_000 }
+        );
+      };
+      await go(0, "");
+      await text(page, THREAD).fill("The proposal");
+      await attach(page, FILES, THREAD);
+      await go(1, "");
+      await text(page, THREAD).fill("The sales");
+      await attach(page, FILES, THREAD);
+      await reload(page);
+
+      await go(0, "The proposal");
+      await notice(page, THREAD).getByText(TWO).waitFor();
+      const before = await heard(page);
+      await go(1, "The sales");
+      await vi.waitFor(
+        async () => {
+          await expect(heard(page)).resolves.toStrictEqual([...before, TWO]);
+        },
+        { timeout: 20_000 }
+      );
     });
   });
 });
