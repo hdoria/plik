@@ -11,6 +11,7 @@ import {
 } from 'react-native';
 import * as DocumentPicker from 'expo-document-picker';
 import { File } from 'expo-file-system';
+import { LineNotice } from '../app/LineNotice';
 import { useNav, Route, useTabShown } from '../app/Nav';
 import { Refusal, useStore } from '../app/Store';
 import {
@@ -361,13 +362,14 @@ async function readPicked(): Promise<[string, string] | null> {
  * changes waiting, the review, the sources, the wiki's model. The "+" round button, or an anchor of
  * the caller's (`anchor` gets the way to open the menu).
  */
-export function WikiAddMenu({ anchor }: { anchor?: ((open: () => void) => ReactNode) | null } = {}) {
+export function WikiAddMenu({ anchor, onAdd }: { anchor?: ((open: () => void) => ReactNode) | null; onAdd?: (kind: 'note' | 'link') => void } = {}) {
   const store = useStore();
   const nav = useNav();
   const T = useTheme();
   const success = rememberYouSuccess();
   const [open, setOpen] = useState(false);
   const [adding, setAdding] = useState<string | null>(null); // note, link
+  const add = onAdd ?? setAdding;
   const [frame, setFrame] = useState<Frame | null>(null);
   const box = useRef<ComponentRef<typeof View>>(null);
 
@@ -403,8 +405,8 @@ export function WikiAddMenu({ anchor }: { anchor?: ((open: () => void) => ReactN
       </View>
       <Dropdown open={open} onDismiss={close} anchor={frame}>
         <Text style={[body(12, 'semibold'), { color: T.text3, paddingHorizontal: 16, paddingVertical: 6 }]}>{t('Mandar pro curador')}</Text>
-        <MenuEntry title={t('Nota')} icon={Icons.EditNote} onClick={() => { close(); setAdding('note'); }} />
-        <MenuEntry title={t('Link')} icon={Icons.Link} onClick={() => { close(); setAdding('link'); }} />
+        <MenuEntry title={t('Nota')} icon={Icons.EditNote} onClick={() => { close(); add('note'); }} />
+        <MenuEntry title={t('Link')} icon={Icons.Link} onClick={() => { close(); add('link'); }} />
         <MenuEntry title={t('Arquivo')} icon={Icons.Description} onClick={() => { close(); file(); }} />
         <View style={{ height: 1, backgroundColor: T.border }} />
         <MenuEntry title={t('Mudanças')} icon={Icons.Inbox} onClick={() => { close(); nav.open(Route.WikiChanges); }} />
@@ -769,8 +771,9 @@ export function WikiSourcesScreen() {
         </View>
       </Screen>
       {reading != null ? (
-        <Sheet onDismiss={() => setReading(null)} title={reading[0]} cancel={t('Fechar')}>
+        <Sheet onDismiss={() => setReading(null)} title={reading[0]} cancel={t('Fechar')} titleScrolls>
           <ScrollView contentContainerStyle={{ padding: 20 }}>
+            <WholeTitle style={{ paddingHorizontal: 0, paddingBottom: 12 }} />
             <MarkdownView text={reading[1]} size={15} />
           </ScrollView>
         </Sheet>
@@ -994,6 +997,8 @@ export function WikiHistoryScreen({ title }: { title: string }) {
       case 'me': return t('Você');
       case 'outside': return t('Em outro app');
       case 'auto': return t('O curador');
+      case 'review': return t('A revisão');
+      case 'import': return t('Veio do Obsidian');
       case null: return '';
       default: return store.person(who) !== null ? store.name(who) : store.agent(who)?.name ?? t('Um agente');
     }
@@ -1365,7 +1370,7 @@ export function WikiChangeScreen({ id }: { id: string }) {
 
   return (
     <Screen title={c?.pages[0] ?? t('Mudança')} onBack={() => nav.back()}>
-      <View style={{ flex: 1, alignSelf: 'stretch' }}>{shown}</View>
+      <View style={{ flex: 1, alignSelf: 'stretch' }}>{shown}<LineNotice edge="bottom" /></View>
       {c?.state === 'pending' ? (
         <View style={{ alignSelf: 'stretch', flexDirection: 'row', backgroundColor: T.panel, paddingHorizontal: 20, paddingVertical: 12, gap: 12 }}>
           <View style={{ flex: 1 }}>
@@ -1448,6 +1453,7 @@ export function WikiEditor({ page, saved, onDismiss }: { page: WikiPage; saved: 
         title={page.title}
         confirm={t('Salvar')}
         confirmEnabled={dirty}
+        titleScrolls
         busy={busy}
         dismissable={!dirty && !busy}
         onCancel={() => { if (!busy) { if (dirty) setAsking(true); else onDismiss(); } }}

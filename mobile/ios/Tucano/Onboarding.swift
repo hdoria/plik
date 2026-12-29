@@ -308,7 +308,7 @@ private struct FoundStep: View {
             if store.lacksFirstAgent, store.firstSetup?.later == false { return String(localized: "A gente monta o primeiro junto, em 1 minuto") }
             return store.managesAgents ? String(localized: "Você cria o primeiro quando quiser") : String(localized: "Quem cuida do servidor cria os agentes")
         }
-        return store.team.prefix(4).map(\.name).formatted(.list(type: .and))
+        return store.team.prefix(4).map(\.name).said()
     }
 }
 
@@ -553,7 +553,7 @@ private struct TeamStep: View {
     private var alsoHere: String {
         let names = others.map(\.firstName)
         if names.count == 1 { return String(localized: "\(names[0]) também está aqui.") }
-        if names.count <= 3 { return String(localized: "\(names.formatted(.list(type: .and))) também estão aqui.") }
+        if names.count <= 3 { return String(localized: "\(names.said()) também estão aqui.") }
         return String(localized: "\(names.prefix(3).joined(separator: ", ")) e mais \(names.count - 3) também estão aqui.")
     }
 }

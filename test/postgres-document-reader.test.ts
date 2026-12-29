@@ -5,7 +5,9 @@ import { expect, it, test, vi } from 'vitest'
 import { Refusal } from '../src/core/postgres/refusal'
 import { checkZip, extractFile } from '../src/core/wiki-extract'
 import { bodyOf, fileKind } from '../src/core/postgres/documents-rules'
-import { documentReader, linkReader } from '../src/server/document-reader'
+import { besideOpenings, documentReader, linkReader, readersWaitOn, serverReadings } from '../src/server/document-reader'
+import { mayRead, OPENING_ROOM } from '../src/server/opening-room'
+import { turns } from '../src/server/opening-turns'
 import type { DestinationRules } from '../src/shared/destinations'
 import { ANY_DESTINATION } from '../src/shared/destinations'
 import { testDir } from './helpers/temp'
@@ -20,6 +22,37 @@ const reader = (code: string): URL => {
 // One that answers with `said`, where `request` is what it was asked.
 const answering = (said: string): URL => reader(`process.once('message', (request) => process.send(${said}))`)
 const bytes = Buffer.from('example')
+
+test('gives the waiting file the next turn when only one reader fits', async () => {
+  const openings = turns(2)
+  const histories = turns(1)
+  const room = { ...OPENING_ROOM, readersBelowBytes: 20, readersAloneBelowBytes: 40, softBytes: 40 }
+  const asked = serverReadings(openings, {
+    downloads: turns(1), room: (alone) => mayRead([25], alone, room), turnMs: 3000, waitMs: 2000
+  })
+  const restore = readersWaitOn(asked)
+  const history = async (who: string) => await besideOpenings(asked, async () => await histories.take(who, 3000), {
+    busy: () => new Error('No turn'), end: Date.now() + 2000, keepMs: 3000, signal: AbortSignal.timeout(2000)
+  })
+  try {
+    const first = await history('first')
+    expect(first).toBeTypeOf('function')
+    const opening = await openings.take('opening', 3000)
+    opening()
+    const order: string[] = []
+    const read = documentReader(answering("'words'"))
+    const file = read('example.txt', bytes).then((reply) => order.push(reply))
+    const second = history('second').then((give) => {
+      give?.()
+      return order.push('history')
+    })
+    first?.()
+    await Promise.all([file, second])
+    expect(order).toStrictEqual(['words', 'history'])
+  } finally {
+    restore()
+  }
+})
 
 it('extracts the words of a Word document for search and keeps no text from a damaged copy', async () => {
   const name = 'contrato.docx'

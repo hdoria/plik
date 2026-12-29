@@ -31,6 +31,7 @@ struct ChatScreen: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .lineNotice(at: .top) // the latest message is over the field, at the bottom
         .background(Theme.bg)
         .safeAreaInset(edge: .bottom) {
             VStack(spacing: 0) {
@@ -1105,7 +1106,7 @@ private struct SendFiles: View {
     }
 
     private var title: Text {
-        let names = offer.agents.map(\.name).formatted(.list(type: .and))
+        let names = offer.agents.map(\.name).said()
         if offer.takesTurns { return Text("Enviar os arquivos para \(names). Só um por vez roda código") }
         if offer.zip && !offer.any { return Text("Enviar imagens, PDFs e o conteúdo dos ZIPs para \(names)") }
         return Text(offer.any ? "Enviar os arquivos para \(names)" : "Enviar imagens e PDFs para \(names)")

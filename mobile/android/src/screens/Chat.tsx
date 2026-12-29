@@ -33,6 +33,7 @@ import { placeName, placeOn } from '../core/ReadingPlaces';
 import { Returning, newTakesToEnd, rowsBackTo } from '../core/ReturnPlace';
 import type { ThreadStanding } from '../core/ThreadRoots';
 import { Help } from '../app/Help';
+import { LineNotice } from '../app/LineNotice';
 import { Route, useNav, useTabShown } from '../app/Nav';
 import { Refusal, useStore, type Store } from '../app/Store';
 import { AgentFace, GroupFace, PersonFace, inline, useOpenUrl } from '../ui/Components';
@@ -329,6 +330,7 @@ export function ChatScreen({ conversationId, threadRootId }: { conversationId: s
           </>
         }
       />
+      <LineNotice />
       <View style={{ flex: 1, alignSelf: 'stretch' }}>
         {here || threadRootId == null ? (
           <MessageList key={`${conversationId}|${threadRootId ?? ''}`} conversationId={conversationId} threadRootId={threadRootId} all={all} />

@@ -10,7 +10,8 @@ O Chrome roda numa caixa própria do [executor](https://github.com/hdoria/popos/
 | --- | --- |
 | Controle do Chrome, trava de envios e proteção da senha | Pronto neste módulo, provado num Chromium real |
 | [Sessões, sites, quem pode usar e quem está no controle](../postgres-browser.md) | Pronto no banco, ainda sem tela |
-| Ligação com a caixa, tela de ver, assumir e devolver | Espera o canal contínuo, o perfil guardado e a rede do executor |
+| Linhas do navegador no canal ao vivo | Testadas com Chromium local, servidor e elo reais e caixa simulada |
+| Caixa isolada do Chrome, perfil guardado, rede e tela de ver, assumir e devolver | Ainda por ligar |
 | Ferramentas do agente, pedido de login e aprovação na conversa | Depois da ligação com a caixa |
 | Downloads | Por último. Até lá o navegador recusa todos |
 
@@ -73,6 +74,22 @@ Esconder só o campo de senha não basta. No protótipo, ela apareceu para o age
 A tela pede uma imagem por vez e recebe a mais nova. Nada é gravado. Cada pedido permite conferir de novo o acesso de quem vê. O pedido diz o turno, e uma espera termina recusada assim que o navegador muda de mãos.
 
 Medimos com atraso simulado de 80 ms e 8 Mbit/s: a imagem chegou com cerca de 0,1 s de idade. Numa resposta contínua, os quadros se acumularam no caminho e a idade passou de 1 s. Com 2 Mbit/s foram 0,3 s contra mais de 3 s.
+
+## O que passa pelo canal ao vivo
+
+O módulo roda junto do Chrome. Só ele fala com o Chrome pelos dois canais locais. O servidor usa o [canal do executor](../agent-computers.md) para pedir operações do módulo. Cada pedido leva o turno do banco. Cortar a conexão não recolhe um clique que já saiu, então o navegador confere o turno mesmo quando a linha é nova.
+
+| Linha de `attach` | Pedido |
+| --- | --- |
+| `control` | Começar a resposta, assumir ou devolver (`op` igual a `begin`, `take` ou `handBack`) |
+| `screen` | A imagem mais nova depois de `after`, uma linha para todos que assistem |
+| `hands` | Um gesto da pessoa (`kind`) |
+| `agent` | Um passo do agente (`do`) |
+| `decision` | Os `ids` dos envios aprovados. Uma lista vazia recusa todos |
+
+Cada linha responde a um pedido por vez. O pedido ocupa uma linha de JSON de até 32 mil bytes. A resposta também é uma linha de JSON. Na tela seguem os `size` bytes do JPEG, ou nenhum se nada mudou em 20 segundos. Uma imagem lenta ou uma página que não responde ao agente deixa livre a linha de controle. Para assumir de novo durante uma devolução, o servidor abre outra linha de controle, sem esperar pela anterior.
+
+O servidor escolhe a linha e confere a permissão para a operação. Uma resposta pode chegar depois da troca de mãos. Antes de entregá-la, o servidor confere o turno e o acesso de novo. Se a linha de decisão cair sem resposta, o envio pode ter ocorrido e ninguém o repete automaticamente.
 
 ## O que a ligação com o servidor precisa garantir
 

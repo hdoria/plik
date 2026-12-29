@@ -88,7 +88,7 @@ private func title(_ i: OpenInvite) -> String {
     (i.name ?? "").trimmed.ifEmpty(i.role == .admin ? String(localized: "Convite de admin") : String(localized: "Convite de membro"))
 }
 
-private func moment(_ ms: Double) -> String { Date(timeIntervalSince1970: ms / 1000).formatted(.dateTime.day().month(.abbreviated).hour().minute().locale(Spoken.shared.locale)) }
+private func moment(_ ms: Double) -> String { Date(timeIntervalSince1970: ms / 1000).said(.dateTime.day().month(.abbreviated).hour().minute()) }
 
 /// A button of a row, for a screen reader: every row has the same ones.
 private func spoken(_ action: String, _ i: OpenInvite) -> String {
@@ -135,7 +135,7 @@ struct InviteMaker: View {
                 }
             }
             .padding(24).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).background(Theme.bg)
-            .navigationTitle("Convidar alguém").navigationBarTitleDisplayMode(.inline)
+            .sheetTitle(String(localized: "Convidar alguém"))
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancelar") { dismiss() } } }
         }
     }
@@ -193,7 +193,7 @@ private struct InviteForm: View {
         NavigationStack {
             why.textStyle(.body).multilineTextAlignment(.center)
                 .padding(24).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).background(Theme.bg)
-                .navigationTitle("Convidar alguém").navigationBarTitleDisplayMode(.inline)
+                .sheetTitle(String(localized: "Convidar alguém"))
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fechar") { dismiss() } } }
         }
     }
@@ -251,7 +251,7 @@ private struct InviteForm: View {
             }
             .disabled(busy)
             .scrollContentBackground(.hidden).background(Theme.bg)
-            .navigationTitle("Convidar alguém").navigationBarTitleDisplayMode(.inline)
+            .sheetTitle(String(localized: "Convidar alguém"))
             .discardGuard(dirty: self.draft.dirty, busy: busy)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -396,7 +396,7 @@ private extension View {
 
 private var needsMail: String { String(localized: "Para criar um link para várias pessoas, este servidor precisa enviar e-mail: é assim que cada uma confirma quem é.") }
 
-private func day(_ ms: Double) -> String { Date(timeIntervalSince1970: ms / 1000).formatted(.dateTime.day().month(.abbreviated).locale(Spoken.shared.locale)) }
+private func day(_ ms: Double) -> String { Date(timeIntervalSince1970: ms / 1000).said(.dateTime.day().month(.abbreviated)) }
 
 /// Who made it, until when, how many came in, and what they get: as the server kept it.
 @MainActor private func sharedLine(_ link: SharedInvite, _ store: Store) -> String {

@@ -1,6 +1,7 @@
 // What runs inside a page, in a world of its own that the page can't see or
 // change. Ported from src/shared/page.ts, which speaks Portuguese to the model
 // and keeps the app's saved logins; this one returns names a server translates.
+import { CUT_SOURCE } from "../../shared/cut.ts";
 import { CUT } from "./typed-secrets.ts";
 
 export const PAGE_LIMITS = {
@@ -19,6 +20,7 @@ export const LOOK = `(() => {
   const SEL = 'a[href],button,input:not([type=hidden]),select,textarea,summary,[role=button],[role=link],[role=tab],[role=checkbox],[role=radio],[role=menuitem],[role=menuitemcheckbox],[role=option],[role=combobox],[role=switch],[role=textbox],[role=searchbox],[role=slider],[contenteditable=""],[contenteditable=true],[onclick]'
   const SKIP = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'svg', 'SVG'])
   const clean = (s) => (s || '').replace(/\\s+/g, ' ').trim()
+  const cut = ${CUT_SOURCE}
   const seen = (el) => !el.checkVisibility || el.checkVisibility({ opacityProperty: true, visibilityProperty: true })
   const found = []
   const walk = (root) => { for (const el of root.querySelectorAll('*')) { if (el.matches(SEL)) found.push(el); if (el.shadowRoot) walk(el.shadowRoot) } }
@@ -41,7 +43,7 @@ export const LOOK = `(() => {
     const value = tag === 'select' ? clean(el.selectedOptions[0] && el.selectedOptions[0].text) : el.isContentEditable ? clean(el.innerText) : field ? (secret ? (el.value ? '••••' : '') : clean(el.value)) : ''
     const checked = type === 'checkbox' || type === 'radio' ? el.checked : el.getAttribute('aria-checked') === 'true' || el.getAttribute('aria-selected') === 'true'
     refs.push(new WeakRef(el))
-    out.push({ ref: refs.length, role: role.slice(0, ${CUT.words}), label: label.slice(0, ${CUT.words}), value: value.slice(0, ${CUT.words}), checked, disabled: el.disabled === true || el.getAttribute('aria-disabled') === 'true' })
+    out.push({ ref: refs.length, role: cut(role, ${CUT.words}), label: cut(label, ${CUT.words}), value: cut(value, ${CUT.words}), checked, disabled: el.disabled === true || el.getAttribute('aria-disabled') === 'true' })
   }
   globalThis.__refs = refs
   const words = []
@@ -60,7 +62,7 @@ export const LOOK = `(() => {
     }
   }
   if (document.body) read(document.body)
-  return { url: location.href.slice(0, ${CUT.url}), title: document.title.slice(0, ${CUT.words}), elements: out, password, text: words.join('').replace(/ +\\n/g, '\\n').replace(/\\n{3,}/g, '\\n\\n').trim().slice(0, ${CUT.text}) }
+  return { url: cut(location.href, ${CUT.url}), title: cut(document.title, ${CUT.words}), elements: out, password, text: cut(words.join('').replace(/ +\\n/g, '\\n').replace(/\\n{3,}/g, '\\n\\n').trim(), ${CUT.text}) }
 })()`;
 
 // Where to click an element of the last look, brought into view first. With
@@ -96,6 +98,8 @@ export const PICK = (ref: number, words: string): string => `(() => {
 // password", and so does whatever this can't see into, such as a sign-in in a
 // frame of another site. others: what the page's other password fields hold, as
 // one it writes by itself when asked to suggest it.
+// What they hold is only looked for, never told. Cut in the middle of an emoji,
+// it stays so: that half still finds the whole emoji, and hides it.
 export const FOCUSED = `(() => {
   const known = globalThis.__passwords = globalThis.__passwords || new WeakSet()
   const word = (words) => new RegExp('(^|[^a-z])(' + words + ')([^a-z]|$)')

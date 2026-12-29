@@ -9,7 +9,7 @@ private extension AiCatalog {
 private func moment(_ at: Double, time: Bool = true) -> String {
     let date = Date(timeIntervalSince1970: at / 1000)
     let style = time ? Date.FormatStyle.dateTime.day().month(.abbreviated).hour().minute() : Date.FormatStyle(date: .abbreviated, time: .omitted)
-    return date.formatted(style.locale(Spoken.shared.locale))
+    return date.said(style)
 }
 
 private var companyWords: String { String(localized: "Conta de empresa: as regras do Claude definidas pelo administrador dela podem valer aqui, menos as que rodam comandos, e ele pode ter acesso às conversas.") }

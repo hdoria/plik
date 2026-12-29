@@ -11,11 +11,13 @@ import { setTimeout as pause } from "node:timers/promises";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { DeskScreen } from "../src/core/runners/desk-screen";
 import type { RunnerLine } from "../src/core/runners/line.ts";
 import { Runners } from "../src/core/runners/runners.ts";
+import { browserLines } from "../src/runner/browser/lines.ts";
 import { LIVE, Live } from "../src/runner/live.ts";
 import type { LiveTimes, Wire } from "../src/runner/live.ts";
-import { boxRequest } from "../src/runner/protocol.ts";
+import { boxRequest, lineOf, readLine } from "../src/runner/protocol.ts";
 import { serve } from "../src/runner/serve.ts";
 import { JobError, WIRE } from "../src/runner/wire.ts";
 import { answerRunner } from "../src/server/runner-door.ts";
@@ -207,6 +209,141 @@ describe("a live line", () => {
     server.closeAllConnections();
     server.close();
   });
+
+  it.skipIf(process.env.AGENT_BROWSER_PROOF !== "1")(
+    "lets a person sign in and give the browser back on the live lines",
+    { timeout: 120_000 },
+    async ({ onTestFinished }) => {
+      const { openBrowser, openSite } =
+        await import("./helpers/agent-browser.ts");
+      const site = await openSite();
+      onTestFinished(() => {
+        site.close();
+      });
+      const chrome = await openBrowser(["127.0.0.1"]);
+      onTestFinished(chrome.close);
+      const lines = browserLines(chrome.browser);
+      const line = await opened();
+      const connect = async (to: string): Promise<Duplex> => {
+        const live = await attach(line, to);
+        const serveLine = lines.get(to);
+        if (!serveLine) {
+          throw new Error("Missing browser line");
+        }
+        void serveLine(inBox(to));
+        return live;
+      };
+      const asking = async (to: string) => {
+        const live = await connect(to);
+        return async (asked: object): Promise<unknown> => {
+          live.write(lineOf(asked));
+          return await readLine(live);
+        };
+      };
+      const control = await asking("control");
+      const agent = await asking("agent");
+      const hands = await asking("hands");
+      const decision = await asking("decision");
+      const screen = new DeskScreen(async () => await connect("screen"), {
+        pictureMs: 100,
+        turn: 2,
+      });
+      onTestFinished(() => {
+        screen.end();
+      });
+
+      await expect(control({ op: "begin", turn: 1 })).resolves.toStrictEqual({
+        ok: true,
+        turn: 1,
+      });
+      await expect(
+        agent({ do: "open", turn: 1, url: site.url("/login") })
+      ).resolves.toMatchObject({
+        view: { password: true },
+      });
+      await expect(control({ op: "take", turn: 2 })).resolves.toStrictEqual({
+        ok: true,
+        turn: 2,
+      });
+      await expect(agent({ do: "look", turn: 2 })).resolves.toStrictEqual({
+        error: "control",
+        ok: false,
+      });
+      const picture = await screen.after(0);
+      expect(picture?.jpeg.length).toBeGreaterThan(0);
+      const secret = "TestOnly854";
+      for (const input of [
+        { kind: "click", x: 100 / 1280, y: 80 / 800 },
+        { kind: "text", text: secret },
+        { kind: "key", key: "enter" },
+      ]) {
+        // oxlint-disable-next-line no-await-in-loop -- entered one at a time
+        await expect(hands({ ...input, turn: 2 })).resolves.toStrictEqual({
+          ok: true,
+          turn: 2,
+        });
+      }
+      await soon(() => {
+        expect(site.arrived).toContain("welcome");
+      });
+      const back = await control({ op: "handBack", turn: 3 });
+      expect(back).toMatchObject({
+        ok: true,
+        turn: 3,
+        view: {
+          title: "Hi ••••",
+        },
+      });
+      expect(JSON.stringify(back)).toContain("Signed in: in=yes");
+      expect(JSON.stringify(back)).not.toContain(secret);
+      await expect(
+        hands({ kind: "click", turn: 2, x: 0.1, y: 0.1 })
+      ).resolves.toStrictEqual({ error: "turn", ok: false });
+      await expect(screen.after(picture?.seq ?? 0)).rejects.toMatchObject({
+        code: "broken",
+      });
+      await expect(
+        agent({ do: "open", turn: 3, url: site.url("/fetch") })
+      ).resolves.toMatchObject({ ok: true });
+      await expect(
+        agent({ do: "click", ref: 1, turn: 3 })
+      ).resolves.toMatchObject({
+        view: { held: [{ id: "1" }] },
+      });
+      expect(site.arrived).not.toContain("POST /buy");
+      await expect(decision({ ids: ["1"], turn: 2 })).resolves.toStrictEqual({
+        error: "turn",
+        ok: false,
+      });
+      await expect(decision({ ids: ["1"], turn: 3 })).resolves.toMatchObject({
+        sent: ["1"],
+        unsure: [],
+      });
+      expect(site.arrived.filter((item) => item === "POST /buy")).toHaveLength(
+        1
+      );
+      // A second control line can interrupt a hand-back that is still
+      // reopening the page. The old line must not answer with a view.
+      const again = await asking("control");
+      await expect(control({ op: "take", turn: 4 })).resolves.toMatchObject({
+        ok: true,
+      });
+      const returning = vi.spyOn(chrome.browser, "handBack");
+      const pending = control({ op: "handBack", turn: 5 });
+      await soon(() => {
+        expect(returning).toHaveBeenCalledWith(5);
+      });
+      await expect(again({ op: "take", turn: 6 })).resolves.toStrictEqual({
+        ok: true,
+        turn: 6,
+      });
+      await expect(pending).resolves.toStrictEqual({
+        error: "turn",
+        ok: false,
+      });
+      expect(said.join("")).not.toContain(secret);
+    }
+  );
 
   it("carries bytes both ways, each as it comes", async () => {
     const live = await attach(await opened());
