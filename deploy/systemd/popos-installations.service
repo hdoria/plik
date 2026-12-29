@@ -1,0 +1,15 @@
+# Tells by email when an installation of this host has a problem, and when it is over (docs/new-client.md).
+# Set User and WorkingDirectory as in popos-backup@.service. One for the whole host.
+[Unit]
+Description=Alerts of the PopOS installations of this host
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=popos
+WorkingDirectory=/opt/popos
+ExecStart=/usr/bin/env npm run --silent installations -- --alert
+UMask=0077
+TimeoutStartSec=5min
+TimeoutStopSec=1min
