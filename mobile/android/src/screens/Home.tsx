@@ -26,6 +26,7 @@ import { useOpening } from '../app/Notifications'
 import { RootView } from '../app/Root'
 import { redeemErrorWords, useServers, type Server, type Servers } from '../app/Servers'
 import { SignInReturn, whenRead, whereToFinish } from '../core/Connections'
+import { LinkDesk } from '../core/LinkDesk'
 import { Agent } from '../core/Models'
 import { Pairing } from '../core/Pairing'
 import { AgentFace } from '../ui/Components'
@@ -35,7 +36,7 @@ import { BarAction, Confirm, Notice, Sheet, TopBar } from '../ui/Scaffolds'
 import { alpha, body, display, Theme, useTheme, type Color } from '../ui/Theme'
 import { InviteSheet } from './Join'
 import { StartScanner } from './StartScanner'
-import { pullUp, reduceMotion, ToucanOnBlob, ToucanTile } from './StartPieces'
+import { pullUp, reduceMotion, ProductOnBlob, ProductTile } from './StartPieces'
 
 /** The servers on this phone, for the screens under Home that forget one (AccessGoneBanner, "Não é esse"). */
 export const LocalServers = createContext<Servers | null>(null)
@@ -81,11 +82,14 @@ export function Home({ servers }: { servers: Servers }) {
   const [pasteAfterScan, setPasteAfterScan] = useState(false) // or "Colar um link" there
   const [problem, setProblem] = useState<HomeProblem | null>(null)
   const [inviting, setInviting] = useState<Pairing | null>(null) // an invite: a name first, then in
-  const [pending, setPending] = useState<Pairing | null>(null) // a link that came from outside: asked about first
+  const [pending, setPending] = useState<Pairing | null>(null) // a link that came from outside: asked about first, by its address
   const [arrived, setArrived] = useState<string | null>(null) // a link from outside while a cover was up: read once it's closed
   const [returned, setReturned] = useState<SignInReturn | null>(null) // back from a service's sign-in, for the open Tucano to finish
   const [busy, setBusy] = useState(false) // a code being traded at the server
   const busyNow = useRef(false) // the same, at once (two taps in one frame)
+  const [, redraw] = useState(0)
+  const [desk] = useState(() => new LinkDesk(() => redraw((n) => n + 1))) // the link from outside, once the person agreed to its address
+  const underWay = busy || desk.busy
 
   const active = list.find((s) => s.id === current) ?? (list.length === 1 ? list[0] : null)
 
@@ -142,7 +146,7 @@ export function Home({ servers }: { servers: Servers }) {
 
   /** A link from outside. Over the camera or an invite, that closes first, and the link is read after. */
   const opened = (url: string) => {
-    const when = whenRead(url, { pairing: busyNow.current, covered: scanning || inviting != null })
+    const when = whenRead(url, { pairing: busyNow.current || desk.busy, covered: scanning || inviting != null })
     if (when === 'never') return
     if (when === 'after') {
       setArrived(url)
@@ -242,8 +246,8 @@ export function Home({ servers }: { servers: Servers }) {
     if (inviting == null) openArrived()
   }, [inviting]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    if (!busy) openArrived()
-  }, [busy]) // eslint-disable-line react-hooks/exhaustive-deps
+    if (!underWay) openArrived()
+  }, [underWay]) // eslint-disable-line react-hooks/exhaustive-deps
   // A server added or forgotten: with none open, the newest opens.
   const seen = useRef(list)
   useEffect(() => {
@@ -269,6 +273,7 @@ export function Home({ servers }: { servers: Servers }) {
     }
   }, [openingServer]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  const named = desk.asking
   const s = active
   const token = s != null ? servers.token(s) : null
   let content: ReactNode
@@ -326,7 +331,7 @@ export function Home({ servers }: { servers: Servers }) {
             onDismiss={() => setInviting(null)}
           />
         ) : null}
-        <Appear visible={busy} how="fade">
+        <Appear visible={busy || desk.reading} how="fade">
           <Connecting />
         </Appear>
       </View>
@@ -336,7 +341,17 @@ export function Home({ servers }: { servers: Servers }) {
           message={t('Esse link dá acesso a um servidor: quem tem o link controla os agentes de lá. Conecte só se foi você quem criou esse servidor ou se confia em quem mandou.')}
           action={t('Conectar')}
           onDismiss={() => setPending(null)}
-          onConfirm={() => pair(pending)}
+          onConfirm={() => void desk.agreed(pending, pair)}
+        />
+      ) : null}
+      {named != null ? (
+        <Confirm
+          key="named"
+          title={t('Conectar ao servidor em %@?', named.link.name)}
+          message={t('O servidor diz que se chama “%@”. Quem cuida dele escolhe esse nome, então confira o endereço.', named.name)}
+          action={t('Conectar')}
+          onDismiss={() => desk.answered()}
+          onConfirm={() => pair(named.link)}
         />
       ) : null}
       {problem != null ? <Notice title={problem.title} message={problem.text} onDismiss={() => setProblem(null)} /> : null}
@@ -497,7 +512,7 @@ function PickerRow({ s, open, choose, forget }: { s: Server; open: boolean; choo
           android_ripple={{ color: alpha(T.text, 0.12) }}
           style={{ alignSelf: 'stretch', backgroundColor: T.panel, paddingHorizontal: 16, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', gap: 14 }}
         >
-          <ToucanTile size={44} corner={14} />
+          <ProductTile size={44} corner={14} />
           <Text numberOfLines={1} ellipsizeMode="tail" style={[body(16, 'semibold'), { color: T.text, flex: 1 }]}>
             {s.name}
           </Text>
@@ -510,7 +525,7 @@ function PickerRow({ s, open, choose, forget }: { s: Server; open: boolean; choo
 
 // MARK: the very first screen
 
-/** The very first screen: the toucan and its team, and the ways in (a QR code, an invite, a link already copied). */
+/** The very first screen: the product icon and the team, and the ways in (a QR code, an invite, a link already copied). */
 function Welcome({ scan, paste }: { scan: () => void; paste: () => void }) {
   const T = useTheme()
   const insets = useSafeAreaInsets()
@@ -655,7 +670,7 @@ function ClipboardCard({ paste, style }: { paste: () => void; style?: StyleProp<
 
 const heroBubble: ViewStyle = { borderTopLeftRadius: 16, borderTopRightRadius: 16, borderBottomRightRadius: 16, borderBottomLeftRadius: 4 }
 
-/** The toucan on the blob, and three of the team floating around it. Drawn at 342×330, the mockup's size. */
+/** The product icon, and three of the team floating around it. Drawn at 342×330, the mockup's size. */
 function WelcomeHero({ scale }: { scale: number }) {
   const T = useTheme()
   const still = reduceMotion()
@@ -683,7 +698,7 @@ function WelcomeHero({ scale }: { scale: number }) {
       style={{ width: 342, height: 330, transform: [{ scale }] }}
     >
       <View style={{ position: 'absolute', left: 46, top: 40 }}>
-        <ToucanOnBlob blob={250} toucan={196} />
+        <ProductOnBlob blob={250} iconSize={196} />
       </View>
       <HeroFace color="violet" size={62} rotation={-9} left={22} top={36} float={lerp(3, -5)} />
       <HeroFace color="amber" size={54} rotation={8} left={272} top={18} float={lerp(-4, 4)} />

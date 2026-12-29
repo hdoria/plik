@@ -231,9 +231,11 @@ export class Box {
 export type AnyBox = Pick<
   Box,
   | "attach"
+  | "bring"
   | "close"
   | "get"
   | "isThere"
+  | "keep"
   | "kind"
   | "name"
   | "open"

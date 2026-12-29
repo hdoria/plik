@@ -66,7 +66,7 @@ describe("whether PopOS's releases page has this app, and its name", () => {
   })
 
   it.each([
-    ['PopOS', 'PopOS', true],
+    ['PopOS', 'Plik', true],
     ['AcmeWorks', 'Acme Works', false]
   ])('are said with every state: %s', async (name, appName, onReleases) => {
     vi.stubEnv('TUCANO_UPDATE_URL', undefined)

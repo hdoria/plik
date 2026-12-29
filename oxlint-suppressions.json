@@ -151,7 +151,7 @@
   },
   "ops/backup.ts": {
     "curly": {
-      "count": 46
+      "count": 45
     },
     "import/consistent-type-specifier-style": {
       "count": 6
@@ -181,7 +181,7 @@
       "count": 4
     },
     "typescript/dot-notation": {
-      "count": 10
+      "count": 9
     },
     "typescript/no-confusing-void-expression": {
       "count": 2
@@ -202,7 +202,7 @@
       "count": 1
     },
     "typescript/return-await": {
-      "count": 6
+      "count": 5
     },
     "typescript/strict-boolean-expressions": {
       "count": 14
@@ -438,7 +438,7 @@
       "count": 47
     },
     "import/consistent-type-specifier-style": {
-      "count": 10
+      "count": 9
     },
     "no-await-in-loop": {
       "count": 2
@@ -501,9 +501,6 @@
       "count": 2
     },
     "unicorn/prefer-import-meta-properties": {
-      "count": 1
-    },
-    "unicorn/prefer-string-replace-all": {
       "count": 1
     },
     "unicorn/text-encoding-identifier-case": {
@@ -11617,9 +11614,6 @@
     "no-nested-ternary": {
       "count": 1
     },
-    "no-use-before-define": {
-      "count": 3
-    },
     "prefer-template": {
       "count": 1
     },
@@ -16555,9 +16549,6 @@
     "curly": {
       "count": 64
     },
-    "import/consistent-type-specifier-style": {
-      "count": 3
-    },
     "no-console": {
       "count": 3
     },
@@ -16613,9 +16604,6 @@
       "count": 1
     },
     "unicorn/import-style": {
-      "count": 1
-    },
-    "unicorn/no-negated-condition": {
       "count": 1
     },
     "unicorn/numeric-separators-style": {
@@ -18154,7 +18142,7 @@
       "count": 5
     },
     "curly": {
-      "count": 35
+      "count": 34
     },
     "eqeqeq": {
       "count": 1
@@ -33858,7 +33846,7 @@
       "count": 1
     },
     "prefer-destructuring": {
-      "count": 4
+      "count": 3
     },
     "prefer-named-capture-group": {
       "count": 3
@@ -33876,7 +33864,7 @@
       "count": 1
     },
     "require-unicode-regexp": {
-      "count": 38
+      "count": 37
     },
     "typescript/dot-notation": {
       "count": 33
@@ -33927,7 +33915,7 @@
       "count": 1
     },
     "unicorn/text-encoding-identifier-case": {
-      "count": 17
+      "count": 16
     },
     "vitest/no-standalone-expect": {
       "count": 3
@@ -34214,11 +34202,6 @@
       "count": 1
     }
   },
-  "test/boot-screen.test.ts": {
-    "no-inline-comments": {
-      "count": 1
-    }
-  },
   "test/brand-messages.test.ts": {
     "curly": {
       "count": 1
@@ -34284,9 +34267,6 @@
     },
     "vitest/prefer-strict-equal": {
       "count": 4
-    },
-    "vitest/prefer-to-be-falsy": {
-      "count": 1
     },
     "vitest/prefer-to-be-truthy": {
       "count": 1
@@ -54594,7 +54574,7 @@
       "count": 2
     },
     "prefer-destructuring": {
-      "count": 2
+      "count": 1
     },
     "prefer-named-capture-group": {
       "count": 1
@@ -54663,7 +54643,7 @@
       "count": 3
     },
     "vitest/prefer-expect-resolves": {
-      "count": 37
+      "count": 36
     },
     "vitest/prefer-strict-equal": {
       "count": 39
@@ -58785,7 +58765,7 @@
       "count": 1
     },
     "vitest/require-mock-type-parameters": {
-      "count": 2
+      "count": 1
     }
   },
   "test/servers-files.test.ts": {

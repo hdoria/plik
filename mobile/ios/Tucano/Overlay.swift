@@ -53,16 +53,19 @@ private struct ProblemBanner: View {
     let frame: (CGRect) -> Void
     @Environment(Store.self) private var store
     @AppStorage("appearance") private var appearance = "system"
+    @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
         VStack {
             if let p = store.problem {
-                HStack(alignment: .top, spacing: 10) {
+                HStack(alignment: .top, spacing: size.isAccessibilitySize ? 6 : 10) {
                     Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.danger)
                     Text(p).font(.subheadline).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 0)
+                        .frame(maxWidth: size.isAccessibilitySize ? .infinity : nil, alignment: .leading)
+                    // The space around it goes to the text when the text is that large.
+                    if !size.isAccessibilitySize { Spacer(minLength: 0) }
                     Button { store.problem = nil } label: {
-                        Image(systemName: "xmark").font(.caption.weight(.bold)).foregroundStyle(Theme.text3).frame(width: 28, height: 28)
+                        Image(systemName: "xmark").font(.caption.weight(.bold)).foregroundStyle(Theme.text3).frame(minWidth: 28, minHeight: 28)
                     }
                     .accessibilityLabel("Fechar")
                 }

@@ -102,8 +102,15 @@ async function authorize(
   }
 }
 
+// A draft someone asked for. `replaced`: aborted when they ask for another.
+interface Asked {
+  personId: string;
+  replaced: AbortController;
+}
+
 export class AgentDrafts {
-  private readonly busy = new Set<string>();
+  // Every one not answered yet, in the order they were asked for.
+  private readonly asked = new Set<Asked>();
   private readonly pool: Pool;
   private readonly services: AiServices;
 
@@ -114,7 +121,9 @@ export class AgentDrafts {
 
   // `ai`: the provider the agent is to answer through, which then writes its
   // draft too. Unset or null, the installation's default. `stopped`: aborted
-  // when the server stops, which lets go of the question.
+  // when the server stops, which lets go of the question. Each person has one
+  // written at a time, the last they asked for: whoever gave up on one, or lost
+  // its answer, doesn't wait for it to end.
   async draft(
     personId: string,
     p: { ai?: unknown; job: string },
@@ -131,10 +140,9 @@ export class AgentDrafts {
       p.ai === undefined || p.ai === null
         ? null
         : (aiChoice(p.ai) ?? refuseAgent("invalid"));
-    if (this.busy.has(personId)) {
-      throw new Refusal(L("core.agentDrafts.busy"));
-    }
-    this.busy.add(personId);
+    const mine: Asked = { personId, replaced: new AbortController() };
+    const { signal } = mine.replaced;
+    this.asked.add(mine);
     try {
       const { reopenings, service } = await transaction(
         this.pool,
@@ -152,6 +160,8 @@ export class AgentDrafts {
           };
         }
       );
+      // Only now that it may be written.
+      this.replaceBefore(mine);
       const reply = await askOnce(
         service,
         {
@@ -163,12 +173,28 @@ export class AgentDrafts {
             return true;
           }),
         },
-        stopped
+        stopped === undefined ? signal : AbortSignal.any([signal, stopped])
       );
       refuseUnanswered(reply, stopped);
+      if (!reply.ok && signal.aborted) {
+        throw new Refusal(L("core.agentDrafts.replaced"));
+      }
       return draftFrom(reply);
     } finally {
-      this.busy.delete(personId);
+      this.asked.delete(mine);
+    }
+  }
+
+  // Those the same person asked for before it, also one still being let in,
+  // which then asks the AI nothing.
+  private replaceBefore(mine: Asked): void {
+    for (const other of this.asked) {
+      if (other === mine) {
+        return;
+      }
+      if (other.personId === mine.personId) {
+        other.replaced.abort();
+      }
     }
   }
 }

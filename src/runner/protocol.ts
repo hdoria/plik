@@ -22,8 +22,10 @@ export const BOX_LIMITS = {
   commandBytes: 120_000,
   // Bytes of a file going in or out.
   file: 32 * 1024 * 1024,
-  // Bytes of a desktop's files, as they are kept (desk/package.ts): its whole
-  // folder, and what is said of each thing in it.
+  // Bytes of the folder a desktop's files are in, at most.
+  files: 512 * 1024 * 1024,
+  // Bytes of those files, as they are kept (desk/package.ts): the whole folder,
+  // and what is said of each thing in it.
   kept: 544 * 1024 * 1024,
   // To write them, or to put them back. Its programs stand still meanwhile.
   keepMs: 60_000,
@@ -33,6 +35,9 @@ export const BOX_LIMITS = {
   lifeMs: 30 * 60_000,
   // One a person signs in to, between answers too (docs/adr/0021).
   deskMs: 12 * 60 * 60_000,
+  // How much longer its box waits for its files to be kept: for a copy that may
+  // be under way, and then the last one.
+  leaveMs: 10 * 60_000,
   // Characters of a command's output, of each of its two streams.
   output: 30_000,
   // What the link gives a desktop to pass on, since whatever is on one that took
@@ -198,7 +203,10 @@ export function boxRequest(v: unknown): BoxRequest | undefined {
   if (op === "attach" && typeof to === "string" && ATTACHED.test(to)) {
     return { env, op, to };
   }
-  if (op === "open" && whole(lifeMs, 1, BOX_LIMITS.deskMs)) {
+  if (
+    op === "open" &&
+    whole(lifeMs, 1, BOX_LIMITS.deskMs + BOX_LIMITS.leaveMs)
+  ) {
     return { env, lifeMs, op, ...(network === true ? { network } : {}) };
   }
   return deskRequest(v, env) ?? runRequest(v, env) ?? fileRequest(v, env);

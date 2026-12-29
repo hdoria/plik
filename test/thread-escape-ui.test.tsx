@@ -183,7 +183,10 @@ const store = await import("../src/renderer/src/store");
 const { ConversationView } =
   await import("../src/renderer/src/components/Conversation");
 const { ContextMenu } = await import("../src/renderer/src/components/Dialogs");
+const { AgentCardLayer, closeAgentCard, openAgentCard } =
+  await import("../src/renderer/src/components/AgentCard");
 const { Lightbox } = await import("../src/renderer/src/components/Lightbox");
+const { Modal } = await import("../src/renderer/src/components/Modal");
 const { GroupTalk } =
   await import("../src/renderer/src/components/leve/team/Group");
 
@@ -211,9 +214,50 @@ function Page({ id = "seeds" }: { id?: string }): ReactNode {
         }}
       />
       <Lightbox />
+      <AgentCardLayer />
     </>
   );
 }
+
+// A menu that a window opens over, drawn again as it does, with another `onClose` each time.
+const COPY = { items: [{ label: "Copy", onClick: noop }], x: 1, y: 1 };
+function Covered(): ReactNode {
+  const [menu, setMenu] = useState<typeof COPY | null>(COPY);
+  const [isCovered, setIsCovered] = useState(false);
+  return (
+    <>
+      <button
+        type="button"
+        id="opens-window"
+        aria-label="Window"
+        onClick={() => {
+          setIsCovered(true);
+        }}
+      />
+      <ContextMenu
+        menu={menu}
+        onClose={() => {
+          setMenu(null);
+        }}
+      />
+      {isCovered && (
+        <Modal
+          title="Shortcuts"
+          onClose={() => {
+            setIsCovered(false);
+          }}
+        >
+          <p>Esc</p>
+        </Modal>
+      )}
+    </>
+  );
+}
+
+const stillOpen = (): string[] =>
+  [".modal", ".lightbox", ".agent-card", ".menu"].filter(
+    (one) => document.querySelector(one) !== null
+  );
 
 let root: Root;
 const doing = async (act_: () => void): Promise<void> => {
@@ -300,6 +344,7 @@ afterEach(async () => {
   await focus(undefined);
   await doing(() => {
     store.closeLightbox();
+    closeAgentCard();
     store.widenPanel(false);
     store.openPanel(null);
   });
@@ -309,7 +354,7 @@ afterEach(async () => {
 });
 
 const OVER: {
-  // Someone writes in it.
+  // Someone writes in it, or under it.
   isWritten?: true;
   open: () => Promise<void>;
   shown: string;
@@ -363,12 +408,16 @@ const OVER: {
     what: "instructions for an answer at work",
   },
   {
+    // Over the message field, which keeps the keyboard.
+    isWritten: true,
     open: async () => {
+      await focus(composer());
       await doing(() => {
         document.querySelector<HTMLElement>("#opens-menu")!.click();
       });
     },
     shown: ".menu",
+    takesKey: true,
     what: "a menu",
   },
   {
@@ -425,6 +474,72 @@ describe("the Esc that closes something over a thread", () => {
       await expect(press("Escape")).resolves.toBeTruthy();
     }
   );
+});
+
+const openMenu = async (): Promise<void> => {
+  await doing(() => {
+    document.querySelector<HTMLElement>("#opens-menu")!.click();
+  });
+};
+const openCard = async (): Promise<void> => {
+  await doing(() => {
+    openAgentCard(CEDAR.id, composer());
+  });
+};
+const openPicture = async (): Promise<void> => {
+  await doing(() => {
+    store.openLightbox([{ title: "Seeds", url: "data:," }], 0);
+  });
+};
+
+describe("esc with a menu and something else open", () => {
+  it.each([
+    { opens: [openMenu, openPicture], over: ".lightbox", what: "a picture" },
+    { opens: [openMenu, openCard], over: ".agent-card", what: "a card" },
+    {
+      opens: [openCard, openMenu],
+      over: ".agent-card",
+      what: "a card that was there before the menu",
+    },
+  ])("closes $what, and then the menu", async ({ opens, over }) => {
+    const [first, second] = opens;
+    await first!();
+    await second!();
+    expect(stillOpen()).toStrictEqual([over, ".menu"]);
+    await esc();
+    expect(stillOpen()).toStrictEqual([".menu"]);
+    await esc();
+    expect(stillOpen()).toStrictEqual([]);
+    expect(thread()).toBe("open");
+  });
+
+  it("closes the menu first when it opened over a window", async () => {
+    await doing(() => {
+      root.render(
+        <>
+          <div className="modal" />
+          <Covered />
+        </>
+      );
+    });
+    expect(stillOpen()).toStrictEqual([".modal", ".menu"]);
+    await esc();
+    expect(stillOpen()).toStrictEqual([".modal"]);
+  });
+
+  it("closes a window that opened over the menu, and then the menu", async () => {
+    await doing(() => {
+      root.render(<Covered />);
+    });
+    await doing(() => {
+      document.querySelector<HTMLElement>("#opens-window")!.click();
+    });
+    expect(stillOpen()).toStrictEqual([".modal", ".menu"]);
+    await esc();
+    expect(stillOpen()).toStrictEqual([".menu"]);
+    await esc();
+    expect(stillOpen()).toStrictEqual([]);
+  });
 });
 
 describe("esc with nothing over the thread", () => {

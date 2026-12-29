@@ -290,7 +290,7 @@ const FIELDS: Record<string, Field> = {
     at: ".tb-say textarea",
     saves: [
       "saveTeamCardComment",
-      { card: "k1", id: undefined, team: "t1", text: "caf", was: undefined },
+      expect.objectContaining({ card: "k1", team: "t1", text: "caf" }),
     ],
     show: () => <CommentsOfACard />,
     with: { ctrlKey: true },

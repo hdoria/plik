@@ -103,6 +103,19 @@ const took = async (): Promise<boolean> => {
   await page.waitForTimeout(150);
   return await page.evaluate(() => document.body.dataset.took === "true");
 };
+// Held down a little longer than a press: the browser says it again and again. An even number of times, or a search
+// that opens and closes with each would end as with one. Whether the page took the last.
+const hold = async (one: string): Promise<boolean> => {
+  for (let times = 0; times < 6; times += 1) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+    await page.keyboard.down(one);
+    // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+    await page.waitForTimeout(40);
+  }
+  const last = await took();
+  await page.keyboard.up(one);
+  return last;
+};
 // The name of each window of the page, but the searches.
 const windows = async (): Promise<(string | null)[]> =>
   await page.evaluate(
@@ -129,6 +142,10 @@ const WHOLE: Layout = { focus: false, sidebar: true };
 // Whether the sidebar is over the page, which is how it comes out in focus mode.
 const isOver = async (): Promise<boolean> =>
   (await page.locator(".app.is-peeking").count()) > 0;
+const state = async (): Promise<Layout & { over: boolean }> => ({
+  ...(await layout()),
+  over: await isOver(),
+});
 const SHORTCUTS = "Keyboard shortcuts";
 const NEW_CHANNEL = "New channel";
 const QUESTION = "Delete #sales?";
@@ -255,18 +272,10 @@ describe.skipIf(!browser).each(COMPUTERS)("on $which", ({ key, platform }) => {
     held: ["Shift"],
     writes: key === "Meta" ? onMac : elsewhere,
   });
-  // Held down a little longer than a press: the browser says it again and again. An even number of times, or a search
-  // that opens and closes with each would end as with one. Whether the page took the last.
+  // As `hold`, with the key of the shortcuts down too.
   const holdOn = async (letter: string): Promise<boolean> => {
     await page.keyboard.down(key);
-    for (let times = 0; times < 6; times += 1) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
-      await page.keyboard.down(letter);
-      // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
-      await page.waitForTimeout(40);
-    }
-    const last = await took();
-    await page.keyboard.up(letter);
+    const last = await hold(letter);
     await page.keyboard.up(key);
     return last;
   };
@@ -869,6 +878,122 @@ describe.skipIf(!browser).each(COMPUTERS)("on $which", ({ key, platform }) => {
       await expect(holdWithShift("B")).resolves.toBeFalsy();
       await expect(holdWithShift("F")).resolves.toBeFalsy();
       await expect(layout()).resolves.toStrictEqual(WHOLE);
+    });
+  });
+
+  describe("the buttons of the sidebar and of focus mode, with Enter held down", () => {
+    const FOCUS = ".topbar__focus";
+    const IN_SIDEBAR = ".sidebar .workspace__actions button";
+    const IN_RAIL = ".rail__expand";
+    const CORNER = ".desk-corner button";
+    const AS_IT_OPENS = { ...WHOLE, over: false };
+    const IN_FOCUS = { focus: true, over: false, sidebar: true };
+    const HIDDEN = { focus: false, over: false, sidebar: false };
+    const enterFocus = async (): Promise<void> => {
+      await press("Shift+F");
+      await expect(state()).resolves.toStrictEqual(IN_FOCUS);
+    };
+
+    it.each([
+      {
+        before: AS_IT_OPENS,
+        button: FOCUS,
+        once: IN_FOCUS,
+        screen: "c/sales",
+        set: async (): Promise<void> => {},
+        there: MESSAGE,
+        what: "goes into focus mode, over a conversation",
+      },
+      {
+        before: IN_FOCUS,
+        button: ".topbar__peek",
+        once: { ...IN_FOCUS, over: true },
+        screen: "c/sales",
+        set: enterFocus,
+        there: MESSAGE,
+        what: "brings the sidebar out, over a conversation in focus mode",
+      },
+      {
+        before: IN_FOCUS,
+        button: `${CORNER}:first-child`,
+        once: { ...IN_FOCUS, over: true },
+        screen: "board",
+        set: enterFocus,
+        there: ".bd-wrap",
+        what: "brings the sidebar out, in the corner of the board in focus mode",
+      },
+      {
+        before: HIDDEN,
+        button: IN_RAIL,
+        once: { ...HIDDEN, over: true },
+        screen: "c/sales/t/offer",
+        // Beside a thread, a window this narrow has no room for the sidebar.
+        set: async (): Promise<void> => {
+          await page.setViewportSize({ height: 900, width: 1000 });
+          await expect.poll(state).toStrictEqual(HIDDEN);
+        },
+        there: ".side-panel--thread",
+        what: "brings the sidebar out, in the rail of a narrow window",
+      },
+    ])(
+      "the one that $what acts once, and again each time it is pressed",
+      async ({ before, button, once, screen, set, there }) => {
+        await open(screen, there);
+        await set();
+        await expect(state()).resolves.toStrictEqual(before);
+        await page.locator(button).focus();
+        await expect(hold("Enter")).resolves.toBeTruthy();
+        await expect(state()).resolves.toStrictEqual(once);
+        await hold("Enter");
+        await expect(state()).resolves.toStrictEqual(before);
+        await hold("Space");
+        await expect(state()).resolves.toStrictEqual(once);
+        await page.keyboard.press("Enter");
+        await expect(state()).resolves.toStrictEqual(before);
+        await page.locator(button).click();
+        await expect(state()).resolves.toStrictEqual(once);
+      }
+    );
+
+    // These leave the page as they are pressed.
+    it("the ones that hide the sidebar and show it act once", async () => {
+      await open("c/sales", MESSAGE);
+      await page.locator(IN_SIDEBAR).focus();
+      await hold("Enter");
+      await expect(state()).resolves.toStrictEqual(HIDDEN);
+      await page.locator(IN_RAIL).focus();
+      await hold("Enter");
+      await expect(state()).resolves.toStrictEqual(AS_IT_OPENS);
+    });
+
+    it("the ones that take the sidebar back and leave focus mode act once, in the corner of the board", async () => {
+      await open("board", ".bd-wrap");
+      await enterFocus();
+      await press("Shift+B");
+      await page.locator(IN_SIDEBAR).focus();
+      await hold("Enter");
+      await expect(state()).resolves.toStrictEqual(IN_FOCUS);
+      await page.locator(`${CORNER}:last-child`).focus();
+      await hold("Enter");
+      await expect(state()).resolves.toStrictEqual(AS_IT_OPENS);
+    });
+
+    it("an Enter already down as the keyboard gets to those two presses neither", async () => {
+      await open("board", ".bd-wrap");
+      await enterFocus();
+      await press("Shift+B");
+      for (const button of [IN_SIDEBAR, `${CORNER}:last-child`]) {
+        // oxlint-disable eslint/no-await-in-loop -- one after the other
+        await page.keyboard.down("Enter");
+        await page.locator(button).focus();
+        await hold("Enter");
+        await expect(state()).resolves.toStrictEqual({
+          ...IN_FOCUS,
+          over: true,
+        });
+        await page.locator(button).blur();
+        // oxlint-enable eslint/no-await-in-loop
+      }
     });
   });
 

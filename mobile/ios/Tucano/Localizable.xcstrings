@@ -5914,18 +5914,18 @@
         }
       }
     },
-    "Deixe o iPhone no mesmo Wi-Fi do computador, com o computador ligado e o aplicativo aberto nele. Se você negou o acesso à rede local, ligue em Ajustes › Tucano › Rede local. Se o computador mudou de rede, volte e leia o QR de novo.": {
+    "Deixe o iPhone no mesmo Wi-Fi do computador, com o computador ligado e o aplicativo aberto nele. Se você negou o acesso à rede local, ligue em Ajustes › Plik › Rede local. Se o computador mudou de rede, volte e leia o QR de novo.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Keep the iPhone on the computer's Wi-Fi, with the computer on and the app open on it. If you denied local network access, turn it on in Settings › Tucano › Local Network. If the computer changed networks, go back and scan the QR again."
+            "value": "Keep the iPhone on the computer's Wi-Fi, with the computer on and the app open on it. If you denied local network access, turn it on in Settings › Plik › Local Network. If the computer changed networks, go back and scan the QR again."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Deixe o iPhone no mesmo Wi-Fi do computador, com o computador ligado e o aplicativo aberto nele. Se você negou o acesso à rede local, ligue em Ajustes › Tucano › Rede local. Se o computador mudou de rede, volte e leia o QR de novo."
+            "value": "Deixe o iPhone no mesmo Wi-Fi do computador, com o computador ligado e o aplicativo aberto nele. Se você negou o acesso à rede local, ligue em Ajustes › Plik › Rede local. Se o computador mudou de rede, volte e leia o QR de novo."
           }
         }
       }
@@ -9042,18 +9042,18 @@
         }
       }
     },
-    "Não achei seu computador. Deixe o iPhone no mesmo Wi-Fi, com o aplicativo aberto no computador. Se o iPhone perguntou sobre a rede local e você não permitiu, ligue em Ajustes › Tucano › Rede local e leia o QR de novo.": {
+    "Não achei seu computador. Deixe o iPhone no mesmo Wi-Fi, com o aplicativo aberto no computador. Se o iPhone perguntou sobre a rede local e você não permitiu, ligue em Ajustes › Plik › Rede local e leia o QR de novo.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "I couldn't find your computer. Keep the iPhone on the same Wi-Fi, with the app open on the computer. If the iPhone asked about the local network and you didn't allow it, turn it on in Settings › Tucano › Local Network and scan the QR again."
+            "value": "I couldn't find your computer. Keep the iPhone on the same Wi-Fi, with the app open on the computer. If the iPhone asked about the local network and you didn't allow it, turn it on in Settings › Plik › Local Network and scan the QR again."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Não achei seu computador. Deixe o iPhone no mesmo Wi-Fi, com o aplicativo aberto no computador. Se o iPhone perguntou sobre a rede local e você não permitiu, ligue em Ajustes › Tucano › Rede local e leia o QR de novo."
+            "value": "Não achei seu computador. Deixe o iPhone no mesmo Wi-Fi, com o aplicativo aberto no computador. Se o iPhone perguntou sobre a rede local e você não permitiu, ligue em Ajustes › Plik › Rede local e leia o QR de novo."
           }
         }
       }
@@ -9922,19 +9922,35 @@
         }
       }
     },
-    "Não consegui ler o que você copiou. Cole o link neste campo.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "I couldn't read what you copied. Paste the link in this field."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Não consegui ler o que você copiou. Cole o link neste campo."}}}},
-    "O Tucano não tem acesso à câmera. Libere nos Ajustes do iPhone, ou cole um link.": {
+    "O servidor diz que se chama “%@”. Quem cuida dele escolhe esse nome, então confira o endereço.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tucano can't use the camera. Allow it in iPhone Settings, or paste a link."
+            "value": "The server calls itself “%@”. Whoever runs it chooses that name, so go by the address."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "O Tucano não tem acesso à câmera. Libere nos Ajustes do iPhone, ou cole um link."
+            "value": "O servidor diz que se chama “%@”. Quem cuida dele escolhe esse nome, então confira o endereço."
+          }
+        }
+      }
+    },
+    "Não consegui ler o que você copiou. Cole o link neste campo.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "I couldn't read what you copied. Paste the link in this field."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Não consegui ler o que você copiou. Cole o link neste campo."}}}},
+    "O Plik não tem acesso à câmera. Libere nos Ajustes do iPhone, ou cole um link.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Plik can't use the camera. Allow it in iPhone Settings, or paste a link."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O Plik não tem acesso à câmera. Libere nos Ajustes do iPhone, ou cole um link."
           }
         }
       }
@@ -11269,34 +11285,34 @@
         }
       }
     },
-    "Pra ditar, libere o Microfone pro Tucano nos Ajustes do iPhone.": {
+    "Pra ditar, libere o Microfone pro Plik nos Ajustes do iPhone.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "To dictate, allow the Microphone for Tucano in the iPhone's Settings."
+            "value": "To dictate, allow the Microphone for Plik in the iPhone's Settings."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pra ditar, libere o Microfone pro Tucano nos Ajustes do iPhone."
+            "value": "Pra ditar, libere o Microfone pro Plik nos Ajustes do iPhone."
           }
         }
       }
     },
-    "Pra ditar, libere o Reconhecimento de fala pro Tucano nos Ajustes do iPhone.": {
+    "Pra ditar, libere o Reconhecimento de fala pro Plik nos Ajustes do iPhone.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "To dictate, allow Speech Recognition for Tucano in the iPhone's Settings."
+            "value": "To dictate, allow Speech Recognition for Plik in the iPhone's Settings."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pra ditar, libere o Reconhecimento de fala pro Tucano nos Ajustes do iPhone."
+            "value": "Pra ditar, libere o Reconhecimento de fala pro Plik nos Ajustes do iPhone."
           }
         }
       }

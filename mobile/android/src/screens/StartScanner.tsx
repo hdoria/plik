@@ -115,7 +115,7 @@ export function StartScanner({ found, paste = null, close }: { found: (text: str
           {on || asking
             ? t('Aponte pro QR de conexão')
             : denied
-              ? t('O Tucano não tem acesso à câmera. Libere nas configurações do celular, ou cole um link.')
+              ? t('O Plik não tem acesso à câmera. Libere nas configurações do celular, ou cole um link.')
               : t('Neste aparelho a câmera não está disponível. Use Colar um link.')}
         </Text>
         {denied ? (

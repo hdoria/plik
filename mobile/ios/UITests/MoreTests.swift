@@ -42,7 +42,7 @@ final class MoreTests: XCTestCase {
     /// An edited agent isn't lost to a swipe or Cancelar: it asks first.
     func testAgentEditorAsksBeforeDiscarding() {
         launch(tab: 2)
-        let vera = shown(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Vera, Vera,'")), timeout: 20)
+        let vera = shown(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Vera, '")), timeout: 20)
         vera.tap()
         let pencil = shown(app.buttons.matching(identifier: "Editar Vera"), timeout: 8)
         XCTAssertTrue(pencil.isHittable, "no edit button (admin only)")

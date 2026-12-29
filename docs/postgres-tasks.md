@@ -10,7 +10,7 @@ Choose an agent and press Start. The server checks the signed-in person, their p
 
 `startTask({ id })` sends the title, notes and optional due date to the agent's DM. The date uses the installation language and UTC. The combined message must fit the agent input limit (4,000 characters by default). A refusal leaves the to-do intact.
 
-`PostgresChat.startTask` uses the chat's message writer. A new DM, the message, its receipt, the reply request and removal of the to-do commit together. For an existing DM, the chat enters its turn and checks the task and the agent again. Only after commit does the caller's board refresh. Starting the same task again returns its DM while the caller can still see it. The receipt uses a reserved prefix and the task id so a retry works after restart. Creating a new to-do twice still creates two separate entries.
+`PostgresChat.startTask` uses the chat's message writer. A new DM, the message, its receipt, the reply request and removal of the to-do commit together. For an existing DM, the chat enters its turn and checks the task and the agent again. Only after commit does the caller's board refresh. Starting the same task again returns its DM while the caller can still see it. The receipt uses a reserved prefix and the task id so a retry works after restart. A new to-do asked for again is [found, not made twice](#asking-again-after-a-lost-answer).
 
 ## Sending to a channel
 
@@ -67,6 +67,18 @@ The board follows the person's own requests in DMs and channels. A card opens th
 
 A refusal writes nothing and tells no page.
 
+### Asking again after a lost answer
+
+`saveTask` without a `task.id` takes a `clientId`, the id that the page gives each request, with up to 100 visible characters. The same request sent again with the same id makes no other to-do, also when both arrive together. It answers with the to-do that the first one made, as it is now. The receipt stays in `made_receipts` for 7 days ([made-once.ts](../src/core/postgres/made-once.ts)). It is written with the to-do, so a request that failed leaves none.
+
+- The server checks first that the person is still here. Then comes the receipt, and only then the agent, the channel, the limit and the place on the list. A list that is full, or an agent set aside meanwhile, doesn't hide the to-do that was made.
+- The title, notes, agent, destination, due date and position are part of the request. A field left out and one cleared are the same. The same id with any of these changed is refused.
+- One that was removed or started meanwhile isn't made again. Both get "That task was already added and is no longer on your board. Send it again to add another.", with the code `not-found`. What the page sends next is another request.
+- The person's own pages get the `tasks` event after a repeated answer too, which may be the first news that this page gets.
+- A change to a to-do takes no `clientId`, and one that brings it is refused. A to-do that an agent proposed has none either: the decision is approved once.
+
+On the page, what was typed stays in the field until the server confirms the to-do. The page keeps the ids in memory and clears them on sign-out, so after a reload the next try is a new request. An older server ignores the id and makes another to-do, as before.
+
 ## Reading the list
 
 `tasks()` returns the caller's to-dos in order: position, then creation time, then id. An agent the caller no longer sees, or one set aside, is left out of the to-do. The stored agent stays, and shows again if the caller sees the agent again.
@@ -82,6 +94,7 @@ A refusal writes nothing and tells no page.
 - A channel destination is checked when it or the agent changes, not on every edit. SQLite checks it on every save.
 - A negative due date is refused. SQLite clears it.
 - The list has a limit of 500 to-dos. SQLite has none.
+- A new to-do asked for again with the same `clientId` is made once. SQLite ignores the id, and the page doesn't send it there.
 - `tasks()` leaves out an agent the caller no longer sees. SQLite returns it.
 
 ## Tests
@@ -96,3 +109,5 @@ POSTGRES_PROOF=1 npx --no-install vitest run test/postgres-tasks.test.ts test/po
 The browser test requires Playwright Chromium. It starts a task with a simulated service, reloads the board and stops the reply from the DM. The database tests cover concurrent starts, rollback, a retry after restart and isolation between people and installations. `test/postgres-tasks-channel.test.ts` covers channel destinations: what may be picked, a start in the channel from two tabs and after a restart, each way of losing the channel, a start whose agent request is not queued, a start racing a change of the channel's people or agents, and the DM default. `test/postgres-board-ui.test.tsx` runs without Docker and covers the board's destination picker and the unavailable state.
 
 Six board cases in `test/postgres-tasks.test.ts` use two authenticated pages on a loopback HTTP server. They check saving, ordering, isolation between people, destinations, starting a task in a DM and removal through the server's RPC and event handlers. A fake service answers the task. These cases moved from the general test run to the PostgreSQL job, where SQLite is disabled.
+
+`test/postgres-task-made-once.test.ts` covers a new to-do asked for again, on real PostgreSQL. `test/task-made-once-ui.test.tsx` covers the same from the board, without Docker.

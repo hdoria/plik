@@ -12,6 +12,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { L } from "../src/shared/lang";
 import { builtServer, builtServerReady } from "./helpers/built-server";
 import type { BuiltServer } from "./helpers/built-server";
+import { firstNavigation } from "./helpers/first-navigation";
 import { skipFirstSetup } from "./helpers/first-setup";
 import { latch } from "./helpers/latch";
 
@@ -78,7 +79,10 @@ describe.skipIf(!builtServerReady || !existsSync(chromium.executablePath()))(
       const context = await browser.newContext({ locale: "pt-BR" });
       page = await context.newPage();
       page.setDefaultTimeout(20_000);
-      await page.goto(/^http\S+$/mu.exec(server.command("pair"))?.[0] ?? "");
+      await firstNavigation(
+        page,
+        /^http\S+$/mu.exec(server.command("pair"))?.[0] ?? ""
+      );
       await page.locator('form[action="./pair"] button').click();
       const setup = page.locator(".first-setup");
       await setup.or(page.locator(FIELD)).first().waitFor();

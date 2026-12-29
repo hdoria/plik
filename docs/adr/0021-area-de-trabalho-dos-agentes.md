@@ -44,6 +44,8 @@ Consequências, que a tela precisa dizer a quem vai entrar numa conta:
 
 **Apagar** é do dono e dos administradores. Apaga tudo: arquivos, logins e programas abertos. Arquivar o agente fecha a área, e excluí-lo apaga. Se o executor está desconectado, o pedido fica na fila, e a tela diz que ainda não foi apagado.
 
+**Tirar só o computador do agente fecha a área e mantém os arquivos guardados** (decidido em 28/12/2026). Ninguém entra nela enquanto isso. Se o computador é devolvido, a área abre com eles. Só apagar a área ou excluir o agente os apaga. Assim, uma mudança de permissão feita por engano não perde os arquivos de todos. Em troca, eles ocupam disco até alguém apagar.
+
 ## Uma resposta por vez
 
 **A área atende uma resposta de cada vez.** Com uma tela só, o sim de internet de uma pessoa valeria para o trabalho da outra, e uma veria o que a outra pediu. Enquanto alguém está no controle, nenhuma resposta começa.
@@ -99,7 +101,7 @@ Se nenhuma está parada, a resposta entra na espera descrita acima, e ouve a mes
 | A pasta do executor é mais nova que a cópia que vale no servidor | Acontece quando o servidor para antes de anotar que a última cópia terminou. Se o identificador dela é um que ele entregou depois da última escolha, ela vale, e ele a anota. Se não é, a área não abre até quem pode apagá-la escolher, como na linha anterior |
 | O banco foi restaurado de um backup | Nenhuma área abre até o executor ser conectado de novo e quem pode apagá-la confirmar. A tela diz se o executor ainda tem a pasta, de quando ela é e se é mais nova que o backup. A pessoa escolhe entre usar essa pasta, com os logins que estão nela, e começar vazia, o que a apaga |
 | Alguém decide seguir em outro executor, ou sem a pasta | Quem pode apagar a área confirma, numa tela que diz que ela começa vazia. Apagar a antiga fica na fila até aquele executor voltar |
-| Um administrador remove o executor do PopOS | A tela lista os agentes que perdem a área. Com ele conectado, as pastas são apagadas antes. Sem ele, a tela diz que elas continuam naquela máquina e como apagá-las lá |
+| Um administrador remove o executor do PopOS | A tela lista os agentes que têm arquivos lá, pelo que o servidor sabe, e pergunta. Com ele conectado, dá para apagar as pastas antes, e se alguma não for apagada o executor não sai. Também dá para deixá-las, para trocar a chave ou mudar a conexão sem perder nada: a próxima abertura pergunta. Sem ele, só dá para deixar, e a tela diz que elas continuam naquela máquina e como apagá-las lá |
 
 **Cada cópia leva um número e um identificador aleatório.** O servidor escolhe os dois e os grava no banco antes de entregá-los ao elo, que os grava no pacote. O elo recebe adiantados os da cópia seguinte, porque também guarda a pasta quando perde o contato com o servidor. O identificador diz se a cópia vale, e o número só diz qual é mais nova. O número é sempre maior que qualquer um que o servidor já anotou ou viu no executor, mas depois de restaurar o banco ele pode se repetir. O identificador, não.
 
@@ -111,6 +113,14 @@ Se nenhuma está parada, a resposta entra na espera descrita acima, e ouve a mes
 Depois de restaurar o banco, o que ele diz também pode ser antigo. Por isso aquela linha pergunta sempre, sejam quais forem o número e o identificador da pasta.
 
 Uma pasta só é oferecida à instalação e ao agente que a gravaram.
+
+**Quando não está anotado onde a pasta mora, o servidor pergunta a todos os executores conectados antes de abrir.** Isso acontece na primeira abertura, depois de restaurar o banco e quando o executor dela foi removido. Se algum tem uma pasta daquele agente, a área pergunta. Uma pasta danificada só dá a escolha de começar vazia. Uma área só abre num executor que pode guardar a pasta.
+
+**O que foi mandado apagar de um executor que saiu do PopOS é apagado em qualquer um onde aparecer.** A mesma máquina pode voltar com outra chave, e o identificador é de uma cópia só. O pedido continua gravado também depois de restaurar o banco. De um agente excluído sai qualquer cópia, em qualquer executor, mesmo uma que o servidor não conhecia. Esse pedido fica gravado para sempre, porque uma máquina com outra cópia pode aparecer depois.
+
+**Depois de restaurar o banco, pergunta também a área que nunca tinha sido aberta até o backup.** Ela pode ter sido aberta depois dele, e o servidor não tem como saber.
+
+**Não ter visto a pasta não é o mesmo que ela não existir.** Se nenhum executor conectado a tem e o dela saiu do PopOS, a pergunta diz que a pasta pode estar numa máquina que não está ligada.
 
 **O PopOS nunca abre uma área vazia no lugar de outra sem alguém confirmar.** Levar a pasta de um executor para outro fica para depois.
 

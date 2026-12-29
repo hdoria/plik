@@ -1,12 +1,20 @@
+import type { ConnectOutcome } from "../../shared/connections";
 import type { Doc, DocFolder } from "../../shared/docs";
-// A memory of mine, a message kept in the wiki, an agent, and a file or a new folder
-// of Documentos: on PostgreSQL, each is made once however many times it is sent
-// before the server confirms it
+// A memory of mine, a message kept in the wiki, an agent, a file or a new folder of
+// Documentos, a service connected, a to-do of mine, a card of a team's board and a comment on one: on PostgreSQL,
+// each is made once however many times it is sent before the server confirms it
 // (unconfirmed-requests.ts). Held for the whole page, since the screen that asked
 // may be left and opened again meanwhile.
 import { cleanName } from "../../shared/names";
 import type { Params } from "../../shared/rpc";
-import type { Agent, MemoryScope, Message } from "../../shared/types";
+import type { TeamCard, TeamCardComment } from "../../shared/team-board";
+import type {
+  Agent,
+  MemoryScope,
+  Message,
+  Task,
+  TaskInput,
+} from "../../shared/types";
 import { digestOf } from "./digest";
 import { call } from "./rpc";
 import { FailedError, Refused, RpcRejection } from "./rpc-errors";
@@ -17,6 +25,10 @@ const unconfirmed = new UnconfirmedRequests();
 const agents = new UnconfirmedRequests<Agent>();
 const docs = new UnconfirmedRequests<Doc>();
 const folders = new UnconfirmedRequests<DocFolder>();
+const services = new UnconfirmedRequests<ConnectOutcome>();
+const tasks = new UnconfirmedRequests<Task>();
+const teamCards = new UnconfirmedRequests<TeamCard>();
+const teamComments = new UnconfirmedRequests<TeamCardComment>();
 // The names of the agents asked for whose answer was lost: each may have been made.
 let lostNames = new Set<string>();
 
@@ -26,6 +38,10 @@ export const forgetUnconfirmed = (): void => {
   agents.clear();
   docs.clear();
   folders.clear();
+  services.clear();
+  tasks.clear();
+  teamCards.clear();
+  teamComments.clear();
   lostNames = new Set();
 };
 
@@ -154,3 +170,52 @@ export const createFolderOnce = async (
     async (clientId) => await call("docFolderSave", { ...asked, clientId })
   );
 };
+
+// PostgreSQL only, for a service kept as soon as it answers: one that signs people in at its own page is only started
+// again. Its key is part of what tells it from another, so what stays here is a digest and never the key. The server
+// doesn't keep the spaces around what was typed.
+export const connectServiceOnce = async (
+  asked: Omit<Params<"connectService">, "app" | "clientId">
+): Promise<ConnectOutcome> =>
+  await services.send(
+    digestOf(
+      JSON.stringify(["connectService", asked], (_field, value: unknown) =>
+        typeof value === "string" ? value.trim() : value
+      )
+    ),
+    async (clientId) => await call("connectService", { ...asked, clientId })
+  );
+
+// A new to-do. One that has an id is there already, and its change goes as it is.
+export const saveTaskOnce = async (task: TaskInput): Promise<Task> => {
+  if (!onPostgres() || task.id !== undefined) {
+    return await call("saveTask", { task });
+  }
+  return await tasks.send(
+    JSON.stringify(task),
+    async (clientId) => await call("saveTask", { clientId, task })
+  );
+};
+
+// A new card on top of the first column of a team's board. Those boards are on PostgreSQL only.
+export const addTeamCardOnce = async (
+  team: string,
+  title: string
+): Promise<TeamCard> =>
+  await teamCards.send(
+    JSON.stringify([team, title]),
+    async (clientId) =>
+      await call("saveTeamCard", { card: { title }, clientId, team })
+  );
+
+// The same, for something new said on a card. The server doesn't keep the spaces around it.
+export const addTeamCommentOnce = async (
+  team: string,
+  card: string,
+  text: string
+): Promise<TeamCardComment> =>
+  await teamComments.send(
+    JSON.stringify([team, card, text.trim()]),
+    async (clientId) =>
+      await call("saveTeamCardComment", { card, clientId, team, text })
+  );

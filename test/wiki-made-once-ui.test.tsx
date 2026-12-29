@@ -16,6 +16,7 @@ import { setServed } from "../src/renderer/src/served";
 import type { State } from "../src/renderer/src/store";
 import { L } from "../src/shared/lang";
 import type { Method } from "../src/shared/rpc";
+import { digestsDone, followed } from "./helpers/digests";
 
 const { document, window } = parseHTML(
   '<html><body><div id="root"></div></body></html>'
@@ -52,6 +53,9 @@ vi.mock(import("../src/renderer/src/store"), async (original) => ({
   // oxlint-disable-next-line no-unsafe-type-assertion -- the one selector's type, over the test's state
   useStore: ((select: (s: State) => unknown) => select(state)) as never,
 }));
+vi.mock(import("../src/renderer/src/digest"), async (original) =>
+  followed(await original())
+);
 const { createRoot } = await import("react-dom/client");
 const { getState } = await import("../src/renderer/src/store");
 const { WikiView } = await import("../src/renderer/src/components/Wiki");
@@ -193,11 +197,7 @@ const drop = async (file: ReturnType<typeof named>): Promise<void> => {
   });
 };
 const settle = async (): Promise<void> => {
-  await act(async () => {
-    await new Promise((resolve) => {
-      setTimeout(resolve, 20);
-    });
-  });
+  await act(digestsDone);
 };
 const gate = (): { open: () => void; passed: Promise<unknown> } => {
   const door: { open?: (value?: unknown) => void } = {};

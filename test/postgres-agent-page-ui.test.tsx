@@ -761,6 +761,25 @@ describe("an agent's page", () => {
     expect(released).toStrictEqual([{ id: "a1" }]);
   });
 
+  it.each([
+    ["releases with a click of its own", 1, [{ id: "a1" }]],
+    ["releases with Enter or a screen reader", 0, [{ id: "a1" }]],
+    ["releases nobody with the second click of a double click", 2, []],
+  ])("over its conversation, %s", async (_, detail, asks) => {
+    await over(root, { testing: true });
+    const button = [...document.querySelectorAll("button")].find(
+      (b) => b.textContent === L("ui.agentTest.release")
+    );
+    expect(button).toBeDefined();
+    await act(async () => {
+      button?.dispatchEvent(
+        Object.assign(new window.Event("click", { bubbles: true }), { detail })
+      );
+      await Promise.resolve();
+    });
+    expect(released).toStrictEqual(asks);
+  });
+
   it("says when a part didn't load, and asks for it again", async () => {
     broken = new Set(["connections"]);
     await open("ferramentas");

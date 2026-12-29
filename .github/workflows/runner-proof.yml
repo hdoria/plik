@@ -24,6 +24,7 @@ on:
       - "test/fixtures/runner-more.yaml"
       - "test/fixtures/runner-open.yaml"
       - "test/helpers/fake-box.ts"
+      - "test/helpers/runner-server.ts"
       - "test/runner-desk-docker.test.ts"
       - "test/runner-docker.test.ts"
       - "package-lock.json"

@@ -157,7 +157,11 @@ describe("a request to a box", () => {
     { ...run, timeoutMs: "1000" },
     { ...run, op: "exec" },
     { op: "close" },
-    { env: "a", lifeMs: BOX_LIMITS.deskMs + 1, op: "open" },
+    {
+      env: "a",
+      lifeMs: BOX_LIMITS.deskMs + BOX_LIMITS.leaveMs + 1,
+      op: "open",
+    },
     { env: "a", op: "put", path: "x", size: -1 },
     { env: "a", op: "put", path: "x", size: BOX_LIMITS.file + 1 },
     { env: "a", most: 1.5, op: "get", path: "x" },

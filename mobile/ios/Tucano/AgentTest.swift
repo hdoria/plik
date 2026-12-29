@@ -34,9 +34,11 @@ struct TestBadge: View {
     }
 }
 
-/// What being in test means, on its page and over the field of its conversation, with the way out for who may give it.
-struct AgentInTest: View {
+/// What being in test means, with the way out for who may give it.
+private struct AgentInTest: View {
     let agent: Agent
+    /// Whether a tap was meant for it.
+    let takes: () -> Bool
     @Environment(Store.self) private var store
 
     var body: some View {
@@ -45,7 +47,7 @@ struct AgentInTest: View {
                 Text("\(String(localized: "Em teste. Só quem gerencia agentes vê \(agent.name), e só em conversa privada.")) \(String(localized: "Até ser liberado, não lê o que está aberto a todos os agentes."))" as String)
                     .textStyle(.pinned).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
                 if store.releases(agent) {
-                    Button("Liberar para a equipe") { Task { await release() } }
+                    Button("Liberar para a equipe") { if takes() { Task { await release() } } }
                         .textStyle(.detail, .semibold).foregroundStyle(Theme.actionText)
                         .frame(minHeight: 44).contentShape(Rectangle())
                         .buttonStyle(.plain)
@@ -65,5 +67,37 @@ struct AgentInTest: View {
             UINotificationFeedbackGenerator().notificationOccurred(.success)
             store.notice = String(localized: "\(agent.name) já está disponível para a equipe.")
         } catch { store.problem = error.localizedDescription }
+    }
+}
+
+/// On its page, which opens under the finger: the second tap of a double tap on its card releases nobody. Only since when
+/// it is there counts, not where: scrolling moves it too.
+struct AgentInTestOnPage: View {
+    let agent: Agent
+    @Environment(Store.self) private var store
+    @Environment(\.tabShown) private var tabShown // the tabs behind this one stay on screen, unseen (Root.swift)
+    @State private var standing = Standing()
+    @State private var shows = 0 // each time it is back from under another screen is one more
+
+    var body: some View {
+        AgentInTest(agent: agent) { standing.takes(store) }
+            .stands($standing, among: "\(shows) \(tabShown) \(store.releases(agent))")
+            .onAppear { shows += 1 }
+    }
+}
+
+/// Over the field of its conversation. It comes down when anything under it goes, as the agent's request once closed, and
+/// the second tap of a double tap there releases nobody.
+struct AgentInTestOver: View {
+    let agent: Agent
+    @Environment(Store.self) private var store
+    @State private var standing = Standing()
+    @State private var place = Standing()
+
+    var body: some View {
+        AgentInTest(agent: agent) { standing.takes(store, place: place) }
+            .ends($place)
+            .stands($standing, among: agent.id)
+            .padding(.horizontal, 12).padding(.bottom, 8)
     }
 }

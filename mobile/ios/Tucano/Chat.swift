@@ -38,7 +38,7 @@ struct ChatScreen: View {
                     Button("Parar leitura", systemImage: "stop.circle.fill") { ReplyReader.shared.stop() }
                         .font(.subheadline.bold()).padding(8).background(Theme.panel, in: Capsule())
                 }
-                if let c = store.conversation(conversationId), !c.isChannel, let a = store.agent(c.name) { AgentInTest(agent: a).padding(.horizontal, 12).padding(.bottom, 8) }
+                if let c = store.conversation(conversationId), !c.isChannel, let a = store.agent(c.name), a.shownInTest { AgentInTestOver(agent: a) }
                 if here {
                     ChatProposal(conversationId: conversationId, thread: threadRootId)
                     PausedOver(conversationId: conversationId, thread: threadRootId)
@@ -594,7 +594,8 @@ struct MessageRow: View, Equatable {
     private func someone(_ id: String) -> some View {
         let p = store.person(id)
         return HStack(alignment: .bottom, spacing: 8) {
-            if !tail { Color.clear.frame(width: 34, height: 1) } else { PersonFace(person: p, size: 34) }
+            // The name is over the first of a group and the face under the last: only a group of one has both.
+            if !tail { Color.clear.frame(width: 34, height: 1) } else { PersonFace(person: p, size: 34, alone: grouped) }
             VStack(alignment: .leading, spacing: 6) {
                 if !grouped {
                     HStack(spacing: 6) {
@@ -636,7 +637,7 @@ struct MessageRow: View, Equatable {
                 if !tail { Color.clear.frame(width: 34, height: 1) } else if routine != nil {
                     Image(systemName: "clock.arrow.circlepath").fixedSymbol(16, .semibold).foregroundStyle(Theme.actionText).frame(width: 34, height: 34).background(Theme.accentSoft, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 } else {
-                    AgentFace(agent: agent, size: 34)
+                    AgentFace(agent: agent, size: 34, alone: grouped)
                 }
             }
             VStack(alignment: .leading, spacing: 8) {

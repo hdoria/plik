@@ -141,6 +141,6 @@ async function answer(
 
 const leave = hold({
   answer,
-  lifeMs: BOX_LIMITS.deskMs,
+  lifeMs: BOX_LIMITS.deskMs + BOX_LIMITS.leaveMs,
   opens: async ({ network }) => await Promise.resolve(network !== true),
 });

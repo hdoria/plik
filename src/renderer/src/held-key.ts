@@ -37,6 +37,15 @@ export const stopHeldKey = (
   }
 };
 
+// For a button that an Enter still held down would press again and again: one that
+// undoes what it has just done, or that got the focus from the same key. The first
+// press, Space, which acts as it is let go, and a click are left as they are.
+export const pressOnce = (event: KeyboardEvent): void => {
+  if (event.key === "Enter" && event.repeat) {
+    event.preventDefault();
+  }
+};
+
 // For a key of the page that takes the keyboard to a field, such as N, called as
 // it is pressed: still held down, it would go on and write there. It does nothing
 // more until it is let go, or pressed again after it was let go in another program.

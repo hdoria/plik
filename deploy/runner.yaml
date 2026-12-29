@@ -133,8 +133,17 @@ services:
     # Two copies of the largest file for each box, and the garbage of those before.
     mem_limit: 512m
     pids_limit: 64
-    depends_on: [code-1, code-2]
+    # It keeps the files of a desktop before it stops, and the desktop has to be there until then.
+    stop_grace_period: 5m
+    depends_on:
+      code-1: { condition: service_started }
+      code-2: { condition: service_started }
+      # Without its profile there is none.
+      desk-1: { condition: service_started, required: false }
     volumes:
+      # The files of agents' desktops, as they were given. Whoever manages this machine can read them. They go with
+      # "down --volumes".
+      - kept:/kept
       - code-1:/boxes/code/1
       - code-2:/boxes/code/2
       # Empty without their profiles.
@@ -204,5 +213,7 @@ volumes:
   desk-1: *door
   end-1: *door
   end-2: *door
+  # On this machine's disk. It starts with the owner the image gives it.
+  kept:
   out-1: *out-door
   out-2: *out-door

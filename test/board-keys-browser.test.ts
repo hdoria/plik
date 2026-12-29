@@ -5,7 +5,7 @@
 import { existsSync } from "node:fs";
 
 import { chromium } from "playwright";
-import type { Browser, Page } from "playwright";
+import type { Browser, BrowserContextOptions, Page } from "playwright";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import type { BoardKeys } from "./fixtures/board-keys";
@@ -14,6 +14,8 @@ import { FIXTURE_PAGE, fixturePage, untilReady } from "./helpers/fixture-page";
 declare global {
   interface Window {
     board?: BoardKeys;
+    // Whether the click of a finger came.
+    tapped?: boolean;
   }
 }
 
@@ -36,13 +38,20 @@ vi.setConfig({
 
 let serve: Awaited<ReturnType<typeof fixturePage>>;
 
+const COMPUTER: BrowserContextOptions = {
+  viewport: { height: 900, width: 1400 },
+};
+const PHONE: BrowserContextOptions = {
+  hasTouch: true,
+  isMobile: true,
+  viewport: { height: 800, width: 390 },
+};
 const visit = async (
   search: string,
-  check: (page: Page) => Promise<void>
+  check: (page: Page) => Promise<void>,
+  screen = COMPUTER
 ): Promise<void> => {
-  const context = await browser?.newContext({
-    viewport: { height: 900, width: 1400 },
-  });
+  const context = await browser?.newContext(screen);
   const page = await context?.newPage();
   if (!page) {
     throw new Error("There is no browser");
@@ -248,6 +257,103 @@ const isInConversation = async (page: Page): Promise<void> => {
     .poll(async () => await page.evaluate(() => window.board?.view()))
     .toBe("conversation");
 };
+interface Point {
+  x: number;
+  y: number;
+}
+// The middle of a card's title, or of this part of it, once every card is in its place: as the board opens they slide
+// over each other, and the press would begin on another one.
+const middleOf = async (
+  page: Page,
+  card: string,
+  part = ".bd-c-title"
+): Promise<Point> => {
+  await expect
+    .poll(
+      async () =>
+        await page.evaluate(
+          () =>
+            [...document.querySelectorAll("[data-card]")].flatMap((el) =>
+              el
+                .getAnimations()
+                .filter(({ playState }) => playState === "running")
+            ).length
+        )
+    )
+    .toBe(0);
+  const held = page.locator(`[data-card="${card}"] ${part}`);
+  await held.scrollIntoViewIfNeeded();
+  const box = await held.boundingBox();
+  if (!box) {
+    throw new Error(`There is no ${part} in ${card}`);
+  }
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+};
+// The button goes down there, and stays down.
+const pressOn = async (
+  page: Page,
+  card: string,
+  part?: string
+): Promise<Point> => {
+  const spot = await middleOf(page, card, part);
+  await page.mouse.move(spot.x, spot.y);
+  await page.mouse.down();
+  return spot;
+};
+// A finger does, and what takes it up again, once it trembled and until its click came.
+const touchOn = async (
+  page: Page,
+  spot: Point
+): Promise<(tremble?: number) => Promise<void>> => {
+  const hand = await page.context().newCDPSession(page);
+  await page.evaluate(() => {
+    window.tapped = false;
+    addEventListener(
+      "click",
+      () => {
+        window.tapped = true;
+      },
+      { capture: true, once: true }
+    );
+  });
+  await hand.send("Input.dispatchTouchEvent", {
+    touchPoints: [spot],
+    type: "touchStart",
+  });
+  return async (tremble = 0) => {
+    if (tremble > 0) {
+      await hand.send("Input.dispatchTouchEvent", {
+        touchPoints: [{ x: spot.x + tremble, y: spot.y }],
+        type: "touchMove",
+      });
+    }
+    await hand.send("Input.dispatchTouchEvent", {
+      touchPoints: [],
+      type: "touchEnd",
+    });
+    await expect
+      .poll(async () => await page.evaluate(() => window.tapped))
+      .toBe(true);
+  };
+};
+// This card is the one under the pointer by now.
+const isUnder = async (
+  page: Page,
+  spot: Point,
+  card: string
+): Promise<void> => {
+  await expect
+    .poll(
+      async () =>
+        await page.evaluate(
+          ({ x, y }) =>
+            document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-card]")
+              ?.dataset.card,
+          spot
+        )
+    )
+    .toBe(card);
+};
 const noOneOn = async (page: Page): Promise<void> => {
   await page.evaluate(() => {
     window.board?.free("water");
@@ -260,7 +366,7 @@ describe.skipIf(!browser)("the keys of the board", () => {
     serve = await fixturePage(
       FIXTURE,
       (code) =>
-        `<!doctype html><html><body><div id="root"></div>${code}</body></html>`
+        `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><div id="root"></div>${code}</body></html>`
     );
   });
 
@@ -666,6 +772,137 @@ describe.skipIf(!browser)("the keys of the board", () => {
       await expect
         .poll(async () => await told(page))
         .toStrictEqual(["start water", "start water"]);
+    });
+  });
+
+  describe("a press on a card", () => {
+    it.each([
+      {
+        card: "t:water",
+        change: (): void => window.board?.move("water", 0),
+        opens: "To do: water",
+        search: "pg",
+        under: "t:buy",
+        what: "a to-do trades places with the one before it",
+      },
+      {
+        card: "t:water",
+        change: (): void => window.board?.dropTask("buy"),
+        opens: "To do: water",
+        search: "pg",
+        under: "r:seeds",
+        what: "a routine comes over it",
+      },
+      {
+        card: TWO,
+        change: (): void => window.board?.answered("one"),
+        opens: "Do two",
+        search: "",
+        under: DAY,
+        what: "the request before it leaves",
+      },
+      {
+        card: ONE,
+        change: (): void => window.board?.answered("one"),
+        opens: "Do one",
+        search: "",
+        under: TWO,
+        what: "it goes to another column",
+      },
+    ])(
+      "opens that card when $what before the button is up",
+      async ({ card, change, opens, search, under }) => {
+        await visit(search, async (page) => {
+          const spot = await pressOn(page, card);
+          await page.evaluate(change);
+          await isUnder(page, spot, under);
+          await page.mouse.up();
+          await expect.poll(async () => await panel(page)).toBe(opens);
+          await expect(told(page)).resolves.toStrictEqual([]);
+          // The keyboard is back on the card that was pressed.
+          await press(page, "Escape");
+          await expect.poll(async () => await panel(page)).toBeNull();
+          await isOn(page, card);
+        });
+      }
+    );
+
+    it("opens that card with a finger too, and not the one that came", async () => {
+      await visit(
+        "pg",
+        async (page) => {
+          const spot = await middleOf(page, "t:water");
+          const lift = await touchOn(page, spot);
+          await page.evaluate(() => {
+            window.board?.move("water", 0);
+          });
+          await isUnder(page, spot, "t:buy");
+          await lift();
+          await expect.poll(async () => await panel(page)).toBe("To do: water");
+        },
+        PHONE
+      );
+    });
+
+    it.each([0, 7])(
+      "answers nothing with a finger on a button when another card's came, %i pixels off",
+      async (tremble) => {
+        await visit(
+          "",
+          async (page) => {
+            const spot = await middleOf(page, ONE, ".bd-btn.go");
+            const lift = await touchOn(page, spot);
+            await page.evaluate(() => {
+              window.board?.answered("one");
+            });
+            await isUnder(page, spot, TWO);
+            await lift(tremble);
+            await settle(page);
+            await expect(told(page)).resolves.toStrictEqual([]);
+            await expect(panel(page)).resolves.toBeNull();
+          },
+          PHONE
+        );
+      }
+    );
+
+    it("opens none when the card is gone before the button is up", async () => {
+      await visit("pg", async (page) => {
+        const spot = await pressOn(page, "t:water");
+        await page.evaluate(() => {
+          window.board?.dropTask("water");
+        });
+        await isUnder(page, spot, "r:seeds");
+        await page.mouse.up();
+        await settle(page);
+        await expect(panel(page)).resolves.toBeNull();
+      });
+    });
+
+    it("opens none when the pointer leaves the card before the button is up", async () => {
+      await visit("", async (page) => {
+        await pressOn(page, TWO);
+        const day = await middleOf(page, DAY);
+        await page.mouse.move(day.x, day.y);
+        await isUnder(page, day, DAY);
+        await page.mouse.up();
+        await settle(page);
+        await expect(panel(page)).resolves.toBeNull();
+      });
+    });
+
+    it("answers nothing for a button that slid away before it is up", async () => {
+      await visit("", async (page) => {
+        const spot = await pressOn(page, TWO, ".bd-btn.go");
+        await page.evaluate(() => {
+          window.board?.answered("one");
+        });
+        await isUnder(page, spot, DAY);
+        await page.mouse.up();
+        await settle(page);
+        await expect(told(page)).resolves.toStrictEqual([]);
+        await expect(panel(page)).resolves.toBeNull();
+      });
     });
   });
 

@@ -223,7 +223,7 @@ describe('the board on PostgreSQL', () => {
     await type(add, 'revisar o contrato')
     await enter(add)
     await flush()
-    expect(of('saveTask')).toEqual([{ task: { title: 'Revisar o contrato' } }])
+    expect(of('saveTask')).toEqual([{ clientId: expect.any(String) as unknown, task: { title: 'Revisar o contrato' } }])
     expect(card('t1')?.textContent).toContain('Revisar o contrato')
     expect(startButtons()).toHaveLength(0)
     await focus(card('t1'))

@@ -8,8 +8,9 @@ import type { RunnerLine } from "../core/runners/line.ts";
 import type { Runners } from "../core/runners/runners.ts";
 import { BOX_LIMITS, isRecord } from "../runner/protocol.ts";
 import {
-  isJobProblem,
   bareName,
+  copyOf,
+  isJobProblem,
   isWireId,
   placeUrl,
   questionOf,
@@ -157,10 +158,12 @@ async function took(
   } else {
     const value = read(body);
     if (isRecord(value) && value.ok === true) {
-      line.answered(id, { ran: value.ran, refused: value.refused });
+      const { erased, kept, ran, refused } = value;
+      line.answered(id, { erased, kept, ran, refused });
     } else {
-      const code = isRecord(value) ? value.error : undefined;
-      line.failed(id, isJobProblem(code) ? code : "broken");
+      const { error, kept } = isRecord(value) ? value : {};
+      const code = isJobProblem(error) ? error : "broken";
+      line.failed(id, code, copyOf(kept));
     }
   }
   end(res, 204);

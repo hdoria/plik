@@ -16,7 +16,8 @@ struct Home: View {
     @State private var typing = false // the link goes in a field: the app may not read what was copied
     @State private var typed = ""
     @State private var inviting: Pairing? // an invite: a name first, then in
-    @State private var pending: Pairing? // a link that came from outside: asked about first
+    @State private var pending: Pairing? // a link that came from outside: asked about first, by its address
+    @State private var desk = LinkDesk() // the same link, once the person agreed to its address
     @State private var arrived: URL? // a link from outside while a cover was up: read once it's closed
     @State private var returned: SignInReturn? // back from a service's sign-in, for the open Tucano to finish
     @State private var busy = false // a code being traded at the server
@@ -39,9 +40,9 @@ struct Home: View {
                 picker
             }
         }
-        .overlay { if busy { connecting.transition(.opacity) } }
-        .animation(.easeInOut(duration: 0.2), value: busy)
-        .onChange(of: busy) { if !$1 { openArrived() } }
+        .overlay { if busy || desk.reading { connecting.transition(.opacity) } }
+        .animation(.easeInOut(duration: 0.2), value: busy || desk.reading)
+        .onChange(of: busy || desk.busy) { if !$1 { openArrived() } }
         // Full screen, the camera; what it read is connected after it closes, so an alert or the
         // invite has a screen to come up on.
         .fullScreenCover(isPresented: $scanning, onDismiss: {
@@ -67,9 +68,19 @@ struct Home: View {
             Alert(
                 title: Text("Conectar ao servidor em \(p.name)?"),
                 message: Text("Esse link dá acesso a um servidor: quem tem o link controla os agentes de lá. Conecte só se foi você quem criou esse servidor ou se confia em quem mandou."),
-                primaryButton: .default(Text("Conectar")) { pair(p) },
+                primaryButton: .default(Text("Conectar")) { desk.agreed(to: p, use: pair) },
                 secondaryButton: .cancel(Text("Cancelar"))
             )
+        }
+        // Not one more `Alert`, as the one above: of those, a view may show only the last, and the other question would never come.
+        .alert(
+            desk.asking.map { String(localized: "Conectar ao servidor em \($0.link.name)?") } ?? "",
+            isPresented: Binding(get: { desk.asking != nil }, set: { if !$0 { desk.asking = nil } }), presenting: desk.asking
+        ) { named in
+            Button("Conectar") { pair(named.link) }
+            Button("Cancelar", role: .cancel) {}
+        } message: { named in
+            Text(String(localized: "O servidor diz que se chama “\(named.name)”. Quem cuida dele escolhe esse nome, então confira o endereço."))
         }
         .alert(problem?.title ?? "", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } }), presenting: problem) { p in
             if p.settings, let url = URL(string: UIApplication.openSettingsURLString) {
@@ -122,7 +133,7 @@ struct Home: View {
                     ForEach(servers.list) { s in
                         Button { current = s.id.uuidString; picking = false } label: {
                             HStack(spacing: 14) {
-                                Image("Toucan").resizable().scaledToFill().frame(width: 44, height: 44)
+                                Image("ProductMark").resizable().scaledToFill().frame(width: 44, height: 44)
                                     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                                     .accessibilityHidden(true)
                                 Text(s.name).textStyle(.message, .semibold).foregroundStyle(Theme.text).lines(1)
@@ -207,7 +218,7 @@ struct Home: View {
     /// A link from outside. Over the camera or an invite (the person gave up there and tapped the
     /// link in Mail), the alert would have no screen to come up on: that closes first.
     private func opened(_ url: URL) {
-        switch LinkTurn(url.absoluteString, pairing: busy, covered: scanning || inviting != nil) {
+        switch LinkTurn(url.absoluteString, pairing: busy || desk.busy, covered: scanning || inviting != nil) {
         case .never: return
         case .after:
             arrived = url
@@ -256,7 +267,7 @@ struct Home: View {
     }
 }
 
-/// The very first screen: the toucan and its team, and the ways in (a QR code, an invite, a link
+/// The very first screen: the product icon and the team, and the ways in (a QR code, an invite, a link
 /// already copied).
 struct Welcome: View {
     let scan: () -> Void
@@ -353,7 +364,7 @@ struct Welcome: View {
     }
 }
 
-/// The toucan on the blob, and three of the team floating around it. Drawn at 342×330, the
+/// The product icon, and three of the team floating around it. Drawn at 342×330, the
 /// mockup's size; Welcome scales it to the screen.
 private struct WelcomeHero: View {
     @State private var float = false
@@ -361,7 +372,7 @@ private struct WelcomeHero: View {
 
     var body: some View {
         ZStack {
-            ToucanOnBlob(blob: 250, toucan: 196).position(x: 171, y: 40 + 125)
+            ProductOnBlob(blob: 250, iconSize: 196).position(x: 171, y: 40 + 125)
             face("violet", 62, rotation: -9).position(x: 22 + 31, y: 36 + 31).offset(y: float ? -5 : 3)
             face("amber", 54, rotation: 8).position(x: 342 - 16 - 27, y: 18 + 27).offset(y: float ? 4 : -4)
             face("teal", 66, rotation: -5).position(x: 342 - 30 - 33, y: 330 - 26 - 33).offset(y: float ? -4 : 4)
