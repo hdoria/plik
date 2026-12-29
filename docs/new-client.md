@@ -87,7 +87,7 @@ Nothing in the file comes in by itself. The owner sees all of it and confirms, a
 | `<root>/acme/settings.env` | The domain, brand, image and limits. No secrets. |
 | `<root>/acme/update.json`, `<root>/acme/update-failed.log` | Only from [`update`](#move-to-another-version): how far a move to another version got, while it is under way, and what the last version that didn't work said. |
 | `<root>/_proxy/` | The proxy's settings and one site file per installation. No secrets. |
-| `<root>/_alerts/` | Only for [alerts by email](#be-told-by-email): the mail server with its password, which you write, and what was already told. |
+| `<root>/_alerts/` | Only for [alerts by email](#be-told-by-email): the mail server with its password, which you write, and what was already told, with the names of the installations. |
 | Volumes `popos-acme-database`, `popos-acme-state`, `popos-acme-revocations` | The data, `server.key` and the [revocation registry](server.md#the-revocation-registry). `docker compose down -v` leaves them alone. |
 | Network `popos-acme_proxy` | Only this server and the proxy. |
 | Containers `popos-acme-database-1`, `popos-acme-server-1` | PostgreSQL 18.7 and the server, from [`deploy/compose.yaml`](../deploy/compose.yaml). |
@@ -306,7 +306,7 @@ TUCANO_SMTP_PASSWORD='the password'
 npm run installations -- --alert-test
 ```
 
-**3. Schedule it.** Copy `popos-installations.service` and `popos-installations.timer` from [`deploy/systemd`](../deploy/systemd) to `/etc/systemd/system`, and set `User` and `WorkingDirectory` in the service. It is one for the whole host. With another root or other limits, add them to `ExecStart`, after `--alert`.
+**3. Schedule it.** Copy `popos-installations.service` and `popos-installations.timer` from [`deploy/systemd`](../deploy/systemd) to `/etc/systemd/system`, and set `User` and `WorkingDirectory` in the service. It is one for the whole host. With another root or other limits, add them to `ExecStart`, after `--alert`. If you copied the service before it had the `RuntimeDirectory` lines, copy it again.
 
 ```bash
 systemctl daemon-reload
@@ -315,12 +315,15 @@ systemctl enable --now popos-installations.timer
 
 What to expect:
 
-- **What it tells.** Everything that the command calls a problem, and also a Docker that doesn't answer and a root without installations. The email has the lines that the command shows, the names of the host's installations and the times, and nothing else.
+- **What it tells.** Everything that the command calls a problem, and also a Docker that doesn't answer, a root without installations and an installation whose folder is gone. The email has the lines that the command shows, the names of the host's installations and the times, and nothing else.
 - **When.** The timer runs every 5 minutes. A problem is told when a later run still finds it, at least 4 minutes after the first, so within about 10 minutes. A site that misses one answer tells nobody, and neither does an update that ends sooner. The same goes for the end of a problem.
 - **How many.** One email when a problem begins and one when it is over, however long it lasts and however its numbers change. What happens in the same run goes in the same email.
+- **An installation that is gone** gets one email with its name, when two runs, one after the other, don't find its folder. It also ends what was told of that installation. If you [removed it](#remove-one), there is nothing else to do. The names are those of the last run, so the first run only learns them.
 - **What can't be looked at isn't over.** While a database is down, nobody knows whether a message still waits in it, so that problem stays open until a run can look.
 - **An email that doesn't go** is sent again by the next run, also when its problem ended meanwhile. If the mail server took it and the answer was lost, it can arrive twice.
-- **How it ends.** With `--alert`, the command ends with 1 only when it couldn't tell someone or couldn't keep what it told. So a failed `popos-installations` in `systemctl --failed` means that you are not being told, and `journalctl -u popos-installations` says why, without the password. When it can't keep what it told, as on a full disk, it tells again at every run.
+- **A disk that is full or read-only** is told too, as `alerts`. What was already told then stays in a folder in memory that systemd (244 or newer) gives the service, so nothing is told twice. It lasts until the host restarts: if the disk isn't repaired by then, what is still wrong is told once more.
+- **With nowhere to keep what was told**, as when that disk fails and you run the command some other way, it can't know what is new. So it tells at once, and then about once an hour, with all that is wrong by then. A new problem can wait as long. To avoid that, give the command a folder outside that disk, in the variable `RUNTIME_DIRECTORY`. It must be of the same user and closed to the others (mode `0700`).
+- **How it ends.** With `--alert`, the command ends with 1 only when it couldn't tell someone or had nowhere to keep what it told. So a failed `popos-installations` in `systemctl --failed` means that you are not being told, or not of everything, and `journalctl -u popos-installations` says why, without the password.
 
 **A host that is off, or without internet, sends no email.** Only something outside it can notice that, such as a monitor that asks for each company's address.
 
@@ -339,7 +342,7 @@ docker network rm popos-acme_proxy popos-acme_database
 
 The containers are found by label, because one keeps a temporary name if `new-client` is killed while Compose replaces it. If the proxy is not running, run `new-client` for another installation first.
 
-The site is off and the data is still there. The next two lines delete the data and the keys for good.
+The site is off and the data is still there. With [alerts by email](#be-told-by-email), its containers are told as missing while its folder is there, and one last email says that it is gone once you delete it. The next two lines delete the data and the keys for good.
 
 ```bash
 docker volume rm popos-acme-database popos-acme-state popos-acme-revocations

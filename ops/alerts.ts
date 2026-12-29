@@ -2,7 +2,8 @@
 // and once when it is over (docs/new-client.md, "Be told by email"). What it
 // needs is the host's own, in <root>/_alerts, and no installation is asked to
 // send anything: the one that fell could not.
-import { existsSync, readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, lstatSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 
 import { mailConfig } from "../src/server/mail-config";
@@ -25,12 +26,21 @@ import type { Email, Sending } from "./smtp";
 // Something is told when a later run still finds it, and over when a later run
 // still doesn't. An update, or a site that missed one answer, tells nobody. The
 // timer runs every 5 minutes.
-const LATER = 4 * 60_000;
+const MINUTE = 60_000;
+const LATER = 4 * MINUTE;
 // Of what is kept between runs.
 const FORMAT = 1;
 
+// What only the alerts can find wrong: an installation's folder that was there
+// and isn't, and a disk that doesn't keep what was told.
+const FOLDER = "folder";
+const MEMORY = "alerts";
+
 export interface Deps extends Sending {
   now: () => number;
+  // The folder in memory that systemd gives to the service, if it does
+  // (RuntimeDirectory= in deploy/systemd/popos-installations.service).
+  runtime?: string | undefined;
   say: (line: string) => void;
 }
 
@@ -49,9 +59,23 @@ export interface Entry extends Found {
   wellAt: number | null;
 }
 
+// What goes from one run to the next.
+interface Kept {
+  // When. Always later than the one before it, even if the clock went back, so
+  // that of two the newest is known.
+  at: number;
+  entries: Entry[];
+  // The installations that were there.
+  slugs: string[];
+  // Since when an email goes without a run that could write down how it ended.
+  telling?: number | undefined;
+}
+
 interface Reading {
   found: Found[];
-  slugs: string[];
+  // The installations that are there. `null` when nobody could look, which is
+  // not the same as none.
+  slugs: string[] | null;
   // What this run could not look at, which stays as it was.
   unknown: (one: Found) => boolean;
 }
@@ -99,12 +123,40 @@ function failedReading(error: unknown): Reading {
   const named =
     error instanceof Error && "kind" in error && "slugs" in error
       ? error
-      : { kind: "check", slugs: [] };
+      : { kind: "check", slugs: null };
   return {
     found: [{ kind: String(named.kind), slug: null, text: saying(error) }],
-    slugs: Array.isArray(named.slugs) ? named.slugs.map(String) : [],
-    // A root that is empty has what was wrong with an installation no more.
-    unknown: ({ slug }) => named.kind !== "empty" || slug === null,
+    slugs: Array.isArray(named.slugs) ? named.slugs.map(String) : null,
+    unknown: () => true,
+  };
+}
+
+// With the installations that were there before and are not now. What was wrong
+// with one of them isn't over: it stays until the email that says it is gone.
+function withGone(reading: Reading, before: string[], root: string): Reading {
+  const { slugs } = reading;
+  const gone =
+    slugs === null ? [] : before.filter((slug) => !slugs.includes(slug));
+  return {
+    found: [
+      ...reading.found,
+      ...gone.map((slug) => ({
+        kind: FOLDER,
+        slug,
+        text: `folder: missing from ${root}`,
+      })),
+    ],
+    slugs,
+    unknown: (one) => {
+      if (one.kind === FOLDER) {
+        return slugs === null;
+      }
+      // Every run tries to keep what it told.
+      return (
+        one.kind !== MEMORY &&
+        ((one.slug !== null && gone.includes(one.slug)) || reading.unknown(one))
+      );
+    },
   };
 }
 
@@ -161,55 +213,100 @@ function namesOf(entries: Entry[]): string {
     .join(", ");
 }
 
+// What an email has to say. An installation that is gone takes along all that
+// was wrong with it, and nothing of it is kept once that is told.
+interface News {
+  due: Entry[];
+  gone: Entry[];
+  over: Entry[];
+  // Not of one that is gone.
+  staying: Entry[];
+  // What was told of those that are gone.
+  taken: Entry[];
+}
+
+function newsIn(entries: Entry[], reading: Reading, now: number): News {
+  const gone = entries.filter((one) => one.kind === FOLDER && isDue(one));
+  const isOfGone = ({ slug }: Entry): boolean =>
+    gone.some((one) => one.slug === slug);
+  const staying = entries.filter((one) => !isOfGone(one));
+  return {
+    due: staying.filter(isDue),
+    gone,
+    over: staying.filter(overIn(reading, now)),
+    staying,
+    taken: entries.filter(
+      (one) => isOfGone(one) && one.kind !== FOLDER && one.stage === "told"
+    ),
+  };
+}
+
+const isNews = ({ due, gone, over }: News): boolean =>
+  due.length + gone.length + over.length > 0;
+
+const entriesOnceTold = ({ over, staying }: News): Entry[] =>
+  staying
+    .filter((one) => !over.includes(one))
+    .map((one) => (isDue(one) ? { ...one, stage: "told" } : one));
+
+const names = (some: Entry[]): string => some.map(nameOf).join(", ");
+const count = (some: Entry[]): string => String(some.length);
+
 // Only what the command itself shows, and nothing in it that breaks a line.
+const part = (
+  title: string,
+  some: Entry[],
+  when: (one: Entry) => string
+): string[] =>
+  some.length === 0
+    ? []
+    : [
+        title,
+        ...some.map((one) => {
+          const what = printable(one.text.replaceAll(/\s*[\r\n]\s*/gu, " "));
+          return `- ${printable(nameOf(one))}: ${what} (${when(one)})`;
+        }),
+        "",
+      ];
+
 function emailOf(
-  entries: Entry[],
-  o: { note: string[]; now: number; reading: Reading; root: string }
-): Omit<Email, "to"> | undefined {
-  const { slugs } = o.reading;
-  const due = entries.filter(isDue);
-  const over = entries.filter(overIn(o.reading, o.now));
-  if (due.length + over.length === 0) {
-    return undefined;
-  }
-  const subject = (say: (some: Entry[]) => string): string =>
+  { due, gone, over, staying, taken }: News,
+  o: { now: number; root: string; slugs: string[] }
+): Omit<Email, "to"> {
+  const { slugs } = o;
+  const subject = (say: typeof names, sayGone: typeof names): string =>
     `PopOS: ${[
       ...(due.length > 0 ? [`problem: ${say(due)}`] : []),
+      ...(gone.length > 0 ? [`gone: ${sayGone(gone)}`] : []),
       ...(over.length > 0 ? [`over: ${say(over)}`] : []),
     ].join("; ")}`;
-  const part = (
-    title: string,
-    some: Entry[],
-    when: (one: Entry) => string
-  ): string[] =>
-    some.length === 0
-      ? []
-      : [
-          title,
-          ...some.map((one) => {
-            const what = printable(one.text.replaceAll(/\s*[\r\n]\s*/gu, " "));
-            return `- ${printable(nameOf(one))}: ${what} (${when(one)})`;
-          }),
-          "",
-        ];
   const since = ({ at }: Entry): string => `since ${time(at)}`;
-  const between = ({ at, slug, wellAt }: Entry): string => {
-    const gone = slug !== null && !slugs.includes(slug);
-    return `${time(at)} to ${time(wellAt ?? o.now)}${gone ? `, and it is not in ${o.root} any more` : ""}`;
+  const between = ({ at, wellAt }: Entry): string =>
+    `${time(at)} to ${time(wellAt ?? o.now)}`;
+  const andTaken = (one: Entry): string => {
+    const kinds = taken
+      .filter(({ slug }) => slug === one.slug)
+      .map(({ kind }) => kind);
+    return `${since(one)}${kinds.length > 0 ? `, and with it ends what was told of it: ${kinds.join(", ")}` : ""}`;
   };
-  const rest = entries.filter(
+  const rest = staying.filter(
     (one) => one.stage === "told" && !over.includes(one)
   );
-  const whole = subject(namesOf);
+  const whole = subject(namesOf, names);
   const flag = rootFlag(o.root);
   return {
-    subject:
-      whole.length <= 120 ? whole : subject((some) => String(some.length)),
+    subject: whole.length <= 120 ? whole : subject(count, count),
     text: [
       ...part("PROBLEM", due, since),
+      ...part("GONE", gone, andTaken),
+      ...(gone.length > 0
+        ? [
+            'If this was on purpose, there is nothing else to do, and no other email comes about it. If not, docs/backup.md, "Restore", says how to bring an installation back.',
+            "",
+          ]
+        : []),
       ...part("OVER", over, between),
       ...part("NOT OVER YET", rest, since),
-      ...o.note.flatMap((line) => [line, ""]),
       ...(slugs.length > 0
         ? [`This host has: ${printable(slugs.join(", "))}`]
         : []),
@@ -235,38 +332,114 @@ const isEntry = (value: unknown): value is Entry => {
   );
 };
 
-const isKept = (value: unknown): value is { entries: Entry[] } =>
-  typeof value === "object" &&
-  value !== null &&
-  "format" in value &&
-  value.format === FORMAT &&
-  "entries" in value &&
-  Array.isArray(value.entries) &&
-  value.entries.every(isEntry);
+// `at` and `slugs` are missing in what the first version of the alerts kept.
+const isKept = (
+  value: unknown
+): value is Partial<Kept> & Pick<Kept, "entries"> => {
+  const one: Partial<Record<"format" | keyof Kept, unknown>> =
+    typeof value === "object" && value !== null ? value : {};
+  const { at = 0, entries, format, slugs = [], telling = 0 } = one;
+  return (
+    format === FORMAT &&
+    Array.isArray(entries) &&
+    entries.every(isEntry) &&
+    isTime(at) &&
+    isTime(telling) &&
+    Array.isArray(slugs) &&
+    slugs.every((slug) => typeof slug === "string")
+  );
+};
+
+function keptIn(file: string, now: number): Kept | undefined {
+  let kept: unknown;
+  try {
+    kept = JSON.parse(readFileSync(file, "utf-8"));
+  } catch {
+    return undefined;
+  }
+  if (!isKept(kept)) {
+    return undefined;
+  }
+  const { at = 0, entries, slugs = [], telling } = kept;
+  return {
+    at,
+    // A clock that was ahead must not hold one back.
+    entries: entries.map((one) => ({
+      ...one,
+      at: Math.min(one.at, now),
+      wellAt: one.wellAt === null ? null : Math.min(one.wellAt, now),
+    })),
+    slugs: [
+      ...new Set([...slugs, ...entries.flatMap(({ slug }) => slug ?? [])]),
+    ],
+    telling,
+  };
+}
 
 // What the last run left. When it can't be read, everything is told again,
 // which is better than nothing told.
-function entriesIn(file: string, { now, say }: Deps): Entry[] {
-  if (!existsSync(file)) {
-    return [];
+function lastKept(files: string[], now: number, d: Deps): Kept {
+  const there = files.filter((file) => existsSync(file));
+  const [last] = there
+    .flatMap((file) => keptIn(file, now) ?? [])
+    .toSorted((one, other) => other.at - one.at);
+  if (last) {
+    return last;
+  }
+  for (const file of there) {
+    d.say(`${file} can't be read, so what is still wrong is told again`);
+  }
+  return { at: 0, entries: [], slugs: [] };
+}
+
+// Where to keep it while the disk doesn't. Only in a folder of this user alone:
+// in any other, someone else on the host could write that all was told.
+function spareIn(root: string, { runtime, say }: Deps): string | undefined {
+  const folder = runtime?.split(":")[0];
+  if (folder === undefined || folder === "") {
+    return undefined;
   }
   try {
-    const kept: unknown = JSON.parse(readFileSync(file, "utf-8"));
-    if (isKept(kept)) {
-      const at = now();
-      // A clock that was ahead must not hold one back.
-      return kept.entries.map((one) => ({
-        ...one,
-        at: Math.min(one.at, at),
-        wellAt: one.wellAt === null ? null : Math.min(one.wellAt, at),
-      }));
+    const stat = lstatSync(folder);
+    if (
+      stat.isDirectory() &&
+      stat.uid === process.getuid?.() &&
+      // Closed to its group and to the others, the last two digits.
+      stat.mode % 0o100 === 0
+    ) {
+      // One name for each root, since the services of two may share the folder.
+      const name = createHash("sha256").update(root).digest("hex");
+      return path.join(folder, `${name.slice(0, 16)}.json`);
     }
   } catch {
     // Said below.
   }
-  say(`${file} can't be read, so what is still wrong is told again`);
-  return [];
+  say(
+    `${folder} is not a folder that only this user can open, so nothing is kept there`
+  );
+  return undefined;
 }
+
+// The disk has a newer one, which is the one that counts.
+function dropSpare(spare: string | undefined): void {
+  try {
+    if (spare !== undefined) {
+      rmSync(spare, { force: true });
+    }
+  } catch {
+    // The next run tries again.
+  }
+}
+
+// With no way to know what was told, only the clock can space the emails: the
+// first run after the last thing that was kept, and then about one an hour. It
+// counts from a time when a run was there, so any timer gets to it.
+const isTimeToRepeat = (since: number): boolean => {
+  const age = Math.abs(since);
+  return (
+    age < 10 * MINUTE || (age + MINUTE) % (60 * MINUTE) < LATER + 2 * MINUTE
+  );
+};
 
 // No installation can have this name, since a slug has no underscore.
 const folderIn = (root: string): string => path.join(root, "_alerts");
@@ -332,7 +505,7 @@ async function send(mail: MailConfig, email: Email, d: Deps): Promise<boolean> {
   }
 }
 
-// False when it could not tell someone, or not keep what it told.
+// False when it could not tell someone, or keep anywhere what it told.
 export async function alert(
   given: string,
   look: () => Promise<HostStatus>,
@@ -341,52 +514,103 @@ export async function alert(
   const root = checkRoot(given);
   const { mail, to } = settingsIn(root);
   const file = path.join(folderIn(root), "state.json");
-  const save = (entries: Entry[]): void => {
-    writeFile(
-      file,
-      `${JSON.stringify({ entries, format: FORMAT }, null, 2)}\n`
-    );
-  };
+  const spare = spareIn(root, d);
+  const files = [file, ...(spare === undefined ? [] : [spare])];
   // A turn of its own: whoever changes the installations isn't held.
   const done = ifItFits(() => takeTurn(folderIn(root)));
   try {
-    dropHalf(file);
-    const reading = await read(look, d);
+    // Without the turn, another run may be writing it now.
+    if (done) {
+      ifItFits(() => {
+        dropHalf(file);
+      });
+    }
+    const measured = await read(look, d);
     const now = d.now();
-    const note: string[] = [];
-    let entries = entriesAfter(entriesIn(file, d), reading, now);
+    const last = lastKept(files, now, d);
+    const reading = withGone(measured, last.slugs, root);
+
+    let { at } = last;
+    // Why it wasn't kept, if it wasn't.
+    const keep = (
+      where: string,
+      entries: Entry[],
+      telling?: number
+    ): string | undefined => {
+      at = Math.max(now, at + 1);
+      const slugs = reading.slugs ?? last.slugs;
+      const kept: Kept = { at, entries, slugs, telling };
+      try {
+        writeFile(
+          where,
+          `${JSON.stringify({ ...kept, format: FORMAT }, null, 2)}\n`
+        );
+        return undefined;
+      } catch (error) {
+        return printable(saying(error));
+      }
+    };
     // Before the email, or one that doesn't go could be forgotten.
-    try {
-      save(entries);
-    } catch (error) {
-      // A full disk is one of the things to tell, and no later run will know
-      // that this one found it.
-      note.push(
-        `What was told can't be kept, so every run tells it again: ${printable(saying(error))}`
+    const keepFirst = (where: string, entries: Entry[]): string | undefined =>
+      keep(
+        where,
+        entries,
+        isNews(newsIn(entries, reading, now))
+          ? (last.telling ?? now)
+          : undefined
       );
-      d.say(note.join(" "));
-      entries = entries.map((one) =>
-        one.stage === "new" ? { ...one, stage: "due" } : one
+    // A disk that keeps nothing is one more thing that is wrong with this host.
+    const entriesWith = (trouble: string): Entry[] => {
+      const text = `alerts: ${trouble}`;
+      const found = [...reading.found, { kind: MEMORY, slug: null, text }];
+      return entriesAfter(last.entries, { ...reading, found }, now);
+    };
+
+    let entries = entriesAfter(last.entries, reading, now);
+    const why = keepFirst(file, entries);
+    let isSaved = true;
+    if (why === undefined) {
+      dropSpare(spare);
+    } else {
+      d.say(`What was told can't be kept on the disk: ${why}`);
+      entries = entriesWith(
+        `what was told is kept only in memory, until this host restarts: ${why}`
       );
+      isSaved = spare !== undefined && keepFirst(spare, entries) === undefined;
     }
-    const email = emailOf(entries, { note, now, reading, root });
-    if (email && !(await send(mail, { ...email, to }, d))) {
+    if (!isSaved) {
+      // No later run will know that this one found it.
+      entries = entriesWith(
+        `what was told can't be kept, so until that is repaired an email like this one comes about once an hour, with all that is wrong by then: ${why}`
+      ).map((one) => (one.stage === "new" ? { ...one, stage: "due" } : one));
+    }
+
+    const news = newsIn(entries, reading, now);
+    if (!isNews(news)) {
+      return true;
+    }
+    const since = last.telling ?? (isSaved ? undefined : last.at);
+    if (since !== undefined && !isTimeToRepeat(now - since)) {
+      d.say(
+        "No email goes now, because it isn't known what the last ones told. Until it is, one goes about once an hour"
+      );
       return false;
     }
-    if (note.length > 0) {
+    const email = emailOf(news, { now, root, slugs: reading.slugs ?? [] });
+    const isSent = await send(mail, { ...email, to }, d);
+    if (!isSaved) {
       return false;
     }
-    if (email) {
-      const isOver = overIn(reading, now);
-      save(
-        entries
-          .filter((one) => !isOver(one))
-          .map((one) => (isDue(one) ? { ...one, stage: "told" } : one))
-      );
+    const left = isSent ? entriesOnceTold(news) : entries;
+    if (files.every((where) => keep(where, left) !== undefined)) {
+      d.say("How this email ended can't be kept, so it may come again");
+      return false;
     }
-    return true;
+    return isSent;
   } finally {
-    done?.();
+    if (done) {
+      ifItFits(done);
+    }
   }
 }
 

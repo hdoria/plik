@@ -1,6 +1,7 @@
 // `npm run installations -- --alert` (ops/alerts.ts): one email when something
 // goes wrong and one when it is over, against an SMTP server on this machine.
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -15,7 +16,16 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  test,
+  vi,
+} from "vitest";
 
 import { alert, alertTest } from "../ops/alerts";
 import { hostStatus, UnmeasuredError } from "../ops/installations";
@@ -24,25 +34,42 @@ import { rootFlag } from "../ops/new-client";
 import { fakeSmtp } from "./helpers/fake-smtp";
 import type { FakeSmtp } from "./helpers/fake-smtp";
 
-// What a write in the folder of the alerts answers, when it doesn't work.
-const folderOf = vi.hoisted(() => ({ refuses: "" }));
-const refuse = vi.hoisted(() => (): void => {
-  const code = folderOf.refuses;
-  if (code !== "") {
-    throw Object.assign(new Error(code), { code });
+// What the disk answers to what would change the folder of the alerts, and to
+// which of it.
+const storage = vi.hoisted(() => ({
+  code: "",
+  refuses: (_what: string): boolean => true,
+}));
+const change = vi.hoisted(() => (what: string): void => {
+  if (storage.code !== "" && storage.refuses(what)) {
+    throw Object.assign(new Error(storage.code), { code: storage.code });
   }
 });
 vi.mock(import("../ops/installation"), async (importOriginal) => {
   const real = await importOriginal();
   return {
     ...real,
+    dropHalf: (file) => {
+      change("drop half");
+      real.dropHalf(file);
+    },
     privateDir: (folder) => {
-      refuse();
+      change("close");
       real.privateDir(folder);
     },
     takeTurn: (folder) => {
-      refuse();
-      return real.takeTurn(folder);
+      change("take turn");
+      const done = real.takeTurn(folder);
+      return () => {
+        change("end turn");
+        done();
+      };
+    },
+    writeFile: (file, ...rest) => {
+      if (file.endsWith("_alerts/state.json")) {
+        change("write");
+      }
+      real.writeFile(file, ...rest);
     },
   };
 });
@@ -59,6 +86,8 @@ interface Host {
 }
 
 let root = "";
+// The folder in memory that systemd gives, when it does.
+let memory = "";
 let smtp: FakeSmtp;
 let now = START;
 let said: string[] = [];
@@ -66,6 +95,8 @@ let said: string[] = [];
 const folder = (): string => path.join(root, "_alerts");
 const settings = (): string => path.join(folder(), "email.env");
 const state = (): string => path.join(folder(), "state.json");
+const keptIn = (file = state()): unknown =>
+  JSON.parse(readFileSync(file, "utf-8"));
 const modeOf = (file: string): string =>
   statSync(file).mode.toString(8).slice(-3);
 const lines = (): string[] => [
@@ -119,13 +150,23 @@ const alertOf = async (
     signal: new AbortController().signal,
     ...more,
   });
-const run = async (host: Host, after = 5 * MINUTE): Promise<boolean> => {
+const run = async (
+  host: Host,
+  after = 5 * MINUTE,
+  more: Parameters<typeof alertOf>[1] = {}
+): Promise<boolean> => {
   now += after;
-  return await alertOf(async () => await Promise.resolve(hostOf(host)));
+  return await alertOf(async () => await Promise.resolve(hostOf(host)), more);
 };
-const fail = async (thrown: Error): Promise<boolean> => {
+// As by the service, which has a folder in memory.
+const serve = async (host: Host, after = 5 * MINUTE): Promise<boolean> =>
+  await run(host, after, { runtime: memory });
+const fail = async (
+  thrown: Error,
+  more: Parameters<typeof alertOf>[1] = {}
+): Promise<boolean> => {
   now += 5 * MINUTE;
-  return await alertOf(async () => await Promise.reject(thrown));
+  return await alertOf(async () => await Promise.reject(thrown), more);
 };
 // The emails since the last time this was asked.
 const mails = (): FakeSmtp["mails"] => smtp.mails.splice(0);
@@ -138,16 +179,20 @@ const WELL = { acme: {}, globex: {} };
 describe.skipIf(process.platform === "win32")("the alerts of a host", () => {
   beforeEach(async () => {
     root = realpathSync(mkdtempSync(path.join(tmpdir(), "alerts-")));
+    memory = realpathSync(mkdtempSync(path.join(tmpdir(), "alerts-run-")));
     smtp = await fakeSmtp();
     now = START;
     said = [];
-    folderOf.refuses = "";
+    storage.code = "";
+    storage.refuses = () => true;
     mkdirSync(folder(), { mode: 0o755 });
     configure(...lines());
   });
   afterEach(async () => {
+    vi.restoreAllMocks();
     await smtp.close();
     rmSync(root, { force: true, recursive: true });
+    rmSync(memory, { force: true, recursive: true });
   });
 
   it("tells a problem once, however its numbers change, and once when it is over", async () => {
@@ -199,9 +244,11 @@ describe.skipIf(process.platform === "win32")("the alerts of a host", () => {
     await run(WELL);
     await run(WELL);
     expect(mails()).toStrictEqual([]);
-    expect(JSON.parse(readFileSync(state(), "utf-8"))).toStrictEqual({
+    expect(keptIn()).toStrictEqual({
+      at: now,
       entries: [],
       format: 1,
+      slugs: ["acme", "globex"],
     });
   });
 
@@ -304,7 +351,11 @@ describe.skipIf(process.platform === "win32")("the alerts of a host", () => {
     await run(DOWN);
     mails();
     await run(WELL);
-    const error = new UnmeasuredError("docker", ["acme"], "Docker is away");
+    const error = new UnmeasuredError(
+      "docker",
+      ["acme", "globex"],
+      "Docker is away"
+    );
     await fail(error);
     expect(mails()).toStrictEqual([]);
     await fail(error);
@@ -318,28 +369,155 @@ describe.skipIf(process.platform === "win32")("the alerts of a host", () => {
     expect(over?.text).toContain("to 2026-12-24 12:15 UTC)");
   });
 
-  it("the last installation that left takes its problems along too", async () => {
+  it("tells once that an installation is gone, although nothing was wrong with it", async () => {
+    await run(WELL);
+    await run({ globex: {} });
+    expect(mails()).toStrictEqual([]);
+    await run({ globex: {} });
+    const [mail] = mails();
+    expect(mail?.subject).toBe("PopOS: gone: acme");
+    expect(mail?.text).toBe(
+      [
+        "GONE",
+        `- acme: folder: missing from ${root} (since 2026-12-24 12:10 UTC)`,
+        "",
+        'If this was on purpose, there is nothing else to do, and no other email comes about it. If not, docs/backup.md, "Restore", says how to bring an installation back.',
+        "",
+        "This host has: globex",
+        `Seen at 2026-12-24 12:15 UTC. To see how it is now: npm run installations --${rootFlag(root)}`,
+        "",
+      ].join("\n")
+    );
+    await run({ globex: {} });
+    await run({ globex: {} });
+    await run({ globex: {} });
+    expect(mails()).toStrictEqual([]);
+    expect(keptIn()).toMatchObject({ entries: [], slugs: ["globex"] });
+  });
+
+  it("an installation that is gone takes its problems along, and the email says so", async () => {
+    const other = { globex: { backup: "backup: never made" } };
+    await run({ ...DOWN, ...other });
+    await run({ ...DOWN, ...other });
+    mails();
+    // Found well once, and then gone: that isn't an end to tell apart.
+    await run({ acme: {}, ...other });
+    await run(other);
+    expect(mails()).toStrictEqual([]);
+    await run(other);
+    const [mail, ...more] = mails();
+    expect(more).toStrictEqual([]);
+    expect(mail?.subject).toBe("PopOS: gone: acme");
+    expect(mail?.text).toContain(
+      "12:20 UTC, and with it ends what was told of it: server)\n"
+    );
+    expect(mail?.text).not.toContain("acme: server");
+    expect(mail?.text).toContain("NOT OVER YET\n- globex: backup: never made");
+    await run(other);
+    await run(other);
+    expect(mails()).toStrictEqual([]);
+  });
+
+  it("names every installation that is gone when none is left", async () => {
     await run(DOWN);
     await run(DOWN);
     mails();
     const error = new UnmeasuredError("empty", [], "There is no installation");
     await fail(error);
     await fail(error);
+    await fail(error);
     expect(subjects()).toStrictEqual([
-      "PopOS: problem: this host (empty); over: acme (server)",
+      "PopOS: problem: this host (empty); gone: acme, globex",
     ]);
   });
 
-  it("an installation that left the host takes its problems along, and the email says so", async () => {
-    await run(DOWN);
-    await run(DOWN);
+  it("a subject with too many that are gone says how many", async () => {
+    const all = Object.fromEntries(
+      Array.from({ length: 9 }, (_, i) => [`company-number-${i}`, {}])
+    );
+    await run({ ...all, globex: {} });
+    await run({ globex: {} });
+    await run({ globex: {} });
+    const [mail, ...more] = mails();
+    expect(more).toStrictEqual([]);
+    expect(mail?.subject).toBe("PopOS: gone: 9");
+    expect(mail?.text).toContain("- company-number-8: folder: missing from ");
+  });
+
+  it("one that is away for a moment is not gone, and one that comes back can be gone again", async () => {
+    await run(WELL);
+    await run({ globex: {} });
+    await run(WELL);
+    await run(WELL);
+    expect(mails()).toStrictEqual([]);
+    await run({ globex: {} });
+    await run({ globex: {} });
+    expect(subjects()).toStrictEqual(["PopOS: gone: acme"]);
+    await run(WELL);
+    await run(WELL);
+    await run(WELL);
+    expect(mails()).toStrictEqual([]);
+    await run({ globex: {} });
+    await run({ globex: {} });
+    expect(subjects()).toStrictEqual(["PopOS: gone: acme"]);
+  });
+
+  it("nobody is gone for a run that couldn't look, and Docker isn't needed to know", async () => {
+    await run(WELL);
+    await fail(new Error("no such thing"));
+    await fail(new Error("no such thing"));
+    await fail(new Error("no such thing"));
+    expect(subjects()).toStrictEqual(["PopOS: problem: this host (check)"]);
+    const error = new UnmeasuredError("docker", ["globex"], "Docker is away");
+    await fail(error);
+    await fail(error);
+    expect(subjects()).toStrictEqual([
+      "PopOS: problem: this host (docker); gone: acme",
+    ]);
+  });
+
+  it("a run that couldn't look doesn't start over who is gone", async () => {
+    await run(WELL);
+    await run({ globex: {} });
+    const error = new Error("no such thing");
+    await fail(error);
+    await fail(error);
+    await fail(error);
     mails();
     await run({ globex: {} });
-    await run({ globex: {} });
     const [mail] = mails();
-    expect(mail?.subject).toBe("PopOS: over: acme (server)");
-    expect(mail?.text).toContain(`, and it is not in ${root} any more)`);
-    expect(mail?.text).toContain("This host has: globex\n");
+    expect(mail?.subject).toBe("PopOS: gone: acme");
+    expect(mail?.text).toContain("(since 2026-12-24 12:10 UTC)");
+  });
+
+  it("an email about one that is gone, when it doesn't go, is sent by the next run", async () => {
+    await run(WELL);
+    await run({ globex: {} });
+    smtp.refuse("451 later");
+    await expect(run({ globex: {} })).resolves.toBeFalsy();
+    smtp.refuse(undefined);
+    await run({ globex: {} });
+    await run({ globex: {} });
+    expect(subjects()).toStrictEqual(["PopOS: gone: acme"]);
+  });
+
+  it("goes on from what the first version of the alerts kept", async () => {
+    const entry = {
+      at: START - 60 * MINUTE,
+      kind: "server",
+      slug: "acme",
+      stage: "told",
+      text: "server: missing",
+      wellAt: null,
+    };
+    writeFileSync(state(), JSON.stringify({ entries: [entry], format: 1 }));
+    await run(DOWN);
+    await run(DOWN);
+    expect(mails()).toStrictEqual([]);
+    expect(said).toStrictEqual([]);
+    await run({ acme: DOWN.acme });
+    await run({ acme: DOWN.acme });
+    expect(subjects()).toStrictEqual(["PopOS: gone: globex"]);
   });
 
   it("a Docker that doesn't answer is told, and ends nothing else", async () => {
@@ -479,6 +657,9 @@ describe.skipIf(process.platform === "win32")("the alerts of a host", () => {
     ["cut", '{"entries": ['],
     ["of another version", '{"entries": [], "format": 2}'],
     ["not one of ours", '{"entries": [{"at": "now"}], "format": 1}'],
+    ["with no names", '{"entries": [], "format": 1, "slugs": [1]}'],
+    ["kept at no time", '{"at": "now", "entries": [], "format": 1}'],
+    ["told at no time", '{"entries": [], "format": 1, "telling": -1}'],
     ["with a time that is none", '{"entries": [{"at": -9e15}], "format": 1}'],
   ])(
     "when what was told is %s, it says so and tells what is still wrong",
@@ -505,35 +686,272 @@ describe.skipIf(process.platform === "win32")("the alerts of a host", () => {
     expect(subjects()).toStrictEqual(["PopOS: problem: acme (server)"]);
   });
 
-  it("when what was told can't be kept, it tells at once and at every run", async () => {
-    // As a full disk would, this refuses the new file.
-    mkdirSync(state());
-    await expect(run(DOWN)).resolves.toBeFalsy();
-    await expect(run(DOWN)).resolves.toBeFalsy();
-    const [first, second] = mails();
-    expect(first?.subject).toBe("PopOS: problem: acme (server)");
-    expect(first?.text).toContain(
-      "What was told can't be kept, so every run tells it again: "
-    );
-    expect(second?.subject).toBe(first?.subject);
-    await expect(run(WELL)).resolves.toBeFalsy();
-    expect(mails()).toStrictEqual([]);
-  });
-
-  it.each(["ENOSPC", "EROFS"])(
-    "a disk that takes nothing more (%s) silences nobody",
+  it.each(["EDQUOT", "ENOSPC", "EROFS"])(
+    "a disk that takes nothing more (%s), with half a file left on it, silences nobody",
     async (code) => {
-      folderOf.refuses = code;
-      mkdirSync(state());
+      await run(WELL);
+      const half = path.join(folder(), ".state.json.0123456789ab");
+      writeFileSync(half, "{");
+      storage.code = code;
       await expect(run(DOWN)).resolves.toBeFalsy();
-      expect(subjects()).toStrictEqual(["PopOS: problem: acme (server)"]);
+      expect(subjects()).toStrictEqual([
+        "PopOS: problem: acme (server), this host (alerts)",
+      ]);
+      // Without the turn, it can be what another run is writing now.
+      storage.refuses = (what) => what !== "drop half";
+      await run(DOWN);
+      expect(existsSync(half)).toBeTruthy();
+    }
+  );
+
+  it.each(["drop half", "end turn"])(
+    "a disk that stops taking anything during a run (%s) doesn't hide how it ended",
+    async (from) => {
+      storage.refuses = (what) => what === from;
+      storage.code = "EROFS";
+      await expect(run(DOWN)).resolves.toBeTruthy();
     }
   );
 
   it("any other trouble with its folder is an error", async () => {
-    folderOf.refuses = "EACCES";
+    storage.code = "EACCES";
     await expect(run(DOWN)).rejects.toThrow("EACCES");
     expect(mails()).toStrictEqual([]);
+  });
+
+  it("what the disk doesn't keep is kept in memory, and told once", async () => {
+    await serve(DOWN);
+    storage.code = "ENOSPC";
+    await expect(serve(DOWN)).resolves.toBeTruthy();
+    expect(subjects()).toStrictEqual(["PopOS: problem: acme (server)"]);
+    await expect(serve(DOWN)).resolves.toBeTruthy();
+    const [full, ...more] = mails();
+    expect(more).toStrictEqual([]);
+    expect(full?.subject).toBe("PopOS: problem: this host (alerts)");
+    expect(full?.text).toContain(
+      "- this host: alerts: what was told is kept only in memory, until this host restarts: ENOSPC (since 2026-12-24 12:10 UTC)\n"
+    );
+    await serve(DOWN);
+    await serve(DOWN);
+    await serve({ globex: {} });
+    await serve({ globex: {} });
+    await serve({ globex: {} });
+    expect(subjects()).toStrictEqual(["PopOS: gone: acme"]);
+    const [spare = "", ...others] = readdirSync(memory);
+    expect(others).toStrictEqual([]);
+    expect(modeOf(path.join(memory, spare))).toBe("600");
+    // The disk takes it again.
+    storage.code = "";
+    await serve({ globex: {} });
+    await serve({ globex: {} });
+    await serve({ globex: {} });
+    expect(subjects()).toStrictEqual(["PopOS: over: this host (alerts)"]);
+    expect(readdirSync(memory)).toStrictEqual([]);
+    expect(keptIn()).toMatchObject({ entries: [], slugs: ["globex"] });
+  });
+
+  it("a disk that is well again is known without Docker", async () => {
+    await serve(WELL);
+    storage.code = "EROFS";
+    await serve(WELL);
+    await serve(WELL);
+    mails();
+    storage.code = "";
+    const error = new UnmeasuredError(
+      "docker",
+      ["acme", "globex"],
+      "Docker is away"
+    );
+    await fail(error, { runtime: memory });
+    await fail(error, { runtime: memory });
+    expect(subjects()).toStrictEqual([
+      "PopOS: problem: this host (docker); over: this host (alerts)",
+    ]);
+  });
+
+  it("an email that went holds no other back", async () => {
+    const problems: Problems = {};
+    for (const kind of ["server", "database", "site", "backup", "version"]) {
+      problems[kind] = `${kind}: wrong`;
+      // eslint-disable-next-line no-await-in-loop
+      await run({ acme: { ...problems } });
+    }
+    expect(subjects()).toStrictEqual([
+      "PopOS: problem: acme (server)",
+      "PopOS: problem: acme (database)",
+      "PopOS: problem: acme (site)",
+      "PopOS: problem: acme (backup)",
+    ]);
+  });
+
+  it("an old one that stays in memory tells nothing", async () => {
+    await serve(DOWN);
+    storage.code = "EROFS";
+    await serve(DOWN);
+    await serve(DOWN);
+    const [spare = ""] = readdirSync(memory);
+    const old = readFileSync(path.join(memory, spare), "utf-8");
+    storage.code = "";
+    await serve(WELL);
+    await serve(WELL);
+    expect(subjects()).toStrictEqual([
+      "PopOS: problem: acme (server)",
+      "PopOS: problem: this host (alerts)",
+      "PopOS: over: acme (server), this host (alerts)",
+    ]);
+    writeFileSync(path.join(memory, spare), old);
+    await serve(WELL);
+    await serve(WELL);
+    expect(mails()).toStrictEqual([]);
+  });
+
+  it("what is in memory counts also when the clock went back", async () => {
+    await serve(WELL, 400 * 24 * 60 * MINUTE);
+    now = START;
+    storage.code = "EROFS";
+    for (let i = 0; i < 6; i += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      await serve(DOWN);
+    }
+    expect(subjects()).toStrictEqual([
+      "PopOS: problem: acme (server), this host (alerts)",
+    ]);
+  });
+
+  it("an email whose end the disk doesn't keep isn't sent again", async () => {
+    let writes = 0;
+    storage.refuses = (what) => {
+      writes += what === "write" ? 1 : 0;
+      return what === "write" && writes % 2 === 0;
+    };
+    await serve(DOWN);
+    storage.code = "ENOSPC";
+    writes = 0;
+    await expect(serve(DOWN)).resolves.toBeTruthy();
+    storage.code = "";
+    await serve(DOWN);
+    await serve(DOWN);
+    expect(subjects()).toStrictEqual(["PopOS: problem: acme (server)"]);
+  });
+
+  it("the services of two roots don't mix what they keep in memory", async () => {
+    const one = root;
+    const two = realpathSync(mkdtempSync(path.join(tmpdir(), "alerts-")));
+    onTestFinished(() => {
+      rmSync(two, { force: true, recursive: true });
+    });
+    mkdirSync(path.join(two, "_alerts"), { mode: 0o700 });
+    writeFileSync(
+      path.join(two, "_alerts", "email.env"),
+      readFileSync(settings())
+    );
+    storage.code = "EROFS";
+    for (let i = 0; i < 4; i += 1) {
+      root = one;
+      // eslint-disable-next-line no-await-in-loop
+      await serve({ acme: {} });
+      root = two;
+      // eslint-disable-next-line no-await-in-loop
+      await serve({ globex: {} }, 0);
+    }
+    root = one;
+    expect(subjects()).toStrictEqual([
+      "PopOS: problem: this host (alerts)",
+      "PopOS: problem: this host (alerts)",
+    ]);
+  });
+
+  it.each([
+    ["open to its group", "."],
+    ["a link", "link"],
+    ["a file", "file"],
+    ["not there", "nothing"],
+    ["someone else's", "."],
+  ])("keeps nothing in a folder that is %s", async (what, name) => {
+    symlinkSync(memory, path.join(memory, "link"));
+    writeFileSync(path.join(memory, "file"), "", { mode: 0o700 });
+    if (what === "open to its group") {
+      chmodSync(memory, 0o710);
+    }
+    if (what === "someone else's") {
+      const uid = statSync(memory).uid + 1;
+      vi.spyOn(process, "getuid").mockReturnValue(uid);
+    }
+    const runtime = path.join(memory, name);
+    storage.code = "EROFS";
+    await expect(run(DOWN, 0, { runtime })).resolves.toBeFalsy();
+    expect(said).toContain(
+      `${runtime} is not a folder that only this user can open, so nothing is kept there`
+    );
+    expect(readdirSync(memory).toSorted()).toStrictEqual(["file", "link"]);
+  });
+
+  // Of the repository's timer, a slower one, and others that people write.
+  it.each([5, 5.3, 6, 10, 15, 30])(
+    "with nowhere to keep what was told, a run every %d minutes tells about once an hour",
+    async (every) => {
+      await run(WELL);
+      storage.code = "ENOSPC";
+      const at: number[] = [];
+      for (let after = every; after <= 6 * 60; after += every) {
+        // eslint-disable-next-line no-await-in-loop
+        await expect(run(DOWN, every * MINUTE)).resolves.toBeFalsy();
+        if (mails().length > 0) {
+          at.push(after);
+        }
+      }
+      const waits = at.map((minute, i) => minute - (at[i - 1] ?? 0));
+      expect(Math.max(...waits)).toBeLessThanOrEqual(66);
+      expect(at.length).toBeLessThanOrEqual(8);
+      // The timer's first run tells at once.
+      expect(waits[0]).toBe(every < 10 ? every : 60);
+      expect(said.at(-1)).toMatch(/^(?:Told |No email goes now)/u);
+    }
+  );
+
+  it("says in that email why it comes again", async () => {
+    await run(WELL);
+    storage.code = "ENOSPC";
+    await run(DOWN);
+    const [mail] = mails();
+    expect(mail?.text).toContain(
+      "- this host: alerts: what was told can't be kept, so until that is repaired an email like this one comes about once an hour, with all that is wrong by then: ENOSPC (since"
+    );
+    // Once the disk takes it, all is as before.
+    storage.code = "";
+    await run(DOWN);
+    await run(DOWN);
+    await run(DOWN);
+    await run(DOWN);
+    expect(subjects()).toStrictEqual(["PopOS: problem: acme (server)"]);
+  });
+
+  it("with nowhere to write how an email ended, it doesn't go at every run either", async () => {
+    await run(DOWN);
+    let writes = 0;
+    storage.refuses = (what) => {
+      writes += what === "write" ? 1 : 0;
+      return what === "write" && writes % 2 === 0;
+    };
+    storage.code = "ENOSPC";
+    const minutes: number[] = [];
+    for (let i = 0; i < 13; i += 1) {
+      writes = 0;
+      // eslint-disable-next-line no-await-in-loop
+      await expect(run(DOWN)).resolves.toBeFalsy();
+      minutes.push(...mails().map(() => i * 5));
+    }
+    // Maybe the first run was killed before its email went, so one more goes.
+    expect(minutes).toStrictEqual([0, 5, 60]);
+    expect(said).toContain(
+      "How this email ended can't be kept, so it may come again"
+    );
+    storage.code = "";
+    await run(DOWN);
+    await run(DOWN);
+    await run(WELL);
+    await run(WELL);
+    expect(subjects().at(-1)).toBe("PopOS: over: acme (server)");
   });
 
   it("keeps its folder and what it told from the other users of the host", async () => {
@@ -627,4 +1045,22 @@ describe.skipIf(process.platform === "win32")("the alerts of a host", () => {
       /^Could not confirm that the test went, .*ops@example\.com/u
     );
   });
+});
+
+// Without these lines the alerts have nowhere else to keep what they told.
+test("the service gives the alerts a folder in memory that stays between runs", () => {
+  const service = readFileSync(
+    path.join(
+      import.meta.dirname,
+      "../deploy/systemd/popos-installations.service"
+    ),
+    "utf-8"
+  );
+  expect(service.split("\n")).toStrictEqual(
+    expect.arrayContaining([
+      "RuntimeDirectory=popos-installations",
+      "RuntimeDirectoryMode=0700",
+      "RuntimeDirectoryPreserve=yes",
+    ])
+  );
 });

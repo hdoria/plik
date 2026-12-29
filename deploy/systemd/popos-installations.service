@@ -11,5 +11,9 @@ User=popos
 WorkingDirectory=/opt/popos
 ExecStart=/usr/bin/env npm run --silent installations -- --alert
 UMask=0077
+# In memory, for what was already told when the disk is full or read-only.
+RuntimeDirectory=popos-installations
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
 TimeoutStartSec=5min
 TimeoutStopSec=1min
