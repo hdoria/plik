@@ -86,6 +86,8 @@ const sides = async (
 };
 
 const GONE = `<p class="empty">${"This file no longer exists. ".repeat(4)}</p>`;
+const back = (name: string): string =>
+  `<div class="empty"><p>It no longer exists.</p><button class="btn btn--primary btn--sm">Back to #${name}</button></div>`;
 // A file's panel with that inside, as Panel.tsx draws it.
 const openPanel = async (page: Page, inside: string): Promise<void> => {
   await page.evaluate((html) => {
@@ -146,6 +148,18 @@ describe.skipIf(!browser)("what a channel with nothing said yet says", () => {
       await openPanel(page, `<div class="side-panel__empty">${GONE}</div>`);
       const inside = await sides(page, 390, PANEL);
       expect(inside.message).toStrictEqual(inside.field);
+    });
+  });
+
+  it("keeps a button with a long name between them too, as high as before with a short one", async () => {
+    await visit(NO_AGENTS, "en", async (page) => {
+      await openPanel(page, back("desenvolvimentoorganizacionaleatendimento"));
+      const long = await sides(page, 320, PANEL);
+      expect(long.message.left).toBeGreaterThanOrEqual(long.field.left);
+      expect(long.message.right).toBeLessThanOrEqual(long.field.right);
+      await openPanel(page, back("sales"));
+      const short = await page.locator(`${PANEL} .btn`).boundingBox();
+      expect(short?.height).toBe(28);
     });
   });
 

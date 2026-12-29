@@ -1778,6 +1778,13 @@ p.group-start__title {
     max-width: min(380px, 100vw - 56px);
     overflow-wrap: anywhere;
   }
+  /* The button back to a channel says its name. */
+  .empty .btn--sm {
+    height: auto;
+    min-height: 28px;
+    padding-block: 3px;
+    white-space: normal;
+  }
   .group-start {
     max-width: min(440px, 100vw - 56px);
   }
