@@ -265,7 +265,7 @@ export interface Toast {
 export type Dialog = { kind: 'members' | 'settings' | 'channel-people' | 'call'; id: string } | { kind: 'new-agent' } | { kind: 'agent-archive'; agentId: string } | { kind: 'archived' | 'new-channel' | 'shortcuts' | 'invite' } | { kind: 'search'; conversationId?: string } | { kind: 'invite-ready'; link: string; name?: string; summary: string; email?: { mail: InviteMail; to: string }; invite?: { id: string; scope?: string } } | { kind: 'shared-invite-ready'; link: string } | { kind: 'person-access'; personId: string } | { kind: 'workspaces'; create?: boolean; edit?: string; copy?: string } | { kind: 'oauth'; id: string; url: string } | { kind: 'feedback'; image?: { type: 'image/png' | 'image/jpeg'; data: string }; draft?: FeedbackDraft; from?: string } // image: the window, taken before it opened; draft: what the Tuca wrote, from his message `from`
 
 // `thread`: the replies to a message (its id), next to the conversation.
-export type Panel = { kind: 'artifact'; id: string } | { kind: 'service'; agentId: string; name: string } | { kind: 'browser'; agentId: string } | { kind: 'thread'; id: string; focus?: string; token?: number } | { kind: 'work'; job: string; at?: WorkPlace; token?: number } | { kind: 'picture'; id: string }
+export type Panel = { kind: 'artifact'; id: string } | { kind: 'service'; agentId: string; name: string } | { kind: 'browser'; agentId: string } | { kind: 'thread'; id: string; focus?: string; token?: number; fromArchive?: true } | { kind: 'work'; job: string; at?: WorkPlace; token?: number } | { kind: 'picture'; id: string }
 
 // What a piece of work's panel opens on: its stages, or something inside them.
 export type WorkPlace = { view: 'files'; messageId: string; set: string; path?: string } | { view: 'steps'; stage: string; failed?: true } | { view: 'picture'; id: string } | { view: 'subject'; key: string }
@@ -1224,6 +1224,7 @@ function apply(e: CoreEvent): void {
   }
   if (e.type === 'conversation_removed') {
     removedAt.set(e.id, ++historyClock)
+    forgetChanged(e.id)
     loadingOlder.delete(e.id)
     lastIndex.delete(e.id)
     if (openNext?.conversationId === e.id) openNext = null
@@ -2576,7 +2577,7 @@ export const sendMessage = async (conversationId: string, text: string, images: 
   openNext = threads ? { conversationId, until: Date.now() + 15_000 } : null
   const opening = openNext
   try {
-    await call('sendMessage', { conversationId, text, ...(images.length ? { images } : {}), ...(files.length ? { files } : {}), ...(threadId ? { threadId } : {}), ...(mode ? { mode } : {}), ...(steerTo ? { steerTo } : {}), clientId, ...(leave === undefined ? {} : { shareFiles: true, shareFilesWith: [...leave.to] }), ...(leave?.any === true ? { shareAnyFile: true } : {}), ...(chosen === undefined ? {} : { chosenFiles: [...chosen.files], shareFilesWith: [...chosen.to] }), ...(sharePersonalDocs ? { sharePersonalDocs } : {}), ...(searchWeb ? { searchWeb } : {}) })
+    await call('sendMessage', { conversationId, text, ...(images.length ? { images } : {}), ...(files.length ? { files } : {}), ...(threadId ? { threadId } : {}), ...(mode ? { mode } : {}), ...(steerTo ? { steerTo } : {}), clientId, ...(leave === undefined ? {} : { shareFiles: true, shareFilesWith: [...leave.to] }), ...(leave?.zip === true || chosen?.zip === true ? { shareZip: true } : {}), ...(leave?.any === true ? { shareAnyFile: true } : {}), ...(chosen === undefined ? {} : { chosenFiles: [...chosen.files], shareFilesWith: [...chosen.to] }), ...(sharePersonalDocs ? { sharePersonalDocs } : {}), ...(searchWeb ? { searchWeb } : {}) })
     sentTyped(conversationId, threadId)
     return true
   } catch (e) {
@@ -2646,17 +2647,47 @@ export const stopBackground = (messageId: string, id: string): void => void fire
 export const editMessage = (messageId: string, text: string): Promise<void> => call('editMessage', { messageId, text })
 export const showVersion = (messageId: string, n: number): Promise<void> => fire(L('ui.store.iCouldntSwitchVersions'), 'showVersion', { messageId, n })
 export const deleteMessage = (messageId: string): Promise<void> => fire(L('ui.store.iCouldntDeleteTheMessage'), 'deleteMessage', { messageId })
-// A thread set aside: one line in the conversation, until something new is said in it. Its panel closes, and a
-// click on the notice brings it back.
+// Only the mark is in doubt. Keep the words, files and reactions already here,
+// and give a change that arrived during the read precedence over it.
+async function readArchive(id: string, rootId: string, current: () => boolean): Promise<boolean | undefined> {
+  const read = historyClock
+  const thread = await call('threadMessages', { rootId }).catch(() => null)
+  if (!thread || !current()) { return undefined }
+  const root = asChanged(thread, read).find(m => m.id === rootId && m.conversationId === id)
+  const here = messageById(state, rootId, id)
+  if (!root || !here) { return undefined }
+  if (here.threadArchivedAt !== root.threadArchivedAt) {
+    const { threadArchivedAt: _old, ...message } = here
+    apply({ type: 'message_changed', message: root.threadArchivedAt === undefined ? message : { ...message, threadArchivedAt: root.threadArchivedAt } })
+  }
+  return root.threadArchivedAt !== undefined
+}
+
+// A thread set aside: one line in the conversation, until something new is said in it.
 export const archiveThread = async (rootId: string, archived: boolean): Promise<void> => {
+  const id = messageById(state, rootId)?.conversationId
+  if (id === undefined) { return }
+  const revision = conversationRevision(id)
+  const current = () => !state.coreDown && window.tucano.isSignedOut?.() !== true && revision === conversationRevision(id) && !!messageById(state, rootId, id)
+  if (!current()) { return }
   try {
     await call('archiveThread', { rootId, archived })
   } catch (e) {
-    return toast(`${L('ui.store.iCouldntArchiveTheThread')} ${e instanceof Error && e.message ? e.message : L('ui.store.tryAgain')}`)
+    if (!current()) { return }
+    if (lostOrRefused(e) === 'refused') {
+      toast(e instanceof Error && e.message ? e.message : L('ui.store.tryAgain'))
+      return
+    }
+    const confirmed = await readArchive(id, rootId, current)
+    if (!current()) { return }
+    if (confirmed !== archived) {
+      toast(L('ui.store.threadUnconfirmed'))
+      return
+    }
   }
-  if (!archived) return
-  if (state.panel?.kind === 'thread' && state.panel.id === rootId) openPanel(null)
-  toast(L('ui.store.threadArchived'), { label: L('ui.store.undo'), run: () => void archiveThread(rootId, false) })
+  if (!archived || !current()) { return }
+  if (state.panel?.kind === 'thread' && state.panel.id === rootId) { openPanel(null) }
+  toast(L('ui.store.threadArchived'), { label: L('ui.store.undo'), run: () => { if (current()) { void archiveThread(rootId, false) } } })
 }
 export const cancelRequest = (id: string): Promise<void> => fire(L('ui.delegationActions.couldNotCancel'), 'cancelRequest', { id })
 export const retryRun = (messageId: string, note?: string): void =>
@@ -2770,7 +2801,13 @@ export const closePanel = (): void => {
 }
 // The panel over the whole page, or back beside the conversation. Closing it always brings the conversation back.
 export const widenPanel = (wide: boolean): void => set((s) => ({ ...s, panelWide: wide && !!s.panel }))
-export const openThread = (messageId: string, focus?: string): void => openPanel({ kind: 'thread', id: messageId, ...(focus && { focus, token: Date.now() }) })
+export const openThread = (messageId: string, focus?: string): void => {
+  // Keep a panel opened from a folded DM alive with its draft, even if a new reply restores the thread.
+  const previous = state.panel
+  const alreadyOpen = previous?.kind === 'thread' && previous.id === messageId && previous.fromArchive === true
+  const fromArchive = alreadyOpen || messageById(state, messageId)?.threadArchivedAt !== undefined
+  openPanel({ kind: 'thread', id: messageId, ...(fromArchive && { fromArchive: true }), ...(focus && { focus, token: Date.now() }) })
+}
 export const openWork = (job: string, at?: WorkPlace): void => openPanel({ kind: 'work', job, ...(at ? { at } : {}), token: Date.now() })
 // I've seen this thread up to now (it's open, or was just closed).
 export const seeThread = (rootId: string): void =>

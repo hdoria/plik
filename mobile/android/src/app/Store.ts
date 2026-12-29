@@ -288,6 +288,7 @@ export class Store {
       for (const shelf of this.shelves) shelf.forget()
       for (const shelf of this.sources) shelf.forget()
       this.loaded = false
+      this.archiving.clear()
       this.history.clear()
       this.threadRoots.opened()
       this.drafts.clear()
@@ -804,9 +805,10 @@ export class Store {
           this.artifacts = this.artifacts.filter((a) => a.messageId !== m.id)
           void this.readInbox()
         }
+        const archiveChanged = this.messageById(m.id)?.threadArchivedAt !== m.threadArchivedAt
         if (this.history.changed(m)) {
           this.bump()
-          if (m.deleted) this.copying.soon()
+          if (m.deleted || archiveChanged) this.copying.soon()
         }
         break
       }
@@ -958,6 +960,7 @@ export class Store {
 
   /** …nor anything else of it: its replies and proposals, what a screen read of its memories, what was being written there and what waited to go. */
   private clearPhone(id: string): void {
+    for (const [asked, conversation] of this.archiving) if (conversation === id) this.archiving.delete(asked)
     for (const proposal of this.replyBook.forget(id)) {
       this.ownWords.delete(proposal)
       this.typedWords.delete(proposal)
@@ -1215,6 +1218,47 @@ export class Store {
       if (!this.history.counts(asked)) return over()
       this.problem = t('Não consegui trazer as mensagens anteriores.')
       return 'lost'
+    }
+  }
+
+  // An ordinary reload can replace a page of history while the action is still ours.
+  // Losing access, even briefly, withdraws it in clearPhone.
+  private readonly archiving = new Map<number, string>()
+
+  /** A lost answer is settled by the thread, never by repeating the change. */
+  async archiveThread(root: Message, archived: boolean): Promise<void> {
+    const { id: rootId, conversationId } = root
+    const here = () => !this.closed && this.phase !== 'signedOut' && this.conversation(conversationId) !== null
+    if (!here() || !this.serves('archiveThread') || this.messageById(rootId)?.conversationId !== conversationId) return
+    const asked = this.history.asking()
+    this.archiving.set(asked, conversationId)
+    const current = () => here() && this.archiving.has(asked)
+    try {
+      await this.request('archiveThread', { rootId, archived })
+    } catch (e) {
+      if (!current()) return
+      if (e instanceof Refusal && refused(e)) {
+        this.problem = e.why
+        return
+      }
+      const reading = this.history.asking()
+      const rows = await this.link.call('threadMessages', { rootId }).catch(() => null)
+      if (!current()) return
+      if (!this.history.counts({ conversationId, asked: reading })) {
+        // A newer opening has precedence over the page we just read.
+        const latest = this.messageById(rootId)
+        if (latest?.conversationId === conversationId && (latest.threadArchivedAt != null) === archived) return
+      } else if (Array.isArray(rows)) {
+        const messages = Message.list(rows)
+        if (messages.some(m => m.id === rootId && m.conversationId === conversationId)) {
+          this.history.joinThread(conversationId, rootId, reading, messages)
+          this.bumpRevision()
+          if ((this.messageById(rootId)?.threadArchivedAt != null) === archived) return
+        }
+      }
+      this.problem = t('Não deu para confirmar a alteração na thread.')
+    } finally {
+      this.archiving.delete(asked)
     }
   }
 

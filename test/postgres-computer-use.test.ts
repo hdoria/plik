@@ -24,7 +24,7 @@ import {
 import { z } from "zod";
 
 import { serviceFor } from "../src/core/ai/providers";
-import type { Transport } from "../src/core/ai/service";
+import type { AgentService, Transport } from "../src/core/ai/service";
 import { PostgresAdministration } from "../src/core/postgres/administration";
 import { agentChat } from "../src/core/postgres/agent-chat";
 import type { AttachmentRoom } from "../src/core/postgres/attachment-room";
@@ -46,6 +46,7 @@ import { PostgresWebSearch } from "../src/core/postgres/web-search";
 import { PostgresWiki } from "../src/core/postgres/wiki";
 import { remoteFetch } from "../src/core/remote-mcp/reach";
 import { Runners } from "../src/core/runners/runners.ts";
+import { extractAttachment } from "../src/core/wiki-extract";
 import { RUN_ONLINE_SPEC, RUN_SPEC } from "../src/shared/agent-computer-tools";
 import {
   AGENT_FILES,
@@ -63,6 +64,7 @@ import { L } from "../src/shared/lang";
 import { MESSAGE_ATTACHMENTS } from "../src/shared/message-attachments";
 import { TOOL_SPECS } from "../src/shared/tool-approvals";
 import { MEMORY_PROMPT_BUDGET } from "../src/shared/types";
+import { agentZip } from "./helpers/agent-zip";
 import { FakeBox } from "./helpers/fake-box";
 import { fakeRemote, text } from "./helpers/fake-remote-mcp";
 import type { FakeRemote } from "./helpers/fake-remote-mcp";
@@ -198,6 +200,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
 
     const server = async (
       o: {
+        service?: AgentService;
         extract?: Extract;
         limits?: Partial<AgentLimits>;
         room?: AttachmentRoom;
@@ -242,7 +245,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           }),
         revocations: revocationsOf(alpha),
         search: o.search,
-        service,
+        service: o.service ?? service,
       });
       running.push(wired.replies, wired.tools);
       await wired.replies.start();
@@ -488,6 +491,81 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(s.sent[0]).toContain("/work/sales.csv");
       expect(box?.ran).toHaveLength(1);
       expect(s.sent[1]).not.toContain("No such file");
+    }, 60_000);
+
+    it("gives a computer agent the ZIP text without putting the archive in its box", async () => {
+      const [box] = await connected();
+      const s = await server({ extract: extractAttachment });
+      const d = await desk(s);
+      await d.ask([runs("cat /work/notes.zip")], {
+        ...agreed,
+        shareZip: true,
+        shareFilesWith: [d.agent.id],
+        files: [{ name: "notes.zip", data: b64(await agentZip()) }, csv],
+      });
+      expect(s.sent[0]).toContain("cherry");
+      expect(s.sent[0]).toContain("/work/sales.csv");
+      expect(s.sent[0]).not.toMatch(/withheld|notes\.zip/u);
+      expect(box?.ran).toHaveLength(1);
+      expect(s.sent[1]).toContain("No such file");
+    }, 60_000);
+
+    it("still gives only the text of the ZIP when it answers again with the internet", async () => {
+      await withNetwork();
+      await connected();
+      const s = await server({ extract: extractAttachment });
+      const d = await desk(s);
+      const asked = await d.ask([asksNetwork], {
+        ...agreed,
+        shareZip: true,
+        shareFilesWith: [d.agent.id],
+        files: [{ name: "notes.zip", data: b64(await agentZip()) }, csv],
+      });
+      s.sent.length = 0;
+      s.steps.push(runs("cat /work/notes.zip"), say("Read"));
+      await s.tools.decide(d.person.id, cardOf(asked).id, "approved");
+      await s.settle();
+      expect(s.sent[0]).toContain("cherry");
+      expect(s.sent[0]).toContain("/work/sales.csv");
+      expect(s.sent[0]).not.toContain("notes.zip");
+      expect(s.sent[1]).toContain("No such file");
+    }, 60_000);
+
+    it("rechecks the ZIP and the other documents if the computer goes away while the call waits", async () => {
+      await connected();
+      const attempted: string[] = [];
+      const service: AgentService = {
+        model: "fake",
+        reply: async (request) => {
+          attempted.push(JSON.stringify(request.input));
+          if (attempted.length === 2) {
+            // A change to the earlier message requires the first round to start over.
+            await sql.query(
+              "UPDATE messages SET text = 'Updated', edited_at = at + 1 WHERE text = 'Revise this figure'"
+            );
+            await sql.query("DELETE FROM runners");
+            await door.close();
+          }
+          if ((await request.still?.()) !== true) {
+            return { ok: false, reason: "unavailable" };
+          }
+          return { ok: true, cut: false, text: "Done" };
+        },
+      };
+      const s = await server({ extract: extractAttachment, service });
+      const d = await desk(s);
+      await d.ask([], { text: "Revise this figure" });
+      const reply = await d.ask([], {
+        ...agreed,
+        shareZip: true,
+        shareFilesWith: [d.agent.id],
+        files: [{ name: "notes.zip", data: b64(await agentZip()) }, csv],
+      });
+      expect(attempted[1]).toContain("/work/sales.csv");
+      expect(attempted[2]).toContain("Updated");
+      expect(attempted[2]).toContain("cherry");
+      expect(attempted[2]).toContain("| Fictional | 1234 |");
+      expect(reply?.status).toBe("done");
     }, 60_000);
 
     it("puts nothing there that the person did not agree to send", async () => {
@@ -910,6 +988,17 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       );
       return rows.map(({ data, name }) => [name, data.toString("latin1")]);
     };
+
+    it("refuses a ZIP made by the agent before attaching the reply", async () => {
+      const [box] = await connected();
+      box?.makes.set("/work/result.zip", await agentZip());
+      const s = await server();
+      const d = await desk(s);
+      await d.ask([runs("make", "result.zip"), say("No attachment")]);
+      expect(s.sent[1]).toContain("/work/result.zip");
+      expect(s.sent[1]).toContain("Only a picture");
+      await expect(sentFiles(d.dm.id)).resolves.toStrictEqual([]);
+    }, 60_000);
 
     it("sends the files it made with its answer", async () => {
       const [box] = await connected();
@@ -1951,6 +2040,54 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     const WHY = "Install the package that reads the old format";
     const asksNetwork = calling("use_network", { reason: WHY });
     const network = TOOL_SPECS.use_network;
+
+    it("reopens a thread when internet approval waits behind its archive", async () => {
+      await withNetwork();
+      const [box] = await connected();
+      const s = await server();
+      const d = await desk(s);
+      const first = await d.ask([say("Ready")]);
+      const rootId = first?.requestId ?? "";
+      const asked = await d.ask([asksNetwork], { threadId: rootId });
+      const proposal = cardOf(asked);
+      expect(proposal.status).toBe("pending");
+      await ended(box);
+      s.steps.push(say("Back now"));
+      const queued = async (count: number) => {
+        await vi.waitFor(
+          async () => {
+            const { rows } = await sql.query<{ n: number }>(
+              "SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
+            );
+            expect(rows[0]?.n).toBe(count);
+          },
+          { timeout: 5000 }
+        );
+      };
+      const hold = await sql.connect();
+      try {
+        await hold.query("BEGIN");
+        await hold.query(
+          "SELECT 1 FROM conversations WHERE id = $1 FOR UPDATE",
+          [d.dm.id]
+        );
+        const archived = s.chat.archiveThread(d.person, {
+          rootId,
+          archived: true,
+        });
+        await queued(1);
+        const approved = s.tools.decide(d.person.id, proposal.id, "approved");
+        await queued(2);
+        await hold.query("COMMIT");
+        await Promise.all([archived, approved]);
+      } finally {
+        hold.release(true);
+      }
+      await s.settle();
+      const messages = await s.chat.threadMessages(d.person, { rootId });
+      expect(messages.at(-1)?.text).toBe("Back now");
+      expect(messages[0]?.threadArchivedAt).toBeUndefined();
+    }, 60_000);
 
     it("answers again with the internet once the person approves it, for that answer alone", async () => {
       await withNetwork();
