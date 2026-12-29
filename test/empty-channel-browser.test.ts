@@ -1,7 +1,7 @@
 // What a channel with nothing said yet says, laid out in a real browser and in the app itself
 // (test/fixtures/conversation-files.ts): on a phone it keeps the sides of the message field under it, in every
-// language, and so does a panel with nothing to show. On a computer both stay as they were. Playwright's Chromium when this machine has it, otherwise the Chrome
-// installed; with neither, skipped.
+// language, and so do an agent's first steps and a panel with nothing to show. On a computer they stay as they were.
+// Playwright's Chromium when this machine has it, otherwise the Chrome installed; with neither, skipped.
 import { existsSync } from "node:fs";
 
 import { chromium } from "playwright";
@@ -29,7 +29,9 @@ const NO_AGENTS = "front-desk";
 const WITH_AGENTS = "buying";
 // Its message has a word that no line of a phone holds.
 const LONG_NAME = "growth";
+const WITH_AN_AGENT = "lia-direct";
 const MESSAGE = ".messages--empty > .empty";
+const FIRST_STEPS = ".messages--empty > .agent-first";
 
 const visit = async (
   channel: string,
@@ -129,6 +131,16 @@ describe.skipIf(!browser)("what a channel with nothing said yet says", () => {
         // Here no language says it in one line: it takes all the room there is, and no less.
         const narrower = await sides(page, 320);
         expect(narrower.message).toStrictEqual(narrower.field);
+      });
+    }
+  );
+
+  it.each(["en", "pt", "tr"])(
+    "keeps them for an agent's first steps too: %s",
+    async (lang) => {
+      await visit(WITH_AN_AGENT, lang, async (page) => {
+        const steps = await sides(page, 320, FIRST_STEPS);
+        expect(steps.message).toStrictEqual(steps.field);
       });
     }
   );

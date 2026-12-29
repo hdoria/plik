@@ -99,6 +99,14 @@ const snapshot = (): Snapshot => ({
     },
     {
       createdAt: 1,
+      id: "lia-direct",
+      kind: "dm",
+      members: ["lia"],
+      name: "lia",
+      unread: 0,
+    },
+    {
+      createdAt: 1,
       id: "front-desk",
       kind: "channel",
       members: [],
