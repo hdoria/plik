@@ -213,8 +213,38 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         await server?.replies.idle();
         await server?.chat.idle();
       };
-      return { open, round, rounds, seen, send, settle, views };
+      return { dm, open, round, rounds, seen, send, settle, views };
     };
+
+    it("keeps a timed history of categories across a restart, only for the requester", async () => {
+      const d = await setup("work-reader");
+      d.round(reads("wiki_search", { query: "amethyst" }));
+      d.round(reads("read_skill", { skill: "brief" }));
+      d.round(says("Done"));
+      await d.send();
+      await d.settle();
+      const [short] = await d.views();
+      expect(short?.work).toBeUndefined();
+      await pool.query(
+        "UPDATE agent_replies SET created_at = created_at - 65000 WHERE id = $1",
+        [short?.id]
+      );
+      const [ended] = await d.views();
+      expect(ended?.work?.stages.map((s) => s.kinds)).toStrictEqual([
+        ["wiki"],
+        ["skills"],
+      ]);
+      expect(ended?.work?.showAt).toBe((ended?.createdAt ?? 0) + 60_000);
+      expect(JSON.stringify(ended?.work)).not.toMatch(/amethyst|brief/iu);
+      await expect(
+        server?.replies.replies(owner, d.dm.id)
+      ).rejects.toMatchObject({ code: "not-found" });
+      await server?.replies.stop();
+      server = d.open();
+      await server.replies.start();
+      await d.settle();
+      await expect(d.views()).resolves.toStrictEqual([ended]);
+    });
 
     it("says what it went to read while the answer is written, and nothing once it ended", async () => {
       const d = await setup("step-reader");

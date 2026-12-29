@@ -182,6 +182,8 @@ import { recordReplyReceipt, type ReplyReceipt } from './reply-receipts'
 import type { Draft } from './reply-drafts'
 import { ReplyDrafts } from './reply-drafts'
 import { ALONE, askedIn, asksRun, asksService, asksWeb, callsAgain, exchangeOf, madeIn, outOfTime, readsIn, type Round, roundOf } from './reply-lookups'
+import { visibleAt } from '../message-routing'
+import { followWork, recordStage, stagesOf } from './reply-work'
 import { ReplySteps, stepOf } from './reply-steps'
 import type { DeskReplyTurn, ReplyPlace } from '../desk-replies'
 import { ReplyPlaces } from '../reply-places'
@@ -1082,7 +1084,9 @@ export class AgentReplies implements ChatAgents {
         if (!conv || !sees(person, conv, ownerId)) return refuseAgent('not-found')
         const now = Date.now()
         const ids = await shownReplies(c, person, conversationId, now)
-        const { rows } = await c.query<ReplyRow>(`SELECT ${COLUMNS} FROM agent_replies WHERE id = ANY ($1) ORDER BY created_at DESC, id`, [ids])
+        const { rows } = await c.query<ReplyRow & { work_stages: unknown; asked_at: string | null }>(
+          `SELECT ${COLUMNS}, work_stages, (SELECT at FROM messages WHERE id = request_id AND deleted_at IS NULL) AS asked_at
+             FROM agent_replies WHERE id = ANY ($1) ORDER BY created_at DESC, id`, [ids])
         const left = await leadOut(c, person, conv, { ownerId, services: this.services })
         const failed = left && await c.query<ReplyRow>(`SELECT ${COLUMNS} FROM agent_replies WHERE id = $1`, [left.id])
         // The agent a choice held says nothing, and they may not see it.
@@ -1110,6 +1114,10 @@ export class AgentReplies implements ChatAgents {
           }
           result.push({ ...view, ...(step ? { step } : {}), ...written, ...proposal, ...(question ? { question } : {}) })
         }
+        const limit = conv.kind === 'channel' ? await historyLimit(c) : 0
+        const history = new Map(rows.filter(r => r.asked_at !== null && visibleAt(person, conv, Number(r.asked_at), limit))
+          .map(r => [r.id, stagesOf(r.work_stages)]))
+        followWork(result, history)
         return [...result, ...out]
       },
       'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY'
@@ -1868,6 +1876,24 @@ export class AgentReplies implements ChatAgents {
     gate.webSearches = rows.flatMap((r) => r.web_searches)
   }
 
+  // Record a whole round before it leaves the process. A lost write ends the reply
+  // through the worker's interruption path. It must never replay the tool.
+  private async progress(row: ReplyRow, state: Reading, steps: NonNullable<AgentReplyView['step']>[]): Promise<boolean> {
+    const [first] = steps
+    if (!first) { return true }
+    const recorded = await transaction(this.pool, async c => {
+      await shareAdministration(c)
+      return !!(await stillAsked(c, row)) && await recordStage(c, row.id, steps)
+    })
+    if (this.stopped || this.cancelled.has(row.id)) { return false }
+    if (!recorded) {
+      await this.lose(row, state.routineHistory)
+      return false
+    }
+    if (this.steps.went(row.id, first) || steps.length > 1) { this.tell(row.requested_by, row.conversation_id) }
+    return true
+  }
+
   // What one answer asked for, before the next call to the model: true to go on, or the reply ended here.
   private async look(row: ReplyRow, call: AbortController, state: Reading, round: Round, { connected, dm }: { connected: readonly string[]; dm: boolean }): Promise<boolean> {
     const [first] = madeIn(round)
@@ -1881,10 +1907,8 @@ export class AgentReplies implements ChatAgents {
       state.next = round
       return true
     }
-    const { ask } = first
-    if (this.steps.went(row.id, stepOf(ask, connected))) {
-      this.tell(row.requested_by, row.conversation_id)
-    }
+    const steps = madeIn(round).flatMap(({ ask }) => ask ? stepOf(ask, connected) ?? [] : [])
+    if (!await this.progress(row, state, steps)) { return false }
     await this.runAll(state, round)
     const served = await this.openAll(row, call, state, round) ? await this.serveAll(row, call, state, round) : 'revoked'
     if (this.stopped || this.cancelled.has(row.id)) {
@@ -2234,24 +2258,22 @@ export class AgentReplies implements ChatAgents {
         }
         return
       }
-      if (round) {
-        // oxlint-disable-next-line eslint/no-await-in-loop -- each round starts from the one before it
-        if (await this.look(row, call, state, round, dispatched)) {
-          continue
-        }
-        return
-      }
-      if (file && continuation && !continuation.callIds.some(id => used.has(id))) {
+      const making = file !== undefined && continuation !== undefined && !continuation.callIds.some(id => used.has(id))
+      if (!round && making) {
         state.next = undefined
         state.file = file
         state.exchanges.push({ items: continuation.items, results: continuation.callIds.map(callId => ({ callId, output: FILE_CALLED })) })
         state.looked.push(JSON.stringify([file, FILE_CALLED]))
         state.found = true
         state.made += 1
-        if (this.steps.went(row.id, { kind: 'file' })) {
-          this.tell(row.requested_by, row.conversation_id)
+      }
+      if (round || making) {
+        const next = round ? this.look(row, call, state, round, dispatched) : this.progress(row, state, [{ kind: 'file' }])
+        // oxlint-disable-next-line eslint/no-await-in-loop -- each round starts from the one before it
+        if (await next) {
+          continue
         }
-        continue
+        return
       }
       if (outcome.calls?.some(t => Object.hasOwn(LOOKUP_TOOLS, t.name))) return this.fail(row, 'incomplete', undefined, { history: state.routineHistory })
       const { recalled } = state

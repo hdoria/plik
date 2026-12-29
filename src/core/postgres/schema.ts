@@ -542,6 +542,7 @@ export const agentReplies = pgTable(
     status: text('status', { enum: REPLY_STATUSES }).notNull().default('pending'),
     reason: text('reason', { enum: REPLY_REASONS }),
     answerId: text('answer_id').references(() => messages.id, { onDelete: 'set null' }),
+    workStages: jsonb('work_stages'),
     // 0010: whether the calling message's pictures and PDFs go with it (src/shared/agent-files.ts).
     sharesFiles: boolean('shares_files').notNull().default(false),
     // 0094: whether every file of it does, to the agent's computer (docs/agent-computers.md) or, without one, as text the
