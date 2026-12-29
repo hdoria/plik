@@ -4,7 +4,9 @@
 // (test/wiki-keys-browser.test.ts, test/routine-keys-browser.test.ts). An installation whose data is in PostgreSQL, which
 // has the report with `?report`, or with `?sqlite` one where it is in SQLite, which shows the org chart to who runs it.
 // That one opens in Leve with `leve` too, has a routine of each agent with `routine`, and with `member` is seen by someone
-// who doesn't run it.
+// who doesn't run it. What comes up over any page by itself, a call and the word that the program stopped, comes when the
+// test says (test/window-strips-browser.test.ts).
+import { openedWithCalls } from "../../src/renderer/src/calls";
 import { getState } from "../../src/renderer/src/store";
 import { toAgent } from "../../src/shared/agents";
 import type {
@@ -205,14 +207,33 @@ const ignore = (): void => {
 };
 // `heard`: how many times what is behind everything on the page heard Esc. `copies`: the next key is the one before, said
 // again, as a Mac says the Esc that gives up on an accent. `holds`: what the core is asked for and doesn't answer until each
-// of `held` is called.
+// of `held` is called. `rings`: someone calls. `stops`: the program behind the page stops.
 const heldEsc: {
   ask: typeof ask;
   copies: boolean;
   heard: number;
   held: (() => void)[];
   holds?: Method;
-} = { ask, copies: false, heard: 0, held: [] };
+  rings: () => void;
+  stops: () => void;
+} = {
+  ask,
+  copies: false,
+  heard: 0,
+  held: [],
+  rings: () => {
+    openedWithCalls([
+      {
+        conversationId: "sales",
+        id: "call",
+        people: [{ id: "raven", ringsUntil: Date.now() + 45_000 }],
+        startedAt: Date.now(),
+        startedBy: "wren",
+      },
+    ]);
+  },
+  stops: ignore,
+};
 export type HeldEsc = typeof heldEsc;
 // Hears it before the one that answers.
 port2.addEventListener(
@@ -235,6 +256,9 @@ Object.assign(window, {
   tucano: {
     connect: () => {
       window.postMessage("core:port", "*", [port1]);
+    },
+    onCoreDown: (tell: () => void) => {
+      heldEsc.stops = tell;
     },
     onNavigate: ignore,
     onUpdate: ignore,

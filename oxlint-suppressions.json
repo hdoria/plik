@@ -17516,7 +17516,7 @@
       "count": 7
     },
     "curly": {
-      "count": 73
+      "count": 69
     },
     "eqeqeq": {
       "count": 3
@@ -17590,9 +17590,6 @@
     "react/todo": {
       "count": 1
     },
-    "require-await": {
-      "count": 1
-    },
     "require-unicode-regexp": {
       "count": 7
     },
@@ -17603,7 +17600,7 @@
       "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 74
+      "count": 72
     },
     "typescript/no-floating-promises": {
       "count": 1
@@ -17621,9 +17618,6 @@
       "count": 8
     },
     "typescript/promise-function-async": {
-      "count": 2
-    },
-    "typescript/return-await": {
       "count": 2
     },
     "typescript/strict-boolean-expressions": {

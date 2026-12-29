@@ -337,8 +337,14 @@ const reply = (data: Request): void => {
 };
 port2.addEventListener("message", ({ data }: MessageEvent<Request>) => {
   if (held?.method === data.method) {
+    // A list says what there was when it was asked for, however late it comes.
+    const list = data.method === "tasks" ? tasks : undefined;
     held.waiting.push(() => {
-      reply(data);
+      if (list) {
+        port2.postMessage({ id: data.id, result: list });
+      } else {
+        reply(data);
+      }
     });
   } else {
     reply(data);
@@ -388,10 +394,21 @@ const board = {
       }
     );
   },
-  // The to-do gets another title, from another page.
+  // The to-do gets another title, or other words, from another page.
   rename: (id: string, title: string): void => {
-    tasks = tasks.map((t) => (t.id === id ? { ...t, title } : t));
+    board.rewrite(id, { title });
+  },
+  rewrite: (
+    id: string,
+    words: Pick<Partial<Task>, "notes" | "title">
+  ): void => {
+    tasks = tasks.map((t) => (t.id === id ? { ...t, ...words } : t));
     tell({ for: "raven", type: "tasks" });
+  },
+  // What the to-do says, as the core has it.
+  words: (id: string): (string | undefined)[] => {
+    const task = tasks.find((t) => t.id === id);
+    return [task?.title, task?.notes];
   },
   // From now on a start waits for its answer, or what else is said, until they are let go.
   hold: (method: Method = "startTask"): void => {
