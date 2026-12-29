@@ -157,8 +157,18 @@ describe.skipIf(!browser)("what a channel with nothing said yet says", () => {
       const long = await sides(page, 320, PANEL);
       expect(long.message.left).toBeGreaterThanOrEqual(long.field.left);
       expect(long.message.right).toBeLessThanOrEqual(long.field.right);
+      // As tall as its lines, with the button's border and some room above and below them.
+      const button = page.locator(`${PANEL} .btn`);
+      const room = await button.evaluate((el) => {
+        const words = document.createRange();
+        words.selectNodeContents(el);
+        const text = words.getBoundingClientRect();
+        const box = el.getBoundingClientRect();
+        return Math.min(text.top - box.top, box.bottom - text.bottom);
+      });
+      expect(room).toBeGreaterThanOrEqual(4);
       await openPanel(page, back("sales"));
-      const short = await page.locator(`${PANEL} .btn`).boundingBox();
+      const short = await button.boundingBox();
       expect(short?.height).toBe(28);
     });
   });
