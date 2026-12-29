@@ -307,7 +307,15 @@ describe.skipIf(!browser)("the strip that moves a Mac's window", () => {
         await expect(wrong(page, part)).resolves.toStrictEqual([]);
       };
       await page.setViewportSize(NARROW);
+      // The bar behind has its buttons right where the thread has its own, and would keep the presses for them by luck.
+      const behind = page.locator(".topbar__actions");
+      await behind.evaluate((buttons) => {
+        buttons.style.visibility = "hidden";
+      });
       await fills(".side-panel");
+      await behind.evaluate((buttons) => {
+        buttons.style.visibility = "";
+      });
       await page
         .getByRole("button", { name: L("ui.conversation.closeTheThread") })
         .click();
