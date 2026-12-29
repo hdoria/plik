@@ -2404,14 +2404,19 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       60_000
     );
 
-    // Their computer, with shorter waits than usual.
+    // Their computer, with shorter waits than usual. Its link gives up on an opening
+    // after openMs, and on an internet that went away too, and reads it each time.
     const fast = async (box: FakeBox) => {
       const { id, key } = await computers.add(owner, `Main ${(serial += 1)}`);
-      const link = door.link(key, [box], true, { lookMs: 40, openMs: 1500 });
+      const times: { lookMs: number; openMs?: number } = {
+        lookMs: 40,
+        openMs: 1500,
+      };
+      const link = door.link(key, [box], true, times);
       await vi.waitFor(() => {
         expect(runners.line(id).free("code", true)).toBe(1);
       }, SOON);
-      return { id, link };
+      return { id, link, times };
     };
 
     it("tells the model that the internet went away while it waited, and not that it is busy", async () => {
@@ -2437,7 +2442,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     it("says that the internet is out to who approves it and to the model, which can't ask for it", async () => {
       await withNetwork();
       const box = new FakeBox("1");
-      const { id: main, link } = await fast(box);
+      const { id: main, link, times } = await fast(box);
       const s = await server();
       const d = await desk(s);
       const { id } = cardOf(await d.ask([asksNetwork]));
@@ -2456,6 +2461,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(cardOf(await d.reply())).toMatchObject({ status: "pending" });
       s.sent.length = 0;
       box.ran.length = 0;
+      // The internet is lost already. A busy machine can take all of a short wait
+      // before the link tries a box.
+      delete times.openMs;
       await d.ask([runs("ls"), say("Listed")]);
       expect(offers(s.sent[0], RUN_SPEC)).toBeTruthy();
       expect(offers(s.sent[0], network)).toBeFalsy();

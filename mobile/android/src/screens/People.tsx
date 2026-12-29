@@ -84,7 +84,8 @@ export function PeopleContent({ inviting = false, onInviting = () => {} }: { inv
                 accessibilityLabel={t('Mudar seu nome')}
                 style={{ minHeight: 56, flexDirection: 'row', alignItems: 'center', gap: 12 }}
               >
-                <PersonFace person={me} size={44} />
+                {/* What the row does is said in place of the name written in it. */}
+                <PersonFace person={me} size={44} alone />
                 <View style={{ flex: 1, gap: 2 }}>
                   <Text style={[body(17, 'bold'), { color: T.text }]}>{me.name.length > 0 ? me.name : t('Você')}</Text>
                   <Text numberOfLines={2} style={[body(13), { color: T.text3 }]}>
