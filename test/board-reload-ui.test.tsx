@@ -602,6 +602,18 @@ describe("a to-do not saved yet, as the page goes", () => {
     expect(toasts()).toStrictEqual([]);
   });
 
+  it("saves once more a change with no words too, when the network lost it", async () => {
+    await openWater();
+    isHeld = true;
+    await DUE.make();
+    isListLost = true;
+    await settle(onItsWay[0]!.lose);
+    isListLost = false;
+    await startOver();
+    expect(water()).toMatchObject(DUE.to);
+    expect(toasts()).toStrictEqual([]);
+  });
+
   it("asks for nothing again once a list came after the network lost it", async () => {
     await openWater();
     isHeld = true;
@@ -1117,6 +1129,9 @@ describe("closing the tab", () => {
     await makeBoth(TITLE);
     expect(asks()).toBeTruthy();
     window.dispatchEvent(new window.Event("tucano:reloading"));
+    expect(asks()).toBeFalsy();
+    // Nor with what they write until it goes.
+    await type(notesField(), "Only the garden.");
     expect(asks()).toBeFalsy();
   });
 

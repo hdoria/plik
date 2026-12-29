@@ -368,6 +368,24 @@ describe.skipIf(!browser)("a to-do not saved yet, as the page goes", () => {
     });
   });
 
+  it("shows the whole mark of words that wait for them, on a to-do with a channel", async () => {
+    await visit("pg", async (page) => {
+      // The narrowest that the cards get.
+      await page.setViewportSize({ height: 900, width: 390 });
+      await openWater(page);
+      await page.locator(TITLE).fill("Water it all");
+      elsewhere({ conversationId: "garden", title: "From the phone" });
+      await startOver(page);
+      const mark = page
+        .locator('[data-card="t:water"]')
+        .getByText(L("ui.agentPage.unsaved"), { exact: true });
+      await mark.waitFor();
+      await expect(
+        mark.evaluate((el) => el.scrollWidth <= el.clientWidth)
+      ).resolves.toBeTruthy();
+    });
+  });
+
   it("takes along the title it got on another device, and not the one it had", async () => {
     await visit("pg", async (page) => {
       const due = CHANGES.find(({ what }) => what === "when it is due")!;

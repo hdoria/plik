@@ -689,7 +689,8 @@ export function BoardPage(): ReactNode {
       <div key={t.id} data-card={`t:${t.id}`} tabIndex={0} className={`bd-card task ${marked === `t:${t.id}` ? 'focus' : ''}`} onPointerDown={(e) => onTaskDown(e, t)} onClick={(e) => !justDragged.current && !isOnStart(e.target) && openCard(`t:${t.id}`)} onKeyDown={(e) => { cardKeys(e, () => { openCard(`t:${t.id}`) }) }} aria-label={t.title}>
         <div className="bd-c-top"><Face agent={a} /><span className="nm">{a?.name ?? L('ui.board.noAgent')}</span><span className="time"><Ago at={t.createdAt} /></span></div>
         <div className="bd-c-title">{t.title}</div>
-        <div className="bd-c-foot">{t.dueAt ? <span>{L('ui.board.by')} {new Date(t.dueAt).toLocaleDateString(locale(), { day: 'numeric', month: 'short' })}</span> : <span>{L('ui.board.you')}</span>}{takesTask(conv, t.agentId) ? <Where conv={conv} /> : t.conversationId && <span className="where">{L('ui.board.channelUnavailable')}</span>}{left.has(t.id) && <span className="where">{L('ui.agentPage.unsaved')}</span>}</div>
+        {left.has(t.id) && <div className="bd-c-wait"><span>{L('ui.agentPage.unsaved')}</span></div>}
+        <div className="bd-c-foot">{t.dueAt ? <span>{L('ui.board.by')} {new Date(t.dueAt).toLocaleDateString(locale(), { day: 'numeric', month: 'short' })}</span> : <span>{L('ui.board.you')}</span>}{takesTask(conv, t.agentId) ? <Where conv={conv} /> : t.conversationId && <span className="where">{L('ui.board.channelUnavailable')}</span>}</div>
         {/* Not `disabled` while its start is on the way: it would lose the keyboard, and Enter again would open the card. `start` does nothing meanwhile. */}
         {canStart && <button className="bd-go" aria-disabled={starting.has(t.id) || undefined} onClick={(e) => { if (!isRepeat(e)) { void start(t, e.currentTarget) } }}>{L('ui.board.start')} <kbd>S</kbd></button>}
       </div>
