@@ -4,11 +4,28 @@ import path from "node:path";
 import { setImmediate } from "node:timers/promises";
 
 import { Pool } from "pg";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 
 import { AgentReplies } from "../src/core/postgres/agent-replies";
 import { PostgresChat } from "../src/core/postgres/chat";
 import { RevocationLog } from "../src/core/postgres/revocations";
+
+// Like the registry tests, keep file flushes and skip the directory flush
+// that Windows refuses. The queue test only needs a temporary registry.
+vi.mock(import("node:fs"), async (original) => {
+  const fs = await original();
+  if (process.platform !== "win32") {
+    return fs;
+  }
+  return {
+    ...fs,
+    fsyncSync(fd: number) {
+      if (!fs.fstatSync(fd).isDirectory()) {
+        fs.fsyncSync(fd);
+      }
+    },
+  };
+});
 
 const gate = () => {
   let open!: () => void;
