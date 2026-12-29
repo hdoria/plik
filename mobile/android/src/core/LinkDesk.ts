@@ -1,6 +1,12 @@
-import type { Pairing } from "./Pairing";
+import { Pairing } from "./Pairing";
 import { saidName } from "./SaidName";
 import { SETTLING } from "./Standing";
+
+/** The question about a link by its address. Each one is another, also about the same address. */
+export interface AskedLink {
+  readonly id: number;
+  readonly link: Pairing;
+}
 
 /** A link, and the name that its server gives itself. */
 export interface NamedLink {
@@ -9,16 +15,22 @@ export interface NamedLink {
 }
 
 /**
- * A connection link from outside, from the yes to its address on. Any page can have the phone open one, so nothing goes to
- * the address before that yes. After it, a server with a name of its own is asked about once more, with the name, and only
- * then is anything of the link used. `redraw` tells the screen to draw what this says. (LinkDesk.swift)
+ * A connection link from outside. Any page can have the phone open one, so it is asked about first, by its address, and
+ * nothing goes there before the yes. After it, a server with a name of its own is asked about once more, with the name, and
+ * only then is anything of the link used. `redraw` tells the screen to draw what this says. (LinkDesk.swift, where the
+ * question is the system's, and a tap too soon is refused there. Here its Confirm does that.)
  */
 export class LinkDesk {
+  /** The question on the screen. It never comes to be about another link: the one that comes meanwhile waits. */
+  question: AskedLink | null = null;
   /** The name is on its way. */
   reading = false;
   /** The question with the name, waiting for its answer. */
   asking: NamedLink | null = null;
 
+  #asked = 0;
+  /** The link that came with a question open, as it came: only the last. */
+  #next: string | null = null;
   readonly #redraw: () => void;
   readonly #says: (origin: string) => Promise<string | null>;
 
@@ -30,7 +42,41 @@ export class LinkDesk {
     this.#says = says;
   }
 
-  /** It has a link that is neither used nor let go yet: no other one from outside takes its place. */
+  /** Asks about this link, by its address. */
+  asks(link: Pairing): void {
+    this.#asked += 1;
+    this.question = { id: this.#asked, link };
+    this.#redraw();
+  }
+
+  /** The question is off the screen, by either answer. */
+  closed(): void {
+    this.question = null;
+    this.#redraw();
+  }
+
+  /** One that came with the question open is read after it. The same link once more is no news: its question is there. */
+  waits(link: string): void {
+    if (Pairing.parse(link)?.equals(this.question?.link) !== true) {
+      this.#next = link;
+    }
+  }
+
+  /** The link that waits, once nothing is over the screen. */
+  turn(): string | null {
+    const next = this.#next;
+    this.#next = null;
+    return next;
+  }
+
+  /** This phone is in the server at that address now: the link that waits has nothing to add if it goes there too. */
+  connected(origin: string): void {
+    if (this.#next !== null && Pairing.parse(this.#next)?.origin === origin) {
+      this.#next = null;
+    }
+  }
+
+  /** The person agreed to its address, and it is neither used nor let go yet: no other one from outside takes its place. */
   get busy(): boolean {
     return this.reading || this.asking !== null;
   }

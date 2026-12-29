@@ -630,8 +630,11 @@ export class ServiceCatalog {
 /**
  * When Home reads a link from outside. `after`: once what is on the screen closes, or the pairing under way ends.
  * During a pairing, one more code is let go, because it would be refused as used; a service's way back is kept.
+ * `asking`: whether to connect by an earlier link. That question stays as it is, and this one is its `next` (LinkDesk). A
+ * service's way back has nothing to do with it, and is read as always.
  */
-export function whenRead(link: string, home: { pairing: boolean; covered: boolean }): 'now' | 'after' | 'never' {
+export function whenRead(link: string, home: { pairing: boolean; asking: boolean; covered: boolean }): 'now' | 'after' | 'next' | 'never' {
   if (home.pairing) return SignInReturn.claims(link) ? 'after' : 'never'
+  if (home.asking && !SignInReturn.claims(link)) return 'next'
   return home.covered ? 'after' : 'now'
 }
