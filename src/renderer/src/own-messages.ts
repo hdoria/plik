@@ -5,9 +5,11 @@ import { useCallback, useSyncExternalStore } from "react";
 import { L } from "../../shared/lang";
 import { TAB_TEXTS } from "../../shared/tab-texts";
 import type { Message } from "../../shared/types";
+import { edits } from "./changed-messages";
 import { call } from "./rpc";
-import { NoAnswer } from "./rpc-errors";
-import { getState, toast } from "./store";
+import { NoAnswer, FailedError } from "./rpc-errors";
+import { serves } from "./served";
+import { conversationRevision, getState, messageById, toast } from "./store";
 
 // How long a change with no answer may still be made. The page gives its request up after 120 s (`ask`,
 // src/server/index.ts), and the server may hold one that came for 30 s more before it runs it (`lineWaitMs`,
@@ -65,6 +67,7 @@ interface Save {
 // A message of mine open to be changed, until it is saved or left. Kept out of its row, which goes from the page with the
 // scroll, or with another conversation, and comes back to the field as it is by then.
 export interface Edit {
+  expectedAt?: number;
   // What the server is still to answer for. More can be typed meanwhile.
   save?: Save;
   text: string;
@@ -78,7 +81,6 @@ interface Line {
   sent: Save;
 }
 
-const edits = new Map<string, Edit>();
 const listeners = new Set<() => void>();
 const lines = new Map<string, Line>();
 // Those being deleted.
@@ -201,11 +203,11 @@ const lastSaved = (messageId: string): string | undefined => {
 
 // It starts from the last words saved, also while the server is to answer for them: that is what the message is about to
 // say, and refused, they are still here.
-export const openEdit = ({ id, text }: Message): void => {
+export const openEdit = ({ id, text, editedAt }: Message): void => {
   const last = lastSaved(id) ?? refused.get(id) ?? text;
   refused.delete(id);
   keepUnsaved();
-  keep(id, { text: last });
+  keep(id, { text: last, expectedAt: editedAt ?? 0 });
 };
 
 export const typeEdit = (messageId: string, text: string): void => {
@@ -233,7 +235,7 @@ const answered = (messageId: string, save: Save, isMade: boolean): void => {
     if (isMade && edit.text.trim() === save.text) {
       closeEdit(messageId);
     } else {
-      keep(messageId, { text: edit.text });
+      keep(messageId, { text: edit.text, expectedAt: edit.expectedAt });
     }
   }
 };
@@ -244,7 +246,11 @@ const send = async (messageId: string, save: Save): Promise<void> => {
   keepUnsaved();
   const until = Date.now() + ANSWER_MS;
   const failure = await failureOf(
-    call("editMessage", { messageId, text: save.text })
+    call("editMessage", {
+      messageId,
+      text: save.text,
+      ...(serves("showVersion") ? { answerAgain: false } : {}),
+    })
   );
   if (line.next !== undefined && failure?.error instanceof NoAnswer) {
     // The network lost it on the way there or back, and it may still be made.
@@ -305,3 +311,87 @@ export const deleteMessage = async (messageId: string): Promise<boolean> => {
   deletions.set(messageId, deletion);
   return await deletion;
 };
+
+async function versionResult(
+  message: Message,
+  choice: { text: string } | { n: number },
+  failure: { error: unknown } | undefined,
+  current: () => boolean
+): Promise<boolean> {
+  const { id: messageId, conversationId } = message;
+  let made = failure === undefined;
+  if (
+    failure?.error instanceof NoAnswer ||
+    failure?.error instanceof FailedError
+  ) {
+    const list = await call("threadMessages", {
+      rootId: message.threadId ?? messageId,
+    }).catch(() => []);
+    if (!current()) {
+      return false;
+    }
+    const now = list.find(
+      (m) => m.id === messageId && m.conversationId === conversationId
+    );
+    const n = "n" in choice ? choice.n : (message.version?.of ?? 1) + 1;
+    made = now?.version?.n === n && ("n" in choice || now.text === choice.text);
+    if (!made) {
+      toast(L("ui.ownMessage.unconfirmed"));
+    }
+  } else if (failure) {
+    say(L("ui.store.iCouldntEditTheMessage"), failure.error);
+  }
+  return made;
+}
+
+// A new reply is conditional on the exact edit shown. Even if the response
+// is lost and the person clicks again, that edit can only be used once.
+export async function requestVersion(
+  message: Message,
+  choice: { text: string } | { n: number }
+): Promise<void> {
+  const { id: messageId, conversationId } = message;
+  const expectedAt = edits.get(messageId)?.expectedAt ?? message.editedAt ?? 0;
+  const revision = conversationRevision(conversationId);
+  const current = () => {
+    const here = messageById(getState(), messageId, conversationId);
+    return (
+      here !== undefined &&
+      !getState().coreDown &&
+      window.tucano.isSignedOut?.() !== true &&
+      conversationRevision(conversationId) === revision &&
+      here.deletedAt === undefined
+    );
+  };
+  if (!current() || lines.has(messageId) || deletions.has(messageId)) {
+    return;
+  }
+  const edit = edits.get(messageId);
+  if (edit?.save) {
+    return;
+  }
+  const save = "text" in choice ? { text: choice.text } : undefined;
+  if (save && edit) {
+    keep(messageId, { ...edit, save });
+  }
+  const failure = await failureOf(
+    "text" in choice
+      ? call("editMessage", {
+          messageId,
+          expectedAt,
+          text: choice.text,
+          answerAgain: true,
+        })
+      : call("showVersion", { messageId, expectedAt, n: choice.n })
+  );
+  if (!current()) {
+    return;
+  }
+  const made = await versionResult(message, choice, failure, current);
+  if (!current()) {
+    return;
+  }
+  if (save && edits.get(messageId)?.save === save) {
+    answered(messageId, save, made);
+  }
+}

@@ -399,6 +399,20 @@ const stillRead = async (c: PoolClient, row: ReplyRow, state?: Reading, history 
   if (a && row.chosen_from !== null && !(await sourcesStand(c, { conversation: a.conversation, person: a.person, requestId: row.request_id }, row.chosen_from))) {
     return undefined
   }
+  // Another request may have read this version just before its author
+  // switched it. Recheck before another round and under the publication lock.
+  if (a && state?.changed && state.changed.size > 0) {
+    const invisible = await c.query(
+      `SELECT 1 FROM unnest($1::text[], $2::bigint[]) seen(id, edited_at)
+         JOIN messages m ON m.id = seen.id
+        WHERE m.saved_answer IS NOT NULL OR (m.version_n IS NOT NULL AND m.edited_at IS DISTINCT FROM seen.edited_at)
+        LIMIT 1`,
+      [[...state.changed.keys()], [...state.changed.values()]]
+    )
+    if (invisible.rows.length > 0) {
+      return undefined
+    }
+  }
   const taken = state?.taken ?? []
   const read = a && await writerReads(c, a, taken)
   return a && read?.size === taken.length && await recheckRoutineHistory(c, a, history) === true ? a : undefined
@@ -671,7 +685,7 @@ async function rereadsWiki(c: PoolClient, row: ReplyRow): Promise<boolean> {
   }
   const { rows: [before] } = await c.query<{ edited: boolean }>(
     `SELECT coalesce(bool_or(reason = 'page-edited') AND NOT bool_or(truncated), false) AS edited
-       FROM agent_replies WHERE request_id = $1 AND agent_id = $2 AND requested_by = $3`,
+       FROM agent_replies WHERE stored_version IS NULL AND request_id = $1 AND agent_id = $2 AND requested_by = $3`,
     [row.request_id, row.agent_id, row.requested_by]
   )
   return before?.edited === true
@@ -681,7 +695,7 @@ async function rereadsWiki(c: PoolClient, row: ReplyRow): Promise<boolean> {
 async function tookFile(c: PoolClient, row: ReplyRow): Promise<boolean> {
   const { rowCount } = await c.query(
     `SELECT 1 FROM agent_replies r JOIN message_attachments f ON f.message_id = r.answer_id
-      WHERE r.request_id = $1 AND r.agent_id = $2 AND r.requested_by = $3 AND r.truncated LIMIT 1`,
+      WHERE r.stored_version IS NULL AND r.request_id = $1 AND r.agent_id = $2 AND r.requested_by = $3 AND r.truncated LIMIT 1`,
     [row.request_id, row.agent_id, row.requested_by]
   )
   return (rowCount ?? 0) > 0
@@ -894,7 +908,7 @@ export class AgentReplies implements ChatAgents {
       if (!held || !(await stillAsked(c, held, 'attempt'))) return refuseAgent('not-found')
       // Only terminal states qualify. Lock the parent after its conversation so a second tab waits
       // for the first commit, then reads the child before it tries to reserve another slot.
-      const parent = (await c.query<ReplyRow>(`SELECT ${COLUMNS} FROM agent_replies WHERE id = $1 FOR UPDATE`, [id])).rows[0]
+      const parent = (await c.query<ReplyRow>(`SELECT ${COLUMNS} FROM agent_replies WHERE id = $1 AND stored_version IS NULL FOR UPDATE`, [id])).rows[0]
       if (!parent) return refuseAgent('not-found')
       // The AI chose after the first read: what was checked isn't the agent it has now.
       if (parent.picked !== held.picked) {
@@ -2486,7 +2500,7 @@ export class AgentReplies implements ChatAgents {
          LEFT JOIN messages m ON m.id = p.answer_id AND m.conversation_id = p.conversation_id
            AND m.author_kind = 'agent' AND m.author_id = p.agent_id AND m.at >= $5
            AND m.thread_id IS NOT DISTINCT FROM p.thread_id AND m.seq > $6
-       WHERE p.request_id = $1 AND p.agent_id = $2 AND p.requested_by = $3 AND p.conversation_id = $4 AND p.truncated
+       WHERE p.stored_version IS NULL AND p.request_id = $1 AND p.agent_id = $2 AND p.requested_by = $3 AND p.conversation_id = $4 AND p.truncated
        ORDER BY m.seq DESC NULLS FIRST LIMIT 1`,
       [row.request_id, row.agent_id, row.requested_by, row.conversation_id, floor, a.seq]
     )).rows[0]
@@ -2523,7 +2537,7 @@ export class AgentReplies implements ChatAgents {
               ARRAY(SELECT f.kind FROM message_attachments f WHERE f.message_id = messages.id AND (f.id = ANY($13)) IS NOT TRUE ORDER BY f.ordinal) AS files,
               ARRAY(SELECT f.kind FROM message_attachments f WHERE f.message_id = messages.id AND f.id = ANY($13) ORDER BY f.ordinal) AS moved,
               coalesce(files_removed, 0) AS removed,
-              EXISTS (SELECT 1 FROM agent_replies r WHERE r.request_id = messages.id AND r.agent_id = $10 AND (r.id = $11 OR r.status = 'done') AND ${FILES_WENT}) AS got,
+              EXISTS (SELECT 1 FROM agent_replies r WHERE r.stored_version IS NULL AND r.request_id = messages.id AND r.agent_id = $10 AND (r.id = $11 OR r.status = 'done') AND ${FILES_WENT}) AS got,
               EXISTS (SELECT 1 FROM message_receipts r WHERE r.message_id = messages.id AND r.client_id LIKE 'task %') AS task
          FROM messages
         WHERE conversation_id = $1 AND seq <= $2 AND at >= $3

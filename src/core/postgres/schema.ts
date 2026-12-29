@@ -292,6 +292,9 @@ export const messages = pgTable(
     deletedAt: int8('deleted_at'),
     // Whether it named an agent when it was sent, from its first edit on.
     sentWithHandles: boolean('sent_with_handles'),
+    versionN: integer('version_n'),
+    versionTexts: text('version_texts').array(),
+    savedAnswer: text('saved_answer'),
     // 0079, 0090: why the agent that wrote it was called, when no one had mentioned it.
     picked: text('picked', { enum: ['lead', 'auto'] }),
     pickedWhy: text('picked_why'),
@@ -539,6 +542,7 @@ export const agentReplies = pgTable(
     requestId: text('request_id').notNull().references(() => messages.id, { onDelete: 'cascade' }),
     requestedBy: text('requested_by').notNull().references(() => people.id),
     threadId: text('thread_id'),
+    storedVersion: integer('stored_version'),
     status: text('status', { enum: REPLY_STATUSES }).notNull().default('pending'),
     reason: text('reason', { enum: REPLY_REASONS }),
     answerId: text('answer_id').references(() => messages.id, { onDelete: 'set null' }),
@@ -576,7 +580,7 @@ export const agentReplies = pgTable(
     index('agent_replies_conversation').on(t.conversationId, t.createdAt),
     index('agent_replies_answer').on(t.answerId).where(sql.raw('(answer_id IS NOT NULL)')),
     index('agent_replies_finished').on(t.finishedAt).where(sql.raw('(finished_at IS NOT NULL)')),
-    uniqueIndex('agent_replies_first_attempt').on(t.requestId, t.agentId).where(sql.raw('(parent_reply_id IS NULL)')),
+    uniqueIndex('agent_replies_first_attempt').on(t.requestId, t.agentId).where(sql.raw('((parent_reply_id IS NULL) AND (stored_version IS NULL))')),
     unique('agent_replies_parent_reply_id_key').on(t.parentReplyId),
     foreignKey({ columns: [t.parentReplyId], foreignColumns: [t.id] }).onDelete('cascade'),
     check('agent_replies_picked_check', sql.raw(`(picked = ANY (ARRAY['lead'::text, 'auto'::text, 'choosing'::text]))`)),

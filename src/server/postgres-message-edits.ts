@@ -11,7 +11,7 @@ import { limitError, paramsError } from "../shared/rpc-shapes";
 import type { PostgresChatPages } from "./postgres-chat";
 
 // The params as the method takes them, or the refusal to say why not.
-function check<M extends "deleteMessage" | "editMessage">(
+function check<M extends "deleteMessage" | "editMessage" | "showVersion">(
   method: M,
   params: unknown
 ): asserts params is Params<M> {
@@ -22,8 +22,17 @@ function check<M extends "deleteMessage" | "editMessage">(
 }
 
 export function serveMessageEdits(pages: PostgresChatPages, pool: Pool): void {
-  const edits = new PostgresMessageEdits(pool, pages.chat, (ended) => {
-    pages.replies.archived(ended);
+  const edits = new PostgresMessageEdits(
+    pool,
+    pages.chat,
+    (ended) => {
+      pages.replies.archived(ended);
+    },
+    pages.replies
+  );
+  pages.register("showVersion", async ({ person, params, now }) => {
+    check("showVersion", params);
+    await edits.show(person.id, params, now);
   });
   pages.register("editMessage", async ({ person, params, now }) => {
     check("editMessage", params);

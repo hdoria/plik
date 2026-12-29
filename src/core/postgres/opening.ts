@@ -138,6 +138,8 @@ export const KIND_COLUMNS = `(m.author_kind = 'agent' AND EXISTS (SELECT 1 FROM 
   (m.author_kind = 'routine' AND ${noNews('m.id')}) AS no_news`
 
 export interface MessageRow {
+  version_n?: number | null
+  version_count?: number | null
   thread_archived_at?: string | null
   thread_summary?: Message['threadSummary'] | null
   id: string
@@ -296,6 +298,7 @@ export async function boardProgress(c: PoolClient, personId: string, requests: s
     .leftJoin(q, and(eq(q.replyId, r.id), eq(q.requestedBy, personId), eq(q.status, 'open')))
     .where(and(
       eq(r.requestedBy, personId),
+      sql`${r.storedVersion} IS NULL`,
       sql`${r.requestId} = ANY(${sql.param(requests)}::text[])`,
       sql`NOT EXISTS (SELECT 1 FROM agent_replies child WHERE child.parent_reply_id = ${r.id})`
     ))
@@ -415,15 +418,15 @@ async function pagedMessages(db: PoolClient, pages: PageRow[], page: number, lim
        UNION SELECT id, conversation_id FROM routine_messages
      ),
      picked AS (
-       SELECT m.id, m.conversation_id, m.author_kind, m.author_id, m.text, m.at, m.thread_id, m.thread_archived_at, m.seq, m.routine_run, m.edited_at, m.deleted_at, m.picked, m.picked_why, m.web_pages, m.web_searches, m.files_removed, ${KIND_COLUMNS}, ${threadSummaryColumn('$6', '$5')} FROM messages m
-        WHERE (m.id, m.conversation_id) IN (
+       SELECT m.id, m.conversation_id, m.author_kind, m.author_id, m.text, m.at, m.thread_id, m.thread_archived_at, m.seq, m.routine_run, m.version_n, cardinality(m.version_texts) AS version_count, m.edited_at, m.deleted_at, m.picked, m.picked_why, m.web_pages, m.web_searches, m.files_removed, ${KIND_COLUMNS}, ${threadSummaryColumn('$6', '$5')} FROM messages m
+        WHERE m.saved_answer IS NULL AND (m.id, m.conversation_id) IN (
           SELECT id, conversation_id FROM roots
           UNION SELECT id, conversation_id FROM work
           UNION SELECT id, conversation_id FROM archived_roots
         )
        UNION
-       SELECT m.id, m.conversation_id, m.author_kind, m.author_id, m.text, m.at, m.thread_id, m.thread_archived_at, m.seq, m.routine_run, m.edited_at, m.deleted_at, m.picked, m.picked_why, m.web_pages, m.web_searches, m.files_removed, ${KIND_COLUMNS}, ${threadSummaryColumn('$6', '$5')} FROM messages m
-        WHERE (m.thread_id, m.conversation_id) IN (SELECT id, conversation_id FROM roots)
+       SELECT m.id, m.conversation_id, m.author_kind, m.author_id, m.text, m.at, m.thread_id, m.thread_archived_at, m.seq, m.routine_run, m.version_n, cardinality(m.version_texts) AS version_count, m.edited_at, m.deleted_at, m.picked, m.picked_why, m.web_pages, m.web_searches, m.files_removed, ${KIND_COLUMNS}, ${threadSummaryColumn('$6', '$5')} FROM messages m
+        WHERE m.saved_answer IS NULL AND (m.thread_id, m.conversation_id) IN (SELECT id, conversation_id FROM roots)
      ),
      marked AS (SELECT p.*, (p.conversation_id = ANY($4) AND p.at < $5) AS hidden FROM picked p)
      SELECT conversation_id, hidden,
@@ -436,6 +439,8 @@ async function pagedMessages(db: PoolClient, pages: PageRow[], page: number, lim
             CASE WHEN hidden THEN NULL ELSE routine_run END AS routine_run,
             CASE WHEN hidden THEN NULL ELSE thread_archived_at END AS thread_archived_at,
             CASE WHEN hidden THEN NULL ELSE thread_summary END AS thread_summary,
+            CASE WHEN hidden THEN NULL ELSE version_n END AS version_n,
+            CASE WHEN hidden THEN NULL ELSE version_count END AS version_count,
             CASE WHEN hidden THEN NULL ELSE edited_at END AS edited_at,
             CASE WHEN hidden THEN NULL ELSE deleted_at END AS deleted_at,
             CASE WHEN hidden THEN NULL ELSE picked END AS picked,
@@ -526,5 +531,5 @@ export function toConversation(r: ConversationRow): Conversation {
 
 export function toMessage(r: MessageRow): Message {
   const author: Message['author'] = r.author_kind === 'system' ? { kind: 'system' } : { kind: r.author_kind, id: r.author_id ?? '' }
-  return { id: r.id, conversationId: r.conversation_id, author, text: r.text, at: Number(r.at), ...(r.thread_id ? { threadId: r.thread_id } : {}), ...(r.routine_run ? { routine: r.routine_run } : {}), ...(typeof r.thread_archived_at === 'string' ? { threadArchivedAt: Number(r.thread_archived_at) } : {}), ...(r.thread_summary ? { threadSummary: r.thread_summary } : {}), ...(typeof r.edited_at === 'string' ? { editedAt: Number(r.edited_at) } : {}), ...(typeof r.deleted_at === 'string' ? { deletedAt: Number(r.deleted_at) } : {}), ...(typeof r.picked === 'string' ? { picked: r.picked } : {}), ...(typeof r.picked_why === 'string' ? { pickedWhy: r.picked_why } : {}), ...(Array.isArray(r.web_pages) ? { webPages: r.web_pages } : {}), ...(Array.isArray(r.web_searches) ? { webSearches: r.web_searches } : {}), ...(typeof r.files_removed === 'number' ? { filesRemoved: r.files_removed } : {}), ...(r.failed === true ? { failed: true as const } : {}), ...(r.asked === true ? { asked: true as const } : {}), ...(r.spoken === true ? { spoken: true as const } : {}), ...(r.no_news === true ? { noNews: true as const } : {}) }
+  return { id: r.id, conversationId: r.conversation_id, author, text: r.text, at: Number(r.at), ...(r.thread_id ? { threadId: r.thread_id } : {}), ...(r.routine_run ? { routine: r.routine_run } : {}), ...(typeof r.thread_archived_at === 'string' ? { threadArchivedAt: Number(r.thread_archived_at) } : {}), ...(r.thread_summary ? { threadSummary: r.thread_summary } : {}), ...(typeof r.version_n === 'number' && typeof r.version_count === 'number' ? { version: { n: r.version_n, of: r.version_count } } : {}), ...(typeof r.edited_at === 'string' ? { editedAt: Number(r.edited_at) } : {}), ...(typeof r.deleted_at === 'string' ? { deletedAt: Number(r.deleted_at) } : {}), ...(typeof r.picked === 'string' ? { picked: r.picked } : {}), ...(typeof r.picked_why === 'string' ? { pickedWhy: r.picked_why } : {}), ...(Array.isArray(r.web_pages) ? { webPages: r.web_pages } : {}), ...(Array.isArray(r.web_searches) ? { webSearches: r.web_searches } : {}), ...(typeof r.files_removed === 'number' ? { filesRemoved: r.files_removed } : {}), ...(r.failed === true ? { failed: true as const } : {}), ...(r.asked === true ? { asked: true as const } : {}), ...(r.spoken === true ? { spoken: true as const } : {}), ...(r.no_news === true ? { noNews: true as const } : {}) }
 }

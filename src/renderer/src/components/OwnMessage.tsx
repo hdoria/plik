@@ -18,6 +18,7 @@ import {
   closeEdit,
   deleteMessage,
   saveEdit,
+  requestVersion,
   typeEdit,
   useEdit,
 } from "../own-messages";
@@ -67,7 +68,11 @@ function AskToDelete({
   };
   return (
     <Modal title={L("ui.ownMessage.deleteTitle")} onClose={onClose}>
-      <p className="small modal__lead">{L("ui.ownMessage.deleteBody")}</p>
+      <p className="small modal__lead">
+        {message.version
+          ? L("ui.ownMessage.allVersions")
+          : L("ui.ownMessage.deleteBody")}
+      </p>
       {summaryToo && (
         <p className="small modal__lead">
           {L("ui.ownMessage.deleteSummaryToo")}
@@ -186,6 +191,9 @@ function EditOwnMessage({
   // The Enter that opened the field, or that the server refused, may still be down.
   const pressedOn = useRef(new Map<string, EventTarget>());
   const hint = useId();
+  const canAsk = useStore(
+    (s) => serves("showVersion") && conversationOf(s, message)?.pair !== true
+  );
   const ready = !saving && (text.trim() !== "" || hasFiles);
   useEffect(() => {
     // Back with its row, it takes nobody from what they went on to.
@@ -259,13 +267,26 @@ function EditOwnMessage({
         }}
         onKeyDown={press}
       />
+      <span id={hint} className="muted small">
+        {L(canAsk ? "ui.ownMessage.history" : "ui.ownMessage.hint")}
+      </span>
       <div className="msg__edit-row">
-        <span id={hint} className="muted small">
-          {L("ui.ownMessage.hint")}
-        </span>
         <button type="button" className="link" onClick={leave}>
           {L("ui.conversation.cancel")}
         </button>
+        {canAsk && (
+          <button
+            type="button"
+            className="btn btn--ghost btn--xs"
+            disabled={saving || !text.trim()}
+            onKeyDown={hold}
+            onClick={() => {
+              void requestVersion(message, { text: text.trim() });
+            }}
+          >
+            {L("ui.ownMessage.again")}
+          </button>
+        )}
         <button
           ref={saveButton}
           type="submit"
@@ -282,6 +303,44 @@ function EditOwnMessage({
 
 // That its words are not the first ones, and since when.
 function EditedMark({ message }: { message: Message }): ReactNode {
+  const mine = useStore(
+    (s) =>
+      isMine(s, message.author) && conversationOf(s, message)?.archived !== true
+  );
+  const [busy, setBusy] = useState(false);
+  if (mine && message.version && serves("showVersion")) {
+    const { n, of } = message.version;
+    const arrow = (to: number, label: string) => (
+      <button
+        type="button"
+        className="icon-btn icon-btn--sm"
+        title={label}
+        aria-label={label}
+        disabled={busy || to < 1 || to > of}
+        onClick={() => {
+          setBusy(true);
+          void requestVersion(message, { n: to }).finally(() => {
+            setBusy(false);
+          });
+        }}
+      >
+        <Icon name={to < n ? "chevronBack" : "chevron"} size={13} />
+      </button>
+    );
+    return (
+      <span
+        className="msg__versions"
+        role="group"
+        aria-label={L("ui.messageMenu.versionNOfTotal", { n, total: of })}
+      >
+        {arrow(n - 1, L("ui.messageMenu.earlierVersion"))}
+        <span aria-hidden="true">
+          {n}/{of}
+        </span>
+        {arrow(n + 1, L("ui.messageMenu.laterVersion"))}
+      </span>
+    );
+  }
   if (message.editedAt === undefined) {
     return null;
   }

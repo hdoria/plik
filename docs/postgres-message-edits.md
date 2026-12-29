@@ -13,7 +13,34 @@ As regras ficam em `src/core/postgres/message-edits.ts`, e `src/server/postgres-
 
 Para quem não lê a mensagem, a recusa é a mesma de uma mensagem que nunca existiu.
 
-## O que muda
+## Só corrigir ou pedir outra resposta
+
+No navegador e no desktop, **Salvar** e Enter corrigem o texto em exibição. Isso vale também para um cliente antigo que só envia o texto. A correção não cria uma versão. Quando já há histórico, as outras versões continuam e o texto substituído na versão atual sai do banco.
+
+**Salvar e pedir outra resposta** guarda o texto anterior e as respostas diretas dos agentes. O aviso aparece antes de escolher. As setas sob a mensagem mostram qual versão está em exibição, por exemplo 2/3. Só quem escreveu e ainda pode editar consegue trocar de versão. Todos que leem a conversa passam a ver a versão escolhida, cada mensagem dentro do seu limite de histórico. Nenhuma lista de textos ocultos vai ao cliente. Veja a [decisão sobre privacidade](adr/0023-versoes-de-mensagens.md).
+
+O pedido de outra resposta usa os agentes chamados pelo novo texto. Num canal, mencione quem deve responder. Se nenhum puder responder, nada muda. O novo pedido não leva as permissões anteriores de enviar arquivos, consultar pastas pessoais, buscar na web ou usar a rede. O servidor não repete aprovações. Toda proposta nova depende de uma nova decisão. Uma pergunta ou aprovação pendente precisa ser resolvida antes da troca. Uma resposta com arquivos ou com sua própria conversa lateral não pode ser recolhida como texto. O servidor recusa a troca nesse caso.
+
+O servidor interrompe a resposta antiga ao enfileirar a nova. Uma tentativa atrasada não publica. Para usar as setas é preciso aguardar o fim da resposta. Trocar de versão não aciona o agente. A busca, o próximo pedido e o próximo resumo usam apenas os textos em exibição. Resumos automáticos afetados saem. Uma lembrança aprovada fica no registro pessoal, mas o agente não a recebe na outra versão.
+
+Apagar um pedido com histórico apaga os textos de todas as versões e das respostas diretas, além do que a tabela abaixo descreve. Ações concluídas, cópias deliberadas e backups anteriores continuam sujeitos às mesmas regras de retenção. Não há como retirar algo que outra pessoa ou o provedor de IA já recebeu.
+
+### Comparação com o Tucano
+
+A referência é [564bf7aea](https://github.com/eduwxyz/tucano/commit/564bf7aea18f0db8b30fb4135ab00a4001586e48), em especial `message-versions-core.test.ts`, `message-versions.test.ts` e `message-versions-ui.test.tsx`.
+
+| Caso | Tucano | PopOS com PostgreSQL |
+| --- | --- | --- |
+| Edição | Reenvia quando chama um agente | Reenvia e guarda histórico só por escolha explícita |
+| Resposta em curso ao reenviar | Interrompe a anterior | Cancela a tentativa na transação e interrompe o serviço depois do commit |
+| Escolha | Retoma a versão e o que se seguiu nela | Alterna pedido e respostas diretas. Não leva falas posteriores das pessoas |
+| Leitura | Agentes seguem a versão na tela | Abertura, histórico, busca, agentes e resumos usam o texto selecionado |
+| Efeitos | Informa ao agente o que já foi feito | Preserva as decisões sem reproduzir o texto da outra versão ou reutilizar autorizações |
+| Exclusão | Remove as versões com o pedido | Limpa os textos e conserva as linhas necessárias a referências e decisões |
+
+O Android e o iPhone recebem as mudanças pelos eventos que já tratam. Assim como na referência, os controles de edição e seleção ficam na interface web e no desktop.
+
+## O que muda na correção simples e na remoção sem histórico
 
 | Onde | Edição | Remoção |
 | --- | --- | --- |
@@ -58,7 +85,7 @@ O reenvio de uma mensagem cuja confirmação se perdeu usa o mesmo identificador
 
 A partir da resposta seguinte, o agente lê o texto novo de uma mensagem editada, e uma apagada não vai mais no pedido, nem com as fotos e os arquivos.
 
-Uma resposta em andamento segue estas regras:
+Ao escolher **Salvar** explicitamente, a página envia `answerAgain: false` e para as respostas pendentes ou em andamento para o pedido alterado. Clientes antigos que omitem essa escolha conservam as regras abaixo.
 
 - **Edição de uma mensagem que ele leu:** o agente termina com o texto que já leu, também se o novo não citar mais ele.
 - **Edição enquanto a primeira chamada espera a vez na assinatura:** nada saiu para o serviço de IA ainda. A chamada é montada de novo com o texto novo, e o antigo não sai. Valem as duas regras abaixo, como antes de ele começar.
@@ -109,3 +136,11 @@ A migração `0071_message_edits.sql` acrescenta `edited_at` e `deleted_at` a `m
 As páginas usam `editMessage` e `deleteMessage`. A mudança chega como `message_changed`, com a mensagem inteira como está agora, só a quem a lê.
 
 Os testes estão em `test/postgres-message-edits.test.ts` e `test/postgres-message-edits-ui.test.tsx`. Os de duas edições seguidas, em `test/message-edits-in-order-ui.test.tsx` e, no navegador, em `test/postgres-web-message-edits-in-order-ui.test.ts`.
+
+### Histórico no PostgreSQL
+
+A migração `0117_message_versions.sql` acrescenta a posição atual e os textos inativos à mensagem. O espaço da versão em exibição fica nulo. O texto de uma resposta oculta sai de `text` e vai para `saved_answer`. A tentativa fica identificada por `stored_version`, fora das tentativas que podem ser retomadas. A troca manda `message_changed` para o pedido, `messages_removed` para as respostas recolhidas e `message` para as restauradas.
+
+Para reenviar, `editMessage` exige `answerAgain: true` e `expectedAt` igual ao horário da edição vista, ou zero para uma mensagem original. Uma gravação avança esse número mesmo quando duas chegam no mesmo milissegundo. Uma segunda chamada baseada na mesma tela não cria outra versão. As setas usam `showVersion`. Ao perder a confirmação, a página consulta a conversa lateral antes de avisar.
+
+A prova HTTP usa um servidor PostgreSQL descartável em `test/postgres-message-edits.test.ts`. A página compilada passa pelo mesmo fluxo em Chromium em `test/postgres-web-message-versions-ui.test.ts`. Apenas o provedor de IA é simulado.

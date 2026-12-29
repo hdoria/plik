@@ -1,4 +1,7 @@
 {
+  "core.messageEdits.unsettled": "Önce bekleyen yanıtı, soruyu veya onayı tamamlayın. Dosya veya konu içeren yanıtların sürümü değiştirilemez.",
+  "core.messageEdits.notCalled": "Hiçbir ajan yanıt veremedi. Kanalda uygun bir ajandan bahsedin.",
+  "core.messageEdits.changed": "Mesaj değişti. Ekrandaki sürümü kontrol edip tekrar deneyin.",
   "core.accessPolicy.thatAgentIsntAvailableTo": "Bu ajan sana açık değil.",
   "core.accessPolicy.thatChannelIsntAvailable": "Bu kanal sana açık değil.",
   "core.account.couldntReachTucanoShCheck": "tucano.sh'a ulaşılamadı. Bağlantını kontrol edip yeniden dene.",
@@ -10502,6 +10505,10 @@
   "ui.attachmentRoom.madeBy": "hazırlayan: {name}",
   "ui.roomNear.used": "Sohbetlerdeki dosyalar için yerin %{percent} kadarı kullanıldı.",
   "ui.roomNear.amount": "{limit} yerin {used} kadarı. Yer kalmayınca, yer açılana kadar kimse sohbetlerde dosya gönderemez.",
+  "ui.ownMessage.unconfirmed": "Mesaj sürümünü doğrulayamadım. Tekrar denemeden önce konuşmayı kontrol edin.",
+  "ui.ownMessage.allVersions": "Mesajın ve doğrudan ajan yanıtlarının tüm sürümleri herkesten silinecek. Tamamlanan işlemler kalacak.",
+  "ui.ownMessage.history": "Kaydet veya Enter yalnızca bu sürümü düzeltir. Tekrar sorarsanız önceki mesaj ve yanıtlar saklanır. Sürüm değişikliği herkese görünür. Dosya ve araç izinleri aktarılmaz.",
+  "ui.ownMessage.again": "Kaydet ve tekrar sor",
   "ui.ownMessage.filesRemoved": "Yer açmak için buradan {count} dosya kaldırıldı",
   "ui.wikiWaiting.title": "Seni bekleyen wiki değişiklikleri · {count}",
   "ui.wikiWaiting.pages": "{pages} ve {more} sayfa daha",

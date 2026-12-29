@@ -16,7 +16,7 @@ const LATELY = 24 * 60 * 60 * 1000;
 // Those of the person $2 in the conversation $1, but for the agents they don't
 // see, $3. The one a choice holds says nothing of itself (viewFor). Inside the
 // count: one they may not see never takes the place of one they may.
-const THEIRS = `r.conversation_id = $1 AND r.requested_by = $2
+const THEIRS = `r.conversation_id = $1 AND r.requested_by = $2 AND r.stored_version IS NULL
   AND (r.agent_id <> ALL ($3::text[]) OR r.picked = 'choosing')
   AND NOT EXISTS (SELECT 1 FROM agent_replies child WHERE child.parent_reply_id = r.id) AND NOT ${WORDLESS}`;
 

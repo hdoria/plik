@@ -1214,6 +1214,36 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         asked = [];
       });
 
+      it("summaries follow message versions and discard a draft when the author switches", async () => {
+        const { dm } = await desk();
+        const id = await send(boss, dm, "cedar");
+        await finish(1, "fir");
+        await s.settle();
+        const summaries = new DmSummaries(s.pool, s.pages.chat, model);
+        await summed(summaries.generate(owner.id, dm), "cedar recap");
+        await boss.call("editMessage", {
+          messageId: id,
+          text: "oak",
+          answerAgain: true,
+          expectedAt: 0,
+        });
+        await finish(2, "pine");
+        await s.settle();
+        await expect(recap(boss, dm)).resolves.toBeUndefined();
+        const second = await read(boss, dm);
+        expect(second.map((m) => m.text)).toStrictEqual(["oak", "pine"]);
+        await summed(summaries.generate(owner.id, dm), "oak recap");
+        await boss.call("showVersion", { messageId: id, n: 1 });
+        await expect(recap(boss, dm)).resolves.toBeUndefined();
+        const result = await refusal(
+          summed(summaries.generate(owner.id, dm), "outdated", async () => {
+            await boss.call("showVersion", { messageId: id, n: 2 });
+          })
+        );
+        expect(result).not.toBe("ok");
+        await expect(recap(boss, dm)).resolves.toBeUndefined();
+      }, 60_000);
+
       it("drops the one an AI service made of the message, even touched up since, and keeps the others", async () => {
         const id = await room();
         const store = new ChannelSummaries(s.pool, model);
@@ -1488,6 +1518,260 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         await summaries.save(owner.id, dm, "By hand");
         await edit(boss, early, "The lease ends in July");
         await expect(recap(boss, dm)).resolves.toBe("By hand");
+      }, 60_000);
+    });
+
+    const askForVersion = async (
+      messageId: string,
+      words: string,
+      expectedAt = 0,
+      page = boss
+    ) =>
+      await page.call("editMessage", {
+        answerAgain: true,
+        expectedAt,
+        messageId,
+        text: words,
+      });
+    const show = async (messageId: string, n: number, page = boss) =>
+      await page.call("showVersion", { messageId, n });
+    const finish = async (n: number, words: string) => {
+      const call = await called(n);
+      call.answer(text(words));
+      await s.settle();
+      return call.sent;
+    };
+    const visibleWords = async (id: string) => {
+      const list = await read(boss, id);
+      return list.map((m) => m.text);
+    };
+
+    describe("message versions", () => {
+      it("stops a running reply on an explicit correction and saves no old text", async () => {
+        const { dm } = await desk();
+        const id = await send(boss, dm, "old draft");
+        const before = await called(1);
+        await boss.call("editMessage", {
+          messageId: id,
+          answerAgain: false,
+          text: "corrected",
+        });
+        await waitFor("the superseded reply to stop", before.aborted);
+        before.answer(text("too late"));
+        await s.settle();
+        await expect(visibleWords(dm)).resolves.toStrictEqual(["corrected"]);
+        const { rows } = await sql.query(
+          "SELECT version_n,version_texts FROM messages WHERE id = $1",
+          [id]
+        );
+        expect(rows).toStrictEqual([{ version_n: null, version_texts: null }]);
+        expect(s.calls).toHaveLength(1);
+      }, 60_000);
+
+      it("rolls a new version back when the queue write fails", async () => {
+        const { dm } = await desk();
+        const id = await send(boss, dm, "intact");
+        await finish(1, "still here");
+        await sql.query(
+          "CREATE FUNCTION no_retry() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'disk full'; END $$"
+        );
+        await sql.query(
+          "CREATE TRIGGER no_retry BEFORE INSERT ON agent_replies FOR EACH ROW EXECUTE FUNCTION no_retry()"
+        );
+        try {
+          const error = await refusal(askForVersion(id, "gone"));
+          expect(error).not.toBe("ok");
+          expect(error).not.toContain("disk full");
+        } finally {
+          await sql.query("DROP TRIGGER no_retry ON agent_replies");
+          await sql.query("DROP FUNCTION no_retry()");
+        }
+        await expect(visibleWords(dm)).resolves.toStrictEqual([
+          "intact",
+          "still here",
+        ]);
+        expect(changes(boss)).toStrictEqual([]);
+      }, 60_000);
+
+      it("stores only by choice, switches the prompt and answer, and erases all their words", async () => {
+        const { dm } = await desk();
+        const id = await send(boss, dm, "verdemar");
+        await finish(1, "turquesa");
+        await askForVersion(id, "ocre");
+        const prompt = await finish(2, "amarelo");
+        expect(prompt).toContain("ocre");
+        expect(prompt).not.toContain("verdemar");
+        const second = await read(boss, dm);
+        expect(second.map((m) => m.text)).toStrictEqual(["ocre", "amarelo"]);
+        expect(second[0]?.version).toStrictEqual({ n: 2, of: 2 });
+        await expect(found(boss, "turquesa")).resolves.toStrictEqual([]);
+        await expect(found(boss, "verdemar")).resolves.toStrictEqual([]);
+        await expect(refusal(askForVersion(id, "ocre"))).resolves.not.toBe(
+          "ok"
+        );
+        await expect(refusal(show(id, 1.5))).resolves.not.toBe("ok");
+        await expect(refusal(show(id, 3))).resolves.not.toBe("ok");
+        await edit(boss, id, "laranja");
+        await show(id, 1);
+        await expect(visibleWords(dm)).resolves.toStrictEqual([
+          "verdemar",
+          "turquesa",
+        ]);
+        await expect(found(boss, "amarelo")).resolves.toStrictEqual([]);
+        await expect(found(boss, "verdemar")).resolves.toContain(id);
+        await send(boss, dm, "E o teto?");
+        const next = await finish(3, "branco");
+        expect(next).toContain("turquesa");
+        expect(next).not.toMatch(/amarelo|laranja/u);
+        await show(id, 2);
+        const back = await read(boss, dm);
+        expect(back[0]).toMatchObject({
+          text: "laranja",
+          version: { n: 2, of: 2 },
+        });
+        expect(back.map((m) => m.text)).toContain("amarelo");
+        await remove(boss, id);
+        await expect(refusal(show(id, 1))).resolves.not.toBe("ok");
+        const remaining = await sql.query(
+          "SELECT text, version_texts, saved_answer FROM messages WHERE conversation_id = $1",
+          [dm]
+        );
+        expect(JSON.stringify(remaining.rows)).not.toMatch(
+          /verdemar|turquesa|ocre|amarelo|laranja/u
+        );
+        expect(s.calls).toHaveLength(3);
+      }, 60_000);
+
+      it("interrupts a live answer, ignores a late result and queues exactly once without prior consent", async () => {
+        const { dm } = await desk();
+        const id = await send(boss, dm, "obsolete", {
+          sharePersonalDocs: true,
+        });
+        const old = await called(1);
+        const results = await Promise.all([
+          refusal(askForVersion(id, "replacement")),
+          refusal(askForVersion(id, "replacement")),
+        ]);
+        expect(results.filter((r) => r === "ok")).toHaveLength(1);
+        await waitFor("the old call to stop", old.aborted);
+        old.answer(text("late"));
+        const current = await called(2);
+        expect(current.sent).not.toContain("obsolete");
+        await expect(refusal(show(id, 1))).resolves.not.toBe("ok");
+        current.answer(text("on time"));
+        await s.settle();
+        await expect(visibleWords(dm)).resolves.toStrictEqual([
+          "replacement",
+          "on time",
+        ]);
+        const attempts = await sql.query(
+          "SELECT status, shares_personal_docs, searches_web, shares_files FROM agent_replies WHERE request_id = $1 ORDER BY created_at",
+          [id]
+        );
+        expect(attempts.rows).toMatchObject([
+          { status: "cancelled" },
+          {
+            searches_web: false,
+            shares_files: false,
+            shares_personal_docs: false,
+            status: "done",
+          },
+        ]);
+        expect(s.calls).toHaveLength(2);
+      }, 60_000);
+
+      it("keeps other people's words in a channel and checks the writer's current access", async () => {
+        const { agent } = await desk();
+        const channel = await room();
+        const id = await send(other, channel, "original");
+        await send(boss, channel, "independent", { threadId: id });
+        await send(boss, channel, "unrelated");
+        const named = `@${agent.handle} new`;
+        await expect(refusal(askForVersion(id, named))).resolves.not.toBe("ok");
+        await expect(
+          refusal(askForVersion(id, "nobody", 0, other))
+        ).resolves.not.toBe("ok");
+        await expect(row(id)).resolves.toMatchObject({
+          text: "original",
+          edited: false,
+        });
+        await askForVersion(id, named, 0, other);
+        await finish(1, "changed");
+        await expect(refusal(show(id, 1))).resolves.not.toBe("ok");
+        await show(id, 1, other);
+        const words = await visibleWords(channel);
+        expect(words).toStrictEqual(
+          expect.arrayContaining(["independent", "unrelated", "original"])
+        );
+        expect(words).not.toContain("changed");
+        await boss.call("setChannelPeople", {
+          id: channel,
+          people: [owner.id],
+        });
+        await expect(refusal(show(id, 2, other))).resolves.toBe(
+          L("core.messageEdits.gone")
+        );
+        await expect(read(other, channel)).resolves.toStrictEqual([]);
+      }, 60_000);
+
+      it("discards an answer to a later request that read the version taken away", async () => {
+        const { dm } = await desk();
+        const id = await send(boss, dm, "walnut");
+        await finish(1, "birch");
+        await askForVersion(id, "bamboo");
+        await finish(2, "maple");
+        await send(boss, dm, "Next");
+        const later = await called(3);
+        expect(later.sent).toContain("maple");
+        await show(id, 1);
+        later.answer(text("late maple"));
+        await s.settle();
+        await expect(visibleWords(dm)).resolves.not.toContain("late maple");
+      }, 60_000);
+
+      it("does not recall an approved memory from a hidden version", async () => {
+        const { dm } = await desk();
+        const id = await send(boss, dm, "Keep this");
+        const call = await called(1);
+        call.answer(tool("remember", { text: "mulberry notebook" }));
+        await s.settle();
+        const [proposal] = await waiting(boss);
+        await expect(refusal(askForVersion(id, "Not yet"))).resolves.not.toBe(
+          "ok"
+        );
+        await boss.call("decideApproval", {
+          id: proposal,
+          decision: "approved",
+        });
+        await askForVersion(id, "What do you recall?");
+        const hidden = await finish(2, "Nothing");
+        expect(hidden).not.toContain("mulberry notebook");
+        await show(id, 1);
+        await send(boss, dm, "Do you remember?");
+        const back = await finish(3, "Yes");
+        expect(back).toContain("mulberry notebook");
+      }, 60_000);
+
+      it("does not replay a decided action when answering again or selecting a version", async () => {
+        const { dm } = await desk();
+        const name = `decided-${(serial += 1)}`;
+        const id = await send(boss, dm, `Make ${name}`);
+        const call = await called(1);
+        call.answer(tool("create_channel", { name }));
+        await s.settle();
+        const [proposal] = await waiting(boss);
+        await boss.call("decideApproval", {
+          id: proposal,
+          decision: "approved",
+        });
+        const count = await rooms();
+        await askForVersion(id, "What changed?");
+        await finish(2, "Done");
+        await show(id, 1);
+        await show(id, 2);
+        await expect(rooms()).resolves.toBe(count);
+        await expect(approval(proposal ?? "")).resolves.toBe("done");
+        expect(s.calls).toHaveLength(2);
       }, 60_000);
     });
 
@@ -2522,6 +2806,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         L("core.messageEdits.gone")
       );
       // The owner reads it all, and is the only one to hear of it.
+      await expect(refusal(askForVersion(mine, "Ask again"))).resolves.toBe(
+        L("core.messageEdits.gone")
+      );
       await edit(boss, mine, "The owner's");
       await edit(other, late, "From after, too");
       await waitFor("the owner's news", () => changes(boss).length === 2);

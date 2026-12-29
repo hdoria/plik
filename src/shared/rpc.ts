@@ -151,8 +151,8 @@ export interface Api {
   stopRun(p: { messageId: string }): void
   // On PostgreSQL both change my message where it is, for everyone: new words, or none and no files (src/server/postgres-message-edits.ts).
   stopBackground(p: { messageId: string; id: string }): Promise<void> // a command a reply left running, from its line
-  editMessage(p: { messageId: string; text: string }): void // my own message, sent again with other words: whoever it calls answers them, and what followed the old ones stays in the version they were
-  showVersion(p: { messageId: string; n: number }): void // which version of my edited message the conversation goes on from, with what followed it there
+  editMessage(p: { messageId: string; text: string; answerAgain?: boolean; expectedAt?: number }): void // my own message, sent again with other words: whoever it calls answers them, and what followed the old ones stays in the version they were
+  showVersion(p: { messageId: string; n: number; expectedAt?: number }): void // which version of my edited message the conversation goes on from, with what followed it there
   deleteMessage(p: { messageId: string }): void // a message for good, with its whole thread and its files (src/shared/message-rights.ts says who may)
   archiveThread(p: { rootId: string; archived: boolean }): void // a thread set aside, for everyone who reads the conversation; something new said in it brings it back
   cancelRequest(p: { id: string }): void // whoever asked for a request (or an admin) stops it, and what it set off

@@ -18,6 +18,7 @@ import {
 import { L } from "../../shared/lang";
 import type {
   Conversation,
+  Message,
   Person,
   PersonAccess,
   Role,
@@ -31,19 +32,25 @@ import { ownerIdIn, presentPerson } from "./agents";
 import { setAsideError } from "./channel-keeping";
 import { forLead, UNASKED } from "./channel-routing";
 import { conversationAt, conversationEvents } from "./chat";
-import type { ChatDelivery, PostgresChat } from "./chat";
+import type { ChatAgents, ChatDelivery, PostgresChat } from "./chat";
 import { asRead } from "./message-changes";
+import {
+  askAgain,
+  changeVersion,
+  eraseVersions,
+  staleVersion,
+} from "./message-versions";
+import type { Versioned, VersionChange } from "./message-versions";
 import { historyLimit, sees } from "./opening";
 import { forgetWordsAskedIn } from "./proposal-words";
 import { Refusal } from "./refusal";
 import { addressesIn } from "./web-use";
 
 // The message as its row has it now.
-interface Own {
+interface Own extends Versioned {
   at: number;
   deleted: boolean;
   files: boolean;
-  id: string;
   seq: string;
   text: string;
   threadId: string | null;
@@ -64,11 +71,12 @@ interface Forgotten {
 }
 
 // What a change left behind besides the message itself.
-interface Done {
+interface Done extends Partial<VersionChange> {
+  queued?: Message;
   // The answers to it that changed too, by message.
   answers?: string[];
   // The answers it ended, and those whose question or proposal closed.
-  ended?: Ended[];
+
   // The private conversation's summary went.
   summary?: boolean;
   unread?: boolean;
@@ -101,6 +109,9 @@ async function ownMessage(
 ): Promise<Own> {
   const { rows } = await c.query<{
     at: string;
+    version_n: number | null;
+    version_count: number | null;
+    edited_at: string | null;
     author_id: string | null;
     author_kind: string;
     deleted: boolean;
@@ -109,7 +120,7 @@ async function ownMessage(
     text: string;
     thread_id: string | null;
   }>(
-    `SELECT at, author_kind, author_id, text, thread_id, seq, deleted_at IS NOT NULL AS deleted,
+    `SELECT at, edited_at, version_n, cardinality(version_texts) AS version_count, author_kind, author_id, text, thread_id, seq, deleted_at IS NOT NULL AS deleted,
             EXISTS (SELECT 1 FROM message_attachments f WHERE f.message_id = messages.id) AS files
        FROM messages WHERE id = $1 AND conversation_id = $2`,
     [messageId, conversation.id]
@@ -123,6 +134,9 @@ async function ownMessage(
   }
   return {
     at: Number(row.at),
+    editedAt: Number(row.edited_at),
+    n: row.version_n ?? 1,
+    count: row.version_count ?? 1,
     deleted: row.deleted,
     files: row.files,
     id: messageId,
@@ -231,6 +245,22 @@ async function keepPages(
   return rows.map(({ id }) => id);
 }
 
+// A client offering the two choices explicitly stops the previous work
+// even for "Save". Older callers used an edit to update a queued prompt.
+async function stopPrevious(
+  c: PoolClient,
+  messageId: string,
+  now: number
+): Promise<Ended[]> {
+  const { rows } = await c.query<Ended>(
+    `UPDATE agent_replies SET status = 'cancelled', reason = NULL, finished_at = $2
+      WHERE request_id = $1 AND status IN ('pending', 'running')
+      RETURNING id, requested_by AS "requestedBy", conversation_id AS "conversationId"`,
+    [messageId, now]
+  );
+  return rows;
+}
+
 // Its new words. Undefined when they are the ones it has: nothing changed, and nobody hears of it.
 async function rewrite(
   c: PoolClient,
@@ -280,7 +310,7 @@ async function erase(
     return undefined;
   }
   await c.query(
-    "UPDATE messages SET text = '', edited_at = NULL, files_removed = NULL, deleted_at = $2 WHERE id = $1",
+    "UPDATE messages SET text = '', version_texts = NULL, version_n = NULL, edited_at = NULL, files_removed = NULL, deleted_at = $2 WHERE id = $1",
     [message.id, now]
   );
   await c.query("DELETE FROM message_attachments WHERE message_id = $1", [
@@ -295,12 +325,7 @@ async function erase(
   const unread = await c.query("DELETE FROM unread WHERE message_id = $1", [
     message.id,
   ]);
-  const { rows: ended } = await c.query<Ended>(
-    `UPDATE agent_replies SET status = 'cancelled', reason = NULL, finished_at = $2
-      WHERE request_id = $1 AND status IN ('pending', 'running')
-      RETURNING id, requested_by AS "requestedBy", conversation_id AS "conversationId"`,
-    [message.id, now]
-  );
+  const ended = await stopPrevious(c, message.id, now);
   await c.query(
     `UPDATE agent_replies SET retry_note = NULL, picked_why = NULL, web_searches = NULL
       WHERE request_id = $1 AND (retry_note IS NOT NULL OR picked_why IS NOT NULL OR web_searches IS NOT NULL)`,
@@ -326,10 +351,12 @@ async function erase(
       RETURNING r.id, r.requested_by AS "requestedBy", r.conversation_id AS "conversationId"`,
     [message.id, now]
   );
+  const erased =
+    message.count > 1 ? await eraseVersions(c, message.id, now) : [];
   const unmade = await forgetWordsAskedIn(c, message.id);
   const remembered = await forgetMemoriesFrom(c, message.id);
   return {
-    answers: answers.rows.map(({ id }) => id),
+    answers: [...answers.rows.map(({ id }) => id), ...erased],
     ended: [
       ...ended,
       ...asked.rows,
@@ -338,7 +365,7 @@ async function erase(
       ...remembered,
     ],
     summary: await forgetPrivateSummary(c, conversation.id, message, true),
-    unread: (unread.rowCount ?? 0) > 0,
+    unread: erased.length > 0 || (unread.rowCount ?? 0) > 0,
   };
 }
 
@@ -406,10 +433,13 @@ async function readersOf(
 type Change = (
   c: PoolClient,
   conversation: Conversation,
-  message: Own
+  message: Own,
+  who: Person,
+  ownerId: string
 ) => Promise<Done | undefined>;
 
 export class PostgresMessageEdits {
+  private readonly agents: ChatAgents | undefined;
   private readonly pool: Pool;
   private readonly chat: PostgresChat;
   private readonly archived: (ended: Ended[]) => void;
@@ -418,37 +448,131 @@ export class PostgresMessageEdits {
   constructor(
     pool: Pool,
     chat: PostgresChat,
-    archived: (ended: Ended[]) => void
+    archived: (ended: Ended[]) => void,
+    agents?: ChatAgents
   ) {
+    this.agents = agents;
     this.pool = pool;
     this.chat = chat;
     this.archived = archived;
   }
 
-  // New words for a message of the caller's own. It calls no agent and changes nothing decided on it, or waiting to be:
-  // agents read the new words from their next answer on.
   async edit(
     personId: string,
-    p: { messageId: string; text: string },
+    p: {
+      messageId: string;
+      text: string;
+      answerAgain?: boolean;
+      expectedAt?: number;
+    },
     now: number
   ): Promise<void> {
     if (p.text.includes("\0")) {
       throw new Refusal(L("core.postgresTasks.invalid"));
     }
     const text = withoutGoal(p.text.trim());
-    await this.change(personId, p.messageId, async (c, conversation, own) => {
-      if (conversation.archived === true) {
-        throw new Refusal(setAsideError());
+    if (p.answerAgain === true && !text) {
+      throw new Refusal(L("core.messageEdits.empty"));
+    }
+    await this.write(
+      personId,
+      {
+        messageId: p.messageId,
+        expectedAt: p.expectedAt,
+        answerAgain: p.answerAgain,
+        text,
+      },
+      now
+    );
+  }
+
+  async show(
+    personId: string,
+    p: { messageId: string; n: number; expectedAt?: number },
+    now: number
+  ): Promise<void> {
+    await this.write(
+      personId,
+      { messageId: p.messageId, n: p.n, expectedAt: p.expectedAt },
+      now
+    );
+  }
+
+  private async write(
+    personId: string,
+    p: { messageId: string; expectedAt?: number } & (
+      | { n: number }
+      | { text: string; answerAgain?: boolean }
+    ),
+    when: number
+  ): Promise<void> {
+    await this.change(
+      personId,
+      p.messageId,
+      async (c, conversation, own, who, ownerId) => {
+        if (conversation.archived === true) {
+          throw new Refusal(setAsideError());
+        }
+        const permissions = await permissionsIn(c, personId);
+        if (!permissions.includes("post")) {
+          throw new AdministrationRefusal(
+            "not-allowed",
+            L("core.postgresChannels.youCantSendMessages")
+          );
+        }
+        if (own.deleted) {
+          return gone();
+        }
+        const now = Math.max(when, own.editedAt + 1);
+        if (p.expectedAt !== undefined && p.expectedAt !== own.editedAt) {
+          return staleVersion();
+        }
+        if ("text" in p && p.answerAgain !== true) {
+          const corrected = await rewrite(c, conversation, own, p.text, now);
+          if (corrected && p.answerAgain === false) {
+            corrected.ended = [
+              ...(corrected.ended ?? []),
+              ...(await stopPrevious(c, own.id, now)),
+            ];
+          }
+          return corrected;
+        }
+        if ("text" in p && p.expectedAt === undefined) {
+          return staleVersion();
+        }
+        if (
+          "text" in p &&
+          conversation.kind === "channel" &&
+          own.at < (await historyLimit(c))
+        ) {
+          return gone();
+        }
+        const change = await changeVersion(c, own, p, now);
+        const done: Done = {
+          ...change,
+          unread: change.hidden.length > 0,
+          summary: await forgetPrivateSummary(c, conversation.id, own, false),
+        };
+        if ("text" in p) {
+          const message: Message = {
+            id: own.id,
+            conversationId: conversation.id,
+            author: { kind: "person", id: personId },
+            text: p.text,
+            at: own.at,
+            ...(own.threadId === null ? {} : { threadId: own.threadId }),
+          };
+          await askAgain(
+            c,
+            this.agents,
+            { conversation, message, person: who, ownerId },
+            now
+          );
+          done.queued = message;
+        }
+        return done;
       }
-      const permissions = await permissionsIn(c, personId);
-      if (!permissions.includes("post")) {
-        throw new AdministrationRefusal(
-          "not-allowed",
-          L("core.postgresChannels.youCantSendMessages")
-        );
-      }
-      return await rewrite(c, conversation, own, text, now);
-    });
+    );
   }
 
   // The caller's own message goes, with its files, for everyone. It takes no permission but reading it there, and works
@@ -474,6 +598,7 @@ export class PostgresMessageEdits {
   ): Promise<void> {
     const id = await conversationOf(this.pool, messageId);
     let ended: Ended[] = [];
+    let queued: Message | undefined;
     await this.chat.changeChannel(id, async (c) => {
       await shareAdministration(c);
       const who = await presentPerson(c, personId);
@@ -484,10 +609,11 @@ export class PostgresMessageEdits {
       }
       const limit = await historyLimit(c);
       const own = await ownMessage(c, who, conversation, limit, messageId);
-      const done = await make(c, conversation, own);
+      const done = await make(c, conversation, own, who, ownerId);
       if (!done) {
         return [];
       }
+      ({ queued } = done);
       ended = done.ended ?? [];
       // The digest of what was sent is of words that are gone. The send is still known if it comes again.
       await c.query(
@@ -497,9 +623,30 @@ export class PostgresMessageEdits {
       const { channelSummary, root } = await forgetSummaries(c, id, own);
       const audience = await readersOf(c, conversation, ownerId);
       const ids = [
-        ...new Set([messageId, root ?? messageId, ...(done.answers ?? [])]),
+        ...new Set([
+          messageId,
+          root ?? messageId,
+          ...(done.answers ?? []),
+          ...(done.restored ?? []),
+          ...(done.hidden ?? []),
+        ]),
       ];
       const events = await asRead(c, conversation, audience, limit, ids);
+      for (const item of events) {
+        if (item.event.type === "message_changed") {
+          const { message } = item.event;
+          if (done.hidden?.includes(message.id) === true) {
+            item.event = {
+              type: "messages_removed",
+              conversationId: id,
+              ids: [message.id],
+              artifacts: [],
+            };
+          } else if (done.restored?.includes(message.id) === true) {
+            item.event = { type: "message", message };
+          }
+        }
+      }
       if (channelSummary) {
         events.push(
           ...audience.map((q): ChatDelivery => ({
@@ -516,6 +663,9 @@ export class PostgresMessageEdits {
     });
     if (ended.length > 0) {
       this.archived(ended);
+    }
+    if (queued) {
+      this.agents?.committed(queued);
     }
   }
 }

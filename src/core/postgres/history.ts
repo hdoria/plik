@@ -48,7 +48,7 @@ const SEARCH_SHOW = 8
 const SEARCH_WINDOW_DAYS = 180
 const SEARCH_SCAN_ROWS = 20_000
 
-export const MESSAGE = 'id, conversation_id, author_kind, author_id, text, at, thread_id, thread_archived_at, routine_run, edited_at, deleted_at, picked, picked_why, web_pages, web_searches, files_removed'
+export const MESSAGE = 'id, conversation_id, author_kind, author_id, text, at, thread_id, thread_archived_at, routine_run, version_n, cardinality(version_texts) AS version_count, edited_at, deleted_at, picked, picked_why, web_pages, web_searches, files_removed'
 
 // Who reads, as the database has them now.
 export interface Reader {
@@ -142,10 +142,10 @@ export function olderMessages(pool: Pool, who: Pick<Person, 'id'>, p: { conversa
     // Without `through`, back to the PAGE-th message, and every other one of its millisecond: the next page
     // starts before it, so a page never splits the messages of one millisecond. SQLite cuts there, and its next
     // page skips the rest of them.
-    const edge = from ?? (await c.query<{ at: string }>('SELECT at FROM messages WHERE conversation_id = $1 AND thread_id IS NULL AND at < $2 ORDER BY at DESC, seq DESC OFFSET $3 LIMIT 1', [conv.id, p.before, PAGE - 1])).rows[0]?.at
+    const edge = from ?? (await c.query<{ at: string }>('SELECT at FROM messages WHERE saved_answer IS NULL AND conversation_id = $1 AND thread_id IS NULL AND at < $2 ORDER BY at DESC, seq DESC OFFSET $3 LIMIT 1', [conv.id, p.before, PAGE - 1])).rows[0]?.at
     // One more than may come is enough to know that they are too many. No limit: null.
     const most = p.reopening === true && from !== undefined ? REOPEN_MOST + 1 : null
-    const { rows: ids } = await c.query<{ id: string; at: string }>('SELECT id, at FROM messages WHERE conversation_id = $1 AND thread_id IS NULL AND at < $2 AND at >= $3 ORDER BY at DESC, seq DESC LIMIT $4', [conv.id, p.before, edge ?? 0, most])
+    const { rows: ids } = await c.query<{ id: string; at: string }>('SELECT id, at FROM messages WHERE saved_answer IS NULL AND conversation_id = $1 AND thread_id IS NULL AND at < $2 AND at >= $3 ORDER BY at DESC, seq DESC LIMIT $4', [conv.id, p.before, edge ?? 0, most])
     if (most !== null && ids.length > PAGE) {
       const replies = await repliesTo(c, ids.map((m) => m.id), most)
       if (ids.length + replies >= most) {
@@ -154,7 +154,7 @@ export function olderMessages(pool: Pool, who: Pick<Person, 'id'>, p: { conversa
       }
     }
     const oldest = ids.length ? Number(ids.at(-1)!.at) : Math.min(p.before, from ?? p.before)
-    const more = (await c.query('SELECT 1 FROM messages WHERE conversation_id = $1 AND thread_id IS NULL AND at < $2 LIMIT 1', [conv.id, oldest])).rows.length > 0
+    const more = (await c.query('SELECT 1 FROM messages WHERE saved_answer IS NULL AND conversation_id = $1 AND thread_id IS NULL AND at < $2 LIMIT 1', [conv.id, oldest])).rows.length > 0
     const since = more ? oldest : 0
     if (!ids.length) {
       count(0)
@@ -162,7 +162,7 @@ export function olderMessages(pool: Pool, who: Pick<Person, 'id'>, p: { conversa
     }
     const page = ids.map((m) => m.id)
     const floor = floorFor(r, conv)
-    const selection = 'FROM messages m WHERE conversation_id = $1 AND (id = ANY($2) OR thread_id = ANY($2))'
+    const selection = 'FROM messages m WHERE saved_answer IS NULL AND conversation_id = $1 AND (id = ANY($2) OR thread_id = ANY($2))'
     const args = [conv.id, page, r.person.id, r.limit]
     const hidden = await weigh(c, `SELECT * ${selection}`, args, floor, count)
     const shown = (await c.query<MessageRow>(`SELECT ${MESSAGE}, ${KIND_COLUMNS}, ${threadSummaryColumn('$3', '$4')} ${selection} AND at >= $5 ORDER BY at, seq`, [...args, floor])).rows.map(toMessage)
@@ -183,7 +183,7 @@ export function threadMessages(pool: Pool, who: Pick<Person, 'id'>, p: { rootId:
     }
     const conv = reach(r, await conversationAt(c, root.conversationId))
     const floor = floorFor(r, conv)
-    const selection = 'SELECT * FROM messages WHERE conversation_id = $1 AND (id = $2 OR thread_id = $2) ORDER BY (id = $2) DESC, at DESC, seq DESC LIMIT $5'
+    const selection = 'SELECT * FROM messages WHERE saved_answer IS NULL AND conversation_id = $1 AND (id = $2 OR thread_id = $2) ORDER BY (id = $2) DESC, at DESC, seq DESC LIMIT $5'
     const args = [conv.id, root.id, r.person.id, r.limit, THREAD + 1]
     const hidden = await weigh(c, selection, args, floor, count)
     const result = await c.query<MessageRow>(
@@ -210,7 +210,7 @@ export function searchMessages(pool: Pool, who: Pick<Person, 'id'>, p: { q: stri
     if (!convs.length) return []
     const byId = new Map(convs.map((conv) => [conv.id, conv]))
     // The database reads the newest rows; the words are compared here, folded as SQLite's tucano_fold folds them.
-    const { rows } = await c.query<MessageRow>(`SELECT ${MESSAGE} FROM messages WHERE conversation_id = ANY($1) AND at > $2 ORDER BY at DESC, seq DESC LIMIT $3`, [
+    const { rows } = await c.query<MessageRow>(`SELECT ${MESSAGE} FROM messages WHERE saved_answer IS NULL AND conversation_id = ANY($1) AND at > $2 ORDER BY at DESC, seq DESC LIMIT $3`, [
       convs.map((conv) => conv.id),
       now - SEARCH_WINDOW_DAYS * 86_400_000,
       SEARCH_SCAN_ROWS

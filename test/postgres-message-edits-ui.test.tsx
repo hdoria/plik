@@ -120,6 +120,7 @@ const methods: Method[] = [
   "olderMessages",
   "threadMessages",
   "editMessage",
+  "showVersion",
   "deleteMessage",
   "searchMessages",
 ];
@@ -127,6 +128,7 @@ const methods: Method[] = [
 let emit: (e: CoreEvent) => void = noop;
 let snapshot: Result<"snapshot">;
 const archive = vi.fn<(asked: Params<"archiveThread">) => Promise<void>>();
+const pick = vi.fn<(asked: Params<"showVersion">) => Promise<void>>();
 const edit = vi.fn<(asked: Params<"editMessage">) => Promise<void>>();
 const erase = vi.fn<(asked: Params<"deleteMessage">) => Promise<void>>();
 const inbox = vi.fn<() => Promise<Inbox>>();
@@ -138,6 +140,7 @@ type Answers = {
 };
 const answers: Answers = {
   archiveThread: archive,
+  showVersion: pick,
   deleteMessage: async (asked) => {
     await erase(asked);
   },
@@ -197,6 +200,7 @@ function Found({ scope }: { scope?: string }) {
 let root: Root;
 beforeEach(() => {
   archive.mockReset().mockResolvedValue(undefined);
+  pick.mockReset().mockResolvedValue(undefined);
   edit.mockReset().mockResolvedValue(undefined);
   erase.mockReset().mockResolvedValue(undefined);
   inbox.mockReset().mockResolvedValue(empty);
@@ -708,6 +712,84 @@ describe("what was said in a call", () => {
 });
 
 describe("changing", () => {
+  it("asks again only by choice and switches versions without another send", async () => {
+    await show([mine]);
+    await click(editButton());
+    expect(row(mine.id)?.textContent).toContain(L("ui.ownMessage.history"));
+    await type("Tuesday");
+    await click(within(row(mine.id), L("ui.ownMessage.again")));
+    expect(edit.mock.calls).toStrictEqual([
+      [
+        {
+          messageId: mine.id,
+          text: "Tuesday",
+          answerAgain: true,
+          expectedAt: 0,
+        },
+      ],
+    ]);
+    await changed({ editedAt: 24, text: "Tuesday", version: { n: 2, of: 2 } });
+    expect(row(mine.id)?.textContent).toContain("2/2");
+    await click(within(row(mine.id), L("ui.messageMenu.earlierVersion")));
+    expect(pick.mock.calls).toStrictEqual([
+      [{ messageId: mine.id, n: 1, expectedAt: 24 }],
+    ]);
+    expect(edit).toHaveBeenCalledOnce();
+    await click(deleteButton());
+    expect(dialog()?.textContent).toContain(L("ui.ownMessage.allVersions"));
+  });
+
+  it("confirms a lost version change from the thread without a second send", async () => {
+    await show([mine]);
+    await click(editButton());
+    await type("Thursday");
+    edit.mockRejectedValueOnce(new NoAnswer());
+    inThread.mockResolvedValueOnce([
+      { ...mine, text: "Thursday", version: { n: 2, of: 2 } },
+    ]);
+    const before = store.getState().toasts.at(-1)?.id;
+    await click(within(row(mine.id), L("ui.ownMessage.again")));
+    expect(inThread).toHaveBeenCalledOnce();
+    expect(edit).toHaveBeenCalledOnce();
+    expect(field()).toBeNull();
+    expect(store.getState().toasts.at(-1)?.id).toBe(before);
+  });
+
+  it("checks a lost version change and ignores a read completed after removal", async () => {
+    await show([mine]);
+    await click(editButton());
+    await type("Tuesday");
+    edit.mockRejectedValueOnce(new NoAnswer());
+    const held = latch();
+    inThread.mockImplementationOnce(async () => {
+      await held.opened;
+      return [];
+    });
+    const before = store.getState().toasts.at(-1)?.id;
+    await click(within(row(mine.id), L("ui.ownMessage.again")));
+    expect(inThread).toHaveBeenCalledOnce();
+    await news({ type: "conversation_removed", id: room.id });
+    await act(async () => {
+      held.open();
+      await held.opened;
+    });
+    expect(store.getState().toasts.at(-1)?.id).toBe(before);
+  });
+
+  it("does not restore a hidden answer from older history", async () => {
+    const reply = { ...theirs, threadId: mine.id };
+    await show([mine, reply]);
+    await news({
+      type: "messages_removed",
+      ids: [reply.id],
+      conversationId: room.id,
+      artifacts: [],
+    });
+    expect(asChanged([reply], 0)).toStrictEqual([]);
+    await news({ type: "message", message: reply });
+    expect(asChanged([reply], 0)).toStrictEqual([reply]);
+  });
+
   it("saves with Enter what was typed, and shows it once the server says so", async () => {
     await show([mine]);
     await click(editButton());
@@ -716,7 +798,13 @@ describe("changing", () => {
     await type("  The meeting is on Tuesday \n");
     await press("Enter");
     expect(edit.mock.calls).toStrictEqual([
-      [{ messageId: mine.id, text: "The meeting is on Tuesday" }],
+      [
+        {
+          messageId: mine.id,
+          text: "The meeting is on Tuesday",
+          answerAgain: false,
+        },
+      ],
     ]);
     expect(field()).toBeNull();
     expect(row(mine.id)!.textContent).toContain(mine.text);
@@ -773,7 +861,9 @@ describe("changing", () => {
     await type("  ");
     expect(save()!.hasAttribute("disabled")).toBeFalsy();
     await press("Enter");
-    expect(edit.mock.calls).toStrictEqual([[{ messageId: mine.id, text: "" }]]);
+    expect(edit.mock.calls).toStrictEqual([
+      [{ messageId: mine.id, text: "", answerAgain: false }],
+    ]);
   });
 
   it("keeps what was typed and says why when it could not be saved", async () => {
@@ -825,7 +915,7 @@ describe("what is being typed", () => {
     expect(focused).not.toContain(L("ui.ownMessage.field"));
     await press("Enter");
     expect(edit.mock.calls).toStrictEqual([
-      [{ messageId: mine.id, text: "On Tuesday, perhaps" }],
+      [{ messageId: mine.id, text: "On Tuesday, perhaps", answerAgain: false }],
     ]);
     await back();
     expect(field()).toBeNull();
