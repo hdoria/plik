@@ -8,6 +8,7 @@ import type { MouseEvent, ReactNode } from "react";
 
 import { L } from "../../../shared/lang";
 import { moveBefore, nudge, ordered } from "../../../shared/list-order";
+import { pressOnce } from "../held-key";
 import { sortClass, useHoldReorder } from "../reorder";
 import type { HoldReorder } from "../reorder";
 import { serves } from "../served";
@@ -361,6 +362,7 @@ export const Rail = (): ReactNode => {
           onClick={() => {
             desktop.toggle();
           }}
+          onKeyDown={pressOnce}
         >
           <Icon name="panel" size={GLYPH} />
         </RailButton>

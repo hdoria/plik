@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { L } from '../../../shared/lang'
+import { pressOnce } from '../held-key'
 import { readSession, writeSession } from '../session'
 import { getState, shortcut, useStore } from '../store'
 import { used } from '../usage'
@@ -123,6 +124,7 @@ export function DesktopCornerControls(): ReactNode {
         aria-label={layout.peek ? L('ui.desktop.collapse') : L('ui.desktop.expand')}
         title={`${layout.peek ? L('ui.desktop.collapse') : L('ui.desktop.expand')} · ${shortcut(platform, 'Shift+B')}`}
         onClick={layout.toggle}
+        onKeyDown={pressOnce}
       >
         <Icon name="panel" size={16} />
       </button>
@@ -132,6 +134,7 @@ export function DesktopCornerControls(): ReactNode {
         aria-pressed="true"
         title={`${L('ui.desktop.leaveFocus')} · ${shortcut(platform, 'Shift+F')}`}
         onClick={layout.concentrate}
+        onKeyDown={pressOnce}
       >
         <Icon name="shrink" size={15} />
       </button>
