@@ -140,6 +140,19 @@ describe("the words a person changes in a proposal", () => {
     });
   });
 
+  it("take nothing from what the card says came before the request", () => {
+    const came = { ranCode: true, readOutside: true } as const;
+    const warned: Proposal = { ...MAIL, args: { ...MAIL.args, ...came } };
+    const theirs = approved(warned, { "/body": "Hi" });
+    expect(theirs?.args).toMatchObject({ edited: true, ...came });
+    const row = { channelId: null, createdAt: 1, expiresAt: 10, id: "p1" };
+    for (const status of ["running", "done"] as const) {
+      const shown =
+        theirs && proposalView({ ...row, ...theirs, decidedAt: 5, status }, 5);
+      expect(shown).toMatchObject({ edited: true, ...came });
+    }
+  });
+
   it("leave the agent's own proposal when nothing changed", () => {
     for (const p of [CHANNEL, TASK, MAIL]) {
       const same = Object.fromEntries(textsOf(p).map((t) => [t.at, t.text]));
