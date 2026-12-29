@@ -4,7 +4,6 @@ import {
   Animated,
   Easing,
   Linking,
-  Modal,
   PanResponder,
   Platform,
   Pressable,
@@ -26,6 +25,7 @@ import { Refusal } from '../app/Store'
 import { Empty, Confirm } from '../ui/Scaffolds'
 import { Field, GroupLabel, Icon, Icons, PillButton, type Capitalization, type IconName, type ImeAction } from '../ui/Design'
 import { t } from '../ui/L10n'
+import { Over } from '../ui/Over'
 import { alpha, body, useTheme, type Color, type Weight } from '../ui/Theme'
 
 // The iPhone's grouped lists and forms (List, Form, Section, Toggle, Picker…), the redesign's way:
@@ -357,7 +357,7 @@ export function YouDropdown({ anchor, onDismiss, containerColor, children }: { a
     top = below + size.h <= H - MENU_MARGIN ? below : above >= MENU_MARGIN ? above : Math.max(MENU_MARGIN, H - MENU_MARGIN - size.h)
   }
   return (
-    <Modal visible transparent animationType="none" statusBarTranslucent navigationBarTranslucent onRequestClose={onDismiss}>
+    <Over visible transparent animationType="none" statusBarTranslucent navigationBarTranslucent onRequestClose={onDismiss}>
       <Pressable style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0 }} onPress={onDismiss} accessible={false} />
       <Animated.View
         onLayout={(e) => {
@@ -384,7 +384,7 @@ export function YouDropdown({ anchor, onDismiss, containerColor, children }: { a
       >
         <ScrollView bounces={false} style={{ flexGrow: 0 }}>{children}</ScrollView>
       </Animated.View>
-    </Modal>
+    </Over>
   )
 }
 

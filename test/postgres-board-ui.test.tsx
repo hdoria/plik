@@ -454,6 +454,10 @@ describe('the board on PostgreSQL', () => {
       await type(title, 'Tarefa t1')
       await startOpen()
       expect(of('startTask')).toStrictEqual([])
+      // One goes at a time: the second once the first is answered.
+      expect(of('saveTask')).toHaveLength(1)
+      await saved()
+      expect(of('startTask')).toStrictEqual([])
       await saved()
       expect(of('saveTask')).toStrictEqual(['Título novo', 'Tarefa t1'].map((words) => ({ task: { id: 't1', title: words, notes: '' } })))
       expect(of('startTask')).toStrictEqual([{ id: 't1' }])

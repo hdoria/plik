@@ -267,9 +267,13 @@ describe("the agents' computer", () => {
     }
   });
 
-  const holding = { ...main, holds: ["Lia", "Rui"] };
+  const [lia, rui, zoe] = ["Lia", "Rui", "Zoe"].map((name) => ({
+    id: `id-of-${name}`,
+    name,
+  }));
+  const holding = { ...main, holds: [lia!, rui!] };
   const whose = L("ui.computers.holds", {
-    names: new Intl.ListFormat(locale()).format(holding.holds),
+    names: new Intl.ListFormat(locale()).format(["Lia", "Rui"]),
   });
 
   it("says whose files go with one, and erases them only when asked to", async () => {
@@ -289,17 +293,37 @@ describe("the agents' computer", () => {
     await press(L("ui.computers.removeAndErase"));
     expect(sent).toStrictEqual([
       { method: "removeRunner", params: { id: "main" } },
-      { method: "removeRunner", params: { erase: true, id: "main" } },
+      {
+        method: "removeRunner",
+        params: { erase: [lia!.id, rui!.id], id: "main" },
+      },
     ]);
   });
 
   it("erases the files of nobody who wasn't on that list", async () => {
     await show({ runners: [holding] });
     await press(L("ui.computers.remove"));
-    view = { ...view, runners: [{ ...main, holds: ["Lia", "Rui", "Zoe"] }] };
+    // The server knows of one more than the page did.
+    view = { ...view, runners: [{ ...main, holds: [lia!, rui!, zoe!] }] };
+    refused = L("core.desks.others");
     await press(L("ui.computers.removeAndErase"));
-    expect(sent).toStrictEqual([]);
+    expect(getState().toasts.map((one) => one.text)).toContain(refused);
     expect(text('[role="dialog"]')).toContain("Zoe");
+    refused = undefined;
+    await press(L("ui.computers.removeAndErase"));
+    expect(sent.map(({ params }) => params)).toStrictEqual([
+      { erase: [lia!.id, rui!.id], id: "main" },
+      { erase: [lia!.id, rui!.id, zoe!.id], id: "main" },
+    ]);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+  });
+
+  it("doesn't ask again when nobody else has files there", async () => {
+    await show({ runners: [holding] });
+    await press(L("ui.computers.remove"));
+    refused = L("core.desks.busy");
+    await press(L("ui.computers.removeAndErase"));
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
   });
 
   it("says that the files stay on a machine that is away", async () => {

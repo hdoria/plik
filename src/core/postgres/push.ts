@@ -1,9 +1,10 @@
 // Telling a person's devices of what arrived while the app is closed
 // (docs/postgres-push.md). It hears of a message once it is written, of a file
-// once it waits for approval, and of a month's limit on AI use and of the room
-// for files once they are near, finds in the database who is told and why, and
-// sends each device one generic line. It never holds the chat, Documentos or an
-// answer, and a failure here changes nothing there.
+// once it waits for approval, of a change once it is proposed to the wiki, and of
+// a month's limit on AI use and of the room for files once they are near, finds in
+// the database who is told and why, and sends each device one generic line. It
+// never holds the chat, Documentos, the wiki or an answer, and a failure here
+// changes nothing there.
 import type { LimitWarning } from "../../shared/ai-limit";
 import type { Lang } from "../../shared/lang";
 import { inLang, L } from "../../shared/lang";
@@ -48,10 +49,12 @@ const SAYS: Record<PushWhy, () => string> = {
   question: () => L("core.push.question"),
   reply: () => L("core.push.reply"),
   room: () => L("core.push.room"),
+  wiki: () => L("core.push.wiki"),
 };
 
 // Files have one place for all of them, and there a newer one is quiet: someone
-// may send twenty at once.
+// may send twenty at once. So have the changes proposed to the wiki.
+const QUIET: ReadonlySet<PushWhy> = new Set(["message", "document", "wiki"]);
 export function noteOf(
   opens: PushOpens,
   why: PushWhy,
@@ -59,7 +62,7 @@ export function noteOf(
 ): PushNote {
   return {
     ...opens,
-    again: why !== "message" && why !== "document",
+    again: !QUIET.has(why),
     body: inLang(lang, SAYS[why]),
     tag: "conversationId" in opens ? `${why}:${opens.conversationId}` : why,
     title: brand,
@@ -104,6 +107,16 @@ export class PostgresPush {
       opens: { documentId: file.id, folderId: file.folderId },
       still: async (target) => await this.#devices.stillDecides(file, target),
       targets: async () => await this.#devices.deciding(file),
+    });
+  }
+
+  // A change just proposed to the wiki.
+  proposed(changeId: string): void {
+    this.#tell({
+      opens: { changeId },
+      still: async (target) =>
+        await this.#devices.stillProposed(changeId, target),
+      targets: async () => await this.#devices.proposed(changeId),
     });
   }
 

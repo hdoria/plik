@@ -195,9 +195,12 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
             methods.set(method, answer);
           },
           tell: () => {},
+          tellAdministrators: async () => {
+            await Promise.resolve();
+          },
         },
         pool,
-        { readLink: site.read }
+        { proposed: () => {}, readLink: site.read }
       );
       return {
         add: async (id: string, url = SLOW): Promise<unknown> =>
