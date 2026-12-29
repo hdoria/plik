@@ -288,6 +288,52 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       };
     };
 
+    it("tells a routine when its previous run was requested and how it ended, without its words", async () => {
+      const published = "The keeper found two open calls";
+      const d = await setup(
+        say(published),
+        quiet,
+        failing("timeout"),
+        failing("unavailable"),
+        quiet
+      );
+      const { person, routine } = await d.personal();
+      const first = await d.run(person, routine);
+      const silent = await d.run(person, routine);
+      const failed = await d.run(person, routine);
+      const interrupted = await d.run(person, routine);
+      await pool.query(
+        "UPDATE agent_replies SET reason = 'interrupted' WHERE id = $1",
+        [interrupted.end?.id]
+      );
+      await d.run(person, routine);
+
+      expect(d.sent).toHaveLength(5);
+      expect
+        .soft(d.sent[0]?.instructions)
+        .toContain(
+          "This is the first run of this routine in this conversation for this agent."
+        );
+      const cases = [
+        [first, "published a response"],
+        [silent, "finished without posting (nothing new)"],
+        [failed, "failed"],
+        [interrupted, "was interrupted"],
+      ] as const;
+      for (const [i, [run, result]] of cases.entries()) {
+        const { instructions, input } = d.sent[i + 1]!;
+        expect
+          .soft(instructions)
+          .toContain(
+            `Previous run requested at ${new Date(run.start!.at).toISOString()}: ${result}.`
+          );
+        expect
+          .soft(JSON.stringify({ input, instructions }))
+          .not.toContain(published);
+        expect.soft(instructions).not.toContain(routineFailureNote("timeout"));
+      }
+    }, 60_000);
+
     it("ends without a message or a notice, and whoever reads the request sees that it ran, live and later", async () => {
       const d = await setup(quiet, say("Two calls opened"));
       const reader = await join("member");
