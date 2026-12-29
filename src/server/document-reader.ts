@@ -89,22 +89,28 @@ const leftBy = (signal?: AbortSignal): boolean => signal?.aborted === true
 
 // A turn, unless it takes longer than until `end`: then it is given back as soon as it comes.
 async function turnBy(take: () => Promise<Give>, end: number, signal?: AbortSignal): Promise<Give | undefined> {
+  if (leftBy(signal) || Date.now() >= end) {
+    return undefined
+  }
   const turn = take()
   const late = Symbol('late')
   let left: (() => void) | undefined
+  let deadline: ReturnType<typeof setTimeout> | undefined
   // oxlint-disable-next-line promise/avoid-new -- settled by an event: whoever asked for the reading left
   const gone = new Promise<symbol>((resolve) => {
     left = () => {
       resolve(late)
     }
     signal?.addEventListener('abort', left, { once: true })
+    deadline = setTimeout(left, Math.max(0, end - Date.now()))
   })
   try {
-    const first = await Promise.race([turn, gone, pause(Math.max(0, end - Date.now())).then(() => late)])
-    if (typeof first === 'function') {
+    const first = await Promise.race([turn, gone])
+    if (typeof first === 'function' && !leftBy(signal) && Date.now() < end) {
       return first
     }
   } finally {
+    clearTimeout(deadline)
     if (left) {
       signal?.removeEventListener('abort', left)
     }
@@ -126,13 +132,14 @@ const withProcess = (give: Give): Give => {
 
 // The server's leave to go on now, with a turn of `take`: what gives it back. Undefined: nobody waits any more.
 // Refused with `busy` when there was no turn or no room until `end`. `own`: how many of the processes are its own.
-async function admitted({ room: roomFor }: ReaderLeave, own: number, take: () => Promise<Give>, busy: () => Refusal, end: number, signal?: AbortSignal): Promise<Give | undefined> {
+async function admitted({ room: roomFor, turn }: ReaderLeave, own: number, take: () => Promise<Give>, busy: () => Error, end: number, signal?: AbortSignal): Promise<Give | undefined> {
   const room = (): boolean => roomFor(processes === own)
   for (;;) {
     if (signal?.aborted === true) {
       return undefined
     }
-    if (room()) {
+    // Join the shared reading queue if the work can fit alone. The current reader may be why it doesn't fit yet.
+    if (room() || (take === turn && roomFor(true))) {
       // oxlint-disable-next-line no-await-in-loop -- one try after another, until there is room when its turn comes
       const give = await turnBy(take, end, signal)
       if (give === undefined) {
@@ -155,6 +162,40 @@ async function admitted({ room: roomFor }: ReaderLeave, own: number, take: () =>
     // oxlint-disable-next-line no-await-in-loop -- as above
     await pause(LOOK_MS)
   }
+}
+
+// The server's leave for something else that takes about as much memory as a reader, but in the server itself: a very
+// large page of a conversation. It counts as one more reader and takes the readers' turn, so it is never beside a file
+// being read, and at most one of the turns openings take is not theirs. `place`: the line it stands in before that, so
+// one of them at most is in the readers' line. Kept for `keepMs` at most. The rest as `admitted`.
+export async function besideOpenings(asked: ReaderLeave, place: () => Promise<Give>, o: { busy: () => Error; end: number; keepMs: number; signal: AbortSignal }): Promise<Give | undefined> {
+  const own = await turnBy(place, o.end, o.signal)
+  if (own === undefined) {
+    if (leftBy(o.signal)) {
+      return undefined
+    }
+    throw o.busy()
+  }
+  let turn: Give | undefined
+  try {
+    turn = await admitted(asked, 0, asked.turn, o.busy, o.end, o.signal)
+  } finally {
+    if (turn === undefined) {
+      own(true)
+    }
+  }
+  if (turn === undefined) {
+    return undefined
+  }
+  const taken = turn
+  const back: Give = (unused) => {
+    clearTimeout(limit)
+    taken(unused)
+    own(unused)
+  }
+  const limit = setTimeout(back, o.keepMs)
+  limit.unref()
+  return back
 }
 
 // False: nobody waits for this reading any more, so it leaves the line.

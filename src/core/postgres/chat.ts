@@ -67,7 +67,7 @@ import type { AddRemove } from '../../shared/channel-change'
 import { permissionsIn, shareAdministration } from './administration'
 import { refuseWhilePaused } from './agent-pause'
 import { attachmentDetails, attachmentFile, attachmentText, olderMessages, searchMessages, threadMessages } from './history'
-import type { AttachmentDetails, AttachmentFile } from './history'
+import type { AttachmentDetails, AttachmentFile, LargePage } from './history'
 import type { Answer } from '../../shared/questions'
 import { cardSend, closed, questionDm, questionFor, type QuestionAnswer } from './agent-questions'
 import { contentHash, isClientId, resend, type SentContent } from './message-receipts'
@@ -257,12 +257,12 @@ export class PostgresChat {
 
   // A page further back, a thread whole and the message search, in what the person reads now
   // (src/core/postgres/history.ts). They change nothing, so they don't wait for the conversation's turn.
-  olderMessages(who: Pick<Person, 'id'>, p: { conversationId: string; before: number; through?: string; reopening?: boolean }): Promise<{ messages: Message[]; since: number; far?: true }> {
-    return olderMessages(this.pool, who, p)
+  olderMessages(who: Pick<Person, 'id'>, p: { conversationId: string; before: number; through?: string; reopening?: boolean }, large?: LargePage): Promise<{ messages: Message[]; since: number; far?: true }> {
+    return olderMessages(this.pool, who, p, large)
   }
 
-  threadMessages(who: Pick<Person, 'id'>, p: { rootId: string }): Promise<Message[]> {
-    return threadMessages(this.pool, who, p)
+  threadMessages(who: Pick<Person, 'id'>, p: { rootId: string }, large?: LargePage): Promise<Message[]> {
+    return threadMessages(this.pool, who, p, large)
   }
 
   searchMessages(who: Pick<Person, 'id'>, p: { q: string; conversationId?: string }, now = Date.now()): Promise<MessageHit[]> {
