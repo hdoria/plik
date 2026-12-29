@@ -13,6 +13,7 @@ import {
 } from "../src/core/browser-control";
 import type { Control, ControlRefusal } from "../src/core/browser-control";
 import { Browser } from "../src/runner/browser/browser.ts";
+import type { View } from "../src/runner/browser/browser.ts";
 import { Devtools } from "../src/runner/browser/devtools.ts";
 import { FOCUSED, LOOK } from "../src/runner/browser/page-scripts.ts";
 import { Screen } from "../src/runner/browser/screen.ts";
@@ -27,6 +28,8 @@ import {
   verdictOn,
 } from "../src/runner/browser/writes.ts";
 import type { Asked } from "../src/runner/browser/writes.ts";
+import { cut } from "../src/shared/cut.ts";
+import { keptAt, longAt } from "./helpers/cuts.ts";
 
 const SITES = ["shop.com", "example.com.br"];
 const BUY: Asked = {
@@ -138,6 +141,21 @@ describe("what a person is told of a request", () => {
     expect(names).toHaveLength(20);
     // Cut further once what a person typed is hidden in them.
     expect(Math.max(...names.map(({ length }) => length))).toBeLessThan(501);
+  });
+
+  it("keeps no half of an emoji where a name or the method is cut", () => {
+    const long = longAt(500);
+    expect(
+      told(
+        JSON.stringify(Object.fromEntries(long.map((name) => [name, 1]))),
+        "application/json"
+      )
+    ).toStrictEqual(keptAt(500));
+    expect(
+      long.map(
+        (method) => describeWrite({ method, url: "https://shop.com/" }).method
+      )
+    ).toStrictEqual(keptAt(500));
   });
 });
 
@@ -266,6 +284,16 @@ describe("what a person typed into a password field", () => {
       "••••"
     );
     expect(secrets.mask("is Zé9 se")).toBe("is Zé9 se");
+  });
+
+  // What a field holds is taken in up to a size, whatever is there.
+  it("is hidden to the end of the emoji its own words were cut in", () => {
+    const secrets = new TypedSecrets();
+    secrets.others(["hunter2😀xyz".slice(0, 8)]);
+    secrets.done();
+    expect(secrets.mask("is hunter2😀 or hunter2%F0%9F%98%80.")).toBe(
+      "is •••• or ••••."
+    );
   });
 
   it("hides words of any size, whatever they are, and at once", () => {
@@ -712,7 +740,11 @@ const pageThat = async ({
   answers?: (command: Command) => Record<string, unknown> | undefined;
   focused?: () => Record<string, unknown>;
   title?: () => string;
-}): Promise<{ asked: Command[]; browser: Browser }> => {
+}): Promise<{
+  asked: Command[];
+  browser: Browser;
+  say: (method: string, params: Record<string, unknown>) => void;
+}> => {
   const { asked, from, say, to } = chromeThat((command) => {
     const { method, params } = command;
     if (method === "Target.setAutoAttach") {
@@ -738,7 +770,7 @@ const pageThat = async ({
     sites: ["shop.com"],
     turn: 0,
   });
-  return { asked, browser };
+  return { asked, browser, say };
 };
 
 describe("the turns of a browser", () => {
@@ -1111,6 +1143,116 @@ describe("what a person types while the page moves on", () => {
       "Hi hunter2xyz"
     );
     expect(title).toBe("Hi ••••");
+  }, 30_000);
+});
+
+// What the agent is told of a page and of a box it opened, after a person typed
+// each of these into a password field.
+const toldAfter = async (
+  passwords: string[]
+): Promise<(page: Record<string, unknown>, said?: string) => Promise<View>> => {
+  let page: Record<string, unknown> = {};
+  const { browser, say } = await pageThat({
+    answers: ({ params }) =>
+      params.expression === LOOK
+        ? { result: { result: { value: page } } }
+        : undefined,
+    focused: () => ({ place: "first", secret: true, value: "" }),
+  });
+  await browser.take(1);
+  for (const words of passwords) {
+    // oxlint-disable-next-line no-await-in-loop -- one after the other
+    await browser.input(1, [
+      { kind: "text", text: words },
+      { key: "tab", kind: "key" },
+    ]);
+  }
+  await browser.handBack(2);
+  return async (now, said = "") => {
+    page = now;
+    say("Page.javascriptDialogOpening", { message: said, type: "alert" });
+    return await browser.act(2, { do: "look" });
+  };
+};
+
+// How much of each is taken in, before what was typed is hidden in it.
+const WORDS = 500;
+const TEXT = 20_000;
+
+describe("what the agent is told of words that were cut", () => {
+  it("has no half of an emoji where each is cut to be told", async () => {
+    const tell = await toldAfter([]);
+    const views: View[] = [];
+    for (const at of [0, 1, 2]) {
+      const long = (most: number): string => longAt(most)[at] ?? "";
+      const element = { label: long(100), role: long(30), value: long(100) };
+      views.push(
+        // oxlint-disable-next-line no-await-in-loop -- one after the other
+        await tell(
+          { elements: [element], text: long(8000), title: long(100) },
+          long(200)
+        )
+      );
+    }
+    const elements = views.map((view) => view.elements[0]);
+    expect(elements.map((one) => one?.role)).toStrictEqual(keptAt(30));
+    expect(elements.map((one) => one?.label)).toStrictEqual(keptAt(100));
+    expect(elements.map((one) => one?.value)).toStrictEqual(keptAt(100));
+    expect(views.map(({ title }) => title)).toStrictEqual(keptAt(100));
+    expect(views.map(({ said }) => said)).toStrictEqual(keptAt(200));
+    expect(views.map(({ text: words }) => words)).toStrictEqual(keptAt(8000));
+  }, 30_000);
+
+  // Hidden, the words before it take less room, and the end comes into sight.
+  it("has none at the end of what was taken in", async () => {
+    const tell = await toldAfter(["hunter2xyz"]);
+    const ends: string[][] = [];
+    for (const end of longAt(20)) {
+      const words = "hunter2xyz".repeat(48) + end;
+      // oxlint-disable-next-line no-await-in-loop -- one after the other
+      const { said, title } = await tell({ title: words }, words);
+      ends.push([said, title]);
+    }
+    expect(ends).toStrictEqual(
+      keptAt(20).map((kept) => [`••••${kept}`, `••••${kept}`])
+    );
+  }, 30_000);
+
+  // The cut falls in each place of the password, and in its emoji too: there,
+  // what is left is one shorter than the most there may be.
+  it.each(["hunter2xyz", "hunter2😀xyz", "😀hunter2", "hunter2xy😀"])(
+    "shows no beginning of %s, wherever it was cut",
+    async (typed) => {
+      const tell = await toldAfter([typed]);
+      for (let before = 0; before < typed.length; before += 1) {
+        const long = "-".repeat(before) + typed.repeat(3000);
+        // Cut in the page, as `LOOK` does, but for the box, which Chrome tells.
+        const words = cut(long, WORDS).text;
+        const element = { label: words, role: words, value: words };
+        // oxlint-disable-next-line no-await-in-loop -- one after the other
+        const view = await tell(
+          { elements: [element], text: cut(long, TEXT).text, title: words },
+          long
+        );
+        const hidden = `${"-".repeat(before)}••••`;
+        expect(view).toMatchObject({
+          elements: [{ label: hidden, role: hidden, value: hidden }],
+          said: hidden,
+          text: hidden,
+          title: hidden,
+        });
+      }
+    },
+    30_000
+  );
+
+  it("is shown whole, a beginning of the password too, when it wasn't cut", async () => {
+    const tell = await toldAfter(["hunter2😀xyz"]);
+    const words = "a hunter2";
+    await expect(tell({ title: words }, words)).resolves.toMatchObject({
+      said: words,
+      title: words,
+    });
   }, 30_000);
 });
 
