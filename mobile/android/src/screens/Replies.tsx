@@ -119,7 +119,7 @@ function WorkCard({ crew, now, stop, stopping, inChannel }: {
 
 export function FinishedWork({ message }: { message: Message }) {
   const crew = useStore().replyWork(message.conversationId, message.id);
-  return crew.length && crew.every((r) => !r.going && r.work?.end != null) ? <WorkCard crew={crew} now={0} /> : null;
+  return !message.deleted && crew.length && crew.every((r) => !r.going && r.work?.end != null) ? <WorkCard crew={crew} now={0} /> : null;
 }
 
 /** What is waiting or being written, each with its Stop. */

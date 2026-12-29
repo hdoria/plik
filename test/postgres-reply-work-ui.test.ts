@@ -48,15 +48,15 @@ describe.skipIf(!ready)("following a request on PostgreSQL", () => {
   let ownerKey: string;
   let memberKey: string;
   let phone: PhoneStore;
-  const openPhone = async () => {
+  const openPhone = async (key = memberKey, conversationId = channel) => {
     const app = await phoneApp();
     phone = new app.Store(
       { id: randomUUID(), origin: server.url, pin: null },
-      memberKey
+      key
     );
     phone.start();
     await waitFor("the phone opens", () => phone.phase === "live");
-    phone.opened(channel);
+    phone.opened(conversationId);
   };
   const line = async (key: string) =>
     await openPage(server.url, { cookie: `tucano=${key}` });
@@ -247,7 +247,7 @@ describe.skipIf(!ready)("following a request on PostgreSQL", () => {
         "UPDATE agent_replies SET created_at = created_at - 121000 WHERE id = $1",
         [latest?.id]
       );
-      return latest?.requestId;
+      return latest?.requestId ?? "";
     };
     const context = await browser.newContext({
       locale: "pt-BR",
@@ -274,8 +274,25 @@ describe.skipIf(!ready)("following a request on PostgreSQL", () => {
       page.locator(".thread__lead .reply-work").count()
     ).resolves.toBe(1);
     await expect(card.count()).resolves.toBe(1);
+    await owner.call("archiveThread", { rootId, archived: false });
+    await page.locator(".thread-shelved__open").waitFor({ state: "detached" });
+    await expect(card.count()).resolves.toBe(1);
     await page.keyboard.press("Escape");
+    await page.locator(".thread__lead").waitFor({ state: "detached" });
+    await card.locator("button[aria-expanded]").click();
+    await card.locator(".reply-work__panel").waitFor();
+    phone.stop();
+    await openPhone(ownerKey, id);
+    await waitFor(
+      "Android shows the work",
+      () => phone.replyWork(id, rootId).length === 1
+    );
+    await owner.call("deleteMessage", { messageId: rootId });
     await card.waitFor({ state: "detached" });
+    await waitFor(
+      "Android withdraws the work",
+      () => phone.replyWork(id, rootId).length === 0
+    );
     const routine = await owner.call<{ id: string }>("saveRoutine", {
       routine: {
         agentId: liaId,
@@ -288,7 +305,7 @@ describe.skipIf(!ready)("following a request on PostgreSQL", () => {
       },
     });
     await owner.call("runRoutine", { id: routine.id });
-    await age("running");
+    const request = await age("running");
     await page.reload();
     await card.locator(".reply-work__person button").click();
     await waitFor("routine stopped", async () => {
@@ -301,6 +318,10 @@ describe.skipIf(!ready)("following a request on PostgreSQL", () => {
     await expect(
       card.locator(".reply-work__person button").count()
     ).resolves.toBe(0);
+    await waitFor(
+      "the stopped routine reaches Android",
+      () => phone.replyWork(id, request)[0]?.status === "cancelled"
+    );
     expect(problems()).toStrictEqual([]);
     await context.close();
   }, 120_000);

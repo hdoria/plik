@@ -321,13 +321,14 @@ export function FinishedWork({
   message,
 }: {
   File: FileCard;
-  message: Pick<Message, "id" | "conversationId">;
+  message: Pick<Message, "id" | "conversationId" | "deletedAt">;
 }): ReactNode {
   const replies = useAgentReplies(message.conversationId);
   const crew = replies.filter(
     (r) => r.requestId === message.id && r.work !== undefined
   );
   if (
+    message.deletedAt !== undefined ||
     !crew.length ||
     crew.some(going) ||
     crew.some((r) => r.finishedAt === undefined)

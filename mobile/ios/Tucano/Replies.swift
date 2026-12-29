@@ -49,7 +49,7 @@ struct FinishedWork: View {
 
     var body: some View {
         let crew = store.replyWork(message.conversationId, requestId: message.id)
-        if !crew.isEmpty && crew.allSatisfy({ !$0.going && $0.work?.end != nil }) {
+        if !message.deleted && !crew.isEmpty && crew.allSatisfy({ !$0.going && $0.work?.end != nil }) {
             WorkCard(crew: crew, now: 0)
         }
     }
