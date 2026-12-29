@@ -64,7 +64,18 @@ export const chosenNote = (
   where: "computer" | "here"
 ): string => {
   if (where === "computer") {
-    return listed(files, "are on your computer");
+    return [
+      listed(
+        files.filter((file) => file.path !== ""),
+        "are on your computer"
+      ),
+      listed(
+        files.filter((file) => file.path === ""),
+        "you have now"
+      ),
+    ]
+      .filter(Boolean)
+      .join("\n");
   }
   const named = files.map((file) => ({ ...file, path: "" }));
   return [
