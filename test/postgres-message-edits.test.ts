@@ -35,6 +35,7 @@ import type {
   AgentService,
   ReplyRequest,
 } from "../src/core/postgres/openai-responses";
+import { openingFor } from "../src/core/postgres/opening";
 import { answerRpc } from "../src/core/postgres/server-messages";
 import { PostgresSkills } from "../src/core/postgres/skills";
 import { ThreadSummaries } from "../src/core/postgres/thread-summaries";
@@ -1236,6 +1237,30 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         await expect(visibleWords(dm)).resolves.toContain("follow up");
       }, 60_000);
 
+      it("withholds a reply that only saw the old version through its generated summary", async () => {
+        const { dm } = await desk();
+        const id = await send(boss, dm, "first");
+        await finish(1, "red");
+        await askForVersion(id, "second");
+        await finish(2, "yellow");
+        const summaries = new DmSummaries(s.pool, s.pages.chat, model);
+        await summed(summaries.generate(owner.id, dm), "sunflower recap");
+        await sql.query(
+          `INSERT INTO messages (id, conversation_id, author_kind, author_id, text, at)
+           SELECT gen_random_uuid(), $1, 'person', $2, 'intervening', $3 FROM generate_series(1, $4)`,
+          [dm, owner.id, Date.now(), AGENT_LIMITS.contextMessages]
+        );
+        await send(boss, dm, "What colour?");
+        const later = await called(3);
+        expect(later.sent).toContain("sunflower recap");
+        expect(later.sent).not.toContain("yellow");
+        await show(id, 1);
+        await expect(recap(boss, dm)).resolves.toBeUndefined();
+        later.answer(text("late sunflower"));
+        await s.settle();
+        await expect(visibleWords(dm)).resolves.not.toContain("late sunflower");
+      }, 60_000);
+
       it("summaries follow message versions and discard a draft when the author switches", async () => {
         const { dm } = await desk();
         const id = await send(boss, dm, "cedar");
@@ -1797,6 +1822,49 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         },
         60_000
       );
+
+      it("counts only visible answers toward the first page after switching versions", async () => {
+        const { dm } = await desk();
+        const id = await send(boss, dm, "one");
+        await finish(1, "first");
+        await askForVersion(id, "two");
+        await finish(2, "second");
+        const [active] = await read(boss, dm);
+        await askForVersion(id, "three", active?.editedAt);
+        await finish(3, "third");
+        await show(id, 1);
+        const opened = await openingFor(s.pool, owner, 2);
+        const messages = opened.messages.filter((m) => m.conversationId === dm);
+        expect(messages.map((m) => m.text)).toStrictEqual(["one", "first"]);
+        expect(messages[0]?.version).toStrictEqual({ n: 1, of: 3 });
+      }, 60_000);
+
+      it("never sends hidden words in the next tool round", async () => {
+        const skills = new PostgresSkills(s.pool);
+        await skills.save(owner.id, {
+          agents: [],
+          body: "Be brief.",
+          description: "How to write",
+          name: `style-${(serial += 1)}`,
+        });
+        const { dm } = await desk();
+        const id = await send(boss, dm, "first");
+        await finish(1, "red");
+        await askForVersion(id, "private-sentinel");
+        await finish(2, "yellow");
+        const following = await send(boss, dm, "Write a notice");
+        const later = await called(3);
+        expect(later.sent).toContain("private-sentinel");
+        await show(id, 1);
+        later.answer(tool("list_skills", { query: "" }));
+        await waitFor("refusal or another model call", async () => {
+          const status = await replyTo(following);
+          return s.calls.length > 3 || status?.status === "refused";
+        });
+        s.calls[3]?.answer(text("late"));
+        await s.settle();
+        expect(s.calls).toHaveLength(3);
+      }, 60_000);
 
       it("does not recall an approved memory from a hidden version", async () => {
         const { dm } = await desk();

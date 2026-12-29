@@ -319,13 +319,13 @@ interface PageRow {
 async function firstPages(db: PoolClient, ids: string[], page: number, limit: number): Promise<PageRow[]> {
   const { rows } = await db.query<PageRow>(
     `SELECT c.id,
-            (SELECT max(m.at) FROM messages m WHERE m.conversation_id = c.id) AS last_at,
+            (SELECT max(m.at) FROM messages m WHERE m.saved_answer IS NULL AND m.conversation_id = c.id) AS last_at,
             e.at AS edge,
-            EXISTS (SELECT 1 FROM messages o WHERE o.conversation_id = c.id AND o.thread_id IS NULL AND o.at < e.at) AS older,
-            EXISTS (SELECT 1 FROM messages o WHERE o.conversation_id = c.id AND o.thread_id IS NULL AND o.at < e.at AND o.at >= $3) AS older_shown
+            EXISTS (SELECT 1 FROM messages o WHERE o.saved_answer IS NULL AND o.conversation_id = c.id AND o.thread_id IS NULL AND o.at < e.at) AS older,
+            EXISTS (SELECT 1 FROM messages o WHERE o.saved_answer IS NULL AND o.conversation_id = c.id AND o.thread_id IS NULL AND o.at < e.at AND o.at >= $3) AS older_shown
        FROM unnest($1::text[]) AS c(id)
        LEFT JOIN LATERAL (
-         SELECT m.at FROM messages m WHERE m.conversation_id = c.id AND m.thread_id IS NULL
+         SELECT m.at FROM messages m WHERE m.saved_answer IS NULL AND m.conversation_id = c.id AND m.thread_id IS NULL
           ORDER BY m.at DESC, m.seq DESC OFFSET $2 LIMIT 1
        ) e ON true`,
     [ids, page - 1, limit]
@@ -346,12 +346,12 @@ async function pagedMessages(db: PoolClient, pages: PageRow[], page: number, lim
      -- a reply there, comes along: a reply's thread id is never followed into another conversation.
      timeline AS (
        SELECT m.id, m.conversation_id FROM pages p
-         JOIN messages m ON m.conversation_id = p.id AND m.thread_id IS NULL AND (p.edge IS NULL OR m.at >= p.edge)
+         JOIN messages m ON m.saved_answer IS NULL AND m.conversation_id = p.id AND m.thread_id IS NULL AND (p.edge IS NULL OR m.at >= p.edge)
      ),
      -- Use the thread id to break ties among the newest replies. SQLite orders by time alone.
      threads AS (
        SELECT r.thread_id AS id, p.id AS conversation_id FROM pages p CROSS JOIN LATERAL (
-         SELECT m.thread_id FROM messages m WHERE m.conversation_id = p.id AND m.thread_id IS NOT NULL
+         SELECT m.thread_id FROM messages m WHERE m.saved_answer IS NULL AND m.conversation_id = p.id AND m.thread_id IS NOT NULL
           ORDER BY m.at DESC, m.thread_id LIMIT $3
        ) r
      ),
@@ -380,7 +380,7 @@ async function pagedMessages(db: PoolClient, pages: PageRow[], page: number, lim
      -- A run with nothing new left no answer to look for among all that was said since.
      answers AS (
        SELECT (SELECT r.id FROM messages r
-                WHERE r.conversation_id = asks.conversation_id AND r.author_kind = 'agent' AND r.at > asks.at
+                WHERE r.saved_answer IS NULL AND r.conversation_id = asks.conversation_id AND r.author_kind = 'agent' AND r.at > asks.at
                   AND (asks.agent_id IS NULL OR r.author_id = asks.agent_id)
                 ORDER BY r.at, r.seq LIMIT 1) AS id,
               asks.conversation_id

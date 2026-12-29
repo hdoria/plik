@@ -276,6 +276,7 @@ interface Reading {
   documents?: DocumentsRead
   // The private summary it first read. One that went with a message of the conversation is left out like its words.
   summary?: string
+  generatedSummaryAt?: number
   // How much of the above the last round left out. More went while a call waited for its turn, or it is the first one
   // and words changed: it is made up again.
   left?: number
@@ -376,8 +377,13 @@ const weigh = (state: Reading, round: Round): void => {
 // could use up another's month.
 const askedBy = (a: Asked): AskedBy => a.routine ? [a.person.id, a.routine.owner] : [a.person.id]
 
+// A generated summary can be the only part of an older version that fit
+// in the model's context. Its source messages may have left that window.
+const summaryStands = (a: Asked, state?: Reading): boolean =>
+  state?.generatedSummaryAt === undefined || (a.conversation.summaryAt === state.generatedSummaryAt && a.conversation.summary === state.summary)
+
 const beforeProviderSend = async (c: PoolClient, a: Asked | undefined, state: Reading): Promise<Asked | undefined> => {
-  if (!a) {
+  if (!a || !summaryStands(a, state)) {
     return undefined
   }
   const history = await recheckRoutineHistory(c, a, state.routineHistory)
@@ -396,6 +402,9 @@ const beforeProviderSend = async (c: PoolClient, a: Asked | undefined, state: Re
 // And while everyone still reads the messages whose files it was given, on its computer too.
 const stillRead = async (c: PoolClient, row: ReplyRow, state?: Reading, history = state?.routineHistory): Promise<Asked | undefined> => {
   const a = await stillAsked(c, row)
+  if (a && !summaryStands(a, state)) {
+    return undefined
+  }
   if (a && row.chosen_from !== null && !(await sourcesStand(c, { conversation: a.conversation, person: a.person, requestId: row.request_id }, row.chosen_from))) {
     return undefined
   }
@@ -1375,7 +1384,7 @@ export class AgentReplies implements ChatAgents {
       await shareAdministration(c)
       const a = await stillAsked(c, row)
       // The internet too is asked for again before each round. With no computer connected now, the agent hears it from its script.
-      if (!a || row.uses_network && !(await this.mayGoOnline(c, a)) || await recheckRoutineHistory(c, a, state.routineHistory) !== true) return undefined
+      if (!a || !summaryStands(a, state) || row.uses_network && !(await this.mayGoOnline(c, a)) || await recheckRoutineHistory(c, a, state.routineHistory) !== true) return undefined
       const open = (await c.query<{ status: ReplyStatus }>('SELECT status FROM agent_replies WHERE id = $1 FOR UPDATE', [row.id])).rows[0]
       if (open?.status !== 'running' || this.stopped || call.signal.aborted) return 'ended' as const
       const service = await this.services.resolve(drizzleOn(c), a.agent.ai ?? null, askedBy(a), a.agent.id)
@@ -1544,7 +1553,7 @@ export class AgentReplies implements ChatAgents {
       limit: this.limits.answer - 1,
       // Nor once a note it was built with changed, went or lost a reader: the answer won't be published.
       stands: async () => await transaction(this.pool, async (c) => {
-        const a = await this.permitted(c, row, call)
+        const a = await this.permitted(c, row, call, state)
         return a !== undefined && await recall(c, a, 0, recalled) !== undefined
       }),
       lost: () => {
@@ -2570,6 +2579,13 @@ export class AgentReplies implements ChatAgents {
       state.changed = new Map(found.map((r) => [r.id, r.edited_at]))
       state.files = new Map(found.map(({ id, files, got, moved, removed }) => [id, { files, got, moved, removed }]))
       state.summary = conv.summary
+      state.generatedSummaryAt = undefined
+      if (notes && conv.summary !== undefined && conv.summary !== '') {
+        const generated = await c.query('SELECT 1 FROM conversations WHERE id = $1 AND summary_through IS NOT NULL', [conv.id])
+        if (generated.rows.length > 0) {
+          state.generatedSummaryAt = conv.summaryAt
+        }
+      }
     }
     const { words, files: told } = state
     const rows = found.map((r) => ({ ...r, ...told?.get(r.id) }))
