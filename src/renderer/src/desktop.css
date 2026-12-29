@@ -442,6 +442,8 @@
   position: fixed;
   position-anchor: --before-page;
   inset: anchor(top) anchor(right) anchor(bottom) anchor(left);
+  /* It doesn't come up with the page (styles.css): the buttons don't. */
+  animation: none;
   pointer-events: none;
   -webkit-app-region: no-drag;
 }
@@ -477,6 +479,7 @@
 .menu,
 .modal > *,
 .notices,
+.pill-pick__menu,
 .select__menu,
 .toasts,
 .usage-invite,

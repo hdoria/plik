@@ -4,7 +4,8 @@
 // the window. The pages that aren't here, such as the vault and the people, have the same `.page__drag`; a board's own is
 // in test/board-focus-browser.test.ts. Playwright's Chromium when this machine has it, otherwise the Chrome installed;
 // with neither, skipped.
-import { existsSync } from "node:fs";
+import { existsSync, globSync, readFileSync } from "node:fs";
+import path from "node:path";
 
 import { chromium } from "playwright";
 import type { Browser, Page } from "playwright";
@@ -13,6 +14,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { L, setLang } from "../src/shared/lang";
 import type { HeldEsc } from "./fixtures/held-esc";
 import { FIXTURE_PAGE, fixturePage, untilReady } from "./helpers/fixture-page";
+import { untilStill } from "./helpers/still-page";
 import { lost, moving, onMac, over, settled } from "./helpers/window-strips";
 import type { Point } from "./helpers/window-strips";
 
@@ -62,6 +64,8 @@ const APART = [
   "lv-sheet",
   "lv-side",
 ];
+// What is fixed by its own component and not by the styles, and its class.
+const PLACED = { "AccessPill.tsx": "pill-pick__menu" };
 const WIDE = { height: 800, width: 1280 };
 // Focus has its corner from here on, and below it the menu's button is over the page: a Mac's window, zoomed in.
 const LEAST = { height: 600, width: 761 };
@@ -102,6 +106,8 @@ const visit = async (
       await page.locator(strip).waitFor({ state: "attached" });
     });
     await onMac(page);
+    // The page comes up from 4 px below its place.
+    await untilStill(page);
     await check(page);
     expect(errors).toStrictEqual([]);
   } finally {
@@ -198,6 +204,26 @@ describe.skipIf(!browser)("the strip that moves a Mac's window", () => {
     });
   });
 
+  it("leaves the buttons over it also while the page comes up", async () => {
+    await visit("?sqlite#/agent/cedar", ".page__drag", async (page) => {
+      // As far as the test goes, it never gets there.
+      await page.addStyleTag({
+        content: ".main > * { animation-delay: 3600s !important }",
+      });
+      const taken = async (): Promise<string[]> => {
+        const parts = await lost(page, ".app");
+        return parts.filter((part) => !/separator/u.test(part));
+      };
+      await page.setViewportSize(NARROW);
+      await page.locator(".mobile-nav").waitFor();
+      await expect(taken()).resolves.toStrictEqual([]);
+      await focus(page);
+      await page.setViewportSize(WIDE);
+      await page.locator(".desk-corner").waitFor();
+      await expect(taken()).resolves.toStrictEqual([]);
+    });
+  });
+
   it.each(PAGES)(
     "leaves the sidebar that opens over it, on %s",
     async (_, at, strip) => {
@@ -249,6 +275,7 @@ describe.skipIf(!browser)("the strip that moves a Mac's window", () => {
             for (const size of [NARROW, LEAST, WIDE]) {
               /* oxlint-disable no-await-in-loop -- one at a time */
               await page.setViewportSize(size);
+              await untilStill(page);
               await look(`${focused} ${size.width}`);
               /* oxlint-enable no-await-in-loop */
             }
@@ -343,10 +370,16 @@ describe.skipIf(!browser)("the strip that moves a Mac's window", () => {
     );
   });
 
-  it("leaves whatever else the styles put over the page", async () => {
+  it("leaves whatever else is put over the page", async () => {
+    const placed = globSync("src/renderer/src/**/*.{ts,tsx}").filter((file) =>
+      /position: ?["']fixed["']/u.test(readFileSync(file, "utf-8"))
+    );
+    expect(placed.map((file) => path.basename(file))).toStrictEqual(
+      Object.keys(PLACED)
+    );
     await visit("?report#/c/sales", ".topbar", async (page) => {
-      const fixed = await page.evaluate(() => {
-        const names = new Set<string>();
+      const fixed = await page.evaluate((classes) => {
+        const names = new Set(classes);
         const read = (rules: CSSRuleList): void => {
           for (const rule of rules) {
             if (rule instanceof CSSStyleRule) {
@@ -378,7 +411,7 @@ describe.skipIf(!browser)("the strip that moves a Mac's window", () => {
           part.remove();
           return { kept, name };
         });
-      });
+      }, Object.values(PLACED));
       expect(
         fixed.flatMap(({ kept, name }) => (kept ? [] : [name])).toSorted()
       ).toStrictEqual(APART.toSorted());
