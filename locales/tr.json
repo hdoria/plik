@@ -10520,6 +10520,7 @@
   "ui.skills.selectAll": "Tümünü seç",
   "ui.skills.selectSkill": "“{name}” becerisini seç",
   "ui.skills.selectedCount": "{count} seçildi",
+  "ui.skills.teamSharing": "Ekip üyeleri, görebildikleri ajanların etkin becerilerini okuyabilir. Bir becerinin atandığı ajanlar, gerektiğinde o becerinin talimatlarını yapay zekâ hizmetine gönderebilir.",
   "ui.whatsAppAdd.inAGroupNameAnswersWhenCalled": "Bir grupta {name} yalnızca çağrılınca yanıtlar: @ ile, mesajına yanıtla veya adıyla. Bunu sonra değiştirebilirsin.",
   "ui.whatsAppAdd.searchAContactOrGroup": "Kişi veya grup ara",
   "ui.whatsAppAdd.whoeverWritesGroupsApart": "Yeni kişiler dahil, yazan herkes. Gruplar tek tek işaretlenir.",
