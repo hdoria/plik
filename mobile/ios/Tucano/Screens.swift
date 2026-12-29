@@ -841,6 +841,9 @@ enum Route: Hashable {
     /// A conversation or a thread: their own bottom (the composer), no tab bar.
     var isConversation: Bool { conversation != nil }
 
+    /// Something of its own stays at its bottom, over the tab bar or in its place: it says how the line is by itself (LineNotice).
+    var hasOwnBottom: Bool { if case .wikiChange = self { true } else { isConversation } }
+
     /// The conversation the screen is of, a thread's too.
     var conversation: String? {
         switch self {

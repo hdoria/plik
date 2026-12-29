@@ -31,6 +31,7 @@ struct ChatScreen: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .lineNotice(at: .top) // the latest message is over the field, at the bottom
         .background(Theme.bg)
         .safeAreaInset(edge: .bottom) {
             VStack(spacing: 0) {

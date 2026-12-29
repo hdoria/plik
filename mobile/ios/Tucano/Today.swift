@@ -57,6 +57,7 @@ struct TodayScreen: View {
         .background(Theme.bg)
         .toolbar(.hidden, for: .navigationBar)
         .refreshable { await store.reload() }
+        .lineNotice(at: .bottom)
         .safeAreaInset(edge: .bottom, spacing: 0) { if asks { askBar } }
         // Dictation that couldn't start says why (a permission, the microphone in a call).
         .onChange(of: dictation.problem) { if let p = dictation.problem { store.problem = p; dictation.problem = nil } }

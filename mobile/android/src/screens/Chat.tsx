@@ -33,6 +33,7 @@ import { placeName, placeOn } from '../core/ReadingPlaces';
 import { Returning, newTakesToEnd, rowsBackTo } from '../core/ReturnPlace';
 import type { ThreadStanding } from '../core/ThreadRoots';
 import { Help } from '../app/Help';
+import { LineNotice } from '../app/LineNotice';
 import { Route, useNav, useTabShown } from '../app/Nav';
 import { Refusal, useStore, type Store } from '../app/Store';
 import { AgentFace, GroupFace, PersonFace, inline, useOpenUrl } from '../ui/Components';
@@ -325,6 +326,7 @@ export function ChatScreen({ conversationId, threadRootId }: { conversationId: s
         ) : (
           <NoThread standing={standing} live={store.phase === 'live'} retry={() => store.launch(async () => { await store.lookForThread(conversationId, threadRootId); })} />
         )}
+        <LineNotice edge="top" />
       </View>
       {reading && <Pressable accessibilityRole="button" onPress={stopReading} style={{alignSelf:'center', padding:12}}>
         <Text style={[body(15,'semibold'),{color:T.actionText}]}>{t('Parar leitura')}</Text>

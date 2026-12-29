@@ -11,6 +11,7 @@ import {
 } from 'react-native';
 import * as DocumentPicker from 'expo-document-picker';
 import { File } from 'expo-file-system';
+import { LineNotice } from '../app/LineNotice';
 import { useNav, Route, useTabShown } from '../app/Nav';
 import { Refusal, useStore } from '../app/Store';
 import {
@@ -1365,7 +1366,7 @@ export function WikiChangeScreen({ id }: { id: string }) {
 
   return (
     <Screen title={c?.pages[0] ?? t('Mudança')} onBack={() => nav.back()}>
-      <View style={{ flex: 1, alignSelf: 'stretch' }}>{shown}</View>
+      <View style={{ flex: 1, alignSelf: 'stretch' }}>{shown}<LineNotice edge="bottom" /></View>
       {c?.state === 'pending' ? (
         <View style={{ alignSelf: 'stretch', flexDirection: 'row', backgroundColor: T.panel, paddingHorizontal: 20, paddingVertical: 12, gap: 12 }}>
           <View style={{ flex: 1 }}>
