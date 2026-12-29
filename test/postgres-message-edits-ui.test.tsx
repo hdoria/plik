@@ -5,6 +5,8 @@ import { act } from "react";
 import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { asChanged } from "../src/renderer/src/changed-messages";
+import { NoAnswer, RpcRejection } from "../src/renderer/src/rpc-errors";
 import { postgresSnapshot } from "../src/server/postgres-chat";
 import { L } from "../src/shared/lang";
 import type { CoreEvent, Method, Params, Result } from "../src/shared/rpc";
@@ -16,6 +18,7 @@ import type {
   Message,
   MessageHit,
 } from "../src/shared/types";
+import { latch } from "./helpers/latch";
 
 const noop = (): void => {};
 const { document, window } = parseHTML(
@@ -109,6 +112,7 @@ const desk: Agent = {
 };
 const empty: Inbox = { approvals: [], questions: [] };
 const methods: Method[] = [
+  "archiveThread",
   "inbox",
   "markRead",
   "olderMessages",
@@ -120,6 +124,7 @@ const methods: Method[] = [
 
 let emit: (e: CoreEvent) => void = noop;
 let snapshot: Result<"snapshot">;
+const archive = vi.fn<(asked: Params<"archiveThread">) => Promise<void>>();
 const edit = vi.fn<(asked: Params<"editMessage">) => Promise<void>>();
 const erase = vi.fn<(asked: Params<"deleteMessage">) => Promise<void>>();
 const inbox = vi.fn<() => Promise<Inbox>>();
@@ -130,6 +135,7 @@ type Answers = {
   [M in Method]?: (params: Params<M>) => Promise<Result<M>>;
 };
 const answers: Answers = {
+  archiveThread: archive,
   deleteMessage: async (asked) => {
     await erase(asked);
   },
@@ -165,6 +171,10 @@ vi.mock(import("../src/renderer/src/rpc"), () => ({
 const { createRoot } = await import("react-dom/client");
 const { ConversationView } =
   await import("../src/renderer/src/components/Conversation");
+const { LeveConversation } =
+  await import("../src/renderer/src/components/leve/Chat");
+const { Replies } =
+  await import("../src/renderer/src/components/leve/team/Group");
 const { useFoundHits } = await import("../src/renderer/src/components/Dialogs");
 const { closeEdit } = await import("../src/renderer/src/own-messages");
 const store = await import("../src/renderer/src/store");
@@ -184,6 +194,7 @@ function Found({ scope }: { scope?: string }) {
 
 let root: Root;
 beforeEach(() => {
+  archive.mockReset().mockResolvedValue(undefined);
   edit.mockReset().mockResolvedValue(undefined);
   erase.mockReset().mockResolvedValue(undefined);
   inbox.mockReset().mockResolvedValue(empty);
@@ -353,6 +364,127 @@ const lastReply = () =>
   document.querySelector(".lvt-replies-link__last")!.textContent;
 const found = () => document.querySelector("#found")!.textContent;
 const toast = () => store.getState().toasts.at(-1)?.text ?? "";
+
+const shelved = () => document.querySelector(".thread-shelved");
+
+describe("archiving a thread", () => {
+  const reply = { ...theirs, threadId: mine.id };
+  const marked = { ...mine, threadArchivedAt: 21 };
+
+  it("reads the root after a lost answer, folds it once and opens it without restoring", async () => {
+    await show([mine, reply]);
+    await act(async () => {
+      store.openThread(mine.id);
+    });
+    archive.mockRejectedValueOnce(new NoAnswer());
+    inThread.mockResolvedValueOnce([marked, reply]);
+    await click(
+      within(
+        document.querySelector(".side-panel--thread"),
+        L("ui.messageMenu.archiveTheThread")
+      )
+    );
+    expect(archive).toHaveBeenCalledExactlyOnceWith({
+      archived: true,
+      rootId: mine.id,
+    });
+    expect(inThread).toHaveBeenCalledOnce();
+    expect(toast()).toBe(L("ui.store.threadArchived"));
+    expect(store.getState().panel).toBeNull();
+    await click(
+      shelved()?.querySelector<HTMLButtonElement>(".thread-shelved__open")
+    );
+    expect(
+      document.querySelector(".side-panel--thread")?.textContent
+    ).toContain(reply.text);
+    expect(archive).toHaveBeenCalledOnce();
+    await click(within(shelved(), L("ui.messageMenu.bringBack")));
+    expect(archive).toHaveBeenLastCalledWith({
+      archived: false,
+      rootId: mine.id,
+    });
+    expect(shelved()).not.toBeNull();
+    await changed({});
+    expect(shelved()).toBeNull();
+  });
+
+  it("folds replies in a flat DM and brings them back with the root", async () => {
+    const first = { ...mine, conversationId: dm.id };
+    await show(
+      [
+        { ...first, threadArchivedAt: 42 },
+        { ...reply, conversationId: dm.id },
+      ],
+      { conversation: dm }
+    );
+    expect(shelved()).not.toBeNull();
+    expect(row(reply.id)).toBeNull();
+    await changed(first);
+    expect(row(reply.id)?.textContent).toContain(reply.text);
+  });
+
+  it("reads and restores a folded direct thread in Leve", async () => {
+    const first = { ...marked, conversationId: dm.id };
+    await show([first, { ...reply, conversationId: dm.id }], {
+      conversation: dm,
+      light: true,
+    });
+    await act(async () => {
+      root.render(<LeveConversation id={dm.id} Replies={Replies} />);
+    });
+    await click(
+      document.querySelector<HTMLButtonElement>(".thread-shelved__open")
+    );
+    const panel = document.querySelector(".lvt-replies");
+    expect(panel?.textContent).toContain(reply.text);
+    expect(panel?.querySelector(".lvt-compose__hint")).toBeNull();
+    await click(within(panel, L("ui.messageMenu.bringTheThreadBack")));
+    expect(archive).toHaveBeenCalledExactlyOnceWith({
+      archived: false,
+      rootId: mine.id,
+    });
+  });
+
+  it("distinguishes a refusal from an unconfirmed change", async () => {
+    await show([mine, reply]);
+    archive
+      .mockRejectedValueOnce(new RpcRejection("Gone"))
+      .mockRejectedValueOnce(new NoAnswer());
+    await act(async () => {
+      await store.archiveThread(mine.id, true);
+    });
+    expect(toast()).toBe("Gone");
+    expect(inThread).not.toHaveBeenCalled();
+    await act(async () => {
+      await store.archiveThread(mine.id, true);
+    });
+    expect(toast()).toBe(L("ui.store.threadUnconfirmed"));
+    expect(shelved()).toBeNull();
+  });
+
+  it("ignores a late read after the channel is taken away", async () => {
+    await show([mine, reply]);
+    await changed({ threadArchivedAt: 13 });
+    expect(asChanged([mine], 0)[0]?.threadArchivedAt).toBe(13);
+    const before = toast();
+    archive.mockRejectedValueOnce(new NoAnswer());
+    const held = latch();
+    inThread.mockImplementationOnce(async () => {
+      await held.opened;
+      return [marked, reply];
+    });
+    const done = store.archiveThread(mine.id, true);
+    await vi.waitFor(() => {
+      expect(inThread).toHaveBeenCalledOnce();
+    });
+    await news({ type: "conversation_removed", id: room.id });
+    held.open();
+    await done;
+    expect(store.messageById(store.getState(), mine.id)).toBeUndefined();
+    expect(asChanged([mine], 0)).toStrictEqual([mine]);
+    expect(toast()).toBe(before);
+  });
+});
 
 describe("who can", () => {
   it("offers both only on what the person wrote", async () => {

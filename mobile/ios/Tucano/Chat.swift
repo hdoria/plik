@@ -69,6 +69,13 @@ struct ChatScreen: View {
                     .accessibilityLabel("Mais opções")
                 }
             }
+            if let threadRootId, here, let root = store.messageById(threadRootId), all.count > 1 || root.threadArchivedAt != nil, store.serves("archiveThread") {
+                ToolbarItem(placement: .primaryAction) {
+                    Button(root.threadArchivedAt == nil ? "Arquivar thread" : "Desarquivar thread", systemImage: root.threadArchivedAt == nil ? "archivebox" : "arrow.up.bin") {
+                        Task { await store.archiveThread(root, archived: root.threadArchivedAt == nil) }
+                    }
+                }
+            }
             if let threadRootId, here, !store.hidesSummary(threadRootId) {
                 ToolbarItem(placement: .primaryAction) { Button("Resumo", systemImage: "text.alignleft") { summary = true } }
             }
@@ -538,6 +545,14 @@ struct MessageRow: View, Equatable {
     var body: some View {
         Group {
             switch message.author {
+            case _ where !inThread && message.threadArchivedAt != nil:
+                Button(action: openThread) {
+                    HStack {
+                        Label("Thread arquivada", systemImage: "archivebox").foregroundStyle(Theme.actionText)
+                        Text(text).foregroundStyle(Theme.text2).lineLimit(1)
+                        Spacer()
+                    }.font(.subheadline).frame(minHeight: 44)
+                }
             case _ where store.isMine(message.author): mine
             case .person(let id): someone(id)
             case .me: mine
@@ -700,11 +715,11 @@ struct MessageRow: View, Equatable {
         return store.routines.first { $0.id == id }
     }
 
-    // Threads are a channel's thing: in a direct conversation the replies are already in line.
+    // In a direct conversation replies also read in line until archived.
     private var inChannel: Bool { store.conversation(message.conversationId)?.isChannel == true }
 
     @ViewBuilder private var threadChip: some View {
-        let n = inThread || !inChannel ? 0 : store.replies(to: message.id)
+        let n = inThread || (!inChannel && !store.serves("archiveThread")) ? 0 : store.replies(to: message.id)
         if n > 0, let last = store.lastReply(to: message.id) {
             let who = store.agent(last.author.agentId)
             let work = store.working.first { $0.threadId == message.id }

@@ -11047,6 +11047,7 @@
   "ui.store.iCouldntDeleteTheMemory": "I couldn't delete the memory.",
   "ui.store.iCouldntDeleteTheMessage": "I couldn't delete the message.",
   "ui.store.iCouldntSwitchVersions": "I couldn't switch versions.",
+  "ui.store.threadUnconfirmed": "Could not confirm the change to the thread.",
   "ui.store.threadArchived": "Thread archived. It comes back if something new is said in it.",
   "ui.store.undo": "Undo",
   "ui.store.iCouldntEditTheMessage": "I couldn't change the message.",

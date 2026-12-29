@@ -1,7 +1,9 @@
 // Pedidos ao Tuca: every request made to the Tuca and every conversation straight with a colleague, newest first, and one of them open as a plain
 // conversation (no channel bar, members or summary). Any other conversation opened from Leve (an
 // agent's, where a card pointed) opens the same way.
-import { useEffect, useState, type ReactNode } from 'react'
+import type { ComponentType, ReactNode } from 'react'
+import { useEffect, useState } from 'react'
+import { onPostgres } from '../../served'
 import { newestDraft } from '../../tuca-screen'
 import { STORE } from '../../../../shared/store'
 import { L } from '../../../../shared/lang'
@@ -90,7 +92,7 @@ function directConversations(s: ReturnType<typeof getState>): { conv: Conversati
   })
 }
 
-export function LeveConversation({ id, focus }: { id: string; focus?: string }): ReactNode {
+export function LeveConversation({ id, focus, Replies }: { id: string; focus?: string; Replies?: ComponentType<{ conv: Conversation; rootId: string; members: Agent[] }> }): ReactNode {
   const conv = useStore((s) => s.conversations.find((c) => c.id === id))
   const messages = useStore((s) => messagesIn(s, id))
   const tuca = useStore(tucaOf)
@@ -110,6 +112,7 @@ export function LeveConversation({ id, focus }: { id: string; focus?: string }):
   const study = colleague?.specialty?.threadId
   const shown = study ? opening.filter((m) => m.id !== study && m.threadId !== study) : opening
   // Studying and nothing said yet: no "write what you need" over a field that isn't there.
+  const thread = useStore((s) => s.panel?.kind === 'thread' ? s.panel.id : undefined)
   const bare = colleague !== undefined && isStudying(colleague) && shown.length === 0
   if (!conv)
     return (
@@ -118,6 +121,9 @@ export function LeveConversation({ id, focus }: { id: string; focus?: string }):
         <p className="lv-calm">{L('ui.leve.chat.thisConversationNoLonger')}</p>
       </div>
     )
+  if (Replies && onPostgres() && thread !== undefined && shown.some(m => m.id === thread)) {
+    return <div className="lv-chat lvt-group-page has-side"><Replies conv={conv} rootId={thread} members={members} /></div>
+  }
   return (
     <div className="lv-chat">
       <header className="lv-chat__head">

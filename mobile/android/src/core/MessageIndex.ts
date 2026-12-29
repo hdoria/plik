@@ -80,7 +80,10 @@ export class MessageIndex {
    * message there is nothing to show, and the conversation never takes the thread's place.
    */
   rows(id: string, rootId: string | null, flat: boolean): Message[] {
-    if (rootId === null) return this.timeline(id, flat)
+    if (rootId === null) {
+      const rows = this.timeline(id, flat)
+      return flat ? rows.filter(m => m.threadId === null || this.messages.get(m.threadId)?.threadArchivedAt == null) : rows
+    }
     const root = this.messages.get(rootId)
     return root === undefined || root.conversationId !== id ? [] : [root, ...this.thread(rootId)]
   }

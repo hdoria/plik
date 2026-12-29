@@ -10354,7 +10354,7 @@
       "count": 2
     },
     "no-use-before-define": {
-      "count": 28
+      "count": 16
     },
     "no-void": {
       "count": 1
@@ -11439,9 +11439,6 @@
     }
   },
   "src/core/postgres/server-messages.ts": {
-    "curly": {
-      "count": 2
-    },
     "default-case": {
       "count": 1
     },
@@ -11470,7 +11467,7 @@
       "count": 5
     },
     "typescript/strict-boolean-expressions": {
-      "count": 3
+      "count": 2
     },
     "unicorn/no-negated-condition": {
       "count": 2
@@ -17893,7 +17890,7 @@
       "count": 22
     },
     "no-nested-ternary": {
-      "count": 108
+      "count": 107
     },
     "no-plusplus": {
       "count": 2
@@ -18001,7 +17998,7 @@
       "count": 10
     },
     "typescript/strict-boolean-expressions": {
-      "count": 297
+      "count": 296
     },
     "typescript/strict-void-return": {
       "count": 3
@@ -24539,7 +24536,7 @@
       "count": 6
     },
     "import/consistent-type-specifier-style": {
-      "count": 3
+      "count": 2
     },
     "import/no-cycle": {
       "count": 5
@@ -28035,7 +28032,7 @@
       "count": 7
     },
     "curly": {
-      "count": 219
+      "count": 217
     },
     "default-case": {
       "count": 1
@@ -28077,7 +28074,7 @@
       "count": 18
     },
     "no-void": {
-      "count": 52
+      "count": 51
     },
     "no-warning-comments": {
       "count": 1
@@ -28113,7 +28110,7 @@
       "count": 3
     },
     "typescript/no-confusing-void-expression": {
-      "count": 46
+      "count": 45
     },
     "typescript/no-meaningless-void-operator": {
       "count": 4

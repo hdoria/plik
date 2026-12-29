@@ -469,9 +469,10 @@ final class Store: PreferenceKeeper {
                 artifacts.removeAll { $0.messageId == m.id }
                 readInboxAgain()
             }
+            let archiveChanged = messageById(m.id)?.threadArchivedAt != m.threadArchivedAt
             if history.changed(m) {
                 bump()
-                if m.deleted { copying.soon() }
+                if m.deleted || archiveChanged { copying.soon() }
             }
         case .threadSummary(let id, let text, let at):
             if history.summed(id, text, at: at) { bump() }
@@ -889,6 +890,28 @@ final class Store: PreferenceKeeper {
             guard history.counts(asked) else { return gone }
             problem = String(localized: "Não consegui trazer as mensagens anteriores.")
             return .lost
+        }
+    }
+
+    /// A lost answer is settled by the thread, never by repeating the change.
+    func archiveThread(_ root: Message, archived: Bool) async {
+        let id = root.conversationId, asked = history.asking()
+        var current: Bool { !stopped && phase != .signedOut && history.counts(id, asked: asked) && messageById(root.id)?.conversationId == id }
+        guard current, serves("archiveThread") else { return }
+        do {
+            try await request(.archiveThread(root.id, archived: archived))
+        } catch {
+            guard current else { return }
+            if refused(error), let no = error as? Refusal { problem = no.why; return }
+            let reading = history.asking()
+            let rows = try? await link.call(.threadMessages(root.id), as: [Message].self)
+            guard current else { return }
+            if let rows, rows.contains(where: { $0.id == root.id && $0.conversationId == id }) {
+                _ = history.joinThread(id, root.id, asked: reading, rows)
+                revision += 1
+                if (messageById(root.id)?.threadArchivedAt != nil) == archived { return }
+            }
+            problem = String(localized: "Não deu para confirmar a alteração na thread.")
         }
     }
 

@@ -1224,6 +1224,7 @@ function apply(e: CoreEvent): void {
   }
   if (e.type === 'conversation_removed') {
     removedAt.set(e.id, ++historyClock)
+    forgetChanged(e.id)
     loadingOlder.delete(e.id)
     lastIndex.delete(e.id)
     if (openNext?.conversationId === e.id) openNext = null
@@ -2637,17 +2638,47 @@ export const stopBackground = (messageId: string, id: string): void => void fire
 export const editMessage = (messageId: string, text: string): Promise<void> => call('editMessage', { messageId, text })
 export const showVersion = (messageId: string, n: number): Promise<void> => fire(L('ui.store.iCouldntSwitchVersions'), 'showVersion', { messageId, n })
 export const deleteMessage = (messageId: string): Promise<void> => fire(L('ui.store.iCouldntDeleteTheMessage'), 'deleteMessage', { messageId })
-// A thread set aside: one line in the conversation, until something new is said in it. Its panel closes, and a
-// click on the notice brings it back.
+// Only the mark is in doubt. Keep the words, files and reactions already here,
+// and give a change that arrived during the read precedence over it.
+async function readArchive(id: string, rootId: string, current: () => boolean): Promise<boolean | undefined> {
+  const read = historyClock
+  const thread = await call('threadMessages', { rootId }).catch(() => null)
+  if (!thread || !current()) { return undefined }
+  const root = asChanged(thread, read).find(m => m.id === rootId && m.conversationId === id)
+  const here = messageById(state, rootId, id)
+  if (!root || !here) { return undefined }
+  if (here.threadArchivedAt !== root.threadArchivedAt) {
+    const { threadArchivedAt: _old, ...message } = here
+    apply({ type: 'message_changed', message: root.threadArchivedAt === undefined ? message : { ...message, threadArchivedAt: root.threadArchivedAt } })
+  }
+  return root.threadArchivedAt !== undefined
+}
+
+// A thread set aside: one line in the conversation, until something new is said in it.
 export const archiveThread = async (rootId: string, archived: boolean): Promise<void> => {
+  const id = messageById(state, rootId)?.conversationId
+  if (id === undefined) { return }
+  const revision = conversationRevision(id)
+  const current = () => !state.coreDown && window.tucano.isSignedOut?.() !== true && revision === conversationRevision(id) && !!messageById(state, rootId, id)
+  if (!current()) { return }
   try {
     await call('archiveThread', { rootId, archived })
   } catch (e) {
-    return toast(`${L('ui.store.iCouldntArchiveTheThread')} ${e instanceof Error && e.message ? e.message : L('ui.store.tryAgain')}`)
+    if (!current()) { return }
+    if (lostOrRefused(e) === 'refused') {
+      toast(e instanceof Error && e.message ? e.message : L('ui.store.tryAgain'))
+      return
+    }
+    const confirmed = await readArchive(id, rootId, current)
+    if (!current()) { return }
+    if (confirmed !== archived) {
+      toast(L('ui.store.threadUnconfirmed'))
+      return
+    }
   }
-  if (!archived) return
-  if (state.panel?.kind === 'thread' && state.panel.id === rootId) openPanel(null)
-  toast(L('ui.store.threadArchived'), { label: L('ui.store.undo'), run: () => void archiveThread(rootId, false) })
+  if (!archived || !current()) { return }
+  if (state.panel?.kind === 'thread' && state.panel.id === rootId) { openPanel(null) }
+  toast(L('ui.store.threadArchived'), { label: L('ui.store.undo'), run: () => { if (current()) { void archiveThread(rootId, false) } } })
 }
 export const cancelRequest = (id: string): Promise<void> => fire(L('ui.delegationActions.couldNotCancel'), 'cancelRequest', { id })
 export const retryRun = (messageId: string, note?: string): void =>

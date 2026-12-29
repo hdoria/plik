@@ -121,6 +121,18 @@ const changes = (page: Page): Message[] =>
       e.type === "message_changed" ? [e.message] : []
     );
 
+const archive = async (page: Page, rootId: string, archived = true) => {
+  await page.call("archiveThread", { archived, rootId });
+};
+
+const readThread = async (page: Page, rootId: string) =>
+  await page.call<Message[]>("threadMessages", { rootId });
+
+const markOf = async (page: Page, rootId: string) => {
+  const [root] = await readThread(page, rootId);
+  return root?.threadArchivedAt;
+};
+
 const edit = async (page: Page, messageId: string, words: string) => {
   await page.call("editMessage", { messageId, text: words });
 };
@@ -391,6 +403,188 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       }
       discardRevocations(defaultRevocations(root));
     }, 120_000);
+
+    describe("archiving a thread", () => {
+      it("shares one mark across open pages, history and a restart, and keeps replies searchable", async () => {
+        const id = await room();
+        const rootId = await send(boss, id, "Orchard plans");
+        const reply = await send(other, id, "Mulberry seedlings", {
+          threadId: rootId,
+        });
+        const phone = await s.page(member);
+        const count = await unread(other, id);
+        await archive(other, rootId);
+        await archive(boss, rootId);
+        const [marked] = await readThread(boss, rootId);
+        expect(marked?.threadArchivedAt).toBeGreaterThan(0);
+        for (const page of [boss, other, phone]) {
+          await waitFor("shared archive", () => changes(page).length > 0);
+          expect(changes(page)).toStrictEqual([marked]);
+          const [opened] = await read(page, id);
+          expect(opened).toStrictEqual(marked);
+          await expect(found(page, "Mulberry")).resolves.toStrictEqual([reply]);
+        }
+        await expect(unread(other, id)).resolves.toBe(count);
+        const restarted = await server();
+        const again = await restarted.page(member);
+        const older = await again.call<{ messages: Message[] }>(
+          "olderMessages",
+          { before: Number.MAX_SAFE_INTEGER, conversationId: id }
+        );
+        expect(older.messages[0]).toStrictEqual(marked);
+        const restored = await readThread(again, rootId);
+        expect(restored.map((m) => m.id)).toStrictEqual([rootId, reply]);
+        await archive(boss, rootId, false);
+        await waitFor("manual return", () => changes(phone).length === 2);
+        expect(changes(phone)[1]?.threadArchivedAt).toBeUndefined();
+        const more = { threadId: rootId, clientId: "reply-to-orchard-plans" };
+        await send(other, id, "More seeds", more);
+        await archive(boss, rootId);
+        await send(other, id, "More seeds", more);
+        await expect(markOf(other, rootId)).resolves.toBeGreaterThan(0);
+        await send(other, id, "One more", { threadId: rootId });
+        await waitFor("automatic return", () => changes(boss).length === 4);
+        expect(changes(boss)[3]?.threadArchivedAt).toBeUndefined();
+        await expect(markOf(phone, rootId)).resolves.toBeUndefined();
+      }, 60_000);
+
+      it("checks the root, current reader and history floor on every change and delivery", async () => {
+        const id = await room();
+        const rootId = await send(boss, id, "Private tree");
+        const reply = await send(other, id, "Here", { threadId: rootId });
+        const gone = L("core.messageEdits.gone");
+        await expect(
+          other.call("archiveThread", { archived: "yes", rootId })
+        ).rejects.toThrow(
+          L("shared.rpcShapes.invalidRequestField", { field: "archived" })
+        );
+        for (const bad of [reply, "", "absent", FIXTURE.secret]) {
+          await expect(refusal(archive(other, bad))).resolves.toBe(gone);
+        }
+        try {
+          await new PostgresAdministration(s.pool).createInvite(owner.id, {
+            role: "member",
+          });
+          await sql.query("UPDATE invites SET created_at = $1", [Date.now()]);
+          await expect(refusal(archive(other, rootId))).resolves.toBe(gone);
+          await archive(boss, rootId);
+        } finally {
+          await sql.query("DELETE FROM invites");
+        }
+        await boss.call("setChannelPeople", { id, people: [owner.id] });
+        await expect(refusal(archive(other, rootId, false))).resolves.toBe(
+          gone
+        );
+        await expect(found(other, "Private tree")).resolves.toStrictEqual([]);
+        await archive(boss, rootId, false);
+        await waitFor("only the owner hears", () => changes(boss).length === 2);
+        await other.call("snapshot");
+        expect(changes(other)).toStrictEqual([]);
+      }, 60_000);
+
+      it("lets readers who cannot post archive without granting them access to another DM", async () => {
+        const id = await room();
+        const rootId = await send(boss, id, "For everyone here");
+        await send(boss, id, "More", { threadId: rootId });
+        const { dm } = await desk();
+        const secret = await send(boss, dm, "For me only");
+        const initial = await called(1);
+        initial.answer(text("Understood"));
+        await s.settle();
+        const { rows } = await sql.query<{ permissions: string[] }>(
+          "SELECT permissions FROM member_permissions"
+        );
+        try {
+          await sql.query(
+            "UPDATE member_permissions SET permissions = array_remove(permissions, 'post')"
+          );
+          await expect(refusal(send(other, id, "Blocked"))).resolves.toBe(
+            L("core.postgresChannels.youCantSendMessages")
+          );
+          await archive(other, rootId);
+          await expect(markOf(boss, rootId)).resolves.toBeGreaterThan(0);
+          await expect(refusal(archive(other, secret))).resolves.toBe(
+            L("core.messageEdits.gone")
+          );
+          await archive(boss, secret);
+          await other.call("snapshot");
+          expect(changes(other).map((m) => m.id)).toStrictEqual([rootId]);
+        } finally {
+          await sql.query("UPDATE member_permissions SET permissions = $1", [
+            rows[0]?.permissions,
+          ]);
+        }
+      }, 60_000);
+
+      it("publishes nothing on rollback and can be tried again", async () => {
+        const id = await room();
+        const rootId = await send(boss, id, "Retry later");
+        await sql.query(
+          "CREATE FUNCTION stop_archive() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'private failure'; END $$"
+        );
+        await sql.query(
+          "CREATE TRIGGER stop_archive AFTER UPDATE OF thread_archived_at ON messages FOR EACH ROW EXECUTE FUNCTION stop_archive()"
+        );
+        try {
+          const error = await refusal(archive(other, rootId));
+          expect(error).not.toBe("ok");
+          expect(error).not.toContain("private failure");
+        } finally {
+          await sql.query("DROP TRIGGER stop_archive ON messages");
+          await sql.query("DROP FUNCTION stop_archive()");
+        }
+        await expect(markOf(other, rootId)).resolves.toBeUndefined();
+        expect(changes(boss)).toStrictEqual([]);
+        await archive(other, rootId);
+        await waitFor("retry", () => changes(boss).length === 1);
+      }, 60_000);
+
+      it("keeps ongoing work folded but brings a question or proposal back without deciding it", async () => {
+        const { dm } = await desk();
+        const rootId = await send(boss, dm, "The project");
+        const initial = await called(1);
+        initial.answer(text("Go on"));
+        await s.settle();
+        const finish = async (n: number, answer: Output) => {
+          const request = await send(boss, dm, "Take a look", {
+            threadId: rootId,
+          });
+          const current = await called(n);
+          await archive(boss, rootId);
+          expect(current.aborted()).toBeFalsy();
+          current.answer(answer);
+          await s.settle();
+          await expect(replyTo(request)).resolves.toMatchObject({
+            status: "done",
+          });
+          const messages = await readThread(boss, rootId);
+          expect(messages.at(-1)?.author.kind).toBe("agent");
+          return messages[0]?.threadArchivedAt;
+        };
+        await expect(finish(2, text("Finished"))).resolves.toBeGreaterThan(0);
+        await expect(
+          finish(
+            3,
+            tool("ask_question", { choices: [], question: "Which trees?" })
+          )
+        ).resolves.toBeUndefined();
+        const withQuestion = await readThread(boss, rootId);
+        expect(withQuestion.at(-1)?.asked).toBeTruthy();
+        await expect(
+          finish(4, tool("create_channel", { name: "trees-to-plant" }))
+        ).resolves.toBeUndefined();
+        const [proposal] = await waiting(boss);
+        expect(proposal).toBeDefined();
+        await archive(boss, rootId);
+        await expect(approval(proposal ?? "")).resolves.toBe("pending");
+        await expect(waiting(boss)).resolves.toContain(proposal);
+        await boss.call("decideApproval", {
+          decision: "refused",
+          id: proposal,
+        });
+        await expect(approval(proposal ?? "")).resolves.toBe("refused");
+      }, 60_000);
+    });
 
     it("changes the words for everyone who reads them, and nothing else of the message", async () => {
       const id = await room();

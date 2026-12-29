@@ -576,6 +576,10 @@ const viewFor = (person: Asked['person'], r: ReplyRow): AgentReplyView | undefin
   return r.picked === 'choosing' ? { ...toView(r), agentId: '' } : undefined
 }
 
+// Work already under way stays folded unless it calls for someone's attention.
+const archiveTiming = (row: ReplyRow, question?: Question, proposal?: Proposal): Pick<AgentGate, 'keepArchivedSince'> =>
+  question || proposal ? {} : { keepArchivedSince: Number(row.created_at) }
+
 // All a question says, with its choices.
 const wordsOf = (q?: Question): string[] =>
   q ? [q.question, ...q.choices, ...(q.decisions ?? []).flatMap((d) => [d.question, ...(d.options ?? []).flatMap((o) => [o.label, o.description ?? ''])])] : []
@@ -2276,6 +2280,7 @@ export class AgentReplies implements ChatAgents {
       }
     }
     const gate: AgentGate = {
+      ...archiveTiming(row, question, proposal),
       allowed: async (c) => {
         const open = (await c.query<{ status: ReplyStatus }>('SELECT status FROM agent_replies WHERE id = $1 FOR UPDATE', [row.id])).rows[0]
         const a = open?.status === 'running' ? await stillRead(c, row, state) : undefined

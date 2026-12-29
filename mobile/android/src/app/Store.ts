@@ -803,9 +803,10 @@ export class Store {
           this.artifacts = this.artifacts.filter((a) => a.messageId !== m.id)
           void this.readInbox()
         }
+        const archiveChanged = this.messageById(m.id)?.threadArchivedAt !== m.threadArchivedAt
         if (this.history.changed(m)) {
           this.bump()
-          if (m.deleted) this.copying.soon()
+          if (m.deleted || archiveChanged) this.copying.soon()
         }
         break
       }
@@ -1214,6 +1215,35 @@ export class Store {
       if (!this.history.counts(asked)) return over()
       this.problem = t('Não consegui trazer as mensagens anteriores.')
       return 'lost'
+    }
+  }
+
+  /** A lost answer is settled by the thread, never by repeating the change. */
+  async archiveThread(root: Message, archived: boolean): Promise<void> {
+    const { id: rootId, conversationId } = root
+    const asked = this.history.asking()
+    const current = () => !this.closed && this.phase !== 'signedOut' && this.history.counts({ conversationId, asked }) && this.messageById(rootId)?.conversationId === conversationId
+    if (!current() || !this.serves('archiveThread')) return
+    try {
+      await this.request('archiveThread', { rootId, archived })
+    } catch (e) {
+      if (!current()) return
+      if (e instanceof Refusal && refused(e)) {
+        this.problem = e.why
+        return
+      }
+      const reading = this.history.asking()
+      const rows = await this.link.call('threadMessages', { rootId }).catch(() => null)
+      if (!current()) return
+      if (Array.isArray(rows)) {
+        const messages = Message.list(rows)
+        if (messages.some(m => m.id === rootId && m.conversationId === conversationId)) {
+          this.history.joinThread(conversationId, rootId, reading, messages)
+          this.bumpRevision()
+          if ((this.messageById(rootId)?.threadArchivedAt != null) === archived) return
+        }
+      }
+      this.problem = t('Não deu para confirmar a alteração na thread.')
     }
   }
 

@@ -13,6 +13,21 @@ struct HistoryTests {
     private func conversation(_ id: String, _ kind: String = "channel", _ more: String = "") throws -> Conversation {
         try make(Conversation.self, #"{"id":"\#(id)","kind":"\#(kind)","name":"\#(id)"\#(more)}"#)
     }
+    @Test("Archiving folds a direct conversation and keeps the thread readable")
+    func archive() throws {
+        var history = History()
+        let root = try message("root", at: 1)
+        let reply = try message("reply", at: 2, #","threadId":"root""#)
+        history.heard(root)
+        history.heard(reply)
+        let archived = try message("root", at: 1, #","threadArchivedAt":3"#)
+        _ = history.changed(archived)
+        #expect(history.index.rows("c", thread: nil, flat: true) == [archived])
+        #expect(history.index.rows("c", thread: "root", flat: true) == [archived, reply])
+        _ = history.changed(root)
+        #expect(history.index.rows("c", thread: nil, flat: true) == [root, reply])
+    }
+
     private let opening = #"{"conversations":[{"id":"c","kind":"channel"},{"id":"d","kind":"channel"}],"since":{"c":10,"d":10},"messages":[{"id":"c1","conversationId":"c","at":11},{"id":"c2","conversationId":"c","at":12,"threadId":"c1"},{"id":"d1","conversationId":"d","at":13}]}"#
     private func opened() throws -> History {
         var h = History()

@@ -134,6 +134,59 @@ beforeEach(async () => {
   await live()
 })
 
+describe('archiving a thread', () => {
+  const root = { id: 'root', conversationId: 'c', at: 1, text: 'Plan' }
+  const reply = { id: 'reply', conversationId: 'c', at: 2, text: 'Here', threadId: root.id }
+  const marked = { ...root, threadArchivedAt: 3 }
+  beforeEach(async () => {
+    server.methods?.push('archiveThread', 'threadMessages')
+    server.snapshot = { conversations: [{ id: 'c', kind: 'dm' }], messages: [root, reply] }
+    await store.reload()
+  })
+
+  test.each(DOUBTS)('checks the thread after %s and keeps it readable in a direct conversation', async (_, error) => {
+    const call = line.call
+    line.call = (method, params) => {
+      const result = call(method, params)
+      if (method === 'archiveThread') throw error()
+      return result
+    }
+    server.answers.threadMessages = [marked, reply]
+    await store.archiveThread(store.messageById(root.id)!, true)
+    expect(asked('archiveThread')).toEqual([{ rootId: root.id, archived: true }])
+    expect(asked('threadMessages')).toEqual([{ rootId: root.id }])
+    expect(store.rows('c', null).map(m => m.id)).toEqual(['root'])
+    expect(store.rows('c', 'root').map(m => m.id)).toEqual(['root', 'reply'])
+    expect(store.problem).toBeNull()
+    await news({ type: 'message_changed', message: root })
+    expect(store.rows('c', null).map(m => m.id)).toEqual(['root', 'reply'])
+  })
+
+  test('says why the server refused without reading again', async () => {
+    line.call = () => { throw new Refused('Gone') }
+    await store.archiveThread(store.messageById(root.id)!, true)
+    expect(store.problem).toBe('Gone')
+    expect(store.messageById(root.id)?.threadArchivedAt).toBeNull()
+  })
+
+  test('drops a late answer after losing the conversation', async () => {
+    let finish = () => {}
+    const call = line.call
+    line.call = (method, params) => {
+      if (method === 'archiveThread') throw new Timeout()
+      if (method === 'threadMessages') return new Promise(resolve => { finish = () => resolve([marked]) })
+      return call(method, params)
+    }
+    const done = store.archiveThread(store.messageById(root.id)!, true)
+    await settled()
+    await news({ type: 'conversation_removed', id: 'c' })
+    finish()
+    await done
+    expect(store.messageById(root.id)).toBeNull()
+    expect(store.problem).toBeNull()
+  })
+})
+
 describe('the replies', () => {
   test('are read when their conversation opens, and again after each snapshot while it is on screen', async () => {
     expect(asked('agentReplies')).toEqual([])

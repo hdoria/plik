@@ -11047,6 +11047,7 @@
   "ui.store.iCouldntDeleteTheMemory": "Não consegui apagar a memória.",
   "ui.store.iCouldntDeleteTheMessage": "Não deu pra apagar a mensagem.",
   "ui.store.iCouldntSwitchVersions": "Não consegui trocar de versão.",
+  "ui.store.threadUnconfirmed": "Não deu para confirmar a alteração na thread.",
   "ui.store.threadArchived": "Thread arquivada. Ela volta sozinha se alguém escrever nela.",
   "ui.store.undo": "Desfazer",
   "ui.store.iCouldntEditTheMessage": "Não deu pra mudar a mensagem.",

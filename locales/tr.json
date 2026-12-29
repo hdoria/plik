@@ -8917,6 +8917,7 @@
   "ui.store.iCouldntArchiveTheThread": "Konuyu arşivleyemedim.",
   "ui.store.iCouldntDeleteTheMessage": "Mesajı silemedim.",
   "ui.store.iCouldntSwitchVersions": "Sürüm değiştirilemedi.",
+  "ui.store.threadUnconfirmed": "Konudaki değişiklik doğrulanamadı.",
   "ui.store.threadArchived": "Konu arşivlendi. İçinde yeni bir şey yazılırsa geri gelir.",
   "ui.store.undo": "Geri al",
   "ui.store.yourLanguageHasntCome": "Dilin, {language}, henüz gelmedi. Denemeye devam edeceğim.",
