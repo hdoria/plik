@@ -197,9 +197,11 @@ const answers: Partial<Record<Method, (params: never) => unknown>> = {
 
 const { port1, port2 } = new MessageChannel();
 type Asked = Request & { params: never };
+const answer = ({ id, method, params }: Asked): void => {
+  port2.postMessage({ id, result: answers[method]?.(params) });
+};
 port2.addEventListener("message", ({ data }: MessageEvent<Asked>) => {
-  const result = answers[data.method]?.(data.params);
-  port2.postMessage({ id: data.id, result });
+  answer(data);
 });
 port2.start();
 const ignore = (): void => {
@@ -238,12 +240,11 @@ export type HeldEsc = typeof heldEsc;
 // Hears it before the one that answers.
 port2.addEventListener(
   "message",
-  (event: MessageEvent<Request>) => {
-    const { id, method } = event.data;
-    if (heldEsc.holds === method) {
+  (event: MessageEvent<Asked>) => {
+    if (heldEsc.holds === event.data.method) {
       event.stopImmediatePropagation();
       heldEsc.held.push(() => {
-        port2.postMessage({ id });
+        answer(event.data);
       });
     }
   },
