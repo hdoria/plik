@@ -140,13 +140,13 @@ export async function proposalsOn(c: PoolClient, personId: string, replyIds: rea
 
 // Which of these proposals of theirs wait, but can't be approved now, by id. In a read-only snapshot.
 export const heldBack = async (c: PoolClient, personId: string, rows: readonly Row[], now: number, by: Carriers): Promise<ReadonlySet<string>> =>
-  await unapprovable(c, personId, rows.filter((row) => row.status === 'pending' && now < row.expiresAt).map((row) => ({ proposal: proposalIn(row), row })), by)
+  await unapprovable(c, rows.filter((row) => row.requestedBy === personId && row.status === 'pending' && now < row.expiresAt).map((row) => ({ proposal: proposalIn(row), row })), by)
 
 // Whether approving this one would do anything, for the next run of the routine that asked for it. That a page of the
 // wiki changed since, its card says only once they decide.
 export async function canApprove(c: PoolClient, personId: string, id: string, now: number, by: Carriers): Promise<boolean> {
   const [row] = await drizzleOn(c).select().from(toolApprovals).where(eq(toolApprovals.id, id))
-  if (row === undefined) {
+  if (row?.requestedBy !== personId) {
     return false
   }
   const held = await heldBack(c, personId, [row], now, by)

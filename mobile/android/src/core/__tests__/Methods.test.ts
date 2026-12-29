@@ -210,7 +210,7 @@ const WIRED: Record<string, RegExp> = {
     /let draft = many \? self\.draft\.forSeveral : self\.draft\n[\s\S]*if many \{ notes\(link, several\) \}[\s\S]*func notes\([^\n]*\n\s+Section \{\s+Text\("Quem tiver este link entra no servidor\. Mande só para quem deve estar aqui\."\)/,
   'it takes the place of the one on screen, and of no other':
     /let link = shared\.state\?\.link\n[\s\S]*if many \{\s+SavingButton\("Criar link", busy: busy, disabled: several != nil\) \{ makeShared\(replacing: link\) \}[\s\S]*if let link \{\s+Text\("O link que está valendo para[^\n]*\s+Text\(sharedLine\(link, store\)\)[\s\S]*shared\.make\(draft, opened: opened, now: now, here: here, seen: link\)/,
-  'a lost answer is said, and heard, as no refusal': /if shared\.unsure \{ Text\(verbatim: Self\.sharedDoubt\)[\s\S]*else if shared\.unsure \{\s+AccessibilityNotification\.Announcement\(Self\.sharedDoubt\)\.post\(\)\s+\}\s+\} catch \{ store\.problem = words\(error\) \}/,
+  'a lost answer is said, and heard, as no refusal': /\n {8}\.announces\(shared\.unsure && !shared\.sending \? Self\.sharedDoubt : nil\)\n[\s\S]*if shared\.unsure \{ Text\(verbatim: Self\.sharedDoubt\)[\s\S]*try await shared\.make\([\s\S]*\} catch \{ store\.problem = words\(error\) \}/,
   'without email, one is told why there is no such link': /if shared\.state\?\.available == false \{ Text\(verbatim: needsMail\)/,
   'why it stopped is said': /if let ended = shared\.state\?\.ended \{ Text\(stopped\(ended\)\)/,
   'turning it off asks first, about the one there is now':
@@ -460,7 +460,7 @@ const FILED: Record<string, Record<string, RegExp>> = {
     'the file shared is taken out when that ends': /onDismiss: \{ if let out \{ Task \{ await ExportFile\.erase\(out, after: ExportFile\.grace\) \} \} \}\) \{ ShareSheet/,
     'nothing is saved but by a button, and in doubt only where asking again is safe': /^(?:(?!desk\.confirm\(\))[\s\S])*if desk\.repeats \{\s+Button\("Tentar de novo"\) \{ run \{ try await desk\.confirm\(\) \} \}(?:(?!desk\.confirm\(\))[\s\S])*Button \{ run \{ try await desk\.confirm\(\) \} \}(?:(?!desk\.confirm\(\))[\s\S])*$/,
     'a screen reader says the file ready, the limit, the doubt and every error':
-      /^(?![\s\S]*error = words\()[\s\S]*if let file = desk\.file \{ announce\(brings\(file\)\)[\s\S]*== \.many \{ announce\(tooMany\)[\s\S]*error = why\s+announce\(why, failed: true\)[\s\S]*onChange\(of: desk\.unsure && !desk\.sending\) \{ if \$1 \{ announce\(\[inDoubt[\s\S]*error = why\s+announce\(why, failed: true\)/,
+      /struct AgentExport: View \{(?:(?!\n\}\n)[\s\S])*if let file = desk\.file \{ announce\(brings\(file\)\)[^\n]*\n[^\n]*== \.many \{ announce\(tooMany\)[^\n]*\n {8}\.announces\(error, first: true\)\n[\s\S]*struct AgentImport: View \{(?:(?!\n\}\n)[\s\S])*onChange\(of: desk\.unsure && !desk\.sending\) \{ if \$1 \{ announce\(\[inDoubt[^\n]*\n {8}\.announces\(error, first: true\)\n/,
     'the news of the team settles a doubt': /onChange\(of: store\.agents\) \{ desk\.look\(\) \}/,
     'a cut text says so, and opens whole': /if start\.more \{ Button\("Continua: abrir o texto inteiro"\) \{ open = true \}[\s\S]*Whole\(text: text/,
     'the words of the file are plain text': /^(?![\s\S]*(?:MarkdownView|AttributedString|\bLink\())[\s\S]*Text\(verbatim: oneLine\(text\)\)/,
@@ -781,6 +781,13 @@ const KEPT: Record<string, [string, RegExp][]> = {
     ['Chat.swift', /@Entry var tabShown = true/],
     ['Chat.swift', /^(?![\s\S]*(?:UIAccessibility\.post|AccessibilityNotification))[\s\S]*\.announces\(draft\.leaveCleared \? Self\.leaveCleared : nil\)/],
   ],
+  // When its card tells is the Core's (ProposalsTests.swift). The answer can come once the person is in another tab.
+  'how a proposal ended is heard from its card on screen, or else from the notice over every tab': [
+    ['Proposals.swift', /staysToTell: \{ store\.staysToTell\(reply\.id, conversationId, thread: thread\) \}/],
+    ['Proposals.swift', /if staysToTell\(\) \{ say\(ending\.words\) \} else \{ store\.tell\(ending\.words, well: ending\.well\) \}/],
+    ['Store.swift', /func staysToTell\([^\n]*\{\n\s+showsProposals && replyBook\.staysToTell\(replyId, conversationId, thread: thread, onScreen: onScreen\)\n/],
+    ['Chat.swift', /\.onChange\(of: tabShown\) \{ if tabShown \{ store\.opened\(conversationId\) \} else \{ ReplyReader\.shared\.stop\(\); store\.closed\(conversationId\) \} \}/],
+  ],
   'a routine runs now only while an agent would do it, and a tap that comes too late says why it did not': [
     ['Store.swift', /func runs\(_ r: Routine\) -> Bool \{ canEdit\(r\) && agentsOff == nil \}/],
     ['Store.swift', /func run\(_ r: Routine\) async \{\s+await asking\.run\(r\.id\) \{ await perform\(\.runRoutine\(r\.id\), failed: String\(localized: "Não consegui rodar a rotina\."\)\) \}\s+\}/],
@@ -932,6 +939,30 @@ const KEPT: Record<string, [string, RegExp][]> = {
 
 it.each(Object.entries(KEPT))('on the iPhone, %s', (_, asks) => {
   for (const [file, how] of asks) expect(readFileSync(join(mobile, 'ios/Tucano', file), 'utf8')).toMatch(how)
+})
+
+// `announces` asks whether its tab is the one shown. These speak without asking, and none can be under another tab.
+const SPEAKS: Record<string, [number, string]> = {
+  'AgentMemories.swift': [1, 'a change to what a sheet shows'],
+  'AgentTransfer.swift': [3, 'a change to what a sheet shows'],
+  'AiAccountScreens.swift': [1, 'words that come up in a sheet'],
+  'Invites.swift': [1, 'a tap in a sheet'],
+  'Overlay.swift': [1, 'the banner over every tab'],
+  'Paused.swift': [1, '`announces` itself'],
+  'Proposals.swift': [1, 'the card of a conversation on screen'],
+  'Replies.swift': [1, 'a change to what a sheet shows'],
+  'RoutineSources.swift': [2, 'a change to what a sheet shows, and `announce` itself'],
+  'Store.swift': [1, 'the notice over every tab'],
+  'WebView.swift': [1, 'words that come up in a sheet or a cover'],
+}
+
+it('on the iPhone, nothing else speaks without asking whether its tab is shown', () => {
+  const dir = join(mobile, 'ios/Tucano')
+  const posts = readdirSync(dir).filter((file) => file.endsWith('.swift')).map((file) => {
+    const code = readFileSync(join(dir, file), 'utf8')
+    return [file, code.match(/UIAccessibility\.post\(|AccessibilityNotification\.|(?<!func )\bannounce\(/g)?.length ?? 0] as const
+  })
+  expect(Object.fromEntries(posts.filter(([, n]) => n > 0))).toEqual(Object.fromEntries(Object.entries(SPEAKS).map(([file, [n]]) => [file, n])))
 })
 
 // What goes with a conversation this person lost is the Core's to say (HistoryTests, NoticeTests). That the iPhone asks it, and with what,
