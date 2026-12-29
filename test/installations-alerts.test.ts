@@ -774,7 +774,7 @@ describe.skipIf(process.platform === "win32")("the alerts of a host", () => {
     for (const kind of ["server", "database", "site", "backup", "version"]) {
       problems[kind] = `${kind}: wrong`;
       // eslint-disable-next-line no-await-in-loop
-      await run({ acme: { ...problems } });
+      await run({ acme: { ...problems } }, 30 * MINUTE);
     }
     expect(subjects()).toStrictEqual([
       "PopOS: problem: acme (server)",
