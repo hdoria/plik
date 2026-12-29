@@ -248,13 +248,13 @@ export class PostgresComputers {
           const boxes = all.filter(({ kind }) => kind === CODE);
           const how = (standing: BoxStanding): number =>
             boxes.filter((box) => box.standing === standing).length;
-          const namesOf = (isLeaving: boolean): string[] =>
-            desks
-              .filter((one) => one.runnerId === id)
-              .filter((one) => one.isLeaving === isLeaving)
-              .map((one) => one.name);
-          const holds = namesOf(false);
-          const leaving = namesOf(true);
+          const there = desks.filter((one) => one.runnerId === id);
+          const holds = there
+            .filter(({ isLeaving }) => !isLeaving)
+            .map((one) => ({ id: one.agentId, name: one.name }));
+          const leaving = there
+            .filter(({ isLeaving }) => isLeaving)
+            .map((one) => one.name);
           return {
             connected,
             ...(holds.length > 0 ? { holds } : {}),

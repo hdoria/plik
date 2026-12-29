@@ -482,7 +482,7 @@ Leaving the page is not giving it back: control ends in two minutes, and the scr
 
 **Remove** on the page ends the key and what is running there. If the runner has files of agents' desktops, the page first lists the agents, as far as this server knows, and asks what to do with them:
 
-- **Erase the files and remove** erases them there first. It needs the runner connected, and nobody in control of one of those desktops. If anything isn't erased, the runner isn't removed.
+- **Erase the files and remove** erases them there first. It needs the runner connected, and nobody in control of one of those desktops. If another agent has files there by then, the server erases nothing, and the page shows the list again. If anything isn't erased, the runner isn't removed.
 - **Remove and leave the files** keeps them on the machine. Connect it again, even with another key, and each desktop asks whether to open with them.
 
 Then stop the program on its machine. This deletes every file kept there of the agents' desktops too, and is the way to erase them when the runner can't be connected:

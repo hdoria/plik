@@ -416,9 +416,15 @@ export class PostgresDesks {
     this.sweep(agentId);
   }
 
-  // The files of every desktop on a runner, before it is removed: all of them, or
-  // it says so. None is erased while somebody is in control of another there.
-  async eraseOn(personId: string, runnerId: string): Promise<void> {
+  // The files of the desktops on a runner, before it is removed: all of them, or
+  // it says so. None is erased while another agent than those the person agreed
+  // to has files there, or somebody is in control of one of them. One that gets
+  // there after that isn't touched.
+  async eraseOn(
+    personId: string,
+    runnerId: string,
+    agreed: readonly string[]
+  ): Promise<void> {
     const there = await transaction(this.pool, async (c) => {
       await shareAdministration(c);
       if (!(await isAdministrator(c, personId))) {
@@ -428,6 +434,9 @@ export class PostgresDesks {
       return all.filter((one) => one.runnerId === runnerId);
     });
     const kept = there.filter(({ isLeaving }) => !isLeaving);
+    if (kept.some(({ agentId }) => !agreed.includes(agentId))) {
+      throw new SaidRefusal(() => L("core.desks.others"));
+    }
     if (kept.some(({ agentId }) => isBusy(this.desks.get(agentId), personId))) {
       throw refusalOf("busy");
     }
