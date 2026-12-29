@@ -2189,6 +2189,28 @@ describe.skipIf(!browser)("the keys of the board", () => {
       });
     });
 
+    it("goes on following it where the keyboard stays with a new line after the saved words", async () => {
+      await visit("pg", async (page) => {
+        await openWater(page);
+        await page.locator(NOTES).fill("Only the garden.\n");
+        // To another window and back, as above.
+        await page.locator(NOTES).evaluate((field) => {
+          field.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+        });
+        await isSaved(page, "To do: water", "Only the garden.");
+        await settle(page);
+        await rewrite(page, { notes: NEWER_NOTES });
+        await saysNow(page, "To do: water", NEWER_NOTES);
+        await page.keyboard.type(" And the gate.");
+        await page.locator(TITLE).focus();
+        await isSaved(page, "To do: water", `${NEWER_NOTES} And the gate.`);
+        await expect(told(page)).resolves.toStrictEqual([
+          "save To do: water",
+          "save To do: water",
+        ]);
+      });
+    });
+
     it("leaves the space after a word that is saved while the person writes the next one", async () => {
       await visit("pg", async (page) => {
         await openWater(page);
@@ -2201,7 +2223,8 @@ describe.skipIf(!browser)("the keys of the board", () => {
             ?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
         });
         await isSaved(page, "Water it", "Only the front.");
-        await settle(page);
+        // The start goes only after the answer to that save: from here on the space stays by itself.
+        await isWaiting(page, 1);
         await page.keyboard.type("all");
         await expect(page.locator(TITLE).inputValue()).resolves.toBe(
           "Water it all"

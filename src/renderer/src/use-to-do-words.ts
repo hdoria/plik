@@ -1,7 +1,7 @@
 // The title and the details of the to-do open beside the board (components/Board.tsx). Only what the person writes is
 // kept here, and only until it is saved: a field with none of it shows the to-do as it is now, also when it changed on
 // another device, and only what was written is saved, for the rest to stay as that device left it.
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 
 import type { Task, TaskInput } from "../../shared/types";
@@ -27,6 +27,15 @@ const isWritten = (field: Field, { over, text }: Written): boolean =>
 const stays = (field: Field, words: Written, at: Element | null): boolean =>
   isWritten(field, words) ||
   (at === document.activeElement && words.text !== tidy(field, words.text));
+// Nothing but such a space, over what the to-do no longer says.
+const isPassed = (
+  field: Field,
+  words: Written | undefined,
+  now: string
+): boolean =>
+  words !== undefined &&
+  !isWritten(field, words) &&
+  tidy(field, words.over) !== tidy(field, now);
 // An empty title keeps the one there is.
 const toSave = ({ notes, title }: Words): Pick<Partial<TaskInput>, Field> => ({
   ...(title && isWritten("title", title) && title.text.trim() !== ""
@@ -85,6 +94,22 @@ export const useToDoWords = (
       ...(title && stays("title", title, titleRef.current) ? { title } : {}),
     });
   };
+
+  // Such a space gives way when the field changes on another device. While words are on their way, the change is theirs.
+  useLayoutEffect(() => {
+    const { notes, title } = unsaved.current;
+    const passed = {
+      notes: isPassed("notes", notes, t.notes ?? ""),
+      title: isPassed("title", title, t.title),
+    };
+    if (!saving.current && (passed.notes || passed.title)) {
+      unsaved.current = {
+        ...(notes && !passed.notes ? { notes } : {}),
+        ...(title && !passed.title ? { title } : {}),
+      };
+      setWritten(unsaved.current);
+    }
+  }, [t.notes, t.title]);
 
   const send = async (): Promise<boolean> => {
     const sent = toSave(unsaved.current);

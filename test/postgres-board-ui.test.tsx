@@ -623,7 +623,7 @@ describe('the board on PostgreSQL', () => {
       expect(of('saveTask')).toStrictEqual([])
     })
 
-    it('goes on following it with the keyboard in a field whose words were put back', async () => {
+    it('goes on following it in a field whose words were put back and that was not left', async () => {
       await type(notesField(), 'Só o térreo. E')
       await type(notesField(), 'Só o térreo.')
       await elsewhere({ title: NEWER, notes: NEWER_NOTES })
@@ -631,6 +631,18 @@ describe('the board on PostgreSQL', () => {
       await type(notesField(), 'Só o jardim.')
       await close()
       expect(of('saveTask')).toStrictEqual([{ task: { id: 't1', title: NEWER, notes: 'Só o jardim.' } }])
+    })
+
+    it('follows it in a field with only a space or a new line more, and leaves them while that field stays the same', async () => {
+      await type(titleField(), 'Tarefa t1 ')
+      await type(notesField(), 'Só o térreo.\n')
+      await elsewhere({ title: NEWER })
+      expect(shows()).toStrictEqual([NEWER, 'Só o térreo.\n'])
+      await elsewhere({ notes: NEWER_NOTES })
+      expect(shows()).toStrictEqual([NEWER, NEWER_NOTES])
+      await type(notesField(), `${NEWER_NOTES} E o portão.`)
+      await close()
+      expect(of('saveTask')).toStrictEqual([{ task: { id: 't1', title: NEWER, notes: `${NEWER_NOTES} E o portão.` } }])
     })
 
     it('keeps the words that could not be saved, whatever it says by then', async () => {
