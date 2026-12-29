@@ -34,7 +34,7 @@ struct SummarySheet: View {
                 if let error { Section { Text(error).foregroundStyle(Theme.danger) } }
             }
             .scrollContentBackground(.hidden).background(Theme.bg)
-            .navigationTitle(threadRoot == nil ? "Resumo da conversa" : "Resumo da thread").navigationBarTitleDisplayMode(.inline)
+            .sheetTitle(threadRoot == nil ? String(localized: "Resumo da conversa") : String(localized: "Resumo da thread"))
             .discardGuard(dirty: open.map { $0.text != text } ?? false, busy: busy || summarizing)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {

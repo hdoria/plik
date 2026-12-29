@@ -182,6 +182,7 @@ export function Sheet({
   working = null,
   onConfirm = () => {},
   dismissable = true,
+  titleScrolls = false,
   children,
   testID,
 }: {
@@ -200,6 +201,8 @@ export function Sheet({
   working?: string | null;
   onConfirm?: () => void;
   dismissable?: boolean;
+  /** Its content begins with `WholeTitle`: a name as long as someone wrote it goes up with the rest, over the keyboard too. */
+  titleScrolls?: boolean;
   children?: ReactNode;
   testID?: string;
 }) {
@@ -307,21 +310,23 @@ export function Sheet({
             {/* What the shorter action lacks goes on its side, for the title to be in the middle of the bar, and gives way first. */}
             <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: TITLE_ROOM, flexDirection: 'row', justifyContent: 'center', paddingRight: twoLines ? 12 : 0 }}>
               <View style={{ flexShrink: 1, width: Math.max(0, confirmRoom.width - cancelWidth) }} />
-              <Text accessibilityRole="header" numberOfLines={1} ellipsizeMode="tail" style={[body(17, 'bold'), { color: T.text }]}>
-                {title}
-              </Text>
-              <View style={{ flexShrink: 1, width: Math.max(0, cancelWidth - confirmRoom.width) }} />
-              {/* Never seen nor read: the same words in the same room, which take a second line when the title is cut. */}
-              {larger ? (
-                <Text
-                  aria-hidden
-                  importantForAccessibility="no-hide-descendants"
-                  onTextLayout={(e) => setCut(e.nativeEvent.lines.length > 1)}
-                  style={[body(17, 'bold'), { position: 'absolute', left: 0, right: twoLines ? 12 : 0, opacity: 0 }]}
-                >
+              <View style={{ flexShrink: 1 }}>
+                <Text accessibilityRole="header" numberOfLines={1} ellipsizeMode="tail" style={[body(17, 'bold'), { color: T.text }]}>
                   {title}
                 </Text>
-              ) : null}
+                {/* Never seen or read: the same words with exactly the same width as the title. */}
+                {larger ? (
+                  <Text
+                    aria-hidden
+                    importantForAccessibility="no-hide-descendants"
+                    onTextLayout={(e) => setCut(e.nativeEvent.lines.length > 1)}
+                    style={[body(17, 'bold'), { position: 'absolute', left: 0, right: 0, opacity: 0 }]}
+                  >
+                    {title}
+                  </Text>
+                ) : null}
+              </View>
+              <View style={{ flexShrink: 1, width: Math.max(0, cancelWidth - confirmRoom.width) }} />
             </View>
             {/* The spinner keeps the room of the word it replaces: nothing moves while it runs. */}
             <View
@@ -332,6 +337,11 @@ export function Sheet({
             </View>
           </View>
         </View>
+        {larger && cut && !titleScrolls ? (
+          <ScrollView style={{ flexGrow: 0, maxHeight: Math.max(0, (height - insets.top - keyboard) / 3) }} keyboardShouldPersistTaps="handled">
+            <TitleInFull title={title} style={{ paddingTop: 4, paddingBottom: 12 }} />
+          </ScrollView>
+        ) : null}
         <CutTitle.Provider value={larger && cut ? title : null}>
           <View style={{ flex: 1 }}>{children}</View>
         </CutTitle.Provider>
@@ -344,14 +354,15 @@ export function Sheet({
 /** The sheet's title, while its bar shows only the start of it. */
 const CutTitle = createContext<string | null>(null);
 
-/**
- * The title of the sheet it is the first thing in, whole, when the bar has no room for it. TalkBack already reads it whole
- * there, so it doesn't stop here to read it again.
- */
+/** The title of a sheet that has `titleScrolls`, whole, when the bar has no room for it: the first thing in what scrolls. */
 export function WholeTitle({ style }: { style?: StyleProp<ViewStyle> }) {
-  const T = useTheme();
   const title = useContext(CutTitle);
-  if (title === null) return null;
+  return title === null ? null : <TitleInFull title={title} style={style} />;
+}
+
+/** The words the bar cut. TalkBack already reads them whole there, so it doesn't stop here to read them again. */
+function TitleInFull({ title, style }: { title: string; style?: StyleProp<ViewStyle> }) {
+  const T = useTheme();
   return (
     <View aria-hidden importantForAccessibility="no-hide-descendants" style={[{ alignSelf: 'stretch', paddingHorizontal: 20 }, style]}>
       <Text style={[body(17, 'bold'), { color: T.text }]}>{title}</Text>

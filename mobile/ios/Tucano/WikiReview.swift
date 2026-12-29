@@ -149,7 +149,8 @@ struct WikiChangeScreen: View {
         if waiting, let out {
             ContentUnavailableView(out, systemImage: "lock").frame(maxWidth: .infinity, maxHeight: .infinity).background(Theme.bg)
                 .navigationTitle("Mudança").navigationBarTitleDisplayMode(.inline)
-        } else if over { WikiChangesScreen(decided: true) } else { one }
+                .lineNotice(at: .bottom)
+        } else if over { WikiChangesScreen(decided: true).lineNotice(at: .bottom) } else { one }
     }
 
     /// It was brought to who decides it: not to who no longer does.
@@ -183,6 +184,7 @@ struct WikiChangeScreen: View {
         .background(Theme.bg)
         .navigationTitle(change?.pages.first ?? String(localized: "Mudança"))
         .navigationBarTitleDisplayMode(.inline)
+        .lineNotice(at: .bottom)
         .safeAreaInset(edge: .bottom) {
             if let c = WikiChange.stillWaiting(change) {
                 HStack(spacing: 12) {

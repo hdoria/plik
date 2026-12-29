@@ -62,6 +62,11 @@ export const Route = {
     return r?.kind === 'chat' || r?.kind === 'thread'
   },
 
+  /** Something of its own stays at its bottom, over the tab bar or in its place: it says how the line is by itself (LineNotice). */
+  hasOwnBottom(r: Route): boolean {
+    return Route.isConversation(r) || r.kind === 'wikiChange'
+  },
+
   /** The area the screen belongs to, which this server may not have. null: every server has it, or it asks by itself. */
   area(r: Route): Area | null {
     switch (r.kind) {

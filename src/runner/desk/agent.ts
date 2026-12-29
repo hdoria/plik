@@ -74,6 +74,7 @@ export type Answer =
   | { did: "yes"; files: FolderSaid };
 
 export interface Body {
+  file: (name: string) => Promise<boolean>;
   files: () => Promise<FolderSaid>;
   // Once what is in front has done what it had to, or `ms` went by.
   rest: (ms: number) => Promise<void>;
@@ -340,14 +341,11 @@ export class Agent {
     file,
     words,
   }: Extract<AgentAsk, { do: "open" }>): Promise<Did> {
-    if (file !== undefined) {
-      const { files } = await this.body.files();
-      const isThere = files.some(
-        ({ isFolder, name }) => name === file && !isFolder
-      );
-      if (!isThere || words.length === 0) {
-        return "missing";
-      }
+    if (
+      file !== undefined &&
+      (words.length === 0 || !(await this.body.file(file)))
+    ) {
+      return "missing";
     }
     if (!this.goes()) {
       return "changed";

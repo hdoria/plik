@@ -11,6 +11,7 @@ import { limitError, paramsError } from '../../shared/rpc-shapes'
 import type { Method, Params } from '../../shared/rpc'
 import type { InviteInfo, Person } from '../../shared/types'
 import type { PostgresChat, SendParams } from './chat'
+import type { LargePage } from './history'
 import type { PostgresPeople } from './people'
 import { readAttachments } from './attachments'
 import { Refusal } from './refusal'
@@ -86,21 +87,21 @@ function archiveParams(params: unknown): Params<'archiveThread'> {
 // a page further back, a thread, the search's hits, or nothing once the change committed. A refusal rejects with
 // a Refusal (src/core/postgres/refusal.ts), whose words a page may show; a failure of the database rejects with
 // its own error, for the server's log only.
-export async function answerRpc(chat: PostgresChat, person: Pick<Person, 'id'>, method: string, params: unknown, now = Date.now()): Promise<unknown> {
+export async function answerRpc(chat: PostgresChat, person: Pick<Person, 'id'>, method: string, params: unknown, now = Date.now(), large?: LargePage): Promise<unknown> {
   checkChatRequest(method, params)
   switch (method) {
     case 'snapshot':
       return chat.snapshot(person)
     case 'olderMessages': {
       const { conversationId, before, through, reopening } = params as Params<'olderMessages'>
-      return chat.olderMessages(person, { conversationId, before: exactTime(before), ...(through !== undefined ? { through } : {}), reopening: reopening === true })
+      return chat.olderMessages(person, { conversationId, before: exactTime(before), ...(through !== undefined ? { through } : {}), reopening: reopening === true }, large)
     }
     case 'archiveThread': {
       await chat.archiveThread(person, archiveParams(params))
       return
     }
     case 'threadMessages':
-      return chat.threadMessages(person, { rootId: (params as Params<'threadMessages'>).rootId })
+      return chat.threadMessages(person, { rootId: (params as Params<'threadMessages'>).rootId }, large)
     case 'searchMessages': {
       const { q, conversationId } = params as Params<'searchMessages'>
       return chat.searchMessages(person, { q, ...(conversationId !== undefined ? { conversationId } : {}) }, now)

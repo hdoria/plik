@@ -21,7 +21,7 @@ struct RoutineEditor: View {
     private var choice: RoutineChoice? { start == nil ? nil : form.chosen(fields, isChannel: isChannel) }
     /// The name it has now, not the one being typed.
     private var nameNow: String { store.routines.first { $0.id == existing?.id }?.name ?? existing?.name ?? "" }
-    private let dayNames = Calendar.current.veryShortWeekdaySymbols // Sunday first, in the app's language
+    private var dayNames: [String] { Spoken.shared.calendar.veryShortWeekdaySymbols } // Sunday first, in the app's language
 
     var body: some View {
         NavigationStack {
@@ -43,7 +43,7 @@ struct RoutineEditor: View {
                 if form.keepsSchedule {
                     Section("Quando") {
                         Text("Este agendamento avançado será mantido. Para alterar os horários, abra a página completa, em Você.").font(.callout)
-                        if let at = form.nextRun(fields) { Text(Date(timeIntervalSince1970: at / 1000).formatted()) }
+                        if let at = form.nextRun(fields) { Text(Date(timeIntervalSince1970: at / 1000).said()) }
                     }
                 } else {
                     Section("Quando") {
@@ -66,7 +66,7 @@ struct RoutineEditor: View {
                             VStack(alignment: .leading, spacing: 5) {
                                 Text("Previsão no horário local").font(.subheadline.weight(.semibold))
                                 ForEach(RoutineClock.upcoming(days: fields.days, minutes: fields.time, once: fields.once), id: \.self) { date in
-                                    Text(date.formatted(.dateTime.weekday().day().month().hour().minute()))
+                                    Text(date.said(.dateTime.weekday().day().month().hour().minute()))
                                 }
                             }.font(.callout).foregroundStyle(Theme.text2)
                         }
@@ -80,7 +80,7 @@ struct RoutineEditor: View {
                 }
             }
             .scrollContentBackground(.hidden).background(Theme.bg)
-            .navigationTitle(existing == nil ? "Nova rotina" : "Rotina").navigationBarTitleDisplayMode(.inline)
+            .sheetTitle(existing == nil ? String(localized: "Nova rotina") : String(localized: "Rotina"))
             .routineSources($sources, of: existing, choice: choice)
             .discardGuard(dirty: start != nil && fields != start, busy: busy)
             .toolbar {

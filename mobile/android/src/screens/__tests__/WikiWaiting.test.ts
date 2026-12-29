@@ -74,7 +74,7 @@ beforeEach(() => {
     return server.find((c) => c.id === id)!
   }
   phone.store = {
-    phase: 'live', isAdmin: true, wikiRevision: 0, tell: told,
+    phase: 'live', isAdmin: true, wikiRevision: 0, tell: told, agents: [], server: { pin: null },
     launch: (work: () => Promise<unknown>) => void work(),
     wikiChange: (id: string) => answer(() => server.find((c) => c.id === id) ?? null),
     wikiChanges: (state: string) => answer(() => inState(state)),
@@ -280,6 +280,20 @@ describe('a change opened from what needs this person', () => {
     }
   })
 
+  // The app leaves how the line is to the screen of a change, also when something else took the change's place on it.
+  test.each([
+    ['the change', 'a', {}, 1],
+    ['the ones that still wait', 'c', {}, 1],
+    ['why it is not shown any more', 'a', { isAdmin: false }, 1],
+    ['the list of the wiki, where the app says it', null, {}, 0],
+  ])('without a line, says so over %s', async (_what, id, now, times) => {
+    const place = id === null ? h(WikiChangesScreen) : screen(id)
+    const said = async (): Promise<string[]> => texts(await shown(place)).filter((x) => x === 'Sem conexão: tentando de novo')
+    expect(await said()).toEqual([])
+    Object.assign(phone.store, now, { phase: 'offline' })
+    expect(await said()).toHaveLength(times)
+  })
+
   test('takes no decision from the second tap of a double one on its line', async () => {
     const all = await shown(screen('a'))
     now += 200
@@ -322,7 +336,7 @@ test('the iPhone asks the same of its core', () => {
   const review = swift('WikiReview')
   expect(review).toContain('let waits = WikiChange.stillWaiting(c) != nil\n        if waiting, !waits { over = true; return }')
   expect(review.split('guard mine == loads else { return }')).toHaveLength(3)
-  expect(review).toContain('if over { WikiChangesScreen(decided: true) } else { one }')
+  expect(review).toContain('if over { WikiChangesScreen(decided: true).lineNotice(at: .bottom) } else { one }')
   expect(review).toContain('asked == "pending" ? try await store.waitingWikiChanges()')
   expect(review).toContain('if waiting, let out {')
   expect(review).toContain('store.phase == .signedOut ? "O acesso a este servidor não vale mais" : !store.isAdmin ? "Só quem administra decide as mudanças da wiki." : nil')

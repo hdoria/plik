@@ -179,12 +179,15 @@ const lineWith = (bytes: number) => {
     ended: false,
     less: [] as (() => void)[],
     lessBytes: 0,
+    more: 0,
     muted: false,
     open: (): boolean => line.socket,
     over: [] as (() => void)[],
     overdue: 0,
     running: 0,
     slow: false,
+    // Says how large the answer of each call that ran will be.
+    sizes: [] as ((bytes: number) => void)[],
     // Whether its socket is open.
     socket: true,
     unsent: (): number => line.bytes,
@@ -196,8 +199,9 @@ const lineWith = (bytes: number) => {
       room,
       {
         atOnce,
-        go: (done) => {
+        go: (done, counts) => {
           line.answered += 1;
+          line.sizes.push(counts);
           if (line.slow) {
             line.over.push(done);
           } else {
@@ -456,6 +460,82 @@ describe("the calls that run on a line", () => {
 // The clocks that keep the process open: no other is listed.
 const clocks = (): number =>
   process.getActiveResourcesInfo().filter((name) => name === "Timeout").length;
+
+describe("a call whose size is known while it runs", () => {
+  it("counts for that size on its line until it is answered", () => {
+    const { call, line } = lineWith(0);
+    line.slow = true;
+    call();
+    line.sizes[0]?.(room.lineBytes);
+    call();
+    expect(line).toMatchObject({ answered: 1, running: 1 });
+
+    line.over[0]?.();
+    expect(line).toMatchObject({ answered: 2, more: 0, running: 1 });
+  });
+
+  it("leaves room for the others up to the line's ceiling", () => {
+    const { call, line } = lineWith(0);
+    line.slow = true;
+    call();
+    line.sizes[0]?.(room.lineBytes - 1);
+    call();
+    call();
+    expect(line).toMatchObject({ answered: 2, running: 2 });
+  });
+
+  it("admits calls that fit after a revised estimate shrinks", () => {
+    const { call, line } = lineWith(0);
+    line.slow = true;
+    call();
+    line.sizes[0]?.(room.lineBytes);
+    call();
+    call();
+    expect(line.answered).toBe(1);
+
+    line.sizes[0]?.(room.lineBytes - 1);
+    expect(line).toMatchObject({ answered: 2, more: 49, running: 2 });
+  });
+
+  it("uses a revised estimate that grows and ignores revisions after expiry", () => {
+    const { call, line } = lineWith(0);
+    line.slow = true;
+    call();
+    line.sizes[0]?.(room.lineBytes - 1);
+    line.sizes[0]?.(room.lineBytes);
+    line.clock = room.callMs - room.lineWaitMs + 1;
+    vi.advanceTimersByTime(line.clock);
+    call();
+    expect(line).toMatchObject({ answered: 1, more: 50 });
+
+    vi.advanceTimersByTime(room.callMs - line.clock);
+    line.sizes[0]?.(room.lineBytes);
+    line.sizes[0]?.(1);
+    expect(line).toMatchObject({ answered: 2, more: 0, overdue: 1 });
+  });
+
+  it("counts for no less than any other call", () => {
+    const { call, line } = lineWith(0);
+    line.slow = true;
+    call();
+    line.sizes[0]?.(1);
+    expect(line.more).toBe(0);
+  });
+
+  it("holds back none once it ran as long as a call counts, also when its size is known only then", () => {
+    const { call, line } = lineWith(0);
+    line.slow = true;
+    call();
+    line.sizes[0]?.(room.lineBytes);
+    vi.advanceTimersByTime(room.callMs);
+    line.sizes[0]?.(room.lineBytes);
+    call();
+    expect(line).toMatchObject({ answered: 2, more: 0, overdue: 1 });
+
+    line.over[0]?.();
+    expect(line).toMatchObject({ more: 0, overdue: 0, running: 1 });
+  });
+});
 
 describe("the clock of a call that runs", () => {
   it("counts it no more once it ran as long as one may, and lets on one that waits", () => {

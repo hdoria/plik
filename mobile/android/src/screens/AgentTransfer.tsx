@@ -10,7 +10,7 @@ import type { Agent } from '../core/Models'
 import { AgentFace } from '../ui/Components'
 import { BigButton, GroupLabel, Icons, SoftButton, card } from '../ui/Design'
 import { t, tp } from '../ui/L10n'
-import { Sheet } from '../ui/Scaffolds'
+import { Sheet, WholeTitle } from '../ui/Scaffolds'
 import { body, useTheme } from '../ui/Theme'
 import { effortName } from './AgentEditor'
 import { FormColumn, FormError, FormSection, FormSheet, FormToggle, SmallButton, rememberHaptics } from './TeamKit'
@@ -330,11 +330,12 @@ function Whole({ text, title, onDismiss }: { text: string; title: string; onDism
   const T = useTheme()
   const [parts] = useState(() => pieces(text))
   return (
-    <Sheet onDismiss={onDismiss} title={oneLine(title)} cancel={t('Voltar')}>
+    <Sheet onDismiss={onDismiss} title={oneLine(title)} cancel={t('Voltar')} titleScrolls>
       <FlatList
         data={parts}
         keyExtractor={(_, i) => String(i)}
         contentContainerStyle={{ padding: 20 }}
+        ListHeaderComponent={<WholeTitle style={{ paddingHorizontal: 0, paddingBottom: 12 }} />}
         renderItem={({ item }) => <Text selectable style={[body(14), { color: T.text }]}>{item.replace(/\n$/, '')}</Text>}
       />
     </Sheet>

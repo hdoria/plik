@@ -90,6 +90,7 @@ export const digestStringAsync = async (how: string, text: string): Promise<stri
 export const getLocales = (): { languageCode: string; languageTag: string; decimalSeparator: string }[] => [
   { languageCode: 'pt', languageTag: 'pt-BR', decimalSeparator: ',' },
 ]
+export const getCalendars = (): { uses24hourClock: boolean }[] => [{ uses24hourClock: true }]
 
 export const Platform = { OS: 'android' }
 export const AndroidImportance = { NONE: 0, HIGH: 4 }
