@@ -139,7 +139,9 @@ const refuseKey = async (
   });
 };
 // The page loses its next request to save a key, before or after the server got
-// it. Gives how many the page sent since.
+// it. Gives how many the page sent since. The route stays, and lets the rest
+// through: taken away with a request on its way, Playwright handles that one
+// twice and fails the run.
 const loseKey = async (
   page: Page,
   reaches: "after" | "before"
@@ -530,7 +532,6 @@ describe.skipIf(!ready)("AI providers in the browser on PostgreSQL", () => {
     await closed(owner);
     await claude.getByText("Chave terminada em AA11").waitFor();
     expect(never()).toBe(2);
-    await owner.unroute("**/rpc?*");
     // And loses it after: the dialog finds the key there, and closes by itself.
     const once = await loseKey(owner, "after");
     await claude.getByRole("button", { name: "Trocar chave" }).click();
@@ -539,7 +540,6 @@ describe.skipIf(!ready)("AI providers in the browser on PostgreSQL", () => {
     await closed(owner);
     await claude.getByText("Chave terminada em BB22").waitFor();
     expect(once()).toBe(1);
-    await owner.unroute("**/rpc?*");
 
     // Removed: the agent stops and says so, and no other provider takes over.
     await row(owner, "gemini").getByRole("button", { name: "Remover" }).click();
