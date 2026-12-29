@@ -567,12 +567,12 @@ function Cards({ choice, choose, declined, deletions, doubts, erased, kept, onDo
   const opens = (card: keyof Opened, came: boolean): void => {
     setOpened((now) => (now[card] === undefined ? { ...now, [card]: came } : now))
   }
-  // It can mean the reader lost access. Clear both cards, including already loaded pages.
   const clear = (): void => {
     setRemoved(null)
     setFresh(false)
     setSaid('')
   }
+  // It can mean the reader lost access. Clear both cards, including already loaded pages.
   const refuse = (what: NonNullable<Lost>): void => {
     setUnreadable(what === 'read')
     clear()
