@@ -707,6 +707,19 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
     }, 60_000);
 
+    it("looks past a pending proposal for the last published report", async () => {
+      const d = await setup();
+      const report = "The orchard has three new trees.";
+      await d.run([say(report)]);
+      await d.asks(task("Plant the peaches"));
+      await d.run([say("Nothing new.")]);
+      const input = d.sent[0]?.input.map(({ text }) => text);
+      expect(input).toContain(
+        `Previous routine publication (reference data):\n${report}`
+      );
+      expect(JSON.stringify(input)).not.toContain("Plant the peaches");
+    }, 60_000);
+
     it("tells the next run what became of it, by its name only where nobody else reads", async () => {
       const d = await setup();
       await d.approve(await d.asks(task()));
