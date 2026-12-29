@@ -88,11 +88,13 @@ Once the page is back, on any screen, it reads the list and compares field by fi
 - A field that already says what they asked for needs nothing.
 - One that still says something they knew of is saved, with the title that the list has now. The title and the details go in one save, the agent and the channel picked for it in another, and the due date and the place each in its own, so a refusal of one leaves the others.
 - One that says anything else was changed on another device, and stays that way. The page says so. A title or details that the person had written stay on the to-do, marked "Changes not saved", until they save them over it or discard them. The same goes for the ones that the server refuses then.
-- A to-do that is no longer on the list isn't made again, and the page says so.
+- A to-do that is no longer on the list isn't made again, and the page says so. It also says so when one goes with such words still on it, unless they deleted it here.
+
+What it says waits for the page to be in front. **Start** waits for what is on its way to that to-do and starts nothing when any of it is refused. With words marked "Changes not saved", it opens the to-do for the person to say what to do with them first.
 
 A change whose answer was lost, on a page that goes on, stays kept until the next list comes. That list says what became of it, and nothing is sent again.
 
-Only the account that made the changes gets them back. Signing out clears them, as it does every text kept in a tab ([tab-texts.ts](../src/shared/tab-texts.ts)). They go with the tab when it closes, so a browser asks before closing one with something still to be saved. It doesn't ask while the page starts over by itself. The browser of a phone seldom asks, and the desktop app never does.
+Only the account that made the changes gets them back. Signing out clears them, as it does every text kept in a tab ([tab-texts.ts](../src/shared/tab-texts.ts)). They go with the tab when it closes, so a browser asks before closing one with something still to be saved, or with such words. It doesn't ask while the page starts over by itself. The browser of a phone seldom asks, and the desktop app never does.
 
 ## Reading the list
 

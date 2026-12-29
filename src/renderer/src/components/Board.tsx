@@ -16,7 +16,7 @@ import { call } from '../rpc'
 import { dropRepeats } from '../held-key'
 import { saveTaskOnce } from '../made-once'
 import { isRepeat, ownClick } from '../repeat-click'
-import { dropToDo, forgetToDo, latestToDo, saveToDo, takesTask, useLeftWords, useToDos, wantToDo } from '../to-do-saves'
+import { dropToDo, hasLeftWords, isToDoSaved, latestToDo, removeToDo, saveToDo, takesTask, useLeftWords, useToDos, wantToDo } from '../to-do-saves'
 import type { Wants } from '../to-do-saves'
 import { cardAt, useBoardFocus } from '../use-board-focus'
 import { PRESS_SLACK, useCardPress } from '../use-card-press'
@@ -372,7 +372,17 @@ export function BoardPage(): ReactNode {
     try {
       // Changed just before, it starts with that, or not at all when any of it couldn't be saved.
       const changed = await changes.current.get(asked.id)
-      if (changed?.went === false) {
+      if (changed?.went === false || !(await isToDoSaved(asked))) {
+        return
+      }
+      // Words of it that couldn't be saved would go with it: they say first what to do with them.
+      if (hasLeftWords(asked.id)) {
+        if (open === `t:${asked.id}`) {
+          root.current?.querySelector<HTMLElement>('.tb-clash')?.focus()
+        } else {
+          mark(`t:${asked.id}`)
+          setOpen(`t:${asked.id}`)
+        }
         return
       }
       const kept = await leftAs(asked)
@@ -844,8 +854,9 @@ export function BoardPage(): ReactNode {
       {openTask && <TaskPanel key={openTask.id} t={openTask} team={team} conversations={conversations} leave={leaveTask} canSave={canSave} canStart={canStart} {...(agentsOff === undefined ? {} : { agentsOff })} starting={starting.has(openTask.id)} onClose={() => setOpen(null)} save={async (wants) => await save(openTask, wants)} change={(wants) => void change(openTask, wants)} onStart={(t) => void start(t)} onRemove={serves('removeTask') ? async (t) => {
         setOpen(null)
         try {
-          await call('removeTask', { id: t.id })
-          forgetToDo(t.id)
+          await removeToDo(t.id, async () => {
+            await call('removeTask', { id: t.id })
+          })
         } catch (e) {
           toast(e instanceof Error && e.message ? e.message : L('ui.board.couldntDeleteTheTask'))
         }

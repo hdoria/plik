@@ -41,6 +41,8 @@ export type ToDoTexts = Pick<Wants, "notes" | "title">;
 
 // One change, from the moment it is made until the server answers.
 interface Ask {
+  // Once it goes to the server, until that answers.
+  done?: Promise<unknown>;
   // The answer never came: it may be saved or not, and the next list says which.
   isLost: boolean;
   readonly wants: Wants;
@@ -48,21 +50,33 @@ interface Ask {
 // What this person knows of each field that isn't saved: what it said when they changed it, and what they sent, which
 // the server may have. Anything else there came from another device.
 type Known = Partial<Record<Field, unknown[]>>;
+// The open to-do that words are written in (use-to-do-words.ts). One that was left goes on until they are saved, and
+// the same to-do may be open again by then.
+export interface Panel {
+  account: string;
+  isGone: boolean;
+}
 interface Line {
   asks: Ask[];
   // It came back with the page, and wasn't compared with the list yet.
   isBack: boolean;
   known: Known;
+  // Where `rest` is being written.
+  panel?: Panel;
   // Not asked for yet: what is being written, or what came back with the page.
   rest: Wants;
   task: Task;
   // The last one that goes to the server, or went.
   turn: Promise<unknown> | undefined;
 }
+// What they wrote in a to-do and couldn't be saved, until they say what to do with it, and what the to-do is called.
+interface Left {
+  texts: ToDoTexts;
+  title: string;
+}
 interface Held {
   account: string;
-  // What they wrote and couldn't be saved, by to-do, until they say what to do with it.
-  aside: ReadonlyMap<string, ToDoTexts>;
+  aside: ReadonlyMap<string, Left>;
   lines: Map<string, Line>;
 }
 
@@ -222,7 +236,7 @@ const startsOver = (): void => {
 const store = (): void => {
   const { account, aside, lines } = mine;
   const unsaved: Record<string, unknown> = {};
-  let waits = false;
+  let waits = aside.size > 0;
   for (const [id, line] of lines) {
     const wants = wantsOf(line);
     if (fieldsOf(wants).length === 0) {
@@ -272,6 +286,13 @@ const readWants = (v: unknown): Wants => {
     ...(typeof title === "string" ? { title } : {}),
   };
 };
+const readLeft = (v: unknown): Left => {
+  const { texts, title } = isObject(v) ? v : {};
+  return {
+    texts: textsOf(readWants(texts)),
+    title: typeof title === "string" ? title : "",
+  };
+};
 const readKnown = (v: unknown): Known => {
   const known: Known = {};
   for (const field of FIELDS) {
@@ -311,7 +332,7 @@ const readTab = (account: string): Held => {
     const unsaved = isObject(kept.unsaved) ? Object.entries(kept.unsaved) : [];
     return {
       account,
-      aside: new Map(aside.map(([id, v]) => [id, textsOf(readWants(v))])),
+      aside: new Map(aside.map(([id, v]) => [id, readLeft(v)])),
       lines: new Map(unsaved.map(([id, v]) => [id, readLine(id, v)])),
     };
   } catch {
@@ -352,6 +373,17 @@ const know = (line: Line, field: Field, value: unknown): void => {
   if (!known.some((v) => same(field, v, value))) {
     line.known[field] = [...known, value ?? null];
   }
+};
+
+// Words that the to-do says already have nothing left to save, unless others are still on their way to it.
+const dropSaid = (line: Line, now: Task): void => {
+  const { asks, rest } = line;
+  line.rest = only(
+    rest,
+    (field) =>
+      asks.some(({ wants }) => wants[field] !== undefined) ||
+      !same(field, rest[field], now[field])
+  );
 };
 
 // ---------- saving ----------
@@ -397,8 +429,12 @@ const sendNow = async (
     return undefined;
   }
   const to = inputOf(latestToDo(t), ask.wants);
+  // The title that only goes along may be another device's, which this person hasn't seen under what they write.
+  const theirs = fieldsOf(to).filter(
+    (field) => field !== "title" || ask.wants.title !== undefined
+  );
   const waiting = wantsOf(line);
-  for (const field of fieldsOf(to)) {
+  for (const field of theirs) {
     if (waiting[field] !== undefined) {
       know(line, field, to[field]);
     }
@@ -410,7 +446,7 @@ const sendNow = async (
       return undefined;
     }
     answered(kept);
-    for (const field of fieldsOf(to)) {
+    for (const field of theirs) {
       if (line.known[field]) {
         line.known[field] = [kept[field] ?? null];
       }
@@ -428,6 +464,7 @@ const sendNow = async (
       void loadTasks();
     } else {
       line.asks = line.asks.filter((a) => a !== ask);
+      dropSaid(line, latestToDo(t));
     }
     store();
     throw error;
@@ -451,70 +488,133 @@ export const saveToDo = async (
     return await sendNow(t, line, ask);
   })();
   line.turn = turn;
+  ask.done = turn;
   return await turn;
 };
 
-// What is written in the open to-do and not saved, at every letter. `over` is what each field said before.
-export const keepToDoWords = (t: Task, words: ToDoTexts, over: Wants): void => {
-  if (fieldsOf(words).length === 0 && !held().lines.has(t.id)) {
+// For a to-do to start with all that was asked of it, once what is on its way was answered: whether all was saved. It
+// may be on its way since before the board was open, or the page.
+export const isToDoSaved = async (t: Task): Promise<boolean> => {
+  const asks = held().lines.get(t.id)?.asks ?? [];
+  const going = asks.flatMap(({ done, isLost }) =>
+    done && !isLost ? [done] : []
+  );
+  if (going.length === 0) {
+    return true;
+  }
+  const came = await Promise.allSettled(going);
+  return (
+    came.every(({ status }) => status === "fulfilled") && (await isToDoSaved(t))
+  );
+};
+
+// What is written in the open to-do and not saved, at every letter. `over` is what each field said before. What was
+// written since in the same to-do, open again, isn't for the one that was left to change.
+export const keepToDoWords = (
+  t: Task,
+  words: ToDoTexts,
+  over: Wants,
+  panel: Panel
+): void => {
+  const { account, lines } = held();
+  const before = lines.get(t.id);
+  const isNone = fieldsOf(words).length === 0;
+  const isOthers = before?.panel !== undefined && before.panel !== panel;
+  if ((isNone && !before) || (isOthers && (isNone || panel.isGone))) {
     return;
   }
   const line = lineOf(t);
   for (const field of fieldsOf(words)) {
     know(line, field, over[field]);
   }
+  panel.account = account;
+  line.panel = panel;
   line.rest = words;
-  store();
-};
-
-// It is on the board no more, and nothing of it is left to save.
-export const forgetToDo = (id: string): void => {
-  held().lines.delete(id);
   store();
 };
 
 // ---------- what couldn't be saved, for the person to say ----------
 
-const setAside = (id: string, texts: ToDoTexts): void => {
+const setAside = (id: string, texts: ToDoTexts, title = ""): void => {
   const aside = new Map(held().aside);
   if (fieldsOf(texts).length === 0) {
     aside.delete(id);
   } else {
-    aside.set(id, texts);
+    aside.set(id, { texts, title });
   }
   mine.aside = aside;
   store();
   changed();
 };
-const addAside = (id: string, texts: ToDoTexts): void => {
-  setAside(id, { ...held().aside.get(id), ...texts });
+const addAside = ({ id, title }: Task, texts: ToDoTexts): void => {
+  setAside(id, { ...held().aside.get(id)?.texts, ...texts }, title);
 };
 export const dropLeftWords = (id: string): void => {
   setAside(id, NOTHING);
 };
 // Out of the to-do with words in it that couldn't be saved: there is no field left to show them.
-export const leaveWords = (t: Task, words: ToDoTexts): void => {
-  if (!signedOut) {
-    addAside(t.id, words);
-    keepToDoWords(t, NOTHING, NOTHING);
+export const leaveWords = (t: Task, words: ToDoTexts, panel: Panel): void => {
+  if (!signedOut && panel.account === held().account) {
+    addAside(latestToDo(t), words);
+    keepToDoWords(t, NOTHING, NOTHING, panel);
   }
 };
-export const useLeftWords = (): ReadonlyMap<string, ToDoTexts> =>
+export const hasLeftWords = (id: string): boolean => held().aside.has(id);
+export const useLeftWords = (): ReadonlyMap<string, Left> =>
   useSyncExternalStore(
     listen,
     () => mine.aside,
     () => mine.aside
   );
 
+// They delete a to-do, with all that is left to save of it. If it can't be, that stays as it was.
+const deleting = new Set<string>();
+export const removeToDo = async (
+  id: string,
+  remove: () => Promise<unknown>
+): Promise<void> => {
+  deleting.add(id);
+  try {
+    await remove();
+    held().lines.delete(id);
+    dropLeftWords(id);
+  } finally {
+    deleting.delete(id);
+  }
+};
+
 // ---------- once the page is back ----------
+
+// A toast goes by itself after a moment, and the page starts over also out of sight: it is said once someone is there,
+// unless the account was left by then.
+const tell = (text: string): void => {
+  if (document.visibilityState !== "hidden") {
+    toast(text);
+    return;
+  }
+  const { account } = held();
+  const said = new AbortController();
+  document.addEventListener(
+    "visibilitychange",
+    () => {
+      if (document.visibilityState !== "hidden") {
+        said.abort();
+        if (!signedOut && held().account === account) {
+          toast(text);
+        }
+      }
+    },
+    { signal: said.signal }
+  );
+};
 
 const sendAgain = async (now: Task, ask: Ask): Promise<void> => {
   try {
     await saveToDo(now, ask);
   } catch (error) {
     const why = error instanceof Error ? error.message : "";
-    toast(`“${now.title}”: ${why || L("ui.board.couldntSaveTheTask")}`);
-    addAside(now.id, textsOf(ask.wants));
+    tell(`“${now.title}”: ${why || L("ui.board.couldntSaveTheTask")}`);
+    addAside(now, textsOf(ask.wants));
   }
 };
 
@@ -534,8 +634,9 @@ const compare = async (line: Line, list: Task[]): Promise<void> => {
   const { known, rest, task } = line;
   const now = list.find(({ id }) => id === task.id);
   if (!now) {
-    forgetToDo(task.id);
-    toast(L("ui.board.gone", { title: task.title }));
+    held().lines.delete(task.id);
+    store();
+    tell(L("ui.board.gone", { title: task.title }));
     return;
   }
   const missing = only(rest, (field) => !same(field, now[field], rest[field]));
@@ -551,9 +652,9 @@ const compare = async (line: Line, list: Task[]): Promise<void> => {
   line.rest = {};
   line.task = now;
   if (fieldsOf(newer).length > 0) {
-    toast(L("ui.board.changedElsewhere", { title: now.title }));
+    tell(L("ui.board.changedElsewhere", { title: now.title }));
   }
-  addAside(now.id, textsOf(newer));
+  addAside(now, textsOf(newer));
   await Promise.all(
     asks.map(async (ask) => {
       await sendAgain(now, ask);
@@ -577,13 +678,25 @@ const listCame = (): void => {
   const { aside, lines } = held();
   for (const line of lines.values()) {
     line.asks = line.asks.filter((ask) => !ask.isLost);
+    const now = list.find(({ id }) => id === line.task.id);
+    if (now && !line.isBack) {
+      dropSaid(line, now);
+    }
   }
-  for (const [id, wrote] of aside) {
-    const texts: Wants = wrote;
+  for (const [id, left] of aside) {
+    const texts: Wants = left.texts;
     const now = list.find((t) => t.id === id);
-    const stays = (field: Field): boolean =>
-      now !== undefined && !same(field, texts[field], now[field]);
-    setAside(id, only(texts, stays));
+    if (now) {
+      const stays = (field: Field): boolean =>
+        !same(field, texts[field], now[field]);
+      setAside(id, only(texts, stays), now.title);
+    } else {
+      setAside(id, NOTHING);
+      // With more of it that came back with the page, that is about to say so.
+      if (!deleting.has(id) && lines.get(id)?.isBack !== true) {
+        tell(L("ui.board.gone", { title: left.title }));
+      }
+    }
   }
   store();
   for (const line of lines.values()) {

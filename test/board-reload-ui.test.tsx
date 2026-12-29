@@ -118,6 +118,8 @@ let refusal: string | undefined;
 // Which of them it refuses.
 let isRefused = (_to: TaskInput): boolean => true;
 let isListLost = false;
+// The to-dos that went to their agents, as they were by then.
+let started: Task[] = [];
 // The page went: what it asks from then on gets nowhere.
 let isGone = false;
 const water = (): Task | undefined => tasks.find(({ id }) => id === "water");
@@ -211,12 +213,19 @@ const answers: Answers = {
         {
           agents: { manage: false, service: "available" },
           installation: "Casa",
-          methods: ["removeTask", "saveTask", "tasks"],
+          methods: ["removeTask", "saveTask", "startTask", "tasks"],
           name: "Ana",
           prefs: { language: "en" },
         }
       )
     ),
+  startTask: async ({ id }) => {
+    started.push(...tasks.filter((t) => t.id === id));
+    tasks = tasks.filter((t) => t.id !== id);
+    told();
+    await Promise.resolve();
+    return { conversationId: "dm" };
+  },
   tasks: async () => {
     await Promise.resolve();
     if (isListLost) {
@@ -299,11 +308,16 @@ const go = async (): Promise<void> => {
   isHeld = false;
   isGone = false;
 };
-const startOver = async (kind?: "board" | "org"): Promise<void> => {
+const startOver = async (
+  kind?: "board" | "org",
+  // What the next page sends waits too.
+  held = false
+): Promise<void> => {
   await settle(() => {
     window.dispatchEvent(new window.Event("tucano:reloading"));
   });
   await go();
+  isHeld = held;
   await open(kind);
 };
 
@@ -325,6 +339,13 @@ const click = async (el: Element | null | undefined): Promise<void> => {
 const openWater = async (): Promise<void> => {
   await click(card());
 };
+const startWater = async (): Promise<void> => {
+  await click(card().querySelector(".bd-go"));
+};
+const inPanel = (words: string): HTMLElement =>
+  [...panel()!.querySelectorAll("button")].find(
+    (b) => b.textContent === words
+  )!;
 // Writes it, with the keyboard still in the field.
 const type = async (
   field: HTMLInputElement | HTMLTextAreaElement,
@@ -489,6 +510,7 @@ describe("a to-do not saved yet, as the page goes", () => {
     isFull = false;
     tasks = [taskOf("buy", "Buy the seeds", 0), taskOf("water", WAS, 1)];
     asked = [];
+    started = [];
     onItsWay = [];
     isHeld = false;
     isListLost = false;
@@ -663,6 +685,116 @@ describe("a to-do not saved yet, as the page goes", () => {
     expect(toasts()).toStrictEqual([`“${WAS}”: Too long`]);
   });
 
+  it.each([
+    { field: titleField, to: "Water it all", was: WAS, what: "title" },
+    {
+      field: notesField,
+      to: "Both sides.",
+      was: "Only the front.",
+      what: "notes",
+    },
+  ])(
+    "leaves its $what as it was when it was put back with another on its way",
+    async ({ field, to, was, what }) => {
+      await openWater();
+      isHeld = true;
+      await write(field(), to);
+      await type(field(), was);
+      await settle(onItsWay[0]!.arriveUnheard);
+      expect(water()).toMatchObject({ [what]: to });
+      await startOver();
+      expect(water()).toMatchObject({ [what]: was });
+      expect(toasts()).toStrictEqual([]);
+    }
+  );
+
+  it("keeps nothing of a title put back once the server refused the other", async () => {
+    await openWater();
+    isHeld = true;
+    await write(titleField(), "Water it all");
+    await type(titleField(), WAS);
+    refusal = "Too long";
+    await settle(onItsWay[0]!.arrive);
+    expect(tab.has(KEY)).toBeFalsy();
+  });
+
+  it("leaves a title that another device gave it between two saves of this one", async () => {
+    await openWater();
+    isHeld = true;
+    await WHO.make();
+    await write(notesField(), "Both sides.");
+    await type(titleField(), "Water it all");
+    elsewhere({ title: "From the phone" });
+    await settle(told);
+    refusal = "No";
+    isRefused = ({ agentId }) => agentId !== undefined;
+    await settle(onItsWay[0]!.arrive);
+    expect(asked[1]).toMatchObject({
+      notes: "Both sides.",
+      title: "From the phone",
+    });
+    await startOver();
+    expect(water()).toMatchObject({
+      notes: "Both sides.",
+      title: "From the phone",
+    });
+    expect(toasts()).toHaveLength(1);
+  });
+
+  it("starts only once all of it is saved, with it", async () => {
+    await makeBoth(WHO);
+    await startOver("board", true);
+    await startWater();
+    expect(started).toStrictEqual([]);
+    isHeld = false;
+    await settle(onItsWay[0]!.arrive);
+    await settle();
+    expect(started).toMatchObject([{ agentId: "rowan", notes: "Both sides." }]);
+  });
+
+  it("doesn't start when any of it is refused", async () => {
+    await makeBoth(WHO);
+    await startOver("board", true);
+    await startWater();
+    isHeld = false;
+    refusal = "No";
+    isRefused = ({ agentId }) => agentId !== undefined;
+    await settle(onItsWay[0]!.arrive);
+    await settle();
+    expect(started).toStrictEqual([]);
+    expect(toasts()).toStrictEqual([`“${WAS}”: No`]);
+  });
+
+  it("waits for the page to be in front to say what it left as it was", async () => {
+    await makeBoth(DUE);
+    elsewhere(DUE.newer);
+    Object.assign(document, { visibilityState: "hidden" });
+    await startOver();
+    expect(toasts()).toStrictEqual([]);
+    Object.assign(document, { visibilityState: "visible" });
+    await settle(() => {
+      document.dispatchEvent(new window.Event("visibilitychange"));
+    });
+    expect(toasts()).toStrictEqual([
+      L("ui.board.changedElsewhere", { title: WAS }),
+    ]);
+  });
+
+  it("says nothing of it once the device was signed out", async () => {
+    await makeBoth(DUE);
+    elsewhere(DUE.newer);
+    Object.assign(document, { visibilityState: "hidden" });
+    await startOver();
+    await settle(() => {
+      window.dispatchEvent(new window.Event("tucano:signed-out"));
+    });
+    Object.assign(document, { visibilityState: "visible" });
+    await settle(() => {
+      document.dispatchEvent(new window.Event("visibilitychange"));
+    });
+    expect(toasts()).toStrictEqual([]);
+  });
+
   it("asks for the DM by itself, after the agent", async () => {
     elsewhere({ conversationId: "garden" });
     await settle(told);
@@ -743,6 +875,7 @@ const box = (): HTMLElement | null =>
 const inBox = (words: string): HTMLElement =>
   [...box()!.querySelectorAll("button")].find((b) => b.textContent === words)!;
 const mark = L("ui.agentPage.unsaved");
+const gone = L("ui.board.gone", { title: "From the phone" });
 
 describe("what was written in a to-do and couldn't be saved", () => {
   beforeEach(async () => {
@@ -761,6 +894,7 @@ describe("what was written in a to-do and couldn't be saved", () => {
     elsewhere({ title: "From the phone" });
     await startOver();
     asked = [];
+    started = [];
   });
 
   afterEach(async () => {
@@ -799,12 +933,53 @@ describe("what was written in a to-do and couldn't be saved", () => {
     expect(tab.has(KEY)).toBeFalsy();
   });
 
-  it("goes by itself once the to-do says the same, or is gone", async () => {
+  it("goes by itself once the to-do says the same", async () => {
     await openWater();
     elsewhere({ title: "Water it all" });
     await settle(told);
     expect(box()).toBeNull();
+    expect(toasts()).not.toContain(gone);
     expect(tab.has(KEY)).toBeFalsy();
+  });
+
+  it.each([
+    {
+      act: async () => {
+        await settle(told);
+      },
+      when: "with the page here",
+    },
+    {
+      act: async () => {
+        await startOver();
+      },
+      when: "with the page away",
+    },
+  ])("is said to be lost when the to-do goes $when", async (went) => {
+    tasks = tasks.filter(({ id }) => id !== "water");
+    await went.act();
+    expect(toasts().filter((said) => said === gone)).toHaveLength(1);
+    expect(tab.has(KEY)).toBeFalsy();
+  });
+
+  it("goes without a word with the to-do that they delete", async () => {
+    await openWater();
+    await click(inPanel(L("ui.board.delete")));
+    expect(card()).toBeNull();
+    expect(toasts()).not.toContain(gone);
+    expect(tab.has(KEY)).toBeFalsy();
+  });
+
+  it("is for them to say before the to-do starts", async () => {
+    await startWater();
+    expect(started).toStrictEqual([]);
+    expect(box()).not.toBeNull();
+    await click(inPanel(L("ui.board.start")));
+    expect(started).toStrictEqual([]);
+    expect(document.activeElement).toBe(box());
+    await click(inBox(L("ui.conversation.discard")));
+    await click(inPanel(L("ui.board.start")));
+    expect(started).toMatchObject([{ title: "From the phone" }]);
   });
 
   it("is what the server refused as the page came back, with its reason", async () => {
@@ -865,6 +1040,23 @@ describe("a to-do left with the keyboard still in it, for another screen", () =>
     );
   });
 
+  it("leaves alone what is written since, once it is open again", async () => {
+    isHeld = true;
+    await leaveBoard();
+    await settle(() => {
+      page.store.navigate({ kind: "board" });
+    });
+    await settle();
+    await openWater();
+    await type(notesField(), "Both sides.");
+    await settle(onItsWay[0]!.arrive);
+    await startOver();
+    expect(water()).toMatchObject({
+      notes: "Both sides.",
+      title: "Water it all",
+    });
+  });
+
   it("asks for nothing when the to-do is what went", async () => {
     tasks = tasks.filter(({ id }) => id !== "water");
     await settle(told);
@@ -911,6 +1103,14 @@ describe("closing the tab", () => {
     expect(asks()).toBeTruthy();
     await settle(onItsWay[0]!.arrive);
     expect(asks()).toBeFalsy();
+  });
+
+  it("asks first with words left to say what to do with, too", async () => {
+    await openWater();
+    await type(titleField(), "Water it all");
+    refusal = "Too long";
+    await leaveBoard();
+    expect(asks()).toBeTruthy();
   });
 
   it("never asks as the page starts over by itself", async () => {

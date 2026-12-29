@@ -18,12 +18,12 @@ export const LeftWords = ({
   // Puts them back in their fields and saves them.
   onKeep: (texts: ToDoTexts) => void;
 }): ReactNode => {
-  const texts = useLeftWords().get(id);
+  const texts = useLeftWords().get(id)?.texts;
   if (!texts) {
     return null;
   }
   return (
-    <div className="bd-box bad tb-clash" role="alert">
+    <div className="bd-box bad tb-clash" role="alert" tabIndex={-1}>
       <p>{L("ui.board.leftWords")}</p>
       <blockquote>
         {texts.title !== undefined && <b>{texts.title}</b>}
