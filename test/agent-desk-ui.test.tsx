@@ -529,6 +529,26 @@ describe("an agent's desktop on its page", () => {
     }
   );
 
+  it("keeps the keyboard on its button after a change, however late that is there", async () => {
+    confirmDialog.mockResolvedValue(true);
+    view = { files: "kept", state: "closed" };
+    await show();
+    const at = (): string => document.activeElement?.textContent ?? "";
+    // As the server says it while the files go.
+    view = { state: "closing" };
+    await press(L("ui.desk.erase"));
+    expect(at()).toBe(L("ui.desk.closing"));
+    view = { state: "closed" };
+    revs.desksRev += 1;
+    await show();
+    expect(at()).toBe(L("ui.desk.open"));
+    // Once it settled, nothing takes the keyboard from where somebody left it.
+    document.querySelector<HTMLElement>('[role="status"]')?.focus();
+    revs.desksRev += 1;
+    await show();
+    expect(at()).toBe(L("ui.desk.closed"));
+  });
+
   it("is read again when a desktop changes, and when a computer does", async () => {
     view = standing("shown");
     await show();

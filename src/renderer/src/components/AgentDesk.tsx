@@ -42,6 +42,11 @@ export interface Desk {
   view: DeskView | undefined;
 }
 
+const isMoving = (view: DeskView | undefined): boolean =>
+  view?.state === "opening" ||
+  view?.state === "changing" ||
+  view?.state === "closing";
+
 export function useDesk({
   archived: isArchived,
   id: agentId,
@@ -61,12 +66,9 @@ export function useDesk({
     `${computers} ${desks} ${role} ${isArchived}`
   );
   const again = useEffectEvent(retry);
-  const isMoving =
-    found?.state === "opening" ||
-    found?.state === "changing" ||
-    found?.state === "closing";
+  const isOnItsWay = isMoving(found);
   useEffect(() => {
-    const timer = isMoving
+    const timer = isOnItsWay
       ? setInterval(() => {
           again();
         }, AGAIN_MS)
@@ -74,7 +76,7 @@ export function useDesk({
     return () => {
       clearInterval(timer);
     };
-  }, [isMoving]);
+  }, [isOnItsWay]);
   return { onRead: retry, view: found };
 }
 
@@ -211,15 +213,31 @@ export function AgentDesk({
   }, [view]);
 
   const wasBusy = useRef(false);
+  const follows = useRef<{ since: DeskView | undefined }>(undefined);
 
-  // The button that was pressed gave its place to another, or to none.
+  // The button that was pressed gave its place to another, or to none. The next
+  // one may only be there once the desktop is read again and has settled.
   useEffect(() => {
-    const isDone = wasBusy.current && busy === null;
+    if (wasBusy.current && busy === null) {
+      follows.current = { since: view };
+    }
     wasBusy.current = busy !== null;
-    if (isDone && document.activeElement === document.body) {
+    if (follows.current === undefined || busy !== null) {
+      return;
+    }
+    const { activeElement: at, body } = document;
+    const isOn = at === first.current;
+    if (!isOn && at !== body && at !== words.current) {
+      follows.current = undefined;
+      return;
+    }
+    if (!isOn) {
       (first.current ?? words.current)?.focus({ preventScroll: true });
     }
-  }, [busy]);
+    if (view !== follows.current.since && !isMoving(view)) {
+      follows.current = undefined;
+    }
+  }, [busy, view]);
 
   const go = async (what: DeskAct, asked: DeskView): Promise<void> => {
     setBusy(what);
