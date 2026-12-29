@@ -121,7 +121,7 @@ export function LeveConversation({ id, focus, Replies }: { id: string; focus?: s
         <p className="lv-calm">{L('ui.leve.chat.thisConversationNoLonger')}</p>
       </div>
     )
-  if (Replies && onPostgres() && thread !== undefined && shown.some(m => m.id === thread)) {
+  if (Replies && onPostgres() && thread !== undefined && shown.some(m => m.id === thread && m.threadArchivedAt !== undefined)) {
     return <div className="lv-chat lvt-group-page has-side"><Replies conv={conv} rootId={thread} members={members} /></div>
   }
   return (

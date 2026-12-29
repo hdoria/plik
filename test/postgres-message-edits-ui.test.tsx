@@ -445,6 +445,33 @@ describe("archiving a thread", () => {
     });
   });
 
+  it("keeps an open direct thread inline in Leve", async () => {
+    await show(
+      [
+        { ...mine, conversationId: dm.id },
+        { ...reply, conversationId: dm.id },
+      ],
+      {
+        conversation: dm,
+        light: true,
+      }
+    );
+    await act(async () => {
+      root.render(<LeveConversation id={dm.id} Replies={Replies} />);
+      store.openThread(mine.id);
+    });
+    expect(document.querySelector(".lvt-replies")).toBeNull();
+    expect(row(reply.id)?.textContent).toContain(reply.text);
+  });
+
+  it("identifies a deleted root without revealing the former text and names a file-only root", async () => {
+    await show([{ ...marked, deletedAt: 25, text: "" }, reply]);
+    expect(shelved()?.textContent).toContain(L("ui.ownMessage.deleted"));
+    expect(shelved()?.textContent).not.toContain(mine.text);
+    await changed({ ...marked, attachments: [photo], text: "" });
+    expect(shelved()?.textContent).toContain(photo.name);
+  });
+
   it("distinguishes a refusal from an unconfirmed change", async () => {
     await show([mine, reply]);
     archive

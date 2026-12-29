@@ -861,7 +861,8 @@ function MessageRow({ message, grouped, tail, inThread, openThread }: { message:
   const copy = t('Copiar');
 
   if (!inThread && message.threadArchivedAt != null) {
-    return <ArchivedThread text={text} openThread={openThread} />;
+    const about = text || store.artifactsOf(message.id)[0]?.name || t('Arquivo');
+    return <ArchivedThread text={about} openThread={openThread} />;
   }
 
   let content: ReactNode;
