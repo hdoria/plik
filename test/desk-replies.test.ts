@@ -34,9 +34,9 @@ const setup = (limits: Partial<DeskReplyLimits> = {}, capacity = 1) => {
   const places = new ReplyPlaces(capacity, () => {});
   let ready = true;
   let allowed = true;
+  const revoked = new Set<string>();
   let turn = 0;
   const desktop = {
-    allowed: async () => await Promise.resolve(allowed),
     enter: async () => await Promise.resolve({ id: "desk", turn: (turn += 1) }),
     leave: vi.fn<() => Promise<void>>(async () => {
       await Promise.resolve();
@@ -51,7 +51,15 @@ const setup = (limits: Partial<DeskReplyLimits> = {}, capacity = 1) => {
     const stop = new AbortController();
     const place = placeIn(places);
     const result = replies
-      .run({ agentId, personId, place, signal: stop.signal }, desktop, work)
+      .run(
+        { agentId, personId, place, signal: stop.signal },
+        {
+          ...desktop,
+          allowed: async () =>
+            await Promise.resolve(allowed && !revoked.has(personId)),
+        },
+        work
+      )
       .finally(() => {
         place.give();
       });
@@ -68,8 +76,12 @@ const setup = (limits: Partial<DeskReplyLimits> = {}, capacity = 1) => {
     },
     places,
     replies,
-    revoke: () => {
-      allowed = false;
+    revoke: (personId?: string) => {
+      if (personId === undefined) {
+        allowed = false;
+      } else {
+        revoked.add(personId);
+      }
     },
     start,
   };
@@ -234,6 +246,27 @@ describe("replies using a desktop", () => {
       clock.mockRestore();
       replies.stop();
     }
+  });
+
+  it("releases a revoked waiter's place before it reaches the front", async () => {
+    const { personUsesDesk, replies, revoke, start } = setup();
+    personUsesDesk(true);
+    const order: string[] = [];
+    const turn = (person: string) => async () => {
+      order.push(person);
+      await Promise.resolve();
+    };
+    const first = start("first", turn("first"));
+    const second = start("second", turn("second"));
+    const third = start("third", turn("third"));
+    revoke("second");
+    await replies.recheck();
+    const fourth = start("fourth", turn("fourth"));
+    personUsesDesk(false);
+    await expect(
+      Promise.all([first.result, second.result, third.result, fourth.result])
+    ).resolves.toStrictEqual(["done", "ended", "done", "done"]);
+    expect(order).toStrictEqual(["first", "third", "fourth"]);
   });
 
   it("cuts the turn on a revoked access check", async () => {

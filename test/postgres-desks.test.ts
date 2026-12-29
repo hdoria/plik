@@ -430,9 +430,94 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(now(owner, agentId)).resolves.toStrictEqual(before);
     });
 
+    it.each([false, true])(
+      "lets a member request work without desk control, with the desk open: %s",
+      async (open) => {
+        await connected();
+        const agentId = await agent();
+        const requester = await holder();
+        if (open) {
+          await desks.open(owner, agentId);
+        }
+        const work = vi.fn<() => Promise<void>>(async () => {
+          await Promise.resolve();
+        });
+        await expect(
+          startReply(agentId, { personId: requester, work }).result
+        ).resolves.toBe("done");
+        expect(work).toHaveBeenCalledOnce();
+        await expect(history()).resolves.toContainEqual([
+          "desk.opened",
+          open ? owner : requester,
+        ]);
+        await expect(desks.view(requester, agentId)).resolves.toMatchObject({
+          state: "none",
+        });
+        const current = await now(owner, agentId);
+        await expect(
+          outcome(desks.change(requester, { ...current, step: "take" }))
+        ).resolves.toBe("not-allowed");
+        await expect(outcome(desks.open(requester, agentId))).resolves.toBe(
+          "not-allowed"
+        );
+      }
+    );
+
+    it("rechecks a waiter even when its agent has no open area", async () => {
+      const { agentId: occupied, boss } = await opened();
+      await take(owner, occupied);
+      const agentId = await agent();
+      const permitted = vi.fn<() => boolean>(() => true);
+      const work = vi.fn<() => Promise<void>>(async () => {
+        await Promise.resolve();
+      });
+      const head = startReply(agentId, { permit: permitted, work });
+      const headDone = outcome(head.result);
+      try {
+        await vi.waitFor(() => {
+          expect(permitted.mock.calls.length).toBeGreaterThanOrEqual(2);
+        }, SOON);
+        let mayWait = true;
+        const laterPermit = vi.fn<() => boolean>(() => mayWait);
+        const later = startReply(agentId, {
+          permit: laterPermit,
+          personId: boss,
+          work,
+        });
+        const ended = vi.fn<(result: string) => void>();
+        const laterDone = (async () => {
+          try {
+            ended(await later.result);
+          } catch (error) {
+            ended(error instanceof Error ? error.message : String(error));
+          }
+        })();
+        try {
+          await vi.waitFor(() => {
+            expect(laterPermit).toHaveBeenCalledOnce();
+          }, SOON);
+          await expect(desks.view(owner, agentId)).resolves.not.toHaveProperty(
+            "id"
+          );
+          mayWait = false;
+          desks.recheck();
+          await vi.waitFor(() => {
+            expect(ended).toHaveBeenCalledWith("ended");
+          }, SOON);
+          expect(work).not.toHaveBeenCalled();
+        } finally {
+          later.stop.abort();
+          await laterDone;
+        }
+      } finally {
+        head.stop.abort();
+        await headDone;
+      }
+    });
+
     it("refuses a reply without desk access and cuts one that loses access to the conversation", async () => {
       const { agentId } = await opened();
-      const ordinary = await holder();
+      const ordinary = await joins("member");
       const work = vi.fn<(turn: DeskReplyTurn) => Promise<void>>(
         async (turn) => {
           await once(turn.signal, "abort");

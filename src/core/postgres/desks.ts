@@ -386,18 +386,30 @@ export class PostgresDesks {
       refuse("not-allowed");
     }
     try {
-      await this.openFor(personId, agentId, files);
+      await this.openFor({
+        agentId,
+        personId,
+        confirm: async () => await this.may(personId, agentId, "desk.opened"),
+        files,
+      });
     } catch (error) {
       throw said(error);
     }
   }
 
-  private async openFor(
-    personId: string,
-    agentId: string,
-    files?: string,
-    signal?: AbortSignal
-  ): Promise<void> {
+  private async openFor({
+    agentId,
+    confirm,
+    files,
+    personId,
+    signal,
+  }: {
+    agentId: string;
+    confirm: () => Promise<boolean>;
+    files?: string | undefined;
+    personId: string;
+    signal?: AbortSignal;
+  }): Promise<void> {
     signal?.throwIfAborted();
     if (this.stopped) {
       throw new DeskChangedError();
@@ -418,7 +430,7 @@ export class PostgresDesks {
       if (files !== undefined) {
         await this.choose({ agentId, personId }, there, files);
       }
-      const desk = await this.openAnywhere(personId, agentId, signal);
+      const desk = await this.openAnywhere(agentId, confirm, signal);
       if (this.stopped || signal?.aborted === true) {
         if (isDesk(desk)) {
           this.drop(desk);
@@ -442,9 +454,15 @@ export class PostgresDesks {
     work: (turn: DeskReplyTurn) => Promise<void>
   ): ReturnType<DeskReplies["run"]> {
     const { agentId, conversationId, permit, personId, replyId } = request;
+    // The requester needs permission for the computer and the reply. Viewing
+    // or taking the desktop goes through mayUseDesk instead.
+    const mayReply = async (c: PoolClient): Promise<boolean> => {
+      const allowed = await allowedFor(c, personId);
+      return allowed.includes(agentId) && (await permit(c));
+    };
     const allowed = stillAllowed(this.pool, async (c) => {
       await shareAdministration(c);
-      return (await mayUseDesk(c, request)) && (await permit(c));
+      return await mayReply(c);
     });
     if (request.signal.aborted) {
       return "ended";
@@ -470,7 +488,13 @@ export class PostgresDesks {
       const before = this.desks.get(agentId);
       if (!resumed && before === undefined) {
         try {
-          await this.openFor(personId, agentId, undefined, signal);
+          await this.openFor({
+            agentId,
+            personId,
+            confirm: async () =>
+              await this.may(personId, agentId, "desk.opened", mayReply),
+            signal,
+          });
         } catch (error) {
           if (signal.aborted) {
             return false;
@@ -738,6 +762,7 @@ export class PostgresDesks {
 
   // Who may do what may have changed.
   recheck(): void {
+    void this.replies.recheck();
     for (const desk of this.desks.values()) {
       if (isDesk(desk)) {
         void this.lookAgain(desk);
@@ -1024,10 +1049,7 @@ export class PostgresDesks {
       return;
     }
     const people = [...desk.here.keys()];
-    const [allowed] = await Promise.all([
-      this.allowed(desk.agentId, people),
-      this.replies.recheck(desk.agentId),
-    ]);
+    const allowed = await this.allowed(desk.agentId, people);
     if (this.desks.get(desk.agentId) !== desk) {
       return;
     }
@@ -1105,11 +1127,16 @@ export class PostgresDesks {
   private async may(
     personId: string,
     agentId: string,
-    kind?: AuditKind
+    kind?: AuditKind,
+    check?: (c: PoolClient) => Promise<boolean>
   ): Promise<boolean> {
     return await transaction(this.pool, async (c) => {
       await shareAdministration(c);
-      if (!(await mayUseDesk(c, { agentId, personId }))) {
+      const allowed =
+        check === undefined
+          ? await mayUseDesk(c, { agentId, personId })
+          : await check(c);
+      if (!allowed) {
         return false;
       }
       if (kind !== undefined) {
@@ -1176,8 +1203,8 @@ export class PostgresDesks {
 
   // Where its files are, or on whichever runner has room.
   private async openAnywhere(
-    personId: string,
     agentId: string,
+    confirm: () => Promise<boolean>,
     signal?: AbortSignal
   ): Promise<Asking | Desk> {
     const where = await this.keeping.where(agentId);
@@ -1192,7 +1219,7 @@ export class PostgresDesks {
       }
       try {
         // oxlint-disable-next-line no-await-in-loop -- the next one only if this one had no room
-        return await this.openAt({ agentId, isFirst, personId }, place);
+        return await this.openAt({ agentId, confirm, isFirst }, place);
       } catch (error) {
         if (!(error instanceof JobError)) {
           throw error;
@@ -1245,10 +1272,10 @@ export class PostgresDesks {
 
   // Throws a JobError only when nobody had it there, so that another may do.
   private async openAt(
-    o: { agentId: string; isFirst: boolean; personId: string },
+    o: { agentId: string; confirm: () => Promise<boolean>; isFirst: boolean },
     { line, runnerId }: Place
   ): Promise<Asking | Desk> {
-    const { agentId, isFirst, personId } = o;
+    const { agentId, confirm, isFirst } = o;
     let files = await this.keeping.ready(agentId, runnerId);
     for (let isAgain = false; !("asks" in files); isAgain = true) {
       const computer = new Computer({
@@ -1283,7 +1310,7 @@ export class PostgresDesks {
         // oxlint-disable-next-line no-await-in-loop -- as above
         await computer.pass(FIRST.turn, true);
         // oxlint-disable-next-line no-await-in-loop -- as above
-        if (!(await this.may(personId, agentId, "desk.opened"))) {
+        if (!(await confirm())) {
           refuse("not-allowed");
         }
         return this.opened(agentId, runnerId, computer);
@@ -1309,6 +1336,7 @@ export class PostgresDesks {
       keptAt: now,
       runnerId,
       timer: setInterval(() => {
+        void this.replies.recheck(agentId);
         void this.look(desk);
       }, this.times.checkMs),
       unkept: false,

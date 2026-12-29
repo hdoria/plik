@@ -109,11 +109,25 @@ export class DeskReplies {
     this.wake();
   }
 
-  async recheck(agentId: string): Promise<void> {
-    const active = this.lines.get(agentId)?.active;
-    if (active !== undefined && !(await active.desktop.allowed())) {
-      active.end.abort();
-    }
+  async recheck(agentId?: string): Promise<void> {
+    const lines =
+      agentId === undefined
+        ? [...this.lines.values()]
+        : [this.lines.get(agentId)];
+    const pending = lines.flatMap((line) =>
+      line === undefined ? [] : [line.active, ...line.waiting]
+    );
+    await Promise.all(
+      pending.map(async (reply) => {
+        if (
+          reply !== undefined &&
+          !reply.end.signal.aborted &&
+          !(await reply.desktop.allowed())
+        ) {
+          reply.end.abort();
+        }
+      })
+    );
   }
 
   stop(): void {
@@ -136,11 +150,15 @@ export class DeskReplies {
     }
     const line = this.lines.get(request.agentId) ?? { waiting: [] };
     if (
-      line.waiting.length >= this.limits.queue ||
+      line.waiting.filter(({ end }) => !end.signal.aborted).length >=
+        this.limits.queue ||
       [...this.lines.values()].some(
         ({ active, waiting }) =>
           active?.personId === request.personId ||
-          waiting.some(({ personId }) => personId === request.personId)
+          waiting.some(
+            ({ end, personId }) =>
+              !end.signal.aborted && personId === request.personId
+          )
       )
     ) {
       return "busy";
