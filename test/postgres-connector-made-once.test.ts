@@ -449,10 +449,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     it("is one when both arrive together, and the service is asked by one", async () => {
       const s = serving();
       const lists = holdLists();
-      const both = await inTurn(lists, [
-        async () => await s.connect("lost"),
-        async () => await s.connect("lost"),
-      ]);
+      const both = [s.connect("lost"), s.connect("lost")];
+      await lists.here(1);
       lists.release();
       const [first, second] = await Promise.all(both);
       expect(second).toBe(first);
@@ -472,8 +470,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(written()).resolves.toStrictEqual(["connector.connected"]);
     }, 60_000);
 
-    // Nothing says which of those waiting tries next. Whichever it is, the
-    // service is asked about that one, and only one is ever connected.
+    // Any of those waiting may try next. Whichever it is, the service is asked
+    // about that one, and no more than one is connected. Here they go in the
+    // order they asked, which is how each case picks the next one.
     it.each<
       [what: string, next: Asked, then: Asked, answers: unknown[], left: string]
     >([
