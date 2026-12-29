@@ -7,7 +7,7 @@ import { Author, type Message } from '../core/Models'
 import type { AtWork } from '../core/Replies'
 import { AgentFace } from '../ui/Components'
 import { Chip, Icon, Icons } from '../ui/Design'
-import { t } from '../ui/L10n'
+import { L10n, t } from '../ui/L10n'
 import { Activity } from '../ui/Presence'
 import { Sheet } from '../ui/Scaffolds'
 import { body, display, useTheme } from '../ui/Theme'
@@ -120,7 +120,7 @@ export function ActivityFeed() {
             {routine.name}
           </Text>
           <Text style={[body(13), { color: T.text2 }]}>
-            {new Date(routine.nextAt).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' })}
+            {new Date(routine.nextAt).toLocaleString(L10n.locale, { dateStyle: 'short', timeStyle: 'short', hour12: L10n.hour12 })}
           </Text>
         </Pressable>
       )}

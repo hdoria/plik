@@ -112,17 +112,17 @@ enum When {
         let s = -d.timeIntervalSinceNow
         if s < 60 { return String(localized: "agora") }
         if s < 3600 { return String(localized: "há \(Int(s / 60)) min") }
-        if Calendar.current.isDateInToday(d) { return d.formatted(date: .omitted, time: .shortened) }
+        if Calendar.current.isDateInToday(d) { return d.said(.init(date: .omitted, time: .shortened)) }
         if Calendar.current.isDateInYesterday(d) { return String(localized: "ontem") }
-        return d.formatted(.dateTime.day().month(.abbreviated))
+        return d.said(.dateTime.day().month(.abbreviated))
     }
 
     static func ahead(_ ms: Double) -> String {
         let d = Date(timeIntervalSince1970: ms / 1000)
-        let time = d.formatted(date: .omitted, time: .shortened)
+        let time = d.said(.init(date: .omitted, time: .shortened))
         if Calendar.current.isDateInToday(d) { return String(localized: "hoje, \(time)") }
         if Calendar.current.isDateInTomorrow(d) { return String(localized: "amanhã, \(time)") }
-        return d.formatted(.dateTime.weekday(.wide).hour().minute())
+        return d.said(.dateTime.weekday(.wide).hour().minute())
     }
 
     static func duration(_ ms: Double) -> String {

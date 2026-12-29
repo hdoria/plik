@@ -163,7 +163,7 @@ struct ConnectorScreen: View {
     private func details(_ c: Connection) -> some View {
         let busy = store.changingConnection(c.id)
         let agents = store.agents.filter { !$0.archived }
-        let checked = Date(timeIntervalSince1970: c.checkedAt / 1000).formatted(date: .abbreviated, time: .omitted)
+        let checked = Date(timeIntervalSince1970: c.checkedAt / 1000).said(.init(date: .abbreviated, time: .omitted))
         return List {
             Section {
                 HStack {
