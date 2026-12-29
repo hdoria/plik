@@ -37,3 +37,7 @@ Decision after review of 7d36f0bd9. Use stable person, conversation, thread, aut
 ## When a refresh receives no answer
 
 Decision after review of 0121ef1de. A lost refresh cannot confirm that the person lost access. Keep the open draft for the same person and file, clear permission and block sending. After the bounded read retries, let the person explicitly retry the read without sending their notes. A successful read requires fresh consent. A refusal, missing file or loss of the current target still removes the editor.
+
+## Removing a picture while comparing versions
+
+Decision after review of 99ce5f324. A comparison or preview belongs to the visible set of picture versions. When that set changes, return to the selected original with its draft and require consent again. If the selected file itself is removed, close the editor as before.

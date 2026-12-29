@@ -18,6 +18,7 @@ import type { BuiltServer } from "./helpers/built-server";
 import {
   changeInBrowser,
   nextVersion,
+  releaseComparedPicture,
   salesChart,
 } from "./helpers/change-in-browser";
 import { FakeBox } from "./helpers/fake-box";
@@ -283,6 +284,33 @@ describe.skipIf(!ready)("the agents' computer, in the browser", () => {
       await changeInBrowser(page, server.admin, chart, SHOTS);
       expect(server.log()).not.toContain(key);
       expect(problems.flatMap((ofPage) => ofPage())).toStrictEqual([]);
+    },
+    LATE
+  );
+
+  it(
+    "returns to the annotated picture when the team releases another version",
+    async () => {
+      const context = await browser.newContext({
+        locale: "pt-BR",
+        serviceWorkers: "block",
+        viewport: { height: 860, width: 1280 },
+      });
+      try {
+        const page = await context.newPage();
+        page.setDefaultTimeout(20_000);
+        const errors = pageErrors(page);
+        await firstNavigation(
+          page,
+          /^http\S+$/mu.exec(server.command("pair"))?.[0] ?? ""
+        );
+        await page.locator("form button").first().click();
+        await page.locator(FIELD).waitFor();
+        await releaseComparedPicture(page, server.admin);
+        expect(errors()).toStrictEqual([]);
+      } finally {
+        await context.close();
+      }
     },
     LATE
   );

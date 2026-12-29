@@ -1,6 +1,6 @@
 // The built PostgreSQL server, Chromium and the local provider fixture.
 // Check the original and the drawing independently of what the page claims.
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
 
 import type { Pool } from "pg";
@@ -296,4 +296,92 @@ export async function changeInBrowser(
     { chosen_computer: false },
     { chosen_computer: false },
   ]);
+}
+
+// Only the older picture exists when the owner prepares to free space.
+// A picture delivered after that report stays in the channel.
+export async function releaseComparedPicture(
+  page: Page,
+  db: Pool
+): Promise<void> {
+  await db.query(
+    "INSERT INTO agents (id, name, handle, instructions, created_at, updated_at) VALUES ('artist', 'Artista', 'artista', '', 1, 1)"
+  );
+  const attach = async (id: string, revised: boolean): Promise<void> => {
+    const data = await salesChart(page, revised);
+    await db.query(
+      `WITH sent AS (
+        INSERT INTO messages (id, conversation_id, author_kind, author_id, text, at)
+        SELECT $1, id, 'agent', 'artist', $1, $2 FROM conversations WHERE kind = 'channel' AND name = 'geral'
+        RETURNING id
+      )
+      INSERT INTO message_attachments (id, message_id, ordinal, kind, name, mime, size, data, created_at)
+      SELECT $1, id, 0, 'image', 'resumo.png', 'image/png', octet_length($3::bytea), $3, $2 FROM sent`,
+      [id, Date.now(), data]
+    );
+  };
+  const first = randomUUID();
+  const latest = randomUUID();
+  await attach(first, false);
+  await page.locator(".sidebar [data-hub=operations]").click();
+  await page.getByRole("tab", { name: "Uso", exact: true }).click();
+  const free = page.getByRole("button", {
+    name: "Liberar espaço: Só da equipe",
+  });
+  await free.click();
+  const confirm = page.getByRole("button", { name: "Apagar arquivos" });
+  await confirm.waitFor();
+  await attach(latest, true);
+  const preview = async (label: string) => {
+    const tab = await page.context().newPage();
+    tab.setDefaultTimeout(15_000);
+    await firstNavigation(tab, new URL(page.url()).origin);
+    await tab.locator(".sidebar").getByText("geral", { exact: true }).click();
+    await tab.locator(".artifact-image__show").nth(1).press("Enter");
+    await tab
+      .locator(".lightbox")
+      .getByRole("button", { name: "Pedir uma mudança" })
+      .press("Enter");
+    const panel = tab.locator(".side-panel--work");
+    await panel.locator(".picture__image:enabled").press("Enter");
+    await panel.locator("textarea").fill("Trocar a cor");
+    await panel.locator("textarea").press("Enter");
+    await panel.getByRole("checkbox").check();
+    await panel.getByRole("button", { name: label }).press("Enter");
+    await panel.locator(".picture__versions").waitFor();
+    await expect(panel.locator(".picture__image").count()).resolves.toBe(0);
+    return panel;
+  };
+  const pair = await preview("Comparar");
+  const older = await preview("Versão 1");
+  await pair.locator(".picture__pair img").last().waitFor();
+  await older.locator(".picture__sheet img").waitFor();
+  await confirm.click();
+  await page.getByText(/Espaço liberado/u).waitFor();
+  await Promise.all(
+    [pair, older].map(async (panel) => {
+      await panel.locator(".picture__image:enabled").waitFor();
+      await panel.getByRole("button", { name: "1. Trocar a cor" }).waitFor();
+      await panel
+        .locator("input[type=checkbox]:enabled:not(:checked)")
+        .waitFor();
+      await expect(
+        panel.getByRole("button", { name: "Enviar", exact: true }).isDisabled()
+      ).resolves.toBe(true);
+      await expect(panel.locator(".picture__versions").count()).resolves.toBe(
+        0
+      );
+    })
+  );
+  const files = await db.query(
+    "SELECT id FROM message_attachments WHERE id IN ($1, $2)",
+    [first, latest]
+  );
+  expect(files.rows).toStrictEqual([{ id: latest }]);
+
+  // Losing the selected file itself must instead remove both drafts.
+  await free.click();
+  await confirm.click();
+  await pair.waitFor({ state: "detached" });
+  await older.waitFor({ state: "detached" });
 }

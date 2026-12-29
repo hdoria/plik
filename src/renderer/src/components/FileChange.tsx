@@ -539,7 +539,15 @@ function Editor({
     }
   };
   const picture = file.kind === "image";
-  const [preview, setPreview] = useState(file.id);
+  // A preview is only valid for the set of pictures it was opened from.
+  // The notes always belong to the original, even when the other picture goes.
+  const versions = JSON.stringify(offer.versions.map((v) => v.id));
+  const [selection, setSelection] = useState<{
+    id: string;
+    versions: string;
+  }>();
+  const preview =
+    !checking && selection?.versions === versions ? selection.id : file.id;
   const here = preview === file.id;
   const patch = useMemo(
     (): FilePatch => ({
@@ -557,12 +565,16 @@ function Editor({
     <div className="file-change">
       {picture ? (
         <div className="picture">
-          <Versions
-            file={file}
-            ids={offer.versions}
-            preview={preview}
-            show={setPreview}
-          />
+          {!checking && (
+            <Versions
+              file={file}
+              ids={offer.versions}
+              preview={preview}
+              show={(id) => {
+                setSelection({ id, versions });
+              }}
+            />
+          )}
           {here && (
             <>
               <Points
