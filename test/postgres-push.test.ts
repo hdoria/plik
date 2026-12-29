@@ -423,16 +423,21 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         }
         return new Response(null, { status: 201 });
       };
-      const sent = [await send()];
-      await expect.poll(() => notesOf(device)).toHaveLength(1);
-      for (let i = 0; i < 4; i += 1) {
+      const sent: string[] = [];
+      try {
         sent.push(await send());
+        await expect.poll(() => notesOf(device)).toHaveLength(1);
+        for (let i = 0; i < 4; i += 1) {
+          sent.push(await send());
+        }
+        await expect
+          .poll(() => JSON.stringify(notesOf(other)))
+          .toContain(sent[4]);
+      } finally {
+        // Also when it fails: the server stops only once nothing is held.
+        free = true;
+        line.dispatchEvent(new Event("free"));
       }
-      await expect
-        .poll(() => JSON.stringify(notesOf(other)))
-        .toContain(sent[4]);
-      free = true;
-      line.dispatchEvent(new Event("free"));
       await settle();
       return sent;
     };
@@ -1080,8 +1085,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         await add(editor, asks.id);
         await settle();
         expect(went()).toBe("ok");
-        // It moved with the first on its way, once `settle` had looked at what
-        // was still to be told: what the move brings is waited for here.
+        // The move came with the first notice on its way, too late for that
+        // `settle` to wait for the one it brings.
         await settle();
         const folders = notesOf(phone).map((note) =>
           typeof note === "object" && note !== null && "folderId" in note
