@@ -989,6 +989,21 @@ time.sleep(20)`;
     });
   }, 60_000);
 
+  it("say nothing to who came in just before they ended", () => {
+    // Which is how the link knows that one is only on its way back.
+    const said = inLink(`const { connect } = await import("node:net");
+      const { once } = await import("node:events");
+      await opened(box, "mine");
+      const late = connect(door).on("error", () => {});
+      await once(late, "connect");
+      await box.close("mine");
+      const over = once(late.resume(), "close");
+      late.write(JSON.stringify({ env: "late", lifeMs: 60_000, op: "open" }) + "\\n");
+      await over;
+      return late.bytesRead;`);
+    expect(said).toBe(0);
+  }, 60_000);
+
   it("keep the old file when a new one doesn't all come or fit", () => {
     const said = inLink(`const { connect } = await import("node:net");
       await opened(box, "swap");
