@@ -569,6 +569,7 @@ struct MessageRow: View, Equatable {
             if !inThread, message.threadId == nil, message.threadArchivedAt == nil,
                store.conversation(message.conversationId)?.isChannel == false,
                store.serves("archiveThread"), store.replies(to: message.id) > 0 {
+                Button("Abrir a thread", systemImage: "bubble.left.and.bubble.right", action: openThread)
                 Button("Arquivar thread", systemImage: "archivebox") {
                     Task { await store.archiveThread(message, archived: true) }
                 }

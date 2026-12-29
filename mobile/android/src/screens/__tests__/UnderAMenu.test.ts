@@ -390,14 +390,28 @@ test.each([
     }
 
     const touch = { nativeEvent: { pageX: 40, pageY: 600 } };
+    const rootHasThread =
+      serves && !channel && !inThread && !archived && replyCount > 0;
+    const more = onScreen(row).find(
+      ({ props }) => props.accessibilityLabel === "Mais opções"
+    );
+    expect(more !== undefined).toBe(rootHasThread);
+
     const press = onScreen(row).find(({ type }) => type === "Pressable")?.props;
     (
       press as { onLongPress?: (e: typeof touch) => void } | undefined
     )?.onLongPress?.(touch);
+    const open = button(words("Abrir a thread"));
+    expect(open !== undefined).toBe(rootHasThread);
+    if (open !== undefined) {
+      open();
+      expect(openThread).toHaveBeenCalledOnce();
+      expect(words("Arquivar thread")).toBeUndefined();
+      more?.props.onPress?.();
+    }
+
     const archive = button(words("Arquivar thread"));
-    expect(archive !== undefined).toBe(
-      serves && !channel && !inThread && !archived && replyCount > 0
-    );
+    expect(archive !== undefined).toBe(rootHasThread);
     if (archive !== undefined) {
       archive();
       expect(archiveThread).toHaveBeenCalledExactlyOnceWith(root, true);
