@@ -15,7 +15,7 @@ import { type Browser, type BrowserContext, chromium, type Page } from 'playwrig
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PostgresAdministration } from '../src/core/postgres/administration'
 import { PostgresPeople } from '../src/core/postgres/people'
-import { firstNavigation } from './helpers/first-navigation'
+import { firstNavigation, reloadToPrepare } from './helpers/first-navigation'
 import { keptFirstSetup, skipFirstSetup } from './helpers/first-setup'
 import { pageErrors } from './helpers/page-errors'
 import { pastTheEdge, stylesCame } from './helpers/past-the-edge'
@@ -265,12 +265,12 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     for (const page of [member, adminPage]) expect(await notice(page).count()).toBe(0)
     expect(await notice(ownerTab).getByRole('button', { name: 'Ver o acesso' }).count()).toBe(0)
     // An unread notice survives a reload. Closing it in that tab clears it in the other and on the next opening.
-    await ownerTab.reload()
+    await reloadToPrepare(ownerTab)
     await joined('Carla Ficticia')
     await notice(ownerTab).getByRole('button', { name: 'Fechar', exact: true }).click()
     await dismissed()
     expect(tabWatch.methods.has('joinedNoticeSeen')).toBe(true)
-    await ownerTab.reload()
+    await reloadToPrepare(ownerTab)
     await ownerTab.locator(FIELD).waitFor()
     expect(await notice(ownerTab).count()).toBe(0)
     await ownerTab.close()
@@ -466,11 +466,11 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     // After an update, the news open over the page, once: left open, they would cover all that comes next.
     const { seenVersion } = await prefsOf('Bruno Ficticio')
     await admin.query(`UPDATE people SET prefs = prefs || '{"seenVersion":"0.1.0"}' WHERE name = 'Bruno Ficticio'`)
-    await member.reload()
+    await reloadToPrepare(member)
     await member.locator('.whats-new__release').waitFor()
     await member.locator('.whats-new').getByRole('button', { name: 'Fechar' }).click()
     await expect.poll(async () => await prefsOf('Bruno Ficticio')).toMatchObject({ seenVersion })
-    await member.reload()
+    await reloadToPrepare(member)
     await card(member, 'Seu acesso').waitFor()
 
     // The page on a phone and on a wide screen.
@@ -543,7 +543,7 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
       await start()
       await startedOver
       for (const page of [owner, member]) {
-        await page.reload()
+        await reloadToPrepare(page)
         await card(page, 'Seu acesso').waitFor()
         await showsPicture(page)
       }
@@ -660,7 +660,7 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     expect(adminWatch.methods.has('leave')).toBe(true)
     expect((await adminPage.context().request.get(url() + '/session')).status()).toBe(401)
     // Only the phone loses its key. The same person can still work on the wide screen.
-    await phone.reload()
+    await reloadToPrepare(phone)
     const current = card(phone, 'Seus aparelhos').locator('.table__row', { hasText: '(este)' })
     await current.getByRole('button', { name: 'Desconectar' }).click()
     await phone.locator('.modal').getByRole('button', { name: 'Desconectar', exact: true }).click()
