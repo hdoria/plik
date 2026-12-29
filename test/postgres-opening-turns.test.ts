@@ -800,6 +800,30 @@ process.once("disconnect", () => process.exit());`
       ]);
     }, 60_000);
 
+    it("lets the next call of a line run once one the database doesn't answer ran long enough, and still answers that one", async () => {
+      const s = await server({
+        room: { callBytes: MB, callMs: 1000, lineBytes: MB },
+      });
+      const page = await s.page(owner);
+      s.register("wikiChanges", async () => "Its words");
+      const open = await hold();
+      let came = false;
+      const stuck = page
+        .call("olderMessages", {
+          before: Date.now() + 60_000,
+          conversationId: FIXTURE.general,
+        })
+        .finally(() => {
+          came = true;
+        });
+      await reads(1);
+      await expect(page.call("wikiChanges")).resolves.toBe("Its words");
+      expect(came).toBeFalsy();
+
+      await open();
+      await expect(stuck).resolves.toHaveProperty("messages");
+    }, 60_000);
+
     it("never answers a call that waited when its line closes", async () => {
       const answered = vi.spyOn(
         // oxlint-disable-next-line no-unsafe-type-assertion -- as above
@@ -1156,6 +1180,26 @@ process.once("disconnect", () => process.exit());`
       goOn.dispatchEvent(new Event("late"));
       await stopped;
       expect(s.logged()).toStrictEqual([]);
+    }, 60_000);
+
+    it("sends the answer of a call that ran longer than it counts when the server stops", async () => {
+      const s = await server({ room: { callMs: 100 } });
+      const goOn = new EventTarget();
+      let begun = false;
+      s.register("wikiSchema", async () => {
+        begun = true;
+        await once(goOn, "soon");
+        return "Its words";
+      });
+      const page = await s.page(member);
+      const answer = page.call("wikiSchema");
+      await waitFor("the call", () => begun);
+      await wait(500);
+
+      const stopped = s.stop();
+      goOn.dispatchEvent(new Event("soon"));
+      await expect(answer).resolves.toBe("Its words");
+      await stopped;
     }, 60_000);
 
     it("sends no opening on a line kept for an answer when the server stops", async () => {
