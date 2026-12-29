@@ -5,7 +5,8 @@
 
 export interface Room {
   // What a call that runs counts for on its line until its answer is there:
-  // how large that will be, nobody knows before.
+  // how large that will be, nobody knows before. A page of a conversation or a
+  // thread does, and one over this counts for its own size and takes a turn.
   callBytes: number;
   // How long it counts so at most: one whose work never ends must not keep
   // its line's other calls from being answered. It goes on, and its answer
@@ -172,6 +173,9 @@ export interface FullLine {
   // Its calls that wait for some of its bytes to leave, and what they hold.
   less: (() => void)[];
   lessBytes: number;
+  // What its calls that run count for over `callBytes`, the ones whose size is
+  // known to be larger.
+  more: number;
   // Whether its device was disconnected: it is told nothing more.
   muted: boolean;
   // Whether its socket is: it closes a moment before the line ends, and what
@@ -190,7 +194,8 @@ export interface WaitingCall {
   // must not wait behind bytes that may never leave.
   atOnce?: boolean;
   // `done`: told once, when the answer is counted as unsent or never will be.
-  go: (done: () => void) => void;
+  // `counts`: told how large the answer will be, once that is known.
+  go: (done: () => void, counts: (bytes: number) => void) => void;
   late: () => void;
   // The size its body had when it came.
   size: number;
@@ -223,22 +228,40 @@ export const whenLess = (
   if (
     call.atOnce === true ||
     call.size > room.lineWaitingBytes ||
-    lineMayAnswer(line.unsent(), line.running - line.overdue, room)
+    lineMayAnswer(line.unsent() + line.more, line.running - line.overdue, room)
   ) {
     line.running += 1;
     let overdue = 0;
+    let more = 0;
+    let counted = true;
+    const countsNoMore = (): void => {
+      counted = false;
+      line.more -= more;
+      more = 0;
+    };
     const limit = setTimeout(() => {
       overdue = 1;
       line.overdue += overdue;
+      countsNoMore();
       letOn(line);
     }, room.callMs);
     limit.unref();
-    call.go(() => {
-      clearTimeout(limit);
-      line.running -= 1;
-      line.overdue -= overdue;
-      letOn(line);
-    });
+    call.go(
+      () => {
+        clearTimeout(limit);
+        line.running -= 1;
+        line.overdue -= overdue;
+        countsNoMore();
+        letOn(line);
+      },
+      (bytes) => {
+        if (counted) {
+          line.more -= more;
+          more = Math.max(0, bytes - room.callBytes);
+          line.more += more;
+        }
+      }
+    );
     return;
   }
   if (

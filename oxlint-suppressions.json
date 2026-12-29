@@ -10839,16 +10839,16 @@
   },
   "src/core/postgres/history.ts": {
     "curly": {
-      "count": 20
+      "count": 18
     },
     "import/consistent-type-specifier-style": {
       "count": 2
     },
     "no-use-before-define": {
-      "count": 23
+      "count": 21
     },
     "prefer-destructuring": {
-      "count": 3
+      "count": 2
     },
     "typescript/no-non-null-assertion": {
       "count": 5
@@ -10872,7 +10872,7 @@
       "count": 1
     },
     "unicorn/no-await-expression-member": {
-      "count": 9
+      "count": 8
     },
     "unicorn/no-useless-undefined": {
       "count": 2
@@ -29224,7 +29224,7 @@
       "count": 13
     },
     "prefer-destructuring": {
-      "count": 5
+      "count": 3
     },
     "promise/always-return": {
       "count": 4

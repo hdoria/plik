@@ -31,7 +31,8 @@
 // the agents' (postgres-agents.ts) and their replies, and its onLeave keeps the lines' openings honest. `start`
 // takes back the replies a stopped server left, once, before the server listens; without an AI service people
 // talk and agents don't answer.
-import { documentReader, linkReader, readersWaitOn, serverReadings } from './document-reader'
+import { besideOpenings, documentReader, linkReader, readersWaitOn, serverReadings } from './document-reader'
+import type { ReaderLeave } from './document-reader'
 import { randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Pool } from 'pg'
@@ -61,6 +62,7 @@ import { readersOfTeams } from '../core/postgres/teams'
 import { transaction } from '../core/postgres/transaction'
 import { Refusal } from '../core/postgres/refusal'
 import type { RevocationLog } from '../core/postgres/revocations'
+import type { LargePage } from '../core/postgres/history'
 import { answerRpc, CHAT_METHODS } from '../core/postgres/server-messages'
 import { ChatSessions, type ChatSession } from '../core/postgres/sessions'
 import { AgentRefusal, type AgentLimits } from '../shared/agents'
@@ -93,7 +95,7 @@ import { isAttachmentPath, serveAttachment } from './postgres-attachments'
 import { letOn, mayOpen, mayRead, OPENING_ROOM, stallFor, whenLess } from './opening-room'
 import type { Room } from './opening-room'
 import { turns } from './opening-turns'
-import type { Turns } from './opening-turns'
+import type { Give, Turns } from './opening-turns'
 import { RPC_TEXT_BODY, rpcBodyLimit } from './rpc-body'
 import { refuseTooLarge } from './too-large'
 
@@ -105,7 +107,8 @@ const OPENING_WAIT_MS = 20_000
 // One method a page may call: its answer for this person (signed in, as the database has them now), or a Refusal.
 // `device`: the device the page signed in with (src/core/postgres/devices.ts deviceIdOf), when the server said it.
 // `stopped`: aborted when the server stops. A method that may take long lets go then of what it has not begun to save.
-export type PostgresMethod = (call: { person: Person; params: unknown; now: number; device?: string; stopped?: AbortSignal }) => Promise<unknown>
+// `large`: what a page of a conversation or a thread waits on when it is larger than a call counts for.
+export type PostgresMethod = (call: { person: Person; params: unknown; now: number; device?: string; large?: LargePage; stopped?: AbortSignal }) => Promise<unknown>
 
 export type PostgresRoute = (call: { failed: (error: unknown) => void; person: Person; req: IncomingMessage; res: ServerResponse; still: () => boolean; url: URL }) => void
 
@@ -143,7 +146,10 @@ interface Line {
   overdue: number
   less: (() => void)[]
   lessBytes: number
+  more: number
   open: () => boolean
+  // Aborted when it ends: what waits for a turn on its behalf leaves the line.
+  gone: AbortController
   // Whether a phone app reads it, not a page.
   phone: boolean
   // Who its page was last told has no access any more, by id (former-names.ts).
@@ -191,6 +197,9 @@ const codeOf = (error: unknown): { code?: string } => {
   }
   return (error instanceof Refusal || error instanceof AgentRefusal) && error.code ? { code: error.code } : {}
 }
+
+// A large page whose line ended while it waited for its turn. Nobody hears of it, and nothing failed.
+const LEFT = new Error('Nobody waits for it any more')
 
 // Calls that end a session or a device: they run whatever their line holds.
 const NEVER_WAITS = new Set(['leave', 'removeDevice'])
@@ -266,6 +275,9 @@ export class PostgresChatPages {
   private readonly active = new Set<Promise<unknown>>()
   private readonly lines = new Map<string, Line>()
   private readonly openings: Turns
+  // Whose very large page of a conversation, or thread, is read next: one at a time, and round between people.
+  private readonly largePages = turns(1)
+  private readonly readings: ReaderLeave
   // The bytes lines have ready and not yet sent (outbox.ts), all together and for each person with any: fewer of
   // them may let the next opening start.
   private unsent = 0
@@ -308,9 +320,8 @@ export class PostgresChatPages {
     // A page or file is read in a process of its own that takes memory nothing here counts, so on the server a
     // reading takes a turn like an opening, one reading at a time, and starts only while little is unsent. A page is
     // downloaded before its turn, so a slow site holds up no file and no opening.
-    this.readersFree = readersWaitOn(
-      serverReadings(this.openings, { downloads: turns(this.room.downloadsAtOnce), room: (alone) => mayRead(this.unsentOf.values(), alone, this.room), turnMs: OPENING_TURN_MS, waitMs: this.room.readerWaitMs })
-    )
+    this.readings = serverReadings(this.openings, { downloads: turns(this.room.downloadsAtOnce), room: (alone) => mayRead(this.unsentOf.values(), alone, this.room), turnMs: OPENING_TURN_MS, waitMs: this.room.readerWaitMs })
+    this.readersFree = readersWaitOn(this.readings)
     let sessions: ChatSessions | undefined
     let agentPages: PostgresAgentPages | undefined
     const built = agentChat(pool, {
@@ -375,7 +386,7 @@ export class PostgresChatPages {
     this.tools = built.tools
     this.agentPages = agentPages = new PostgresAgentPages(pool, { ...built, reopen: (id) => this.reopenPerson(id), manages: (id) => { this.reopenPerson(id, true) }, tell: (event) => { this.tell(event) }, log: (what, error) => this.log(what, error) })
     this.sessions = sessions = new ChatSessions(this.chat)
-    for (const method of CHAT_METHODS) this.methods.set(method, ({ person, params, now }) => answerRpc(this.chat, person, method, params, now))
+    for (const method of CHAT_METHODS) this.methods.set(method, ({ person, params, now, large }) => answerRpc(this.chat, person, method, params, now, large))
     for (const [method, answer] of this.agentPages.methods()) this.methods.set(method, answer)
     this.methods.set('inbox', async ({ person, params, now }) => {
       const wrong = paramsError('inbox', params)
@@ -770,6 +781,7 @@ export class PostgresChatPages {
       if (closed) return
       closed = true
       line.ended = true
+      line.gone.abort()
       letOn(line)
       clearInterval(beat)
       clearTimeout(letGo)
@@ -784,7 +796,7 @@ export class PostgresChatPages {
       if (!closed) stream.write('event: reopen\ndata: \n\n')
       close()
     }
-    const line: Line = { person: person.id, ...(device !== undefined ? { device } : {}), muted: false, session, send, reopen, end: close, access: 0, waiting: true, word: 0, holding: 1, held: [], reading: false, ended: false, unsent: stream.unsent, running: 0, overdue: 0, less: [], lessBytes: 0, open: () => !res.destroyed && res.socket?.destroyed === false, phone: !isPage(req.headers['user-agent']), former: '', manages: false }
+    const line: Line = { person: person.id, ...(device !== undefined ? { device } : {}), muted: false, session, send, reopen, end: close, access: 0, waiting: true, word: 0, holding: 1, held: [], reading: false, ended: false, unsent: stream.unsent, running: 0, overdue: 0, less: [], lessBytes: 0, more: 0, gone: new AbortController(), open: () => !res.destroyed && res.socket?.destroyed === false, phone: !isPage(req.headers['user-agent']), former: '', manages: false }
     this.lines.set(id, line)
     stream.write(`event: hello\ndata: ${id}\n\n`)
     // A page that never asks for its opening (not the bridge): the events go out without it after a while.
@@ -821,8 +833,8 @@ export class PostgresChatPages {
         }
         if (!call || typeof call !== 'object' || typeof call.id !== 'number' || typeof call.method !== 'string') return void res.writeHead(400, BASE_HEADERS).end()
         res.writeHead(204, BASE_HEADERS).end()
-        const id = call.id
-        const method = call.method
+        const { id, method } = call
+        const came = Date.now()
         if (method === 'snapshot') {
           // The connection already holds one slot for its first reply, even if the params were invalid.
           if (!line.waiting) line.holding++
@@ -836,16 +848,32 @@ export class PostgresChatPages {
         whenLess(line, this.room, {
           atOnce: NEVER_WAITS.has(method),
           size: text.length,
-          go: (over) => {
+          go: (over, counts) => {
+            let turn: Give | undefined
+            let { access } = line
+            const history = method === 'olderMessages' || method === 'threadMessages'
             const done = (): void => {
+              turn?.()
               over()
               this.answered(line)
             }
             const failed = (error: unknown): void => {
               reply(line, { id, error: this.said(method, error), ...codeOf(error) }, done)
             }
-            void this.answer(person, method, call.params, line.device).then(
+            const large: LargePage | undefined = history ? {
+              above: this.room.callBytes,
+              wait: async (bytes) => {
+                turn = await this.largeTurn(line, person, came + this.room.lineWaitMs)
+                ;({ access } = line)
+                counts(bytes)
+              }
+            } : undefined
+            void this.answer(person, method, call.params, line.device, large).then(
               (result) => {
+                if (history && access !== line.access) {
+                  failed(LEFT)
+                  return
+                }
                 // An answer that can't be written out is told as a failure too: the call must not keep its place, nor its
                 // page wait.
                 try {
@@ -1020,14 +1048,34 @@ export class PostgresChatPages {
     }
   }
 
-  private async answer(person: Person, method: string, sent: unknown, device?: string): Promise<unknown> {
+  // The turn of a page of a conversation, or a thread, that is larger than a call counts for. It is given back once the
+  // answer is ready to leave, as an opening's is. Without one until `end`, its person hears "try again": a phone app gives
+  // the call up later than that (`lineWaitMs`), so what it gave up is not read behind its back.
+  private async largeTurn(line: Line, person: Person, end: number): Promise<Give> {
+    const turn = await besideOpenings(this.readings, async () => await this.largePages.take(person.id, OPENING_TURN_MS), {
+      busy: () => new Error('No turn came in time'),
+      end,
+      keepMs: this.o.openings?.turnMs ?? OPENING_TURN_MS,
+      signal: AbortSignal.any([this.stopped.signal, line.gone.signal])
+    })
+    if (turn === undefined) {
+      throw LEFT
+    }
+    if (this.opensNoMore(line)) {
+      turn(true)
+      throw LEFT
+    }
+    return turn
+  }
+
+  private async answer(person: Person, method: string, sent: unknown, device?: string, large?: LargePage): Promise<unknown> {
     if (this.stopping) throw new Error('Server shutting down')
     const asked = method as Method
     const answer = this.methods.get(asked)
     if (!answer) return Promise.reject(new Refusal(`${method} is not available on PostgreSQL yet`))
     const params = withoutNulls(asked, sent)
     // The HTTP call has already returned 204. Drain its work before releasing the database.
-    const pending = Promise.resolve().then(() => answer({ person, params, now: Date.now(), stopped: this.stopped.signal, ...(device !== undefined ? { device } : {}) }))
+    const pending = Promise.resolve().then(() => answer({ person, params, now: Date.now(), stopped: this.stopped.signal, ...(device !== undefined ? { device } : {}), ...(large === undefined ? {} : { large }) }))
     this.active.add(pending)
     try {
       const result = await pending
@@ -1045,7 +1093,9 @@ export class PostgresChatPages {
   // What a page hears of a call that failed: a refusal's own words; anything else, logged, as a plain "try again".
   private said(method: string, error: unknown): string {
     if (isRefusal(error)) return error instanceof AgentRefusal ? agentRefusalText(error) : error.message
-    this.log(method, error)
+    if (error !== LEFT) {
+      this.log(method, error)
+    }
     return L('server.postgresChat.couldntAnswerTryAgain')
   }
 
