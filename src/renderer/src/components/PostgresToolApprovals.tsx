@@ -18,6 +18,8 @@ import { describeSchedule } from '../../../shared/types'
 import type { Inbox } from '../../../shared/types'
 import { loadAgentReplies, useProposalsSaid } from '../postgres-agents'
 import { ownClick } from '../repeat-click'
+import { cardsIn, keepCards } from '../proposal-cards'
+import type { Newest } from '../proposal-cards'
 import { dropProposalDraft, keepProposalDraft, proposalDraft } from '../proposal-drafts'
 import type { ProposalDraft } from '../proposal-drafts'
 import { serves, serverTimeZone } from '../served'
@@ -574,15 +576,12 @@ export function ToolProposalCard({ agentId, onDecide, proposal, unavailable = fa
   )
 }
 
-// The proposals whose cards don't come back while the page is open, by conversation: those this person closed, and those
-// that gave way to a newer one on the list (isOver). That one may leave it, with the message that asked for it or with
-// its file, and the one before is the first again.
-const pastCards = new Map<string, ReadonlySet<string>>()
-
 // A proposal and the conversation it was made in, from its reply or from what waits "For you".
 type Made = Pick<AgentReplyView, 'conversationId' | 'proposal'>
 
-const isPast = ({ conversationId, proposal }: Made): boolean => proposal !== undefined && pastCards.get(conversationId)?.has(proposal.id) === true
+// Its card doesn't come back (proposal-cards.ts): this person closed it, or it gave way to a newer one on the list (isOver).
+// That one may leave it, with the message that asked for it or with its file, and the one before is the first again.
+const isPast = ({ conversationId, proposal }: Made): boolean => proposal !== undefined && cardsIn(conversationId).past.has(proposal.id)
 
 const stillWaits = ({ proposal }: Pick<Made, 'proposal'>): boolean => proposal?.status === 'pending'
 
@@ -591,24 +590,30 @@ const hasEnded = ({ proposal }: Pick<Made, 'proposal'>): boolean => proposal !==
 
 const closeCard = ({ conversationId, proposal }: Made): void => {
   if (proposal) {
-    pastCards.set(conversationId, new Set([...(pastCards.get(conversationId) ?? []), proposal.id]))
+    keepCards(conversationId, { past: new Set([proposal.id, ...cardsIn(conversationId).past]) })
   }
 }
 
-// Those this person decided on this page, by conversation, each with when the newest one on the list was asked for as it
-// ended: they are told how it ended whatever else is on the list. Marked as they press, since the news of the end may
-// come before the answer to it.
-const decidedCards = new Map<string, ReadonlyMap<string, number | undefined>>()
-
-const decidedOf = ({ conversationId }: Pick<Made, 'conversationId'>): ReadonlyMap<string, number | undefined> => decidedCards.get(conversationId) ?? new Map<string, number | undefined>()
+// Those this person decided in this tab, each with the newest one on the list as it ended: they are told how it ended
+// whatever else is on the list. Marked as they press, since the news of the end may come before the answer to it.
+const decidedOf = ({ conversationId }: Pick<Made, 'conversationId'>): ReadonlyMap<string, Newest | undefined> => cardsIn(conversationId).decided
 
 const markDecided = (reply: Made): void => {
   if (reply.proposal) {
-    decidedCards.set(reply.conversationId, new Map([...decidedOf(reply), [reply.proposal.id, undefined]]))
+    keepCards(reply.conversationId, { decided: new Map([[reply.proposal.id, undefined], ...decidedOf(reply)]) })
   }
 }
 
 const askedAt = ({ proposal }: AgentReplyView): number => proposal?.createdAt ?? 0
+
+const newestOf = (reply: AgentReplyView | undefined): Newest | undefined => reply?.proposal && { createdAt: reply.proposal.createdAt, id: reply.proposal.id }
+
+// The newest one on the list as one they decided ended. After a reload only its id is known, and the list has the rest.
+// Gone from it meanwhile, it is as if theirs had just ended.
+const newestThen = (reply: AgentReplyView, listed: AgentReplyView[]): Newest | undefined => {
+  const kept = decidedOf(reply).get(reply.proposal?.id ?? '')
+  return kept?.createdAt === undefined ? newestOf(listed.find((r) => r.proposal?.id === kept?.id)) : kept
+}
 
 // Of a list of those with a proposal, newest first: whether this one's card is over. The newest one's is there until they
 // close it. That of an older one they decided too, or until another that was asked for after it ended has ended as well.
@@ -619,10 +624,8 @@ function isOver(reply: AgentReplyView, at: number, listed: AgentReplyView[]): bo
   if (at === 0 || !hasEnded(reply)) {
     return false
   }
-  const decided = decidedOf(reply)
-  const id = reply.proposal?.id ?? ''
-  const newestThen = decided.get(id)
-  return !decided.has(id) || (newestThen !== undefined && listed.some((r) => hasEnded(r) && askedAt(r) > newestThen))
+  const newest = newestThen(reply, listed)?.createdAt
+  return !decidedOf(reply).has(reply.proposal?.id ?? '') || (newest !== undefined && listed.some((r) => hasEnded(r) && askedAt(r) > newest))
 }
 
 // With each list, newest first. Only what is still on it is remembered.
@@ -634,14 +637,13 @@ function leaveBehind(replies: AgentReplyView[]): void {
   }
   const listed = replies.filter((r) => r.proposal)
   const past = listed.filter(isOver)
-  const newest = Math.max(...listed.map(askedAt))
+  const newest = newestOf(listed.toSorted((a, b) => askedAt(b) - askedAt(a)).at(0))
   const decided = decidedOf(latest)
-  const kept = listed.flatMap((r): [string, number | undefined][] => {
+  const kept = listed.flatMap((r): [string, Newest | undefined][] => {
     const id = r.proposal?.id ?? ''
-    return decided.has(id) && !past.includes(r) ? [[id, decided.get(id) ?? (hasEnded(r) ? newest : undefined)]] : []
+    return decided.has(id) && !past.includes(r) ? [[id, newestThen(r, listed) ?? (hasEnded(r) ? newest : undefined)]] : []
   })
-  pastCards.set(latest.conversationId, new Set(past.flatMap((r) => r.proposal?.id ?? [])))
-  decidedCards.set(latest.conversationId, new Map(kept))
+  keepCards(latest.conversationId, { decided: new Map(kept), past: new Set(past.flatMap((r) => r.proposal?.id ?? [])) })
 }
 
 // A card, with the button that closes it once it has ended.
@@ -658,7 +660,7 @@ function ClosableCard({ agentId, onClose, onDecide, proposal, unavailable }: { a
   )
 }
 
-// Over the field, oldest first: this person's pending proposals here, those they decided on this page and the last one
+// Over the field, oldest first: this person's pending proposals here, those they decided in this tab and the last one
 // that ended, until they close it.
 export function ToolProposals({ replies }: { replies: AgentReplyView[] }): ReactNode {
   const [, drawAgain] = useReducer((times: number) => times + 1, 0)
