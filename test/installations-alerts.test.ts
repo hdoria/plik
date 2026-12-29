@@ -156,6 +156,17 @@ const run = async (
   now += after;
   return await alertOf(async () => await Promise.resolve(hostOf(host)), more);
 };
+// Enough runs to know how often they come.
+const settle = async (
+  gaps = [5, 5, 5, 5],
+  more: Parameters<typeof run>[2] = {}
+): Promise<void> => {
+  for (const minutes of gaps) {
+    // One run after the other, as the timer does.
+    // eslint-disable-next-line no-await-in-loop
+    await run(WELL, minutes * MINUTE, more);
+  }
+};
 // As by the service, which has a folder in memory.
 const serve = async (host: Host, after = 5 * MINUTE): Promise<boolean> =>
   await run(host, after, { runtime: memory });
@@ -246,7 +257,7 @@ describe.skipIf(process.platform === "win32")("the alerts of a host", () => {
       at: now,
       entries: [],
       format: 1,
-      gaps: [5, 5, 1 / 6, 5, 5].map((minutes) => minutes * MINUTE),
+      gaps: [5, 5, 5, 1 / 6, 5, 5].map((minutes) => minutes * MINUTE),
       slugs: ["acme", "globex"],
     });
   });
@@ -632,15 +643,16 @@ describe.skipIf(process.platform === "win32")("the alerts of a host", () => {
   });
 
   it("a mail server that never says that it took an email isn't given it at every run", async () => {
+    await settle();
     await run(DOWN);
     smtp.hangUp(true);
     const minutes: number[] = [];
-    for (let i = 0; i < 13; i += 1) {
+    for (let i = 0; i < 14; i += 1) {
       // eslint-disable-next-line no-await-in-loop
       await expect(run(DOWN)).resolves.toBeFalsy();
       minutes.push(...mails().map(() => i * 5));
     }
-    expect(minutes).toStrictEqual([0, 5, 60]);
+    expect(minutes).toStrictEqual([0, 5, 65]);
     smtp.hangUp(false);
     for (let i = 0; i < 24; i += 1) {
       // eslint-disable-next-line no-await-in-loop
@@ -649,9 +661,17 @@ describe.skipIf(process.platform === "win32")("the alerts of a host", () => {
     expect(subjects()).toStrictEqual(["PopOS: problem: acme (server)"]);
   });
 
-  it.each([5, 12, 20])(
-    "an email that was going when the run was killed goes with the first run, %d minutes later",
-    async (after) => {
+  it.each([
+    [5, "the disk"],
+    [12, "the disk"],
+    [20, "the disk"],
+    [12, "memory"],
+    [20, "memory"],
+  ])(
+    "an email that was going when the run was killed goes with the first run, %d minutes later, from %s",
+    async (after, where) => {
+      const more = where === "memory" ? { runtime: memory } : {};
+      await settle();
       await run(DOWN);
       const stop = new AbortController();
       storage.code = "ENOSPC";
@@ -659,14 +679,15 @@ describe.skipIf(process.platform === "win32")("the alerts of a host", () => {
         if (what === "write") {
           stop.abort(new Error("Killed"));
         }
-        return false;
+        return where === "memory" && what === "write";
       };
       await expect(
-        run(DOWN, 5 * MINUTE, { signal: stop.signal })
+        run(DOWN, 5 * MINUTE, { ...more, signal: stop.signal })
       ).rejects.toThrow("Killed");
+      storage.refuses = (what) => where === "memory" && what === "write";
+      await run(DOWN, after * MINUTE, more);
       storage.code = "";
-      await run(DOWN, after * MINUTE);
-      await run(DOWN);
+      await run(DOWN, 5 * MINUTE, more);
       expect(subjects()).toStrictEqual(["PopOS: problem: acme (server)"]);
     }
   );
@@ -954,10 +975,7 @@ describe.skipIf(process.platform === "win32")("the alerts of a host", () => {
   it.each([1, 5, 5.3, 6, 6.5, 10, 12, 15, 25, 30, 60])(
     "with nowhere to keep what was told, a run every %d minutes tells at once and then about once an hour",
     async (every) => {
-      for (let i = 0; i < 4; i += 1) {
-        // eslint-disable-next-line no-await-in-loop
-        await run(WELL, every * MINUTE);
-      }
+      await settle([every, every, every, every]);
       storage.code = "ENOSPC";
       const at: number[] = [];
       for (let after = every; after <= 6 * 60; after += every) {
@@ -970,31 +988,46 @@ describe.skipIf(process.platform === "win32")("the alerts of a host", () => {
       const waits = at.map((minute, i) => minute - (at[i - 1] ?? 0));
       expect(waits[0]).toBe(every);
       expect(Math.max(...waits)).toBeLessThanOrEqual(60 + every);
-      expect(at.length).toBeLessThanOrEqual(8);
+      expect(at.length).toBeLessThanOrEqual(9);
       expect(said.at(-1)).toMatch(/^(?:Told |No email goes now)/u);
     }
   );
 
-  it("a run by hand at another minute doesn't silence a timer of once an hour", async () => {
-    for (let i = 0; i < 3; i += 1) {
-      // eslint-disable-next-line no-await-in-loop
-      await run(WELL, 60 * MINUTE);
+  it.each([
+    [[60, 60, 60, 60, 30]],
+    [[60, 60, 60, 60, 24, 3, 1, 2]],
+    // The first ones, before the timer.
+    [[2, 1, 2]],
+  ])(
+    "runs by hand at other minutes don't silence a timer of once an hour: %j",
+    async (gaps) => {
+      await settle(gaps);
+      storage.code = "EROFS";
+      for (let i = 0; i < 24; i += 1) {
+        // eslint-disable-next-line no-await-in-loop
+        await run(DOWN, (i === 0 ? 30 : 60) * MINUTE);
+        expect(mails()).toHaveLength(1);
+      }
     }
-    await run(WELL, 30 * MINUTE);
+  );
+
+  // The most that it can wait, for a timer that became slower meanwhile.
+  it("a timer that is slower than it seemed isn't silenced", async () => {
+    await settle();
     storage.code = "EROFS";
-    for (let i = 0; i < 24; i += 1) {
+    const hours: number[] = [];
+    for (let hour = 0; hour < 48; hour += 1) {
       // eslint-disable-next-line no-await-in-loop
-      await run(DOWN, (i === 0 ? 30 : 60) * MINUTE);
-      expect(mails()).toHaveLength(1);
+      await run(DOWN, (hour === 0 ? 30 : 60) * MINUTE);
+      hours.push(...mails().map(() => hour));
     }
+    const waits = hours.map((hour, i) => hour - (hours[i - 1] ?? 0));
+    expect(hours.length).toBeGreaterThan(2);
+    expect(Math.max(...waits)).toBeLessThanOrEqual(13);
   });
 
   it("a host that was off for a night isn't one whose timer is slow", async () => {
-    for (let i = 0; i < 4; i += 1) {
-      // eslint-disable-next-line no-await-in-loop
-      await run(WELL);
-    }
-    await run(WELL, 9 * 60 * MINUTE);
+    await settle([5, 5, 5, 5, 9 * 60]);
     storage.code = "EROFS";
     for (let i = 0; i < 13; i += 1) {
       // eslint-disable-next-line no-await-in-loop
@@ -1057,6 +1090,7 @@ describe.skipIf(process.platform === "win32")("the alerts of a host", () => {
   });
 
   it("with nowhere to write how an email ended, it doesn't go at every run either", async () => {
+    await settle();
     await run(DOWN);
     let writes = 0;
     storage.refuses = (what) => {
@@ -1065,14 +1099,14 @@ describe.skipIf(process.platform === "win32")("the alerts of a host", () => {
     };
     storage.code = "ENOSPC";
     const minutes: number[] = [];
-    for (let i = 0; i < 13; i += 1) {
+    for (let i = 0; i < 14; i += 1) {
       writes = 0;
       // eslint-disable-next-line no-await-in-loop
       await expect(run(DOWN)).resolves.toBeFalsy();
       minutes.push(...mails().map(() => i * 5));
     }
     // Maybe the first run was killed before its email went, so one more goes.
-    expect(minutes).toStrictEqual([0, 5, 60]);
+    expect(minutes).toStrictEqual([0, 5, 65]);
     expect(said).toContain(
       "How this email ended can't be kept, so it may come again"
     );

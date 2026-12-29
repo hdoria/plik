@@ -439,20 +439,21 @@ function dropSpare(spare: string | undefined): void {
 
 // With no way to know what was told, only the clock can space the emails: the
 // first run after the last thing that was kept, and then the one nearest to each
-// whole hour from it. Which run is the nearest depends on how often they come,
-// the usual gap between them: one by hand, or a night with the host off, doesn't
-// change it. When that isn't known, every run tells, or a slow timer never would.
+// time that comes about once an hour. Which one that is depends on how often they
+// run. The longest gap but one says it: runs by hand are closer, and a night with
+// the host off is longer. With too few to know, every run tells.
 function isTimeToRepeat(since: number, gaps: number[]): boolean {
-  const usual = gaps.toSorted((one, other) => one - other)[
-    Math.floor(gaps.length / 2)
-  ];
-  if (usual === undefined) {
+  const usual = gaps.toSorted((one, other) => one - other).at(-2);
+  if (usual === undefined || gaps.length < 3) {
     return true;
   }
   const age = Math.abs(since);
-  const fromTheHour = Math.abs(age - Math.round(age / HOUR) * HOUR);
+  // Not a whole hour, or a timer that is slower than it seemed could always run
+  // at the same minute, away from all of them.
+  const step = HOUR + Math.min(usual, 5 * MINUTE);
+  const away = Math.abs(age - Math.round(age / step) * step);
   // Not all gaps are the same, so a little more than one gap and than half.
-  return age < 1.8 * usual || fromTheHour < 0.6 * usual;
+  return age < 1.8 * usual || away < 0.6 * usual;
 }
 
 // Whether this run leaves its email to another one.
@@ -467,7 +468,7 @@ function isHeld(last: Kept, isSaved: boolean, now: number): boolean {
 
 function gapsAfter({ at, gaps }: Kept, now: number): number[] {
   const gap = now - at;
-  return at > 0 && gap > 0 ? [...gaps, gap].slice(-5) : gaps;
+  return at > 0 && gap > 0 ? [...gaps, gap].slice(-10) : gaps;
 }
 
 // No installation can have this name, since a slug has no underscore.
@@ -586,14 +587,12 @@ export async function alert(
       }
     };
     // Before the email, or one that doesn't go could be forgotten.
-    const keepFirst = (where: string, entries: Entry[]): string | undefined =>
-      keep(
-        where,
-        entries,
-        isNews(newsIn(entries, reading, now))
-          ? (last.telling ?? now)
-          : undefined
-      );
+    const keepFirst = (where: string, entries: Entry[]): string | undefined => {
+      const isTelling = isNews(newsIn(entries, reading, now));
+      // The time that `keep` gives to this run, which the next one looks for.
+      const telling = last.telling ?? Math.max(now, at + 1);
+      return keep(where, entries, isTelling ? telling : undefined);
+    };
     // A disk that keeps nothing is one more thing that is wrong with this host.
     const entriesWith = (trouble: string): Entry[] => {
       const text = `alerts: ${trouble}`;
