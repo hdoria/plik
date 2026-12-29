@@ -1,6 +1,8 @@
 // The app itself, from its entry (src/renderer/src/main.tsx), over a core that answers from a list, in a channel where
 // people and an agent sent files: for a browser to lay out the ones a person chooses for an agent
-// (test/conversation-files-browser.test.ts). `?lang=` says in which language. Made-up people, agents and files.
+// (test/conversation-files-browser.test.ts), and to reload with files in the message field
+// (test/lost-attachments-browser.test.ts). `?lang=` says in which language, and `?sqlite` is an installation without
+// PostgreSQL. Made-up people, agents and files.
 import { getState } from "../../src/renderer/src/store";
 import { toAgent } from "../../src/shared/agents";
 import type { Method, Request, Snapshot } from "../../src/shared/rpc";
@@ -86,6 +88,14 @@ const snapshot = (): Snapshot => ({
       name: "planejamento",
       unread: 0,
     },
+    {
+      createdAt: 1,
+      id: "buying",
+      kind: "channel",
+      members: ["rex"],
+      name: "compras",
+      unread: 0,
+    },
   ],
   delegations: [],
   inbox: { approvals: [], questions: [] },
@@ -98,13 +108,17 @@ const snapshot = (): Snapshot => ({
     { about: "", id: "bia", name: "Bia Inventada", role: "member" },
   ],
   platform: "linux",
-  postgres: {
-    agents: { manage: true, service: "available" },
-    boardReplies: [],
-    methods: METHODS,
-    pendingDms: [],
-    timeZone: "America/Sao_Paulo",
-  },
+  ...(query.has("sqlite")
+    ? {}
+    : {
+        postgres: {
+          agents: { manage: true, service: "available" as const },
+          boardReplies: [],
+          methods: METHODS,
+          pendingDms: [],
+          timeZone: "America/Sao_Paulo",
+        },
+      }),
   routines: [],
   settings: {
     ...getState().settings,

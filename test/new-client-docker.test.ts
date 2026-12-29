@@ -556,11 +556,13 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('two installations made
   it('shows how both are in one look, and which one stopped', async () => {
     const number: unknown = expect.any(Number)
     const noBackup: unknown = expect.stringMatching(/^backup: .*not set up/u)
+    // Without a backup set up, nothing about one can be looked at.
+    const unchecked = ['backup', 'registry-copy', 'who-may-do-what', 'backup-destination', 'backup-off-the-host', 'registry-off-the-host', 'backup-lacks', 'backup-brand']
     const well = (slug: string): Record<string, unknown> => ({
-      backupAt: null, database: 'healthy', databaseBytes: number, image, problems: [noBackup],
-      replies: { oldestMs: 0, running: 0, waiting: 0 }, server: 'healthy', slug, url: `https://${domain[slug]!}:${httpsPort}`
+      backupAt: null, database: 'healthy', databaseBytes: number, image, kinds: ['backup-unchecked'], problems: [noBackup],
+      replies: { oldestMs: 0, running: 0, waiting: 0 }, server: 'healthy', slug, unchecked, url: `https://${domain[slug]!}:${httpsPort}`
     })
-    const host = { checkedAt: number, disk: { freeBytes: number, totalBytes: number }, problems: [] }
+    const host = { checkedAt: number, disk: { freeBytes: number, totalBytes: number }, kinds: [], problems: [], unchecked: [] }
     const [before, running] = [await identity(alpha), await containers(alpha)]
     const both = await lookAt(root)
     expect(JSON.parse(both)).toStrictEqual({ ...host, installations: [well(alpha), well(beta)] })
@@ -571,7 +573,7 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('two installations made
     const one = await lookAt(root)
     const exited: unknown = expect.stringMatching(/^Exited/u)
     const server: unknown = expect.stringMatching(/^server: Exited/u)
-    const stopped = { ...well(beta), problems: [server, `site: https://${domain[beta]!}:${httpsPort}: it answered 502`, noBackup], server: exited }
+    const stopped = { ...well(beta), kinds: ['server', 'site', 'backup-unchecked'], problems: [server, `site: https://${domain[beta]!}:${httpsPort}: it answered 502`, noBackup], server: exited }
     expect(JSON.parse(one)).toStrictEqual({ ...host, installations: [well(alpha), stopped] })
     said += both + one
     await docker('start', `popos-${beta}-server-1`)

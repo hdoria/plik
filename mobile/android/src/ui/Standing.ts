@@ -1,10 +1,9 @@
 import { useRef } from 'react';
 import type { LayoutChangeEvent } from 'react-native';
 import { type Store, useStoreRef } from '../app/Store';
-import { Finger, Standing, Stops } from '../core/Standing';
+import { Standing, Stops } from '../core/Standing';
 import { t } from './L10n';
-
-const finger = new Finger();
+import { finger, useSettled } from './Over';
 
 /** What React Native tells of a touch: `touches` are the fingers still down in that window, a new one included. */
 interface Touch { nativeEvent: { touches?: readonly unknown[] } }
@@ -37,9 +36,8 @@ function ignored(store: Store): false {
  */
 export function useStanding(among: string, place?: Standing): () => boolean {
   const store = useStoreRef();
-  const standing = useRef(new Standing()).current;
-  standing.seen(among, performance.now());
-  return () => standing.takes(finger.tapped(performance.now()), place) || ignored(store);
+  const settled = useSettled(among, place);
+  return () => settled() || ignored(store);
 }
 
 /** Whether a tap on Stop was meant for that reply; one that was not is said to have done nothing. `among`: the ones on screen. */

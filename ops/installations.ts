@@ -4,9 +4,11 @@
 // as whoever controls Docker, so no installation can ask about another.
 //   npm run installations
 //   npm run installations -- --json
+//   npm run installations -- --alert
 import { existsSync, readdirSync, realpathSync, statfsSync } from "node:fs";
 import { parseArgs } from "node:util";
 
+import { alert, alertTest } from "./alerts";
 import { command, copiesOf, NOT_SENT } from "./backup";
 import {
   checkBrand,
@@ -38,6 +40,9 @@ disk they share. Ends with 1 when something is wrong, so a monitor can run it. I
   --json               the same, for a program
   --max-hours <n>      how old the newest backup may be (24)
   --min-free <n>       how much of the disk must be free, in percent (10)
+  --alert              the same, for a timer: also sends one email when something goes wrong and one when it is over. It
+                       ends with 1 only when it could not do that
+  --alert-test         sends an email that only says it is a test
   --root <folder>      where installations keep their files (~/.config/popos/installations)`;
 
 const HOUR = 3_600_000;
@@ -47,8 +52,23 @@ const LIMIT = 30_000;
 // An agent's reply starts within seconds. One waiting this long is stuck.
 const STUCK = 10 * MINUTE;
 
+// The text of a problem has ages, counts and sizes, which change at every run.
+// Its kind is what it is about, and stays the same.
+interface Problem {
+  kind: string;
+  text: string;
+}
+
+interface Found {
+  problems: string[];
+  // The kind of each problem, in the same order.
+  kinds: string[];
+  // The kinds that this run could not look at, which doesn't make them well.
+  unchecked: string[];
+}
+
 // `null` is what wasn't measured, and a problem says why.
-export interface InstallationStatus {
+export interface InstallationStatus extends Found {
   slug: string;
   url: string | null;
   // The image its server runs, which a failed change can leave behind the one
@@ -61,15 +81,31 @@ export interface InstallationStatus {
   replies: { waiting: number; running: number; oldestMs: number } | null;
   // The newest good copy, or why there is none.
   backupAt: number | "never" | "damaged" | null;
-  problems: string[];
 }
 
-export interface HostStatus {
+// Its own problems are those of the host, not of one installation.
+export interface HostStatus extends Found {
   checkedAt: number;
   disk: { freeBytes: number; totalBytes: number } | null;
   installations: InstallationStatus[];
-  // What is wrong with the host, not with one installation.
-  problems: string[];
+}
+
+// Nothing could be measured. `kind` is as a problem's.
+export class UnmeasuredError extends Error {
+  readonly kind: string;
+  override name = "UnmeasuredError";
+  readonly slugs: string[];
+
+  constructor(
+    kind: string,
+    slugs: string[],
+    message: string,
+    options?: ErrorOptions
+  ) {
+    super(message, options);
+    this.kind = kind;
+    this.slugs = slugs;
+  }
 }
 
 export interface Deps {
@@ -235,7 +271,12 @@ async function countsOf(
 async function siteProblem(
   run: Docker,
   d: Deps,
-  o: { containers: Container[]; layout: Layout; settings: Env }
+  o: {
+    containers: Container[];
+    layout: Layout;
+    settings: Env;
+    signal: AbortSignal;
+  }
 ): Promise<string | undefined> {
   const proxy = proxyAt(readEnv(o.layout.proxySettings));
   const domain = o.settings.POPOS_DOMAIN ?? "";
@@ -252,8 +293,41 @@ async function siteProblem(
           "/data/caddy/pki/authorities/local/root.crt",
         ])
       : undefined;
-  return await d.site({ ...proxy.https, ca, domain, name });
+  const why = await d.site({
+    ...proxy.https,
+    ca,
+    domain,
+    name,
+    signal: o.signal,
+  });
+  // One that answers a byte at a time must not hold what the others need told.
+  o.signal.throwIfAborted();
+  return why;
 }
+
+// What one look can find, for when it can't be made.
+const OF_DATABASE = ["database-unchecked", "replies"];
+const OF_SITE = ["site-unchecked", "site"];
+const OF_BRAND = ["backup-lacks", "backup-brand"];
+const OFF_HOST = ["backup-off-the-host", "registry-off-the-host"];
+const OF_BACKUP = [
+  "backup-unchecked",
+  "backup",
+  "registry-copy",
+  "who-may-do-what",
+  "backup-destination",
+  ...OFF_HOST,
+  ...OF_BRAND,
+];
+
+const split = (
+  found: Problem[],
+  unchecked: string[]
+): Pick<Found, "kinds" | "problems" | "unchecked"> => ({
+  kinds: found.map(({ kind }) => kind),
+  problems: found.map(({ text }) => text),
+  unchecked,
+});
 
 const hours = (ms: number): string => `${(ms / HOUR).toFixed(1)} h`;
 
@@ -261,34 +335,56 @@ function backupProblems(
   slug: string,
   root: string,
   o: { maxHours: number; now: number }
-): { at: number | "never" | "damaged"; problems: string[] } {
+): {
+  at: number | "never" | "damaged";
+  problems: Problem[];
+  unchecked: string[];
+} {
   const { rows, sends } = copiesOf(slug, root, o);
-  const problems = rows
+  const problems: Problem[] = rows
     // Without a destination nothing is off the host, which is said once.
     .filter((row) => !row.ok && (sends || !row.what.endsWith("off the host")))
     .map(({ at, damaged, what }) => {
+      const kind = what.replaceAll(" ", "-");
       if (damaged) {
-        return `${what}: ${damaged.dir}, the newest one, is damaged: ${damaged.problem}`;
+        return {
+          kind,
+          text: `${what}: ${damaged.dir}, the newest one, is damaged: ${damaged.problem}`,
+        };
       }
-      return at === undefined
-        ? `${what}: never made`
-        : `${what}: the newest good copy is ${hours(o.now - at)} old`;
+      return {
+        kind,
+        text:
+          at === undefined
+            ? `${what}: never made`
+            : `${what}: the newest good copy is ${hours(o.now - at)} old`,
+      };
     });
   for (const { brandRefused, lacks, what } of rows) {
     if (lacks) {
-      problems.push(
-        `${what}: the newest one lacks ${lacks.join(", ")}, which its brand.json names`
-      );
+      problems.push({
+        kind: "backup-lacks",
+        text: `${what}: the newest one lacks ${lacks.join(", ")}, which its brand.json names`,
+      });
     }
     if (brandRefused) {
-      problems.push(
-        `${what}: the version that made the newest one refuses the brand in it. This says why and makes another: npm run backup -- run ${slug}${rootFlag(root)}`
-      );
+      problems.push({
+        kind: "backup-brand",
+        text: `${what}: the version that made the newest one refuses the brand in it. This says why and makes another: npm run backup -- run ${slug}${rootFlag(root)}`,
+      });
     }
+  }
+  if (!sends) {
+    problems.push({ kind: "backup-destination", text: NOT_SENT });
   }
   return {
     at: rows[0]?.at ?? (rows[0]?.damaged ? "damaged" : "never"),
-    problems: sends ? problems : [...problems, NOT_SENT],
+    problems,
+    unchecked: [
+      ...(sends ? [] : OFF_HOST),
+      // Only a whole copy says what it lacks.
+      ...(rows[0]?.at === undefined ? OF_BRAND : []),
+    ],
   };
 }
 
@@ -305,7 +401,8 @@ async function look(
 ): Promise<InstallationStatus> {
   const limit = d.limitMs ?? LIMIT;
   const time = AbortSignal.timeout(limit);
-  const run = d.docker(AbortSignal.any([d.signal, time]));
+  const signal = AbortSignal.any([d.signal, time]);
+  const run = d.docker(signal);
   const layout = layoutOf(root, slug);
   // An update that stopped halfway is ended by its own command, and new-client
   // refuses it.
@@ -313,12 +410,12 @@ async function look(
   const again = `Run: npm run ${updating ? "update" : "new-client"} -- ${slug}${rootFlag(root)}`;
   const server = pick(containers, `popos-${slug}`, "server");
   const database = pick(containers, `popos-${slug}`, "database");
-  const status: InstallationStatus = {
+  const unchecked: string[] = [];
+  const status: Omit<InstallationStatus, keyof Found> = {
     backupAt: null,
     database: database?.said ?? "missing",
     databaseBytes: null,
     image: server?.image ?? null,
-    problems: [],
     replies: null,
     server: server?.said ?? "missing",
     slug,
@@ -327,74 +424,111 @@ async function look(
   // What can't be read is a problem of this one, and the rest is still shown.
   const check = async (
     what: string,
-    fn: () => Promise<string[]> | string[]
-  ): Promise<string[]> => {
+    fn: () => Promise<Problem[]> | Problem[],
+    [kind = what, ...others]: string[] = []
+  ): Promise<Problem[]> => {
     try {
       return await fn();
     } catch (error) {
       d.signal.throwIfAborted();
-      return [`${what}: ${whyNot(error, time, limit)}`];
+      unchecked.push(...others);
+      return [{ kind, text: `${what}: ${whyNot(error, time, limit)}` }];
     }
   };
 
-  const seen = (["server", "database"] as const)
+  const seen: Problem[] = (["server", "database"] as const)
     .filter((what) => status[what] !== HEALTHY)
-    .map((what) => `${what}: ${status[what]}`);
+    .map((what) => ({ kind: what, text: `${what}: ${status[what]}` }));
   if (updating) {
-    seen.unshift(
-      `update: under way, or one that did not finish. If it is not running: npm run update -- ${slug}${rootFlag(root)}`
-    );
+    seen.unshift({
+      kind: "update",
+      text: `update: under way, or one that did not finish. If it is not running: npm run update -- ${slug}${rootFlag(root)}`,
+    });
   }
   let settings: Env = {};
   const unset = await check("settings", () => {
     if (!existsSync(layout.settings)) {
-      return [`settings: ${layout.settings} is missing or can't be reached`];
+      return [
+        {
+          kind: "settings",
+          text: `settings: ${layout.settings} is missing or can't be reached`,
+        },
+      ];
     }
     settings = readEnv(layout.settings);
     return settings.POPOS_INSTALLED === "yes"
       ? []
-      : [`never finished. ${again}`];
+      : [{ kind: "unfinished", text: `never finished. ${again}` }];
   });
   status.url = settings.POPOS_URL ?? null;
   if (unset.length > 0) {
-    status.problems = [...unset, ...seen];
-    return status;
+    unchecked.push("version", ...OF_DATABASE, ...OF_SITE, ...OF_BACKUP);
+    if (unset.some(({ kind }) => kind === "settings")) {
+      unchecked.push("unfinished");
+    }
+    return { ...status, ...split([...unset, ...seen], unchecked) };
   }
 
   const asked = settings.POPOS_IMAGE;
-  if (server && asked !== undefined && server.image !== asked) {
-    seen.push(
-      `version: runs ${version(server.image)}, and its settings say ${version(asked)}. ${again}`
-    );
+  if (!server || asked === undefined) {
+    unchecked.push("version");
+  } else if (server.image !== asked) {
+    seen.push({
+      kind: "version",
+      text: `version: runs ${version(server.image)}, and its settings say ${version(asked)}. ${again}`,
+    });
   }
   const found = await Promise.all([
-    check("database", async () => {
-      if (database?.said !== HEALTHY) {
-        return [];
-      }
-      const { bytes, replies } = await countsOf(run, database.id);
-      Object.assign(status, { databaseBytes: bytes, replies });
-      return replies.oldestMs > STUCK
-        ? [
-            `replies: one has waited ${Math.round(replies.oldestMs / MINUTE)} minutes for its agent`,
-          ]
-        : [];
-    }),
-    check("site", async () => {
-      const why = await siteProblem(run, d, { containers, layout, settings });
-      return why === undefined ? [] : [`site: ${status.url ?? "-"}: ${why}`];
-    }),
-    check("backup", () => {
-      const { at, problems } = backupProblems(slug, root, {
-        maxHours: limits.maxHours,
-        now: d.now(),
-      });
-      status.backupAt = at;
-      return problems;
-    }),
+    check(
+      "database",
+      async () => {
+        if (database?.said !== HEALTHY) {
+          unchecked.push(...OF_DATABASE);
+          return [];
+        }
+        const { bytes, replies } = await countsOf(run, database.id);
+        Object.assign(status, { databaseBytes: bytes, replies });
+        return replies.oldestMs > STUCK
+          ? [
+              {
+                kind: "replies",
+                text: `replies: one has waited ${Math.round(replies.oldestMs / MINUTE)} minutes for its agent`,
+              },
+            ]
+          : [];
+      },
+      OF_DATABASE
+    ),
+    check(
+      "site",
+      async () => {
+        const why = await siteProblem(run, d, {
+          containers,
+          layout,
+          settings,
+          signal,
+        });
+        return why === undefined
+          ? []
+          : [{ kind: "site", text: `site: ${status.url ?? "-"}: ${why}` }];
+      },
+      OF_SITE
+    ),
+    check(
+      "backup",
+      () => {
+        const backup = backupProblems(slug, root, {
+          maxHours: limits.maxHours,
+          now: d.now(),
+        });
+        status.backupAt = backup.at;
+        unchecked.push(...backup.unchecked);
+        return backup.problems;
+      },
+      OF_BACKUP
+    ),
   ]);
-  status.problems = [...seen, ...found.flat()];
-  return status;
+  return { ...status, ...split([...seen, ...found.flat()], unchecked) };
 }
 
 // Every folder with an installation's name counts, or one that lost its
@@ -419,7 +553,11 @@ export async function hostStatus(
   const slugs = foldersIn(root);
   if (slugs.length === 0) {
     // A monitor pointed at the wrong folder must not say that all is well.
-    throw new Error(`There is no installation in ${root}`);
+    throw new UnmeasuredError(
+      "empty",
+      slugs,
+      `There is no installation in ${root}`
+    );
   }
   const limit = d.limitMs ?? LIMIT;
   const time = AbortSignal.timeout(limit);
@@ -429,34 +567,47 @@ export async function hostStatus(
     containers = await containersOn(run);
   } catch (error) {
     d.signal.throwIfAborted();
-    throw time.aborted
-      ? new Error(`Docker: ${whyNot(error, time, limit)}`, { cause: error })
-      : error;
+    const why = error instanceof Error ? error.message : String(error);
+    throw new UnmeasuredError(
+      "docker",
+      slugs,
+      time.aborted ? `Docker: ${whyNot(error, time, limit)}` : why,
+      { cause: error }
+    );
   }
   const flag = rootFlag(root);
-  const problems = readdirSync(root)
+  const problems: Problem[] = readdirSync(root)
     .filter((name) => name.startsWith("_restoring-"))
-    .map(
-      (name) =>
-        `a restore of ${name.slice("_restoring-".length)} did not finish. Run npm run restore again${flag && `, with${flag}`}`
-    );
+    .map((name) => name.slice("_restoring-".length))
+    .map((slug) => ({
+      kind: `restore:${slug}`,
+      text: `a restore of ${slug} did not finish. Run npm run restore again${flag && `, with${flag}`}`,
+    }));
   let disk: HostStatus["disk"] = null;
   try {
     disk = await diskOf(run, containers, slugs);
     if (!disk) {
-      problems.push("disk: not measured");
+      problems.push({ kind: "disk-unchecked", text: "disk: not measured" });
     }
   } catch (error) {
     d.signal.throwIfAborted();
-    problems.push(`disk: ${whyNot(error, time, limit)}`);
+    problems.push({
+      kind: "disk-unchecked",
+      text: `disk: ${whyNot(error, time, limit)}`,
+    });
   }
   if (disk && disk.freeBytes * 100 < disk.totalBytes * limits.minFree) {
-    problems.push(`disk: ${diskLine(disk)}`);
+    problems.push({ kind: "disk", text: `disk: ${diskLine(disk)}` });
   }
   const installations = await Promise.all(
     slugs.map(async (slug) => await look(slug, root, containers, limits, d))
   );
-  return { checkedAt: d.now(), disk, installations, problems };
+  return {
+    checkedAt: d.now(),
+    disk,
+    installations,
+    ...split(problems, disk ? [] : ["disk"]),
+  };
 }
 
 function table(rows: string[][]): string[] {
@@ -520,14 +671,19 @@ export function report(host: HostStatus): string[] {
   ];
 }
 
-export function parseOptions(
-  args: string[]
-): Limits & { json: boolean; root: string } {
+export function parseOptions(args: string[]): Limits & {
+  alert: boolean;
+  alertTest: boolean;
+  json: boolean;
+  root: string;
+} {
   let values;
   try {
     ({ values } = parseArgs({
       args,
       options: {
+        alert: { type: "boolean" },
+        "alert-test": { type: "boolean" },
         json: { type: "boolean" },
         "max-hours": { type: "string" },
         "min-free": { type: "string" },
@@ -536,6 +692,9 @@ export function parseOptions(
     }));
   } catch (error) {
     throw new UsageError(saying(error), { cause: error });
+  }
+  if (values.alert === true && values["alert-test"] === true) {
+    throw new UsageError("Give --alert or --alert-test, not both");
   }
   const maxHours = Number(values["max-hours"] ?? 24);
   if (!(maxHours > 0)) {
@@ -546,6 +705,8 @@ export function parseOptions(
     throw new UsageError("--min-free must be a percentage below 100");
   }
   return {
+    alert: values.alert === true,
+    alertTest: values["alert-test"] === true,
     json: values.json === true,
     maxHours,
     minFree,
@@ -555,16 +716,26 @@ export function parseOptions(
 
 async function main(signal: AbortSignal): Promise<boolean> {
   const options = parseOptions(process.argv.slice(2));
-  const host = await hostStatus(options.root, options, {
-    docker: dockerUntil,
-    now: Date.now,
-    signal,
-    site: askHttps,
-  });
-  console.log(
-    options.json ? JSON.stringify(host, null, 2) : report(host).join("\n")
-  );
-  return wellIs(host);
+  const d = { now: Date.now, say: console.error, signal };
+  if (options.alertTest) {
+    await alertTest(options.root, d);
+    return true;
+  }
+  const measure = async (): Promise<HostStatus> => {
+    const host = await hostStatus(options.root, options, {
+      docker: dockerUntil,
+      now: Date.now,
+      signal,
+      site: askHttps,
+    });
+    console.log(
+      options.json ? JSON.stringify(host, null, 2) : report(host).join("\n")
+    );
+    return host;
+  };
+  return options.alert
+    ? await alert(options.root, measure, d)
+    : wellIs(await measure());
 }
 
 if (
