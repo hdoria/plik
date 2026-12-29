@@ -569,6 +569,14 @@ describe('starting the page again after a drop', () => {
     expect(b.reloads()).toBe(1)
   })
 
+  it.each([405, 501])('a proxy in front of the server that takes no HEAD (%i) is an answer: the page loads', async (status) => {
+    vi.useFakeTimers()
+    const b = browser([up(status)])
+    b.reloader.start()
+    await flush()
+    expect(b.reloads()).toBe(1)
+  })
+
   it('the bridge starts it instead of reloading, and the network coming back nudges it', () => {
     const server = readFileSync(join(import.meta.dirname, '..', 'src', 'server', 'index.ts'), 'utf8')
     const web = server.slice(server.indexOf('const WEB = `'))
