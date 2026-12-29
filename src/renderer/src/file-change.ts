@@ -103,12 +103,21 @@ export async function sendChange(
     return unavailable;
   }
   const { id } = change.file;
-  // A different computer offer does not rule out a receipt for the same notes.
+  // The same notes can render differently after a rename, language change or
+  // new offer. The receipt belongs to the person's choices, before rendering.
   const key = digestOf(
     JSON.stringify([
       sessionScope(),
       change.viewer,
-      { ...message, chosenComputer: undefined },
+      change.file.conversationId,
+      change.threadId,
+      change.agentId,
+      id,
+      change.notes.map((note) =>
+        "line" in note
+          ? [note.line, note.text.trim()]
+          : [note.x, note.y, note.text.trim()]
+      ),
     ])
   );
   try {

@@ -410,7 +410,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const ana = await joins(s);
       const c = await channel(s, [ana]);
       const outsider = await joins(s);
-      const code = Buffer.from("\n  def area(n):\n\n\n    return n * n\n");
+      const code = Buffer.from(
+        "\n  def area(n):\n\n\n    return n * n # answer\u00A0\n"
+      );
       const source = randomUUID();
       const first = randomUUID();
       const agentId = c.agent.id;

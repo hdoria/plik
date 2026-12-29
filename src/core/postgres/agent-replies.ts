@@ -377,9 +377,11 @@ const askedBy = (a: Asked): AskedBy => a.routine ? [a.person.id, a.routine.owner
 
 // Whoever asked, as `stillAsked` says, while whoever wrote the routine still reads every message that went with it.
 // And while everyone still reads the messages whose files it was given, on its computer too.
-const stillRead = async (c: PoolClient, row: ReplyRow, state?: Reading): Promise<Asked | undefined> => {
+const stillRead = async (c: PoolClient, row: ReplyRow, computers: PostgresComputers | undefined, state?: Reading): Promise<Asked | undefined> => {
   const a = await stillAsked(c, row)
-  if (a && row.chosen_from !== null && !(await sourcesStand(c, { conversation: a.conversation, person: a.person, requestId: row.request_id }, row.chosen_from))) {
+  // The last provider check, tool permits and publication all pass here.
+  const revoked = a !== undefined && row.chosen_computer === true && await computers?.available(c, { agentId: a.agent.id, personId: a.person.id }) !== true
+  if (revoked || (a && row.chosen_from !== null && !(await sourcesStand(c, { conversation: a.conversation, person: a.person, requestId: row.request_id }, row.chosen_from)))) {
     return undefined
   }
   const taken = state?.taken ?? []
@@ -1665,7 +1667,7 @@ export class AgentReplies implements ChatAgents {
   // Whoever asked, while this reply is still theirs to answer (Permit, connector-use.ts).
   private async permitted(c: PoolClient, row: ReplyRow, call: AbortController, state?: Reading): Promise<Asked | undefined> {
     await shareAdministration(c)
-    const a = await stillRead(c, row, state)
+    const a = await stillRead(c, row, this.options.computers, state)
     const { rows: [open] } = await c.query<{ status: ReplyStatus }>('SELECT status FROM agent_replies WHERE id = $1 FOR UPDATE', [row.id])
     return open?.status === 'running' && !this.stopped && !call.signal.aborted ? a : undefined
   }
@@ -2401,7 +2403,7 @@ export class AgentReplies implements ChatAgents {
       ...archiveTiming(row, question, proposal),
       allowed: async (c) => {
         const open = (await c.query<{ status: ReplyStatus }>('SELECT status FROM agent_replies WHERE id = $1 FOR UPDATE', [row.id])).rows[0]
-        const a = open?.status === 'running' ? await stillRead(c, row, state) : undefined
+        const a = open?.status === 'running' ? await stillRead(c, row, this.options.computers, state) : undefined
         if (!a) return false
         if (a.routine) {
           routine = a.routine.id

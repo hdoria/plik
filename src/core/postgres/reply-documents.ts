@@ -70,7 +70,7 @@ export function sourceText(data: Buffer | undefined): string | undefined {
   return undefined;
 }
 
-const withoutSpacing = (s: string): string => s.replaceAll(/[ \t\n]/gu, "");
+const withoutSpacing = (s: string): string => s.replaceAll(/\s/gu, "");
 
 // Keep the line numbers of a source attachment. The document reader may have
 // trimmed the edges and collapsed blank lines. Only restore whitespace after

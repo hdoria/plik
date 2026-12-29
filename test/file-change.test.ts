@@ -148,7 +148,11 @@ describe("an explicit change request", () => {
     await expect(send()).resolves.not.toBe("");
     rpc.mockResolvedValueOnce({ ...offer, computer: true, sent: true });
     await expect(
-      sendChange({ ...change, computer: true }, image, () => true)
+      sendChange(
+        { ...change, computer: true, handle: "renamed" },
+        { ...image, data: "Yg==" },
+        () => true
+      )
     ).resolves.toBe("");
     const reads = rpc.mock.calls.filter(
       ([, method]) => method === "fileChange"
@@ -158,6 +162,21 @@ describe("an explicit change request", () => {
       expect(read[2]).toStrictEqual(reads[0]?.[2]);
     }
     expect(rpc).toHaveBeenCalledTimes(5);
+  });
+
+  it("distinguishes new notes and positions from a lost request", async () => {
+    rpc
+      .mockResolvedValueOnce(offer)
+      .mockRejectedValueOnce(new NoAnswer())
+      .mockRejectedValueOnce(new NoAnswer());
+    await expect(send()).rejects.toBeInstanceOf(NoAnswer);
+    rpc.mockResolvedValueOnce(offer).mockResolvedValueOnce(undefined);
+    await sendChange(
+      { ...change, notes: [{ x: 0.4, y: 0.7, text: "New" }] },
+      image,
+      () => true
+    );
+    expect(rpc.mock.calls[3]?.[2]).not.toStrictEqual(rpc.mock.calls[0]?.[2]);
   });
 
   it("keeps the id on uncertainty and retires it on a refusal", async () => {

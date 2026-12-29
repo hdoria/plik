@@ -1709,6 +1709,47 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       };
     };
 
+    it.each(["before", "after"])(
+      "revokes a chosen computer %s the last provider check",
+      async (when) => {
+        await connected();
+        let id = "";
+        let called = false;
+        const revoke = async (): Promise<void> => {
+          await computers.setAccess(owner, { agentId: id, allowed: false });
+        };
+        const service: AgentService = {
+          model: "fake",
+          reply: async (request) => {
+            if (when === "before") {
+              await revoke();
+            }
+            if ((await request.still?.()) !== true) {
+              return { ok: false, reason: "unavailable" };
+            }
+            called = true;
+            if (when === "after") {
+              await revoke();
+            }
+            return { ok: true, cut: false, text: "Must stay private" };
+          },
+        };
+        const s = await server({ service });
+        const d = await desk(s);
+        ({ id } = d.agent);
+        const chosen = await sentBefore(d);
+        const reply = await d.ask([], { ...chosen, chosenComputer: true });
+        expect(called).toBe(when === "after");
+        expect(reply).toMatchObject({ reason: "revoked", status: "refused" });
+        const answer = await sql.query(
+          "SELECT id FROM messages WHERE conversation_id = $1 AND author_kind = 'agent'",
+          [d.dm.id]
+        );
+        expect(answer.rows).toHaveLength(0);
+      },
+      60_000
+    );
+
     it("binds the selected source to the computer permission at send time", async () => {
       const [box] = await connected();
       box?.makes.set(

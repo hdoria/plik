@@ -29,3 +29,7 @@ Decision after review of 28614d8f6. A last read in the client alone cannot prote
 Migration numbers must be consecutive. The integrated main ends at 0116. The pending wiki branch independently uses 0117 and the second branch to merge will need to renumber its own unpublished migration. No wiki changes are included here.
 
 A missing offer cannot rule out an earlier send. Preserve its request id until the receipt is readable or a send receives a definite refusal. Rechecking computer access keeps the editor mounted for the same person and attachment. The permission applies only to the notes and destination reviewed.
+
+## Identity and access while the panel is open
+
+Decision after review of 7d36f0bd9. Use stable person, conversation, thread, author and file identifiers plus the ordered positions and note text for an unconfirmed send. The author's handle, translated message and rendered PNG can change between attempts. Look up the earlier receipt before using a refreshed offer. The same identity keeps a draft when the author's profile changes. Refresh available versions on changes to the pictures in the conversation, retaining the original selection. Recheck required computer access both immediately before the outbound call and under the publication lock. Restore source whitespace using the same Unicode whitespace class that the reader trims.
