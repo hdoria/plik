@@ -35,7 +35,7 @@ Give the server a credential that can add files and not delete or change them, i
 
 Without `--send` every run warns that the copies are only on this host, and `status` fails.
 
-**4. Schedule it.** Copy the four files in [`deploy/systemd`](../deploy/systemd) to `/etc/systemd/system`. Set `User` and `WorkingDirectory` in both services: the user who runs `new-client`, and the checkout it runs from.
+**4. Schedule it.** Copy the files of `popos-backup@` and `popos-registry@` in [`deploy/systemd`](../deploy/systemd) to `/etc/systemd/system`. Set `User` and `WorkingDirectory` in both services: the user who runs `new-client`, and the checkout it runs from.
 
 ```bash
 systemctl daemon-reload
