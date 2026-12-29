@@ -4,7 +4,8 @@
 // even one taken over, can't reach this computer through it. Its own small preload
 // (src/preload/server.ts) only hands the app the notifications to show. Each server keeps its own
 // session (cookies, storage), apart from this app's and from the others'.
-import { BrowserWindow, session, shell, WebContentsView, type MenuItemConstructorOptions, type Session, type WebContents } from 'electron'
+import { BrowserWindow, session, shell, WebContentsView } from 'electron'
+import type { KeyboardEvent, MenuItemConstructorOptions, Session, WebContents } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { hostname } from 'node:os'
@@ -21,6 +22,8 @@ import type { SignInReturn } from '../shared/sign-in-return'
 import { isCovered } from './ask-over'
 import { CameraOff } from './camera-off'
 import { finishSignIn } from './finish-sign-in'
+import { menuKey } from './menu-key'
+import type { AnsweredByMenuKey } from './menu-key'
 import { Questions } from './questions'
 import type { Agrees } from './questions'
 import { askForCamera, giveMedia, Refusals } from './server-media'
@@ -273,21 +276,21 @@ export class Servers {
 
   // A pairing link from outside the app (the system, the menu's clipboard): it says so when it isn't one. Of those that the
   // system hands over, only so many times: nobody said yes to any of them.
-  async pairFromOutside(link: string, from: Brought = 'system'): Promise<void> {
-    const r = await this.pair(link, true, from)
+  async pairFromOutside(link: string, from: Brought = 'system', byMenuKey?: AnsweredByMenuKey): Promise<void> {
+    const r = await this.pair(link, true, from, byMenuKey)
     if (r !== 'invalid' && r !== 'used' && r !== 'unreachable') return
     const { title, detail } = pairProblem(r)
-    const says = async (): Promise<void> => { await this.questions.say({ type: 'warning', message: title, detail }) }
+    const says = async (): Promise<void> => { await this.questions.say({ type: 'warning', message: title, detail }, byMenuKey) }
     await (from === 'system' && r === 'invalid' ? this.questions.fromOutside(says) : says())
   }
 
   // A pairing link. One from outside the app may come from any web page (it can make the system
   // hand one over), so the person is asked first, with the address in plain sight. One pasted in
   // Settings was put there by the person, who reads the same warning on that screen.
-  async pair(link: string, ask: boolean, from: Brought = 'system'): Promise<PairResult> {
+  async pair(link: string, ask: boolean, from: Brought = 'system', byMenuKey?: AnsweredByMenuKey): Promise<PairResult> {
     const p = parsePairing(link)
     if (!p) return 'invalid'
-    if (ask && !(await this.agreed(link, p.origin, from))) return 'cancelled'
+    if (ask && !(await this.agreed(link, p.origin, from, byMenuKey))) return 'cancelled'
     // Whoever an invite brings says their name first, on the app's own page: nothing is spent yet.
     if ('invite' in p) {
       this.showLocal()
@@ -306,13 +309,13 @@ export class Servers {
 
   // The person's yes to a link's server, before anything of the link is used. The same link again, with the question that the
   // first one brings still to be answered, brings no other.
-  private async agreed(link: string, origin: string, from: Brought): Promise<boolean> {
+  private async agreed(link: string, origin: string, from: Brought, byMenuKey?: AnsweredByMenuKey): Promise<boolean> {
     if (this.asked.has(link)) {
       this.questions.bringBack()
       return false
     }
     this.asked.add(link)
-    const asks = async (): Promise<boolean> => await this.questions.agreed(async (agrees) => await this.agreesTo(origin, from, agrees))
+    const asks = async (): Promise<boolean> => await this.questions.agreed(async (agrees) => await this.agreesTo(origin, from, agrees), byMenuKey)
     try {
       return (from === 'system' ? await this.questions.fromOutside(asks) : await asks()) === true
     } finally {
@@ -759,10 +762,10 @@ export class Servers {
   // Forgetting a server: its window, its cookie and storage, its saved access, and its key on the server. Settings
   // asks in its own dialog first; the menu asks here. A server that doesn't answer is forgotten all the same, and the
   // person hears that the key may still work there. One this computer can't forget stays in the list, and they hear it.
-  async forget(id: string, ask: boolean): Promise<boolean> {
+  async forget(id: string, ask: boolean, byMenuKey?: AnsweredByMenuKey): Promise<boolean> {
     const s = this.list().find((x) => x.id === id)
     if (!s) return false
-    if (ask && !(await this.mayForget(s))) {
+    if (ask && !(await this.mayForget(s, byMenuKey))) {
       return false
     }
     if (this.forgetting.has(id)) return false
@@ -794,7 +797,7 @@ export class Servers {
   }
 
   // One question about each server at a time, and none about one that is gone by its turn.
-  private async mayForget({ given, id, origin }: Saved): Promise<boolean> {
+  private async mayForget({ given, id, origin }: Saved, byMenuKey?: AnsweredByMenuKey): Promise<boolean> {
     if (this.asked.has(id)) {
       return false
     }
@@ -810,7 +813,8 @@ export class Servers {
             cancelId: 1,
             message: L('main.servers.forgetTheTucanoAtServername', { serverName: serverName(origin) }),
             detail: L(given === true ? 'main.servers.onlyThisComputerForgetsThe' : 'main.servers.thisComputerSignsOutThere')
-          }))
+          })),
+        byMenuKey
       )
     } finally {
       this.asked.delete(id)
@@ -881,6 +885,15 @@ export class Servers {
     return this.list().map((s): MenuItemConstructorOptions => ({ label: serverName(s.origin), click: () => void this.show(s.id) }))
   }
 
+  // The key that chose an item of the menu that asks something.
+  private keyOf(event: KeyboardEvent | undefined): AnsweredByMenuKey | undefined {
+    return menuKey(event, () => {
+      const window = this.deps.window()
+      const shown = [...(window === null ? [] : [window]), ...this.views.values()]
+      return shown.map(({ webContents }) => webContents).filter((page) => !page.isDestroyed())
+    })
+  }
+
   // For the app's menu: this computer, each server, and pairing.
   menu(pasted: () => string | Promise<string>): MenuItemConstructorOptions[] {
     const list = this.list()
@@ -888,9 +901,9 @@ export class Servers {
       { label: L('main.servers.thisComputer'), click: () => (this.showLocal(), this.deps.showLocal()) },
       ...this.windowsMenu(),
       { type: 'separator' },
-      { label: L('main.servers.connectWithTheCopiedLink'), click: () => void Promise.resolve(pasted()).then((t) => this.pairFromOutside(t, 'menu')) },
+      { label: L('main.servers.connectWithTheCopiedLink'), click: (_item, _window, event) => void Promise.resolve(pasted()).then((t) => this.pairFromOutside(t, 'menu', this.keyOf(event))) },
       ...(list.length
-        ? [{ label: L('main.servers.forgetAServer'), submenu: list.map((s): MenuItemConstructorOptions => ({ label: serverName(s.origin), click: () => void this.forget(s.id, true) })) }]
+        ? [{ label: L('main.servers.forgetAServer'), submenu: list.map((s): MenuItemConstructorOptions => ({ label: serverName(s.origin), click: (_item, _window, event) => void this.forget(s.id, true, this.keyOf(event)) })) }]
         : [])
     ]
   }
