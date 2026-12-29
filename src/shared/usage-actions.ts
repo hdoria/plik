@@ -196,6 +196,7 @@ export const COUNTED: Record<Method, boolean> = {
   localSkills: false,
   linkSkill: true,
   linkSkills: true,
+  importSkills: false,
   importSkill: true,
   decideSkill: true,
   restoreSkill: true,

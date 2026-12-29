@@ -14,7 +14,8 @@ export interface Question {
   danger?: boolean;
   title: string;
   // What has to be typed before the confirm button works (an agent's name, for
-  // a deletion for good).
+  // a deletion for good). Given but blank, there is nothing to type and the
+  // button stays off: only leaving it out asks for nothing.
   typeToConfirm?: string;
 }
 
