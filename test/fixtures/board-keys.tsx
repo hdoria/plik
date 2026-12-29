@@ -375,6 +375,24 @@ const board = {
     );
     tell({ for: "raven", type: "tasks" });
   },
+  // The to-do as the core has it.
+  kept: (
+    id: string
+  ): Pick<Task, "agentId" | "position" | "title"> | undefined => {
+    const task = tasks.find((t) => t.id === id);
+    return (
+      task && {
+        agentId: task.agentId ?? "",
+        position: task.position,
+        title: task.title,
+      }
+    );
+  },
+  // The to-do gets another title, from another page.
+  rename: (id: string, title: string): void => {
+    tasks = tasks.map((t) => (t.id === id ? { ...t, title } : t));
+    tell({ for: "raven", type: "tasks" });
+  },
   // From now on a start waits for its answer, or what else is said, until they are let go.
   hold: (method: Method = "startTask"): void => {
     held = { method, waiting: [] };
@@ -386,6 +404,10 @@ const board = {
       go();
     }
   },
+  // Only the first one that waits is.
+  letOneGo: (): void => {
+    held?.waiting.shift()?.();
+  },
   // From now on what is asked of a to-do is refused, all of it or only this, or no longer.
   refuse: (why?: string, only?: Method): void => {
     refusal = why === undefined ? undefined : { only, why };
@@ -394,6 +416,8 @@ const board = {
   said: (): string[] => getState().toasts.map(({ text }) => text),
   told,
   view: (): string | undefined => getState().view?.kind,
+  // How many wait for the test to let them be answered.
+  waits: (): number => held?.waiting.length ?? 0,
 };
 export type BoardKeys = typeof board;
 Object.assign(window, {

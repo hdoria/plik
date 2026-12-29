@@ -17579,7 +17579,7 @@
       "count": 39
     },
     "react/exhaustive-effect-dependencies": {
-      "count": 2
+      "count": 1
     },
     "react/immutability": {
       "count": 2
@@ -17591,7 +17591,7 @@
       "count": 1
     },
     "react/set-state-in-effect": {
-      "count": 3
+      "count": 2
     },
     "react/todo": {
       "count": 1
@@ -17609,7 +17609,7 @@
       "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 75
+      "count": 74
     },
     "typescript/no-floating-promises": {
       "count": 1
@@ -17645,7 +17645,7 @@
       "count": 2
     },
     "unicorn/consistent-function-scoping": {
-      "count": 6
+      "count": 5
     },
     "unicorn/explicit-timer-delay": {
       "count": 1
