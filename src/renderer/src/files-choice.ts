@@ -6,7 +6,7 @@
 // went: `cleared` says so.
 import { useState } from "react";
 
-import { documentKind } from "../../shared/agent-files";
+import { documentKind, isZip } from "../../shared/agent-files";
 
 // How far the files go: pictures and PDFs alone, as the model sees them; the
 // text of the documents too, which the server reads; that for some of the
@@ -40,7 +40,11 @@ export const filesReach = (
   if (agents > 0 && computers === agents) {
     return attached.length > 0 ? "computers" : undefined;
   }
-  if (attached.some((a) => !a.picture && documentKind(a.name) !== undefined)) {
+  if (
+    attached.some(
+      (a) => !a.picture && (documentKind(a.name) !== undefined || isZip(a.name))
+    )
+  ) {
     return computers > 0 ? "mixed" : "read";
   }
   return attached.some((a) => a.picture || /\.pdf$/iu.test(a.name))
@@ -53,6 +57,7 @@ export const filesReach = (
 // that calls any other agent (`FILES_OTHER_AGENTS`), and `refused` hears why.
 // It answers whether the message field is there to say so.
 export interface FilesLeave {
+  zip?: boolean;
   any: boolean;
   refused: (why: string) => boolean;
   to: readonly string[];

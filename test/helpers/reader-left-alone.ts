@@ -22,7 +22,10 @@ if (process.send === undefined) {
     const asked = nameIn(request);
     const busy = asked.endsWith(".busy");
     void readOne(
-      async () => {
+      async (_, turn) => {
+        if (asked.endsWith(".zip")) {
+          await turn("ZIP listing");
+        }
         writeFileSync(asked, String(process.pid));
         if (busy) {
           Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
