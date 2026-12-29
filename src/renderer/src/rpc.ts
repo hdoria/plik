@@ -102,7 +102,20 @@ declare global {
 
 let port: MessagePort | null = null
 let seq = 0
-const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>()
+const pending = new Map<number, { method: Method; resolve: (v: unknown) => void; reject: (e: Error) => void }>()
+
+// What makes a reply: with no answer in this long, the person is told, and nothing is sent again.
+const STARTS_A_REPLY: ReadonlySet<Method> = new Set<Method>(['sendMessage', 'openDm', 'retryAgentReply', 'continueAgentReply'])
+
+// What opens a conversation, or changes a message, a reply or a question in one: with no answer, the conversation tells
+// whether it was done. For any other method, a new one too, the person is told to look for the change itself.
+const IN_A_CONVERSATION: ReadonlySet<Method> = new Set<Method>([
+  ...STARTS_A_REPLY, 'openPair', 'editMessage', 'showVersion', 'deleteMessage', 'react', 'archiveThread', 'muteReach',
+  'cancelAgentReply', 'stopRun', 'stopBackground', 'retryRun', 'continueRun', 'continueJob', 'cancelRequest',
+  'answerQuestion', 'confirmQuestion', 'answerDecision', 'submitDecisions', 'cancelQuestion'
+])
+const noAnswer = (method: Method): NoAnswer =>
+  new NoAnswer(IN_A_CONVERSATION.has(method) ? L('ui.rpc.noConfirmation') : L('ui.rpc.changeNotConfirmed'))
 
 const turnedDown = (words: string, code: string | undefined): Error => {
   if (code === FAILED) {
@@ -124,7 +137,7 @@ export function connect(onEvent: (e: CoreEvent) => void): Promise<void> {
         const p = pending.get(data.id)
         if (!p) return
         pending.delete(data.id)
-        if ('transport' in data) p.reject(data.transport === 413 ? new RpcRejection(L('ui.rpc.tooLarge')) : new NoAnswer(L('ui.rpc.noConfirmation')))
+        if ('transport' in data) p.reject(data.transport === 413 ? new RpcRejection(L('ui.rpc.tooLarge')) : noAnswer(p.method))
         else if (data.error !== undefined) p.reject(turnedDown(data.error, data.code))
         else p.resolve(data.result)
       }
@@ -147,9 +160,6 @@ export function disconnect(): void {
 
 type Args<M extends Method> = Params<M> extends undefined ? [] : [Params<M>]
 
-// What makes a reply: with no answer in this long, the person is told, and nothing is sent again.
-const STARTS_A_REPLY: ReadonlySet<Method> = new Set<Method>(['sendMessage', 'openDm', 'retryAgentReply', 'continueAgentReply'])
-
 export function call<M extends Method>(method: M, ...params: Args<M>): Promise<Result<M>> {
   return callWithTimeout(STARTS_A_REPLY.has(method) ? 120_000 : undefined, method, ...params)
 }
@@ -164,9 +174,10 @@ export function callWithTimeout<M extends Method>(timeoutMs: number | undefined,
     // A successful POST can still lose its reply on the event stream. Never retry a send automatically.
     const timer = timeoutMs === undefined ? undefined : setTimeout(() => {
       pending.delete(id)
-      reject(new NoAnswer(L('ui.rpc.noConfirmation')))
+      reject(noAnswer(method))
     }, timeoutMs)
     pending.set(id, {
+      method,
       resolve: (value) => { clearTimeout(timer); resolve(value as Result<M>) },
       reject: (error) => { clearTimeout(timer); reject(error) }
     })

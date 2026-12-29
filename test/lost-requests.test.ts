@@ -86,7 +86,7 @@ describe("a request a page lost", () => {
 describe("what a page shows when its test fails", () => {
   const url = "http://127.0.0.1:4000/?code=fixture-secret#/people";
   const NO_ANSWER =
-    "O servidor não confirmou a operação. Confira a conversa antes de tentar de novo.";
+    "O servidor não confirmou a mudança. Confira se ela foi feita antes de tentar de novo.";
   const shown = (...texts: string[]): string =>
     shownOn({ opening: false, texts, url });
 

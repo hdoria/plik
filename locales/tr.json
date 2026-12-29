@@ -8244,6 +8244,7 @@
   "ui.routinesView.whenStripeCalls": "Stripe çağırdığında",
   "ui.routinesView.whenZapierN8nOrAScriptCalls": "Zapier, n8n ya da bir betik çağırdığında",
   "ui.rpc.noConfirmation": "Sunucu işlemi onaylamadı. Yeniden denemeden önce konuşmayı kontrol et.",
+  "ui.rpc.changeNotConfirmed": "Sunucu değişikliği onaylamadı. Yeniden denemeden önce yapılıp yapılmadığını kontrol et.",
   "ui.rpc.tooLarge": "Mesaj 64 MB sınırını aşıyor. Bir eki kaldır ya da metni kısalt.",
   "ui.rpc.tucanoIsStillStartingTry": "{product} hâlâ başlıyor. Biraz sonra yeniden dene.",
   "ui.rpc.tucanoStoppedWorkingReopen": "{product} çalışmayı durdurdu. Devam etmek için yeniden aç.",
