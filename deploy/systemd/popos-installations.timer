@@ -1,0 +1,10 @@
+# A problem is told when a later run still finds it, so within about 10 minutes.
+[Unit]
+Description=Alerts of the PopOS installations of this host
+
+[Timer]
+OnBootSec=5min
+OnUnitInactiveSec=5min
+
+[Install]
+WantedBy=timers.target
