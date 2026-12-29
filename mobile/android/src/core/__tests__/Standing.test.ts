@@ -34,6 +34,19 @@ test('a tap is from when the finger went down, however late the app gets to it',
   expect(finger.tapped(2050)).toBe(2000)
 })
 
+test('with others down too, it is from when the first of them went down', () => {
+  const finger = new Finger()
+  finger.down(1000)
+  finger.down(1500, true)
+  expect(finger.tapped(1900)).toBe(1000)
+  // Nobody heard the first one: the next is the oldest time there is.
+  finger.up()
+  finger.down(2000, true)
+  expect(finger.tapped(2900)).toBe(2000)
+  finger.down(3000)
+  expect(finger.tapped(3900)).toBe(3000)
+})
+
 test('a tap with no finger, as a screen reader or a keyboard gives, is from now', () => {
   const finger = new Finger()
   expect(finger.tapped(500)).toBe(500)

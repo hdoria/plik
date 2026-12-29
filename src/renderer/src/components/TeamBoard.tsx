@@ -22,6 +22,7 @@ import type {
   TeamColumn,
 } from "../../../shared/team-board";
 import { TEAM_BOARD_LIMITS } from "../../../shared/team-board";
+import { addTeamCardOnce } from "../made-once";
 import { call } from "../rpc";
 import { Refused } from "../rpc-errors";
 import {
@@ -482,8 +483,7 @@ const Columns = ({
   const dragging = carried?.id ?? null;
   const add = async (title: string): Promise<boolean> => {
     const saved = await change(
-      async () =>
-        await call("saveTeamCard", { card: { title }, team: board.id })
+      async () => await addTeamCardOnce(board.id, title)
     );
     say(saved);
     return saved.ok;

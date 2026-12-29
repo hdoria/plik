@@ -129,6 +129,8 @@ const METHODS: Method[] = [
   "teamBoard",
   "teamBoards",
 ];
+// What the page names each new request with (test/team-board-made-once-ui.test.tsx).
+const AN_ID: unknown = expect.any(String);
 const PEOPLE = [
   { about: "", id: "me", name: "Ana Prado", role: "member" as const },
   { about: "", id: "bia", name: "Bia Lopes", role: "member" as const },
@@ -480,7 +482,11 @@ describe("a team's board on the page", () => {
       send(find(".bd-add"), "submit");
     });
     expect(asked("saveTeamCard")).toStrictEqual([
-      { card: { title: "Print it" }, team: "sales" },
+      {
+        card: { title: "Print it" },
+        clientId: AN_ID,
+        team: "sales",
+      },
     ]);
     expect(column(0)[0]).toBe("Print it");
     expect(typed(".bd-add input")).toBe("");
@@ -693,10 +699,9 @@ describe("a team's board on the page", () => {
     expect(asked("saveTeamCardComment")).toStrictEqual([
       {
         card: "call",
-        id: undefined,
+        clientId: AN_ID,
         team: "sales",
         text: " At noon ",
-        was: undefined,
       },
     ]);
     expect(find('[data-comment="new"] p').textContent).toBe(" At noon ");
@@ -790,10 +795,9 @@ describe("a team's board on the page", () => {
     await fire(find(`${at} form`), "submit");
     expect(asked("saveTeamCardComment").at(-1)).toStrictEqual({
       card: "quote",
-      id: undefined,
+      clientId: AN_ID,
       team: "sales",
       text: "The bakery on Main Street",
-      was: undefined,
     });
     expect(document.querySelector(at)).toBeNull();
     expect(find('[data-comment="new"] p').textContent).toBe(

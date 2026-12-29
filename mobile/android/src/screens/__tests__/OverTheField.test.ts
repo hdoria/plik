@@ -32,7 +32,7 @@ vi.mock("react-native", () => ({
   View: "View",
   useWindowDimensions: () => ({ height: 800 }),
 }));
-vi.mock("../../app/Nav", () => ({ Route: {} }));
+vi.mock("../../app/Nav", () => ({ Route: {}, useTabShown: () => true }));
 vi.mock("../../app/Store", () => ({
   Refusal: class {},
   useStore: () => phone.store,
@@ -194,7 +194,9 @@ beforeEach(() => {
     releasing: () => false,
     replyAttempts: () => tries,
     replyOver: () => null,
+    sawProposal: () => 0,
     serverZone: "UTC",
+    showsEnds: () => () => 0,
     tell: (words: string) => told.push(words),
     wordsOver: () => own,
     wordsTyped: () => null,

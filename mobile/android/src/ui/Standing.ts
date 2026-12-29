@@ -6,14 +6,21 @@ import { t } from './L10n';
 
 const finger = new Finger();
 
+/** What React Native tells of a touch: `touches` are the fingers still down in that window, a new one included. */
+interface Touch { nativeEvent: { touches?: readonly unknown[] } }
+const fingersDown = (e?: Touch): number => e?.nativeEvent.touches?.length ?? 0;
+const goesUp = (e?: Touch): void => {
+  if (fingersDown(e) === 0) finger.up();
+};
+
 /**
  * For the view around the whole app: the sheets' touches pass by it too. A touch and `performance.now()` count from the
  * same start, and the finger goes up here only after the tap was handled.
  */
 export const followsFinger = {
-  onTouchStartCapture: (e: { nativeEvent: { timestamp: number } }): void => finger.down(e.nativeEvent.timestamp),
-  onTouchEnd: (): void => finger.up(),
-  onTouchCancel: (): void => finger.up(),
+  onTouchStartCapture: (e: Touch & { nativeEvent: { timestamp: number } }): void => finger.down(e.nativeEvent.timestamp, fingersDown(e) > 1),
+  onTouchEnd: goesUp,
+  onTouchCancel: goesUp,
   // One that was on something that left the screen goes up unheard. A click comes with no finger, and by here first.
   onClickCapture: (): void => finger.up(),
 };

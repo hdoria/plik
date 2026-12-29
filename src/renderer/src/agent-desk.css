@@ -17,6 +17,10 @@
   flex-basis: 260px;
   margin: 0;
 }
+/* What is said of it takes the keyboard when the button that was pressed is gone. */
+.desk-view__bar p:focus {
+  outline: none;
+}
 .desk-screen {
   position: relative;
   /* As wide as a window this tall can show whole, with the bar over it. */

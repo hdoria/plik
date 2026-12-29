@@ -585,14 +585,15 @@ export interface Api {
   teamBoards: () => { id: string; name: string }[]
   // `card`: the one the page has open, whose notes and comments come along.
   teamBoard: (p: { team: string; card?: string }) => TeamBoard
-  // New, or changed: new words come with the ones they replace (`was`) and are refused if those changed since.
-  saveTeamCard: (p: { team: string; card: TeamCardInput; was?: TeamCardWords }) => TeamCard
+  // New, or changed: new words come with the ones they replace (`was`) and are refused if those changed since. Only a
+  // new one takes a `clientId`: the same request sent again with it makes no other.
+  saveTeamCard: (p: { team: string; card: TeamCardInput; was?: TeamCardWords; clientId?: string }) => TeamCard
   // Above another card of that column, or at its end.
   moveTeamCard: (p: { team: string; id: string; column: string; before?: string }) => void
   removeTeamCard: (p: { team: string; id: string }) => void
   // A new comment or, with an `id`, one of the caller's own in other words: these come with the ones they replace (`was`)
-  // and are refused if those changed since.
-  saveTeamCardComment: (p: { team: string; card: string; id?: string; text: string; was?: string }) => TeamCardComment
+  // and are refused if those changed since. `clientId`: as in saveTeamCard.
+  saveTeamCardComment: (p: { team: string; card: string; id?: string; text: string; was?: string; clientId?: string }) => TeamCardComment
   // Whoever wrote it, the team's managers and admins.
   removeTeamCardComment: (p: { team: string; card: string; id: string }) => void
   // The team's managers' and admins': every column, in order. Refused if they changed since they were read, and one
@@ -685,7 +686,8 @@ export interface Api {
   addRunner: (p: { name: string }) => { id: string; key: string }
   // Opens a computer there, runs something and closes it. What went wrong is refused, in words.
   checkRunner: (p: { id: string }) => void
-  removeRunner: (p: { id: string }) => void
+  // erase: the files it has of the agents' desktops go first, or it stays.
+  removeRunner: (p: { id: string; erase?: boolean }) => void
   setComputerAccess: (p: { agentId: string; allowed: boolean }) => void
   // An agent's desktop (docs/adr/0021), PostgreSQL's: for whoever may see it and take it. Read again on 'agent_desks'.
   agentDesk: (p: { agentId: string }) => DeskView

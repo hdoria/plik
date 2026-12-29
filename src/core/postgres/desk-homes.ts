@@ -5,7 +5,10 @@ import {
   and,
   asc,
   eq,
+  exists,
   getTableColumns,
+  isNotNull,
+  isNull,
   notInArray,
   or,
   sql,
@@ -215,6 +218,54 @@ export async function erasedOn(
         : db.update(deskErasures).set({ ids: left }).where(isIt));
     }
   }
+}
+
+// A desktop with files on a runner here, or with some it was asked to erase and
+// hasn't yet, as far as is known. Not a deleted agent's: nobody waits for those.
+export interface DeskOn {
+  agentId: string;
+  // Only what is to be erased is there.
+  isLeaving: boolean;
+  name: string;
+  runnerId: string;
+}
+
+export async function desksOnRunners(c: PoolClient): Promise<DeskOn[]> {
+  const db = drizzleOn(c);
+  const given = db
+    .select({ id: deskMarks.id })
+    .from(deskMarks)
+    .where(eq(deskMarks.agentId, deskHomes.agentId));
+  const lives = await db
+    .select({
+      agentId: agents.id,
+      name: agents.name,
+      runnerId: deskHomes.runnerId,
+    })
+    .from(deskHomes)
+    .innerJoin(agents, eq(agents.id, deskHomes.agentId))
+    .where(
+      and(
+        isNull(agents.deletedAt),
+        or(isNotNull(deskHomes.countsId), exists(given))
+      )
+    );
+  const leaves = await db
+    .select({
+      agentId: agents.id,
+      name: agents.name,
+      runnerId: deskErasures.runnerId,
+    })
+    .from(deskErasures)
+    .innerJoin(agents, eq(agents.id, deskErasures.agentId))
+    .where(isNull(agents.deletedAt));
+  const all = new Map(
+    [
+      ...leaves.map((one) => ({ ...one, isLeaving: true })),
+      ...lives.map((one) => ({ ...one, isLeaving: false })),
+    ].map((one) => [`${one.runnerId} ${one.agentId}`, one])
+  );
+  return [...all.values()].toSorted((a, b) => a.name.localeCompare(b.name));
 }
 
 // erasing: somebody had them erased, and their runner hasn't done it yet. One
