@@ -71,6 +71,7 @@ The app also shows a version's section after an update: of each item, what is in
 
 ### Fixed
 
+- **On PostgreSQL, the keyboard keeps its place after you save an agent.** The bar with **Discard** and **Save** goes away once nothing is left to save, and the next Tab began again at the first button of the app. Now the keyboard goes to the open tab, and the page stays where it is. If you went on to another field meanwhile, you stay there.
 - **On PostgreSQL, an agent no longer says that a connected service has no tools when it does.** Its search for a tool could find nothing, as with two names at once or words in another language than the service's, and it took that for a service out of reach. It now gets the tools it named, or all of them.
 - **On an iPhone, the text follows the size chosen in Settings.** Names, messages, descriptions and buttons grow with it, up to the largest accessibility sizes, and what doesn't fit in a line takes more lines or goes under the other. Titles, the fields of one line and the words of the top and bottom bars grow up to a point, so each screen still fits. Most of the text used to stay the same size. With the size the iPhone comes with, every screen is as it was.
 - **On a phone, a form says its whole name when the letters are large.** The bar at the top has room only for the start of it, and nothing said which service was being connected or which agent was being edited. Now the form begins with all of it, only when it was cut. With the normal size of text, nothing changes.

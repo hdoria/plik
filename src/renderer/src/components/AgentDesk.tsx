@@ -51,7 +51,10 @@ export function useDesk(agentId: string): Desk {
   );
   const { found, retry } = useReadAgain(read, `${computers} ${desks} ${role}`);
   const again = useEffectEvent(retry);
-  const isMoving = found?.state === "opening" || found?.state === "changing";
+  const isMoving =
+    found?.state === "opening" ||
+    found?.state === "changing" ||
+    found?.state === "closing";
   useEffect(() => {
     const timer = isMoving
       ? setInterval(() => {
@@ -73,9 +76,9 @@ function ReturnDialog({
   onPick,
 }: {
   onClose: () => void;
-  onPick: (step: DeskStep) => void;
+  onPick: (step: Act) => void;
 }): ReactNode {
-  const pick = (step: DeskStep) => () => {
+  const pick = (step: Act) => () => {
     onClose();
     onPick(step);
   };
@@ -103,7 +106,7 @@ function ReturnDialog({
   );
 }
 
-type Act = "open" | DeskStep;
+type Act = "open" | Exclude<DeskStep, "close-anyway">;
 
 const QUESTIONS = {
   clear: {
@@ -113,7 +116,7 @@ const QUESTIONS = {
   },
   close: {
     body: "ui.desk.closeBody",
-    confirm: "ui.desk.closeConfirm",
+    confirm: "ui.desk.close",
     title: "ui.desk.closeTitle",
   },
 } as const;
@@ -126,11 +129,13 @@ const sayingOf = (
   view === undefined
     ? L("ui.workspaceManager.loading")
     : {
+        asks: L("ui.desk.asks"),
         changing:
           who === ""
             ? L("ui.desk.changing")
             : L("ui.desk.changingTo", { name: who }),
         closed: L("ui.desk.closed"),
+        closing: L("ui.desk.closing"),
         held: isMine ? L("ui.desk.mine") : L("ui.desk.heldBy", { name: who }),
         hidden: L("ui.desk.hidden"),
         none: L("ui.desk.gone"),
@@ -140,8 +145,10 @@ const sayingOf = (
 
 // What this person may do with it as it stands.
 const ACTS: Record<DeskView["state"], readonly Act[]> = {
+  asks: [],
   changing: [],
   closed: ["open"],
+  closing: [],
   held: ["return", "close"],
   hidden: ["take", "clear", "close"],
   none: [],
