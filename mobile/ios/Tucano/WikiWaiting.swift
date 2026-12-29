@@ -18,7 +18,7 @@ struct WikiWaitingCard: View {
             ForEach(wiki.newest) { c in
                 Button { store.go(.wikiChange(c.id, waiting: true)) } label: { row(c) }
                     .buttonStyle(.plain)
-                    .accessibilityLabel([pages(c), since(c)].compactMap(\.self).joined(separator: ". ") + ". " + about(c).joined(separator: ". "))
+                    .accessibilityLabel(spoken(c))
             }
             if wiki.others > 0 {
                 Button { store.go(.wikiChanges) } label: {
@@ -48,6 +48,11 @@ struct WikiWaitingCard: View {
         .contentShape(Rectangle())
     }
 
+    /// A change as VoiceOver says it, all in one. Apart from `body`, where the compiler took long to check it.
+    private func spoken(_ c: WaitingWikiChange) -> String {
+        let first = [pages(c), since(c)].compactMap(\.self)
+        return (first + about(c)).joined(separator: ". ")
+    }
     private func pages(_ c: WaitingWikiChange) -> String {
         let titles = c.pages.isEmpty ? String(localized: "Mudança") : c.pages.joined(separator: ", ")
         return c.more > 0 ? String(localized: "\(titles) e mais \(c.more)") : titles

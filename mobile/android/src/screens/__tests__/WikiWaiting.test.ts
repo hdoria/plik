@@ -298,7 +298,8 @@ describe('a change opened from what needs this person', () => {
     // Gone altogether, as when its source is removed on an older server.
     elsewhere()
     const all = await shown(screen('a', false))
-    expect([buttons(all), all.find((p) => p.type === 'YouUnavailable')!.props.detail]).toEqual([[], DECIDED])
+    expect(buttons(all)).toEqual([])
+    expect(all.find((p) => p.type === 'YouUnavailable')!.props).toMatchObject({ detail: DECIDED })
   })
 
   test('from the list of the decided ones, stays as it is', async () => {
