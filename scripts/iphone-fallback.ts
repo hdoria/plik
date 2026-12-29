@@ -45,14 +45,16 @@ function candidate(event: unknown, repo: string) {
   ) {
     return null;
   }
-  const pull = Array.isArray(run.pull_requests)
-    ? object(run.pull_requests[0]).number
-    : undefined;
-  if (run.event === "pull_request" && positive(pull)) {
-    return { sha, branch, run: run.id, pull };
+  if (run.event === "pull_request" && Array.isArray(run.pull_requests)) {
+    const pulls = new Set(
+      run.pull_requests.map((pr: unknown) => object(pr).number).filter(positive)
+    );
+    if (pulls.size > 0) {
+      return { sha, branch, run: run.id, pulls };
+    }
   }
   if (run.event === "push" && branch === "main") {
-    return { sha, branch, run: run.id, pull: undefined };
+    return { sha, branch, run: run.id, pulls: undefined };
   }
   return null;
 }
@@ -107,19 +109,38 @@ async function current(
   target: NonNullable<ReturnType<typeof candidate>>,
   repo: string
 ) {
-  if (target.pull === undefined) {
+  if (target.pulls === undefined) {
     return (
       object(object(await get("/branches/main")).commit).sha === target.sha
     );
   }
-  const pr = object(await get(`/pulls/${target.pull}`));
-  const head = object(pr.head);
-  return (
-    pr.state === "open" &&
-    head.sha === target.sha &&
-    head.ref === target.branch &&
-    object(head.repo).full_name === repo
-  );
+  // A run can be associated with several PRs. Query the live branch once
+  // and intersect the open PRs with the event, regardless of their order.
+  const { pulls } = target;
+  const query = new URLSearchParams({
+    state: "open",
+    head: `${repo.split("/")[0]}:${target.branch}`,
+    per_page: "100",
+  });
+  const open = await get(`/pulls?${query.toString()}`);
+  if (!Array.isArray(open)) {
+    throw new TypeError("Could not read open pull requests.");
+  }
+  const matched = open.map(object).some((pr) => {
+    const head = object(pr.head);
+    return (
+      positive(pr.number) &&
+      pulls.has(pr.number) &&
+      pr.state === "open" &&
+      head.sha === target.sha &&
+      head.ref === target.branch &&
+      object(head.repo).full_name === repo
+    );
+  });
+  if (!matched && open.length >= 100) {
+    throw new RangeError("Incomplete pull request list.");
+  }
+  return matched;
 }
 
 class FallbackError extends Error {

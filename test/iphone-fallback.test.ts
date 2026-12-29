@@ -39,6 +39,13 @@ const run = {
   pull_requests: [{ number: 8 }],
 };
 
+const openPulls = "/pulls?state=open&head=hdoria%3Afix%2Fmobile&per_page=100";
+const currentPull = {
+  number: 8,
+  state: "open",
+  head: { sha, ref: run.head_branch, repo: { full_name: repo } },
+};
+
 function setup() {
   const replies = new Map<string, unknown>([
     [
@@ -48,13 +55,7 @@ function setup() {
     ["/actions/runs/7/attempts/2/jobs?per_page=100", { jobs: [iphone] }],
     ["/check-runs/11/annotations", [capacity]],
     ["/check-runs/22/annotations", [capacity]],
-    [
-      "/pulls/8",
-      {
-        state: "open",
-        head: { sha, ref: run.head_branch, repo: { full_name: repo } },
-      },
-    ],
+    [openPulls, [currentPull]],
     ["/contents/codemagic.yaml?ref=main", { sha: "e".repeat(40) }],
     [`/contents/codemagic.yaml?ref=${sha}`, { sha: "e".repeat(40) }],
     ["/branches/main", { commit: { sha } }],
@@ -191,7 +192,7 @@ test.each([{ state: "closed" }, { state: "open", head: { sha: "outdated" } }])(
   "skip stale PR %j",
   async (pr) => {
     const { start, replies, requests } = setup();
-    replies.set("/pulls/8", pr);
+    replies.set(openPulls, [{ ...currentPull, ...pr }]);
     await expect(start()).resolves.toBe("handled");
     expect(requests).toStrictEqual([]);
   }
@@ -275,5 +276,64 @@ test("a branch with a different Codemagic workflow keeps the GitHub retry", asyn
   const { start, replies, requests } = setup();
   replies.set(`/contents/codemagic.yaml?ref=${sha}`, { sha: "f".repeat(40) });
   await expect(start()).resolves.toBe("rerun");
+  expect(requests).toStrictEqual([]);
+});
+
+test("a stale first association cannot hide the open PR for this head", async () => {
+  const { start, replies, requests } = setup();
+  replies.set(openPulls, [
+    { ...currentPull, number: 7, state: "closed" },
+    currentPull,
+  ]);
+  await expect(
+    start({ ...run, pull_requests: [{ number: 7 }, { number: 8 }] })
+  ).resolves.toBe("handled");
+  expect(requests).toHaveLength(1);
+});
+
+test("only setup failures can fall through to the GitHub retry", () => {
+  const workflow: unknown = parse(
+    readFileSync(".github/workflows/ci-rerun.yml", "utf-8")
+  );
+  expect(workflow).toMatchObject({
+    jobs: {
+      rerun: {
+        steps: [
+          { id: "retry" },
+          { id: "trusted", "continue-on-error": true },
+          {
+            id: "node",
+            if: "steps.trusted.outcome == 'success'",
+            "continue-on-error": true,
+          },
+          { id: "mac", if: "steps.node.outcome == 'success'" },
+          {
+            name: "Retry on GitHub",
+            if: "steps.retry.outputs.needed == 'true' && (steps.mac.outcome == 'skipped' || steps.mac.outputs.decision == 'rerun')",
+          },
+        ],
+      },
+    },
+  });
+});
+
+test.each([
+  { number: 9 },
+  { head: { ...currentPull.head, ref: "other" } },
+  { head: { ...currentPull.head, repo: { full_name: "fork/popos" } } },
+])("ignore unrelated open PRs for the same commit %j", async (change) => {
+  const { start, replies, requests } = setup();
+  replies.set(openPulls, [{ ...currentPull, ...change }]);
+  await expect(start()).resolves.toBe("handled");
+  expect(requests).toStrictEqual([]);
+});
+
+test("an incomplete GitHub response cannot confirm the PR is stale", async () => {
+  const { start, replies, requests } = setup();
+  replies.set(
+    openPulls,
+    Array.from({ length: 100 }, (_, i) => ({ ...currentPull, number: 100 + i }))
+  );
+  await expect(start()).rejects.toThrow("Incomplete pull request list");
   expect(requests).toStrictEqual([]);
 });
