@@ -1,7 +1,7 @@
 import { useRef } from 'react';
 import type { LayoutChangeEvent } from 'react-native';
-import { useStoreRef } from '../app/Store';
-import { Finger, Standing } from '../core/Standing';
+import { type Store, useStoreRef } from '../app/Store';
+import { Finger, Standing, Stops } from '../core/Standing';
 import { t } from './L10n';
 
 const finger = new Finger();
@@ -18,6 +18,12 @@ export const followsFinger = {
   onClickCapture: (): void => finger.up(),
 };
 
+/** Of a tap that was not meant for what is on screen, and so did nothing. */
+function ignored(store: Store): false {
+  store.tell(t('Toque ignorado: o cartão tinha acabado de aparecer ou de mudar de lugar. Confira e toque de novo.'), false, true);
+  return false;
+}
+
 /**
  * Whether a tap was meant for this card; one that was not is said to have done nothing. `among`: what it is in a list
  * with, so a tap meant for the one that was in its place decides nothing. `place`: of `usePlace`.
@@ -26,11 +32,14 @@ export function useStanding(among: string, place?: Standing): () => boolean {
   const store = useStoreRef();
   const standing = useRef(new Standing()).current;
   standing.seen(among, performance.now());
-  return () => {
-    if (standing.takes(finger.tapped(performance.now()), place)) return true;
-    store.tell(t('Toque ignorado: o cartão tinha acabado de aparecer ou de mudar de lugar. Confira e toque de novo.'), false, true);
-    return false;
-  };
+  return () => standing.takes(finger.tapped(performance.now()), place) || ignored(store);
+}
+
+/** Whether a tap on Stop was meant for that reply; one that was not is said to have done nothing. `among`: the ones on screen. */
+export function useStops(among: string): (id: string) => boolean {
+  const store = useStoreRef();
+  const stops = useRef(new Stops()).current;
+  return (id) => stops.takes(id, among, finger.tapped(performance.now())) || ignored(store);
 }
 
 /**

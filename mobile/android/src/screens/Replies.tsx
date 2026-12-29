@@ -8,7 +8,7 @@ import { AgentFace } from '../ui/Components';
 import { Field, Icon, Icons, PillButton, WorkingDots } from '../ui/Design';
 import { t } from '../ui/L10n';
 import { Sheet } from '../ui/Scaffolds';
-import { useStanding } from '../ui/Standing';
+import { useStanding, useStops } from '../ui/Standing';
 import { body, useTheme } from '../ui/Theme';
 import { TalkText } from './TalkText';
 
@@ -54,14 +54,17 @@ export function GoingReplies({ conversationId, threadRootId }: { conversationId:
   const T = useTheme();
   const [stopping, setStopping] = useState<ReadonlySet<string>>(new Set());
   const inChannel = threadRootId == null && store.conversation(conversationId)?.isChannel === true;
+  const going = store.goingReplies(conversationId, threadRootId);
+  const takes = useStops(going.map((r) => r.id).join());
   const stop = (reply: AgentReply) => {
+    if (!takes(reply.id)) return;
     setStopping((now) => new Set(now).add(reply.id));
     store.launch(async () => {
       await store.stopReply(reply);
       setStopping((now) => new Set([...now].filter((id) => id !== reply.id)));
     });
   };
-  return store.goingReplies(conversationId, threadRootId).map((reply) => {
+  return going.map((reply) => {
     const { threadId } = reply;
     return (
       <View key={reply.id} style={{ paddingHorizontal: 16, paddingTop: 12, flexDirection: 'row', alignItems: 'flex-start', gap: 10 }}>
