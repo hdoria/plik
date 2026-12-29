@@ -12,6 +12,7 @@ import { updateNote } from "../src/main/update-note";
 import type { UpdateNote } from "../src/main/update-note";
 import { inLang } from "../src/shared/lang";
 import type { UpdateState } from "../src/shared/types";
+import { closeBrowser } from "./helpers/close-browser";
 
 const say = (state: Partial<UpdateState>): UpdateNote | null =>
   updateNote({ status: "off", version: "1.0.0", ...state });
@@ -83,7 +84,7 @@ afterEach(async () => {
 });
 
 afterAll(async () => {
-  await browser?.close();
+  await closeBrowser(browser);
 });
 
 // The page's bridge, as src/preload/connect.ts gives it: what main says now, and
