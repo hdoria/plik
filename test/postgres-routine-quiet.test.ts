@@ -326,7 +326,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect
         .soft(d.sent[0]?.instructions)
         .toContain(
-          "This is the first run of this routine revision in this conversation for this agent."
+          "No previous run is available for this routine revision in this conversation."
         );
       const cases = [
         [first, "published a response"],
@@ -435,7 +435,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         .not.toContain("Previous run requested at");
       expect
         .soft(d.sent[1]?.instructions)
-        .toContain("first run of this routine revision");
+        .toContain("No previous run is available for this routine revision");
     }, 60_000);
 
     it("keeps history within the same routine, conversation and agent", async () => {
@@ -506,6 +506,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         await d.run(person, routine);
         expect(previous(d.sent[2])).toContain("Still visible");
         expect(previous(d.sent[2])).not.toContain("Removed");
+        expect(d.sent[2]?.instructions).toContain(
+          deleted === "request"
+            ? "No previous run is available"
+            : "Previous run requested at"
+        );
       },
       60_000
     );
@@ -594,6 +599,110 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
       expect(d.sent).toHaveLength(3);
       expect.soft(previous(d.sent[2])).toBeUndefined();
+    }, 60_000);
+
+    it("rebuilds a waiting provider request if the channel loses the previous run", async () => {
+      let admit = nothing;
+      const sendChecks: (boolean | undefined)[] = [];
+      const d = await setup(
+        quiet,
+        async (request) => {
+          await admit();
+          sendChecks.push(await request.still?.());
+          return { ok: false, reason: "timeout" };
+        },
+        quiet
+      );
+      const reader = await join("member");
+      const late = await join("member");
+      const channel = await d.channel(reader);
+      const { id } = await d.save(owner, channel, "channel");
+      await d.run(owner, id);
+      admit = async () => {
+        await d.chat.setChannelPeople(
+          { id: owner },
+          { id: channel, people: [owner, reader, late] }
+        );
+      };
+
+      await expect(d.run(owner, id)).resolves.toMatchObject({
+        end: { status: "done", text: null },
+      });
+      expect(sendChecks).toStrictEqual([false]);
+      expect(d.sent).toHaveLength(3);
+      expect(d.sent[1]?.instructions).toContain("Previous run requested at");
+      expect(d.sent[2]?.instructions).not.toContain(
+        "Previous run requested at"
+      );
+      expect(d.sent[2]?.instructions).toContain("No previous run is available");
+    }, 60_000);
+
+    it.each([
+      { boundary: "between rounds", reply: open },
+      { boundary: "before posting", reply: say("A new report") },
+      { boundary: "on provider timeout", reply: failing("timeout") },
+    ])(
+      "stops a run that used history when a new reader joins $boundary",
+      async ({ reply }) => {
+        let admit = nothing;
+        const d = await setup(
+          quiet,
+          during(async () => {
+            await admit();
+          }, reply),
+          quote
+        );
+        const reader = await join("member");
+        const late = await join("member");
+        const channel = await d.channel(reader);
+        const { id } = await d.save(owner, channel, "channel");
+        await d.run(owner, id);
+        admit = async () => {
+          await d.chat.setChannelPeople(
+            { id: owner },
+            { id: channel, people: [owner, reader, late] }
+          );
+        };
+
+        await expect(d.run(owner, id)).resolves.toMatchObject({
+          end: { reason: "revoked", status: "refused", text: null },
+        });
+        expect(d.sent).toHaveLength(2);
+        expect(previous(d.sent[1])).toBeUndefined();
+        expect(d.sent[1]?.instructions).toContain("Previous run requested at");
+      },
+      60_000
+    );
+
+    it("keeps a preceding run's status private when the agent has a connected service", async () => {
+      const d = await setup(quiet, quiet);
+      const reader = await join("member");
+      const late = await join("member");
+      const channel = await d.channel(reader);
+      const { id } = await d.save(owner, channel, "channel");
+      await d.run(owner, id);
+      // A service needing sign-in is still connected to the agent.
+      await pool.query(
+        `WITH unavailable AS (
+          INSERT INTO connectors (id, name, origin, auth, status, sealed, created_at, checked_at)
+          VALUES ($1, 'Private history proof', 'https://example.test/', 'none', 'signin', 'unused', $2, $2)
+          RETURNING id
+        )
+        INSERT INTO connector_access (connector_id, agent_id, level, granted_at)
+          SELECT id, $3, 'read', $2 FROM unavailable`,
+        [`history-${id}`, Date.now(), d.agent.id]
+      );
+      await d.chat.setChannelPeople(
+        { id: owner },
+        { id: channel, people: [owner, reader, late] }
+      );
+
+      await d.run(owner, id);
+      expect(d.sent).toHaveLength(2);
+      expect(previous(d.sent[1])).toBeUndefined();
+      expect(d.sent[1]?.instructions).not.toContain(
+        "Previous run requested at"
+      );
     }, 60_000);
 
     it("marks the text cut at 2,000 characters and leaves existing input in place when it will not fit", async () => {
@@ -691,86 +800,93 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       60_000
     );
 
-    it("keeps the publication away from a connected service, even when unavailable or granted mid-run", async () => {
-      const remote = await fakeRemote({
-        tools: [
-          {
-            annotations: { readOnlyHint: true },
-            description: "Finds open calls",
-            inputSchema: { type: "object" },
-            name: "find_calls",
-          },
-        ],
-      });
-      try {
-        const internal = [remote.origin];
-        const connectors = new PostgresConnectors(pool, {
-          callback: "https://popos.example/connectors/callback",
-          fetch: remoteFetch({ internal }),
-          internal,
-          name: "PopOS",
-          sealer: sealer(
-            Buffer.from(alpha.secrets.serverKey, "base64"),
-            alpha.identity.id,
-            "connectors v1"
-          ),
+    it.each([
+      { response: open, step: "between rounds" },
+      { response: failing("timeout"), step: "on provider timeout" },
+    ])(
+      "keeps the publication away from a connected service, even when unavailable or granted $step",
+      async ({ response }) => {
+        const remote = await fakeRemote({
+          tools: [
+            {
+              annotations: { readOnlyHint: true },
+              description: "Finds open calls",
+              inputSchema: { type: "object" },
+              name: "find_calls",
+            },
+          ],
         });
-        const prior = "An item from the last report";
-        let grant: () => Promise<unknown> = nothing;
-        const d = await setupWith(
-          { connectors },
-          say(prior),
-          during(async () => await grant(), open),
-          say("A new item when connected"),
-          quiet
-        );
-        const { person, routine } = await d.personal();
-        await d.run(person, routine);
-        const connection = await connectors.connect(owner, {
-          auth: "none",
-          name: "Calls service",
-          url: remote.url,
-        });
-        if (!("id" in connection)) {
-          throw new Error("Calls service did not connect");
-        }
-        const { id } = connection;
-        grant = async () => {
-          await connectors.setAccess(owner, {
-            agentId: d.agent.id,
-            id,
-            level: "read",
+        try {
+          const internal = [remote.origin];
+          const connectors = new PostgresConnectors(pool, {
+            callback: "https://popos.example/connectors/callback",
+            fetch: remoteFetch({ internal }),
+            internal,
+            name: "PopOS",
+            sealer: sealer(
+              Buffer.from(alpha.secrets.serverKey, "base64"),
+              alpha.identity.id,
+              "connectors v1"
+            ),
           });
-        };
-        await expect(d.run(person, routine)).resolves.toMatchObject({
-          end: { reason: "revoked", status: "refused", text: null },
-        });
-        expect(d.sent).toHaveLength(2);
-        await d.run(person, routine);
-        await pool.query(
-          "UPDATE connectors SET status = 'signin' WHERE id = $1",
-          [id]
-        );
-        await d.run(person, routine);
+          const prior = "An item from the last report";
+          let grant: () => Promise<unknown> = nothing;
+          const d = await setupWith(
+            { connectors },
+            say(prior),
+            during(async () => await grant(), response),
+            say("A new item when connected"),
+            quiet
+          );
+          const { person, routine } = await d.personal();
+          await d.run(person, routine);
+          const connection = await connectors.connect(owner, {
+            auth: "none",
+            name: "Calls service",
+            url: remote.url,
+          });
+          if (!("id" in connection)) {
+            throw new Error("Calls service did not connect");
+          }
+          const { id } = connection;
+          grant = async () => {
+            await connectors.setAccess(owner, {
+              agentId: d.agent.id,
+              id,
+              level: "read",
+            });
+          };
+          await expect(d.run(person, routine)).resolves.toMatchObject({
+            end: { reason: "revoked", status: "refused", text: null },
+          });
+          expect(d.sent).toHaveLength(2);
+          await d.run(person, routine);
+          await pool.query(
+            "UPDATE connectors SET status = 'signin' WHERE id = $1",
+            [id]
+          );
+          await d.run(person, routine);
 
-        expect(d.sent).toHaveLength(4);
-        expect.soft(previous(d.sent[1])).toContain(prior);
-        expect
-          .soft(d.sent[2]?.tools?.map(({ name }) => name))
-          .toContain("service_read");
-        expect
-          .soft(d.sent[3]?.tools?.map(({ name }) => name))
-          .not.toContain("service_read");
-        for (const request of d.sent.slice(2)) {
-          expect.soft(previous(request)).toBeUndefined();
+          expect(d.sent).toHaveLength(4);
+          expect.soft(previous(d.sent[1])).toContain(prior);
           expect
-            .soft(request.instructions)
-            .toContain("Previous run requested at");
+            .soft(d.sent[2]?.tools?.map(({ name }) => name))
+            .toContain("service_read");
+          expect
+            .soft(d.sent[3]?.tools?.map(({ name }) => name))
+            .not.toContain("service_read");
+          for (const request of d.sent.slice(2)) {
+            expect.soft(previous(request)).toBeUndefined();
+            expect
+              .soft(request.instructions)
+              .toContain("Previous run requested at");
+          }
+        } finally {
+          await remote.close();
         }
-      } finally {
-        await remote.close();
-      }
-    }, 60_000);
+      },
+      60_000
+    );
 
     it("ends without a message or a notice, and whoever reads the request sees that it ran, live and later", async () => {
       const d = await setup(quiet, say("Two calls opened"));
@@ -1185,7 +1301,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     }, 60_000);
 
     it("leaves the mark out with the rest of a request from before the history a member reads", async () => {
-      const d = await setup(quiet);
+      const d = await setup(quiet, quiet);
       const reader = await join("member");
       const channel = await d.channel(reader);
       const routine = await d.save(owner, channel, "channel");
@@ -1215,6 +1331,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       );
       expect(messages.filter((m) => m.noNews)).toStrictEqual([]);
       await expect(opened(owner, id)).resolves.toHaveProperty("noNews", true);
+      await d.run(owner, routine.id);
+      expect(d.sent).toHaveLength(2);
+      expect(d.sent[1]?.instructions).not.toContain(
+        "Previous run requested at"
+      );
     }, 60_000);
   }
 );

@@ -25,13 +25,22 @@ const EARLIER_RUN = `messages ask
     AND r.conversation_id = ask.conversation_id AND r.agent_id = $3`;
 const RUN_SCOPE = `ask.author_kind = 'routine' AND (ask.author_id, ask.conversation_id) = ($1, $2) AND ask.seq < $4`;
 
+export const NO_PREVIOUS_RUN =
+  "No previous run is available for this routine revision in this conversation.";
+
+interface PreviousRun {
+  id: string;
+  prompt: string;
+}
+
 export async function previousRun(
   c: PoolClient,
   { agent, conversation, routine, seq }: Asked
-): Promise<string> {
+): Promise<PreviousRun | undefined> {
   const query = {
     query_timeout: 5000,
-    text: `SELECT ask.at, r.status, coalesce(r.reason = 'interrupted', false) AS interrupted, ${quietRun("r")} AS quiet
+    text: `SELECT ask.id, ask.at, ask.deleted_at IS NOT NULL AS deleted,
+        r.status, coalesce(r.reason = 'interrupted', false) AS interrupted, ${quietRun("r")} AS quiet
        FROM ${EARLIER_RUN} WHERE ${RUN_SCOPE}
       ORDER BY ask.at DESC, ask.seq DESC LIMIT 1`,
     values: [routine?.id, conversation.id, agent.id, seq],
@@ -40,12 +49,18 @@ export async function previousRun(
     rows: [run],
   } = await c.query<{
     at: string;
+    deleted: boolean;
+    id: string;
     interrupted: boolean;
     quiet: boolean;
     status: ReplyStatus;
   }>(query);
-  if (!run) {
-    return "This is the first run of this routine revision in this conversation for this agent.";
+  if (
+    !run ||
+    run.deleted ||
+    !(await everyReaderSees(c, conversation, run.id))
+  ) {
+    return undefined;
   }
   const at = new Date(Number(run.at)).toISOString();
   let result = RESULTS[run.status];
@@ -54,7 +69,10 @@ export async function previousRun(
   } else if (run.quiet) {
     result = "finished without posting (nothing new)";
   }
-  return `Previous run requested at ${at}: ${result}.`;
+  return {
+    id: run.id,
+    prompt: `Previous run requested at ${at}: ${result}.`,
+  };
 }
 
 export const PREVIOUS_PUBLICATION_RULE =
@@ -66,8 +84,13 @@ interface Published {
   text: string;
 }
 
-export interface PreviousPublication extends Published {
+interface PreviousPublication extends Published {
   prompt: string;
+}
+
+export interface RoutineHistory {
+  publication: PreviousPublication | undefined;
+  run: PreviousRun | undefined;
 }
 
 const PUBLICATION_QUERY_MS = 5000;
@@ -187,7 +210,7 @@ export async function previousPublication(
     : undefined;
 }
 
-export async function publicationStillStands(
+async function publicationStillStands(
   c: PoolClient,
   a: Asked,
   earlier: PreviousPublication
@@ -201,4 +224,25 @@ export async function publicationStillStands(
     now.text === earlier.text &&
     (await publicationReadable(c, a, now))
   );
+}
+
+export async function routineHistoryStands(
+  c: PoolClient,
+  a: Asked,
+  history?: RoutineHistory
+): Promise<boolean> {
+  const run = history?.run;
+  if (run) {
+    const query = {
+      query_timeout: PUBLICATION_QUERY_MS,
+      text: "SELECT 1 FROM messages WHERE id = $1 AND conversation_id = $2 AND deleted_at IS NULL",
+      values: [run.id, a.conversation.id],
+    };
+    const { rowCount } = await c.query(query);
+    if (rowCount !== 1 || !(await everyReaderSees(c, a.conversation, run.id))) {
+      return false;
+    }
+  }
+  const earlier = history?.publication;
+  return !earlier || (await publicationStillStands(c, a, earlier));
 }
