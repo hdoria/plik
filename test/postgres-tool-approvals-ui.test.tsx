@@ -251,6 +251,31 @@ describe('a proposal over the field on PostgreSQL', () => {
     expect(shown()?.textContent).not.toContain('Morning round')
   })
 
+  // Nobody may have decided it: the agent left the channel, or another answers there. After an approval it is as true.
+  it.each<ToolProposalView>([
+    { channelName: 'launch', createdAt: 1, expiresAt: 2, id: 'p1', state: 'approved', status: 'revoked', tool: 'create_channel' },
+    { createdAt: 1, expiresAt: 2, id: 'p1', state: 'approved', status: 'revoked', title: 'Prune', tool: 'create_task' },
+    { createdAt: 1, expiresAt: 2, id: 'p1', name: 'Prices', prompt: 'Compare', schedule: { days: [1], time: '09:00' }, state: 'approved', status: 'revoked', tool: 'create_routine' },
+    { body: 'Ripe', createdAt: 1, expiresAt: 2, id: 'p1', state: 'approved', status: 'revoked', title: 'Pears', tool: 'create_wiki_page' },
+    { after: 'Friday', before: 'Monday', createdAt: 1, expiresAt: 2, id: 'p1', state: 'approved', status: 'revoked', title: 'Pears', tool: 'edit_wiki_page' },
+    { content: 'Ripe', createdAt: 1, expiresAt: 2, id: 'p1', name: 'Pears.md', state: 'approved', status: 'revoked', tool: 'create_document' },
+    { createdAt: 1, expiresAt: 2, id: 'p1', state: 'approved', status: 'revoked', text: 'Short answers', tool: 'remember' },
+    { createdAt: 1, expiresAt: 2, id: 'p1', reason: 'A package', state: 'approved', status: 'revoked', tool: 'use_network' },
+    { arguments: '{}', call: 'create_issue', createdAt: 1, expiresAt: 2, id: 'p1', service: 'Tracker', state: 'approved', status: 'revoked', tool: 'service_propose' }
+  ])('never says that $tool was approved once an access it needed changed', async (ended) => {
+    stored = [reply(ended)]
+    setAgentAccess({ manage: false, service: 'available' })
+    await act(async () => {
+      root.render(<AgentReplyStatus conversationId="dm" />)
+      await Promise.resolve()
+    })
+    await flush()
+    expect(document.querySelector('[data-proposal="p1"] .approval__badge')?.textContent).toBe('Não executado')
+    // Only whoever approved it finds that what it was about had changed.
+    hear('dm', reply({ ...ended, status: 'changed' }))
+    expect(document.querySelector('[data-proposal="p1"] .approval__badge')?.textContent).toBe('Aprovado · não rodou')
+  })
+
   it('says what the internet would open and why the agent asks, and how it ended', async () => {
     const asks: ToolProposalView = { createdAt: 1, expiresAt: 2, id: 'p1', reason: '<b>Install</b> a package', state: 'pending', status: 'pending', tool: 'use_network' }
     stored = [reply(asks)]
