@@ -3230,6 +3230,17 @@ p.group-start__title {
   margin: 2px 0 0;
   font-size: 13px;
 }
+/* The title and its button share a line while the title's longest word leaves the button room. Where it doesn't, as in
+   Turkish on a narrow phone, the button goes under the title instead of over the card's edge. */
+.card__head > .row--between:has(> .btn) {
+  flex-wrap: wrap;
+}
+.card__head > .row--between:has(> .btn) > h2 {
+  flex: 1 1 min-content;
+}
+.card__head > .row--between > .btn {
+  margin-left: auto;
+}
 .agent-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 260px;
