@@ -1330,6 +1330,85 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(fake.calls).toStrictEqual([]);
     }, 60_000);
 
+    it.each<
+      [
+        when: string,
+        change: (
+          channels: PostgresChannels,
+          id: string,
+          other: string
+        ) => Promise<void>,
+      ]
+    >([
+      [
+        "its agent leaves the channel",
+        async (channels, id, other) => {
+          await channels.setChannelMembers(
+            { id: owner },
+            { agentIds: [other], id }
+          );
+        },
+      ],
+      [
+        "another agent answers in the channel",
+        async (channels, id, other) => {
+          await channels.setChannelAnswers(
+            { id: owner },
+            { agentId: other, answers: "lead", id }
+          );
+        },
+      ],
+    ])(
+      "does not send an approved call when %s before the call goes",
+      async (_, change) => {
+        const fake = await service();
+        const s = await server();
+        const d = await desk(s, { fake });
+        const { agent: other } = await desk(s);
+        const channels = new PostgresChannels(s.pool, s.chat);
+        const room = await channels.createChannel(
+          { id: owner },
+          {
+            agentIds: [d.agent.id, other.id],
+            name: `left-${(serial += 1)}`,
+            people: [owner],
+          }
+        );
+        // Nobody mentions it: it answers as the channel's lead, and only while it is.
+        await channels.setChannelAnswers(
+          { id: owner },
+          { agentId: d.agent.id, answers: "lead", id: room }
+        );
+        const asked = async (): Promise<string> => {
+          s.steps.push(propose());
+          await d.send("Someone has to open an issue", room, owner);
+          await d.settle();
+          const reply = await d.reply(room, owner);
+          expect(approvable(reply)).toBeTruthy();
+          return reply?.proposal?.id ?? "";
+        };
+        const sent = await asked();
+        await expect(d.approve(sent, owner)).resolves.toBe("done");
+        expect(fake.calls).toStrictEqual([{ args: TREE, name: WRITE.name }]);
+
+        const kept = await asked();
+        // Approved already, and with the service, which is saying what tools it has.
+        const found: string[] = [];
+        fake.beforeList = async () => {
+          const { rows } = await sql.query<{ status: string }>(
+            "SELECT status FROM tool_approvals WHERE id = $1",
+            [kept]
+          );
+          found.push(...rows.map((row) => row.status));
+          await change(channels, room, other.id);
+        };
+        await expect(d.approve(kept, owner)).resolves.toBe("revoked");
+        expect(found).toStrictEqual(["running"]);
+        expect(fake.calls).toHaveLength(1);
+      },
+      60_000
+    );
+
     it("does not send an approved call once every agent is paused, and lets one that left end", async () => {
       const fake = await service();
       const s = await server();
