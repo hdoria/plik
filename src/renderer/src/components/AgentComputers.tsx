@@ -7,12 +7,12 @@ import type { ReactNode } from "react";
 import { COMPUTER_LIMITS } from "../../../shared/computers";
 import type { ComputersView, RunnerView } from "../../../shared/computers";
 import { L, locale } from "../../../shared/lang";
-import { ownClick } from "../repeat-click";
 import { call, callWithTimeout } from "../rpc";
 import { toast, useStore } from "../store";
 import { useCopy } from "../use-copy";
 import { LoadFailed } from "./AccessOrigins";
 import { confirmDialog } from "./Dialogs";
+import { EraseTooDialog } from "./EraseTooDialog";
 import { message } from "./Invite";
 import { Modal } from "./Modal";
 import { Card, Toggle } from "./Pages";
@@ -73,10 +73,6 @@ function RemoveDialog({
   onPick: (erase: boolean) => void;
   runner: RunnerView;
 }): ReactNode {
-  const pick = (erase: boolean) => () => {
-    onClose();
-    onPick(erase);
-  };
   const said = [
     L("ui.computers.removeBody"),
     ...whose(
@@ -87,39 +83,14 @@ function RemoveDialog({
     L(connected ? "ui.computers.holdsOn" : "ui.computers.holdsOff"),
   ];
   return (
-    <Modal onClose={onClose} title={L("ui.computers.removeTitle", { name })}>
-      {said.map((words) => (
-        <p className="small modal__lead" key={words}>
-          {words}
-        </p>
-      ))}
-      <footer className="modal__foot computers__remove">
-        <button
-          autoFocus
-          className="btn btn--ghost btn--sm"
-          onClick={onClose}
-          type="button"
-        >
-          {L("ui.dialogs.cancel")}
-        </button>
-        <button
-          className="btn btn--sm"
-          onClick={ownClick(pick(false))}
-          type="button"
-        >
-          {L("ui.computers.removeOnly")}
-        </button>
-        {connected && (
-          <button
-            className="btn btn--danger btn--sm"
-            onClick={ownClick(pick(true))}
-            type="button"
-          >
-            {L("ui.computers.removeAndErase")}
-          </button>
-        )}
-      </footer>
-    </Modal>
+    <EraseTooDialog
+      erase={connected ? L("ui.computers.removeAndErase") : undefined}
+      keep={L("ui.computers.removeOnly")}
+      onClose={onClose}
+      onPick={onPick}
+      said={said}
+      title={L("ui.computers.removeTitle", { name })}
+    />
   );
 }
 

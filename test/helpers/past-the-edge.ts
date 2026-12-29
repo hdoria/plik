@@ -40,20 +40,28 @@ const missingStyles = async (page: Page, lost?: RegExp): Promise<string[]> => {
     .filter((file) => lost?.test(file) !== true);
 };
 
+// Before reading once what the styles decide, as what a folded section hides or
+// where something is. Without them the page isn't the app's, and the app asks
+// again for one that the network lost, a second later or more. This waits for
+// the files and never for what they do: what is still wrong with them is said.
+export const stylesCame = async (
+  page: Page,
+  { lost, timeout = STYLES_MS }: { lost?: RegExp; timeout?: number } = {}
+): Promise<void> => {
+  await expect
+    .poll(async () => await missingStyles(page, lost), {
+      message: "the styles that the page still doesn't have",
+      timeout,
+    })
+    .toStrictEqual([]);
+};
+
 export const pastTheEdge = async (
   page: Page,
   { lost, parts }: Measure = {}
 ): Promise<string[]> => {
-  // Without its styles the page isn't the app's, and nearly all of it goes past.
-  // The app asks again for one that the network lost, a second later or more.
-  // This waits for the files and never for the width: what is still wide with
-  // them is said.
-  await expect
-    .poll(async () => await missingStyles(page, lost), {
-      message: "the styles that the page still doesn't have",
-      timeout: STYLES_MS,
-    })
-    .toStrictEqual([]);
+  // Nearly all of a page without its styles goes past.
+  await stylesCame(page, { lost });
   return await page.evaluate(
     ({ said, selector }) => {
       const { innerWidth } = window;

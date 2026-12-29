@@ -7,19 +7,31 @@ import {
   eq,
   exists,
   getTableColumns,
+  gt,
   isNotNull,
   isNull,
+  notExists,
   notInArray,
   or,
   sql,
 } from "drizzle-orm";
+import type { SQL } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import type { PoolClient } from "pg";
 
 import type { Copy } from "../../runner/wire.ts";
 import { NONE } from "../desk-files.ts";
 import type { Known } from "../desk-files.ts";
 import { drizzleOn } from "./drizzle";
-import { agents, deskErasures, deskHomes, deskMarks, runners } from "./schema";
+import type { Tx } from "./drizzle";
+import {
+  activity,
+  agents,
+  deskErasures,
+  deskHomes,
+  deskMarks,
+  runners,
+} from "./schema";
 
 export interface Home {
   known: Known;
@@ -220,6 +232,18 @@ export async function erasedOn(
   }
 }
 
+// Of a home: a copy that counts, or one that its runner may be making.
+const hasFiles = (db: Tx): SQL | undefined =>
+  or(
+    isNotNull(deskHomes.countsId),
+    exists(
+      db
+        .select({ id: deskMarks.id })
+        .from(deskMarks)
+        .where(eq(deskMarks.agentId, deskHomes.agentId))
+    )
+  );
+
 // A desktop with files on a runner here, or with some it was asked to erase and
 // hasn't yet, as far as is known. Not a deleted agent's: nobody waits for those.
 export interface DeskOn {
@@ -232,10 +256,6 @@ export interface DeskOn {
 
 export async function desksOnRunners(c: PoolClient): Promise<DeskOn[]> {
   const db = drizzleOn(c);
-  const given = db
-    .select({ id: deskMarks.id })
-    .from(deskMarks)
-    .where(eq(deskMarks.agentId, deskHomes.agentId));
   const lives = await db
     .select({
       agentId: agents.id,
@@ -244,12 +264,7 @@ export async function desksOnRunners(c: PoolClient): Promise<DeskOn[]> {
     })
     .from(deskHomes)
     .innerJoin(agents, eq(agents.id, deskHomes.agentId))
-    .where(
-      and(
-        isNull(agents.deletedAt),
-        or(isNotNull(deskHomes.countsId), exists(given))
-      )
-    );
+    .where(and(isNull(agents.deletedAt), hasFiles(db)));
   const leaves = await db
     .select({
       agentId: agents.id,
@@ -266,6 +281,44 @@ export async function desksOnRunners(c: PoolClient): Promise<DeskOn[]> {
     ].map((one) => [`${one.runnerId} ${one.agentId}`, one])
   );
   return [...all.values()].toSorted((a, b) => a.name.localeCompare(b.name));
+}
+
+// The agents whose desktops this person was in control of, with what was there
+// since still kept. Whether they opened an account there, nobody here knows.
+export async function desksTakenBy(
+  c: PoolClient,
+  personId: string
+): Promise<{ id: string; name: string }[]> {
+  const db = drizzleOn(c);
+  const taken = alias(activity, "taken");
+  const erased = alias(activity, "erased");
+  const since = db
+    .select({ id: erased.id })
+    .from(erased)
+    .where(
+      and(
+        eq(erased.kind, "desk.erased"),
+        eq(erased.target, agents.id),
+        gt(erased.at, taken.at)
+      )
+    );
+  const took = db
+    .select({ id: taken.id })
+    .from(taken)
+    .where(
+      and(
+        eq(taken.kind, "desk.taken"),
+        eq(taken.personId, personId),
+        eq(taken.target, agents.id),
+        notExists(since)
+      )
+    );
+  const found = await db
+    .select({ id: agents.id, name: agents.name })
+    .from(deskHomes)
+    .innerJoin(agents, eq(agents.id, deskHomes.agentId))
+    .where(and(isNull(agents.deletedAt), hasFiles(db), exists(took)));
+  return found.toSorted((a, b) => a.name.localeCompare(b.name));
 }
 
 // erasing: somebody had them erased, and their runner hasn't done it yet. One

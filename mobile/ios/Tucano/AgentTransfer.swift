@@ -59,6 +59,7 @@ struct AgentExport: View {
         .presentationDetents([.large])
         .onChange(of: desk.file == nil) { if let file = desk.file { announce(brings(file)) } }
         .onChange(of: desk.blocked) { if $1 == .many { announce(tooMany) } }
+        .announces(error, first: true)
         .sheet(item: $shared, onDismiss: { if let out { Task { await ExportFile.erase(out, after: ExportFile.grace) } } }) { ShareSheet(items: [$0]).presentationDetents([.medium, .large]) }
         .leaves(store, allowed: store.exportsAgents) {
             desk.close()
@@ -125,11 +126,7 @@ struct AgentExport: View {
         Task { do { try await desk.prepare() } catch { wrong(error) } }
     }
 
-    private func wrong(_ e: any Error) {
-        let why = words(e)
-        error = why
-        announce(why, failed: true)
-    }
+    private func wrong(_ e: any Error) { error = words(e) }
 
     private func share(_ file: AgentFile) {
         guard shared == nil else { return }
@@ -181,6 +178,7 @@ struct AgentImport: View {
         }
         .onChange(of: store.agents) { desk.look() }
         .onChange(of: desk.unsure && !desk.sending) { if $1 { announce([inDoubt, desk.repeats ? askAgain : lookAgain].joined(separator: " ")) } }
+        .announces(error, first: true)
         .onChange(of: desk.done) { if let done = $1 { came(done) } }
         .leaves(store, allowed: store.importsAgents) {
             desk.close()
@@ -266,11 +264,7 @@ struct AgentImport: View {
         Task { do { try await work() } catch { wrong(error) } }
     }
 
-    private func wrong(_ e: any Error) {
-        let why = words(e)
-        error = why
-        announce(why, failed: true)
-    }
+    private func wrong(_ e: any Error) { error = words(e) }
 
     /// Who came in: said, and the page of the first one, when this person sees it.
     private func came(_ done: [Imported]) {
