@@ -8,6 +8,9 @@ import { t } from '../ui/L10n'
 import { body, display, useTheme, alpha, softShadow } from '../ui/Theme'
 import type { Store } from './Store'
 
+/** The words of the bar stop growing here: four places share the width, and "Conversas" would go past its own. (TextStyles.swift, `tab`) */
+const GROWS = 1.2
+
 /**
  * The app's four places, as the redesign draws them: a dark pill floating over the paper, the place
  * you're in a light capsule inside it. Hoje counts what waits on you; Conversas has a dot when
@@ -54,7 +57,7 @@ export function TabBar({ store, tab, select, reselect }: { store: Store; tab: nu
                 justifyContent: 'center',
               }}
             >
-              <Text style={[body(11, 'bold'), { color: '#FFFFFF' }]}>{`${waiting}`}</Text>
+              <Text maxFontSizeMultiplier={GROWS} style={[body(11, 'bold'), { color: '#FFFFFF' }]}>{`${waiting}`}</Text>
             </View>
           ) : null
         }
@@ -109,7 +112,7 @@ function Item({
     >
       <View style={{ alignItems: 'center', gap: 3 }}>
         <View style={{ height: 24, alignItems: 'center', justifyContent: 'center' }}>{icon(selected, color)}</View>
-        <Text numberOfLines={1} style={[body(11, selected ? 'bold' : 'semibold'), { color }]}>
+        <Text numberOfLines={1} maxFontSizeMultiplier={GROWS} style={[body(11, selected ? 'bold' : 'semibold'), { color }]}>
           {title}
         </Text>
       </View>

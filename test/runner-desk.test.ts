@@ -27,6 +27,7 @@ import { ranBy } from "../src/runner/desk/kernel.ts";
 import { isQuick, keyboard, LETTERS } from "../src/runner/desk/letters.ts";
 import { LineEnds } from "../src/runner/desk/line-ends.ts";
 import { linesOf } from "../src/runner/desk/lines.ts";
+import type { Desktop } from "../src/runner/desk/lines.ts";
 import { PASS_MS, PASSING, Turns } from "../src/runner/desk/passing.ts";
 import type { Steps } from "../src/runner/desk/passing.ts";
 import {
@@ -835,11 +836,13 @@ const place = { x: 0, y: 0 };
 // The hands' line of a desktop that only notes when it lets go, and for whom.
 const handsLine = (now: { turn: number }) => {
   const released: number[] = [];
-  const desktop = {
-    do: async (_steps: readonly Step[], goes: () => boolean) =>
-      await Promise.resolve(goes()),
+  const desktop: Desktop = {
+    agent: async () => {
+      await Promise.reject(new Error("Only hands here"));
+    },
+    do: async (_steps, goes) => await Promise.resolve(goes()),
     pictures: new Pictures(),
-    release: async (goes: () => boolean) => {
+    release: async (goes) => {
       if (goes()) {
         released.push(now.turn);
       }

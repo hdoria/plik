@@ -357,11 +357,20 @@ async function checkPersonalRoutine(page: Page, admin: pg.Pool, owner: string, a
 async function privateChat(page: Page): Promise<void> {
   await page.locator('.sidebar .rail__item', { hasText: 'Conhecimento' }).click()
   const note = page.locator('.read-add input')
-  await note.fill('nota pessoal fictícia')
+  await page.getByText(/até 3 notas antigas/u).first().waitFor()
+  await note.fill('nota pessoal fictícia da campanha')
   await note.press('Enter')
   await page.locator('.read-line', { hasText: 'nota pessoal fictícia' }).waitFor()
   await page.reload()
   await page.locator('.read-line', { hasText: 'nota pessoal fictícia' }).waitFor()
+  // The two newest notes fill the normal budget. Only the question about the campaign should recover the first.
+  const saveRecent = async (label: string) => {
+    await note.fill(label.padEnd(3999, '.'))
+    await note.press('Enter')
+    await page.locator('.read-line', { hasText: label }).waitFor()
+  }
+  await saveRecent('Referência A')
+  await saveRecent('Referência B')
   await page.locator('[data-tab=documents]').click()
   await page.locator('.dc-folder').first().click()
   const data = Buffer.from('documento fictício em pasta pessoal')
@@ -408,7 +417,7 @@ async function privateChat(page: Page): Promise<void> {
   await page.getByRole('button', { name: 'Salvar resumo' }).click()
   await page.getByRole('button', { name: 'Salvar resumo' }).waitFor({ state: 'detached' })
   await toggle.click()
-  await page.locator(FIELD).fill('Pergunte o mês')
+  await page.locator(FIELD).fill('Pergunte o mês da campanha')
   await page.locator(FIELD).press('Enter')
   const question = page.locator('[data-question]', { hasText: 'Qual mês?' })
   await question.waitFor()

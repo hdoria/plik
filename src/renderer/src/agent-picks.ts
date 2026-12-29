@@ -10,6 +10,7 @@ import type { ConnectionLevel, ConnectionView } from "../../shared/connections";
 import { placeOf } from "../../shared/destinations";
 import { isReleased, lastFollowerError } from "../../shared/types";
 import type { Agent, Skill } from "../../shared/types";
+import { answersAlone } from "./components/ChannelAnswers";
 import { NoAnswer } from "./rpc-errors";
 import { serves } from "./served";
 import {
@@ -34,6 +35,8 @@ export type Picks = Partial<Record<ServiceKey, ConnectionLevel>> &
 export type Picked = [PickKey, ConnectionLevel | boolean];
 
 export interface PickRow {
+  // It is in this channel, and without it no agent answers there without an @.
+  answersAlone: boolean;
   // Everyone has it, so it can't be given to one agent or taken from it.
   everyone: boolean;
   id: string;
@@ -86,7 +89,7 @@ export const asPicks = (some: Picked[]): Picks => {
 };
 
 export const channelRows = (
-  s: Pick<Seen, "conversations" | "people" | "you">,
+  s: Pick<Seen, "agents" | "conversations" | "people" | "you">,
   agent: Agent
 ): PickRow[] => {
   // The server fixes no agent in test or archived in a channel.
@@ -100,6 +103,7 @@ export const channelRows = (
     return on || may
       ? [
           {
+            answersAlone: on && answersAlone(s, c, agent.id),
             everyone: false,
             id: c.id,
             key: `channel:${c.id}`,
@@ -130,6 +134,7 @@ export const skillRows = (
     return k.state === "active" && (on || may)
       ? [
           {
+            answersAlone: false,
             everyone,
             id: k.id,
             key: `skill:${k.id}`,
