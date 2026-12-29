@@ -118,14 +118,16 @@ describe.skipIf(!browser)("what a channel with nothing said yet says", () => {
     await browser?.close();
   });
 
+  const said: [where: string, what: string][] = [
+    [NO_AGENTS, MESSAGE],
+    [WITH_AGENTS, MESSAGE],
+    [LONG_NAME, MESSAGE],
+    [WITH_AN_AGENT, MESSAGE],
+    [WITH_AN_AGENT, FIRST_STEPS],
+  ];
+
   it.each(
-    [
-      [NO_AGENTS, MESSAGE],
-      [WITH_AGENTS, MESSAGE],
-      [LONG_NAME, MESSAGE],
-      [WITH_AN_AGENT, MESSAGE],
-      [WITH_AN_AGENT, FIRST_STEPS],
-    ].flatMap(([where, what]) =>
+    said.flatMap(([where, what]) =>
       ["en", "pt", "tr"].map((lang) => [where, what, lang])
     )
   )(
