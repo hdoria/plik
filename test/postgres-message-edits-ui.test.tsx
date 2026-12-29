@@ -579,7 +579,8 @@ describe("archiving a thread", () => {
     await show([mine, reply]);
     await changed({ threadArchivedAt: 13 });
     expect(asChanged([mine], 0)[0]?.threadArchivedAt).toBe(13);
-    const before = toast();
+    // Which one, not its words: a new one may say the same.
+    const before = store.getState().toasts.at(-1)?.id;
     archive.mockRejectedValueOnce(new NoAnswer());
     const held = latch();
     inThread.mockImplementationOnce(async () => {
@@ -595,7 +596,27 @@ describe("archiving a thread", () => {
     await done;
     expect(store.messageById(store.getState(), mine.id)).toBeUndefined();
     expect(asChanged([mine], 0)).toStrictEqual([mine]);
-    expect(toast()).toBe(before);
+    expect(store.getState().toasts.at(-1)?.id).toBe(before);
+  });
+
+  it("says and reads nothing when the answer is lost after signing out", async () => {
+    await show([mine, reply]);
+    const before = store.getState().toasts.at(-1)?.id;
+    const held = latch();
+    archive.mockImplementationOnce(async () => {
+      await held.opened;
+      throw new NoAnswer();
+    });
+    const done = store.archiveThread(mine.id, true);
+    window.tucano.isSignedOut = () => true;
+    try {
+      held.open();
+      await done;
+    } finally {
+      delete window.tucano.isSignedOut;
+    }
+    expect(inThread).not.toHaveBeenCalled();
+    expect(store.getState().toasts.at(-1)?.id).toBe(before);
   });
 });
 
