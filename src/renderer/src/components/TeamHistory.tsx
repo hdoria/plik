@@ -106,6 +106,7 @@ function browserChange(kind: `browser.${string}`, { agent, name, self }: { agent
 const DESK_WORDS = {
   'desk.opened': 'ui.teamHistory.openedDesk',
   'desk.taken': 'ui.teamHistory.tookDesk',
+  'desk.erased': 'ui.teamHistory.erasedDesk',
   'desk.watched': 'ui.teamHistory.watchedDesk'
 } as const
 
@@ -332,7 +333,8 @@ function change(e: ActivityEntry, names: Map<string, string>): string {
     }
     case 'desk.opened':
     case 'desk.watched':
-    case 'desk.taken': {
+    case 'desk.taken':
+    case 'desk.erased': {
       const agent = text('agent')
       return agent === undefined ? L('ui.teamHistory.updated') : L(DESK_WORDS[e.kind], { agent })
     }

@@ -17,7 +17,7 @@ import type { Range } from "./out-protocol.ts";
 import type { AnyOut } from "./outs.ts";
 import { BOX_LIMITS } from "./protocol.ts";
 import type { BoxKind } from "./protocol.ts";
-import type { Store } from "./store.ts";
+import type { Erased, Store } from "./store.ts";
 import { WayOut } from "./way-out.ts";
 import { bareName, JobError, nextOf, verdictOf, WIRE } from "./wire.ts";
 import type {
@@ -292,6 +292,13 @@ class Link {
       await this.open(job);
       return JSON.stringify({ ok: true });
     }
+    if (job.op === "find") {
+      const kept = await this.keeping().find(job);
+      return JSON.stringify({ kept, ok: true });
+    }
+    if (job.op === "erase") {
+      return JSON.stringify({ ...(await this.erase(job)), ok: true });
+    }
     const box = this.envs.get(job.env);
     if (box === undefined) {
       throw new JobError("not-open");
@@ -303,10 +310,10 @@ class Link {
       return JSON.stringify({ ok: true, ran, refused });
     }
     if (job.op === "save") {
-      if (this.keeper === undefined) {
-        throw new JobError("unkept");
-      }
-      return JSON.stringify({ kept: await this.keeper.save(job), ok: true });
+      return JSON.stringify({
+        kept: await this.keeping().save(job),
+        ok: true,
+      });
     }
     if (job.op === "pass") {
       const { env, fresh, turn } = job;
@@ -399,7 +406,10 @@ class Link {
     const until = Date.now() + (this.o.times?.openMs ?? OPEN_MS);
     try {
       if (files !== undefined) {
-        await this.claimed(env, files, until);
+        const keeper = await this.claimed(env, files, () =>
+          this.isOver(env, until)
+        );
+        await keeper.expect(env);
       }
       this.askers.add(asker);
       const leaveMs = files === undefined ? 0 : BOX_LIMITS.leaveMs;
@@ -410,25 +420,51 @@ class Link {
     }
   }
 
-  // The files are this one's, and are the ones the server means. The desktop
-  // that had them may still be on its way out.
+  private keeping(): Keeper {
+    if (this.keeper === undefined) {
+      throw new JobError("unkept");
+    }
+    return this.keeper;
+  }
+
+  // The files are this one's. The desktop that had them may still be on its way
+  // out.
   private async claimed(
     env: string,
     files: Files,
-    until: number
-  ): Promise<void> {
-    const { keeper } = this;
-    if (keeper === undefined) {
-      throw new JobError("unkept");
-    }
+    isOver: () => boolean
+  ): Promise<Keeper> {
+    const keeper = this.keeping();
     while (!keeper.claim(env, files)) {
-      if (this.isOver(env, until)) {
+      if (isOver()) {
         throw new JobError("taken");
       }
       // oxlint-disable-next-line no-await-in-loop -- one look after the other
       await this.rest(AGAIN_MS);
     }
-    await keeper.expect(env);
+    return keeper;
+  }
+
+  // Claimed as if for a desktop, which none will be opened for.
+  private async erase({
+    agent,
+    id,
+    ids,
+    installation,
+    spoiled,
+  }: Job & { op: "erase" }): Promise<Erased> {
+    const until = Date.now() + (this.o.times?.openMs ?? OPEN_MS);
+    const files = { agent, installation, spare: { id, n: 1 } };
+    const keeper = await this.claimed(
+      id,
+      files,
+      () => Date.now() >= until || this.o.signal.aborted
+    );
+    try {
+      return await keeper.erase(id, { ids, spoiled });
+    } finally {
+      keeper.drop(id);
+    }
   }
 
   // Or the server gave up on it.

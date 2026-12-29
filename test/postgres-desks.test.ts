@@ -205,7 +205,12 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       return await now(by, agentId);
     };
     const opened = async (times?: DeskTimes) => {
-      desks = new PostgresDesks(pool, { runners, ...(times && { times }) });
+      desks.stop();
+      desks = new PostgresDesks(pool, {
+        installation: alpha.identity.id,
+        runners,
+        ...(times && { times }),
+      });
       const { boxes, id: runner, key } = await connected();
       const boss = await joins("admin");
       const agentId = await agent(boss);
@@ -245,7 +250,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         runners,
         server: "https://popos.example",
       });
-      desks = new PostgresDesks(pool, { runners });
+      desks = new PostgresDesks(pool, {
+        installation: alpha.identity.id,
+        runners,
+      });
       admin = new PostgresAdministration(pool);
       const serverKey = Buffer.from(alpha.secrets.serverKey, "base64");
       ({ agents } = agentChat(pool, {
@@ -257,7 +265,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           programs: noPrograms(),
         }),
       }));
-      door = await runnerDoor(computers, runners);
+      door = await runnerDoor(computers, runners, path.join(root, "disks"));
     });
 
     afterEach(async () => {
@@ -315,6 +323,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         "not-allowed"
       );
       await expect(desks.view(owner, agentId)).resolves.toStrictEqual({
+        files: "kept",
         state: "closed",
       });
     }, 60_000);
@@ -728,12 +737,15 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await door.close();
       runners = new Runners();
       const before = desks;
-      desks = new PostgresDesks(pool, { runners });
+      desks = new PostgresDesks(pool, {
+        installation: alpha.identity.id,
+        runners,
+      });
       computers = new PostgresComputers(pool, {
         runners,
         server: "https://popos.example",
       });
-      door = await runnerDoor(computers, runners);
+      door = await runnerDoor(computers, runners, path.join(root, "disks"));
       door.link(key, [box]);
       await vi.waitFor(() => {
         expect(runners.line(runner).free("desk")).toBe(1);
@@ -741,6 +753,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       before.stop();
       expect(box.env).toBeUndefined();
       await expect(desks.view(owner, agentId)).resolves.toStrictEqual({
+        files: "kept",
         state: "closed",
       });
 
@@ -805,9 +818,12 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await connected([box]);
       await desks.open(owner, agentId);
       const other = await agent();
+      // Someone in control keeps it, and whoever only watches doesn't.
+      const mine = await take(owner, agentId);
       await expect(outcome(desks.open(owner, other))).resolves.toBe(
         L("core.computers.taken")
       );
+      await desks.change(owner, { ...mine, step: "return" });
       const ask = await now(owner, agentId);
       const boss = await joins("admin");
       const { next } = await watches(box, boss, ask);
