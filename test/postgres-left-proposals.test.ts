@@ -17,7 +17,15 @@ import path from "node:path";
 
 import { Client, Pool } from "pg";
 import type { PoolClient } from "pg";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 
 import { CHANNEL_NAMES_LOCK } from "../src/core/postgres/channels";
 import { openAiService } from "../src/core/postgres/openai-responses";
@@ -934,6 +942,109 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await boss.call("pauseAgents", { paused: false });
       await approved(bia, one);
     });
+
+    it("takes an agent out with as many queries whatever waits there, and tells apart what each asked", async () => {
+      const boss = await pageOf(owner);
+      const caio = await pageOf(admin);
+      const bia = await pageOf(member);
+      const left = async (
+        ask: (id: string, gone: Agent) => Promise<string[]>
+      ): Promise<{ asked: number; made: string[] }> => {
+        const [gone, stays] = [await make(boss), await make(boss)];
+        const id = await room(boss, [gone, stays]);
+        const made = await ask(id, gone);
+        // In the change itself: what tells each person of it comes after.
+        let asked = 0;
+        const { pages } = running[0] ?? {};
+        const change = pages?.chat.changeChannel.bind(pages.chat);
+        if (pages === undefined || change === undefined) {
+          throw new Error("No server");
+        }
+        const counting = vi
+          .spyOn(pages.chat, "changeChannel")
+          .mockImplementation(async (at, edit) => {
+            await change(at, async (c) => {
+              let out: Awaited<ReturnType<typeof edit>> = [];
+              asked = await queries(async () => {
+                out = await edit(c);
+              });
+              return out;
+            });
+          });
+        try {
+          await members(boss, id, stays);
+        } finally {
+          counting.mockRestore();
+        }
+        return { asked, made };
+      };
+
+      const few = await left(async (id) => [
+        await proposed(bia, id, "Abre um canal?"),
+      ]);
+      await expect(ends(few.made)).resolves.toStrictEqual([REVOKED]);
+      const many = await left(async (id, gone) => [
+        await proposed(bia, id, "Abre um canal?"),
+        await proposed(caio, id, "Abre outro?"),
+        await proposed(bia, id, `@${gone.handle} abre mais um?`),
+        await proposed(caio, id, `@${gone.handle} abre o meu?`),
+        await proposed(boss, id, "E um para mim?"),
+        await proposed(bia, id, "E o último?"),
+      ]);
+      await expect(ends(many.made)).resolves.toStrictEqual([
+        REVOKED,
+        REVOKED,
+        PENDING,
+        PENDING,
+        REVOKED,
+        REVOKED,
+      ]);
+      expect(few.asked).toBeGreaterThan(0);
+      expect(many.asked).toBe(few.asked);
+    });
+
+    const apart: [why: string, take: (id: string) => Promise<unknown>][] = [
+      [
+        "came in again after asking",
+        async (id) =>
+          await sql.query(
+            "UPDATE conversation_people SET kept_access = false, joined_after_seq = (SELECT max(seq) FROM messages) WHERE conversation_id = $1 AND person_id = $2",
+            [id, member.id]
+          ),
+      ],
+      [
+        "may call no agent",
+        async () => {
+          await allowed("post");
+        },
+      ],
+    ];
+
+    it.each(apart)(
+      "looks at each person who asked apart, when one of them %s",
+      async (_why, take) => {
+        const boss = await pageOf(owner);
+        const caio = await pageOf(admin);
+        const bia = await pageOf(member);
+        const gone = await make(boss);
+        serial += 1;
+        const id = await boss.call<string>("createChannel", {
+          agentIds: [gone.id],
+          name: `room-${serial}`,
+          people: [admin.id, member.id],
+        });
+        await answers(boss, id, gone);
+        const hers = await proposed(bia, id, "Abre um canal?");
+        const his = await proposed(caio, id, "Abre outro?");
+        await take(id);
+        await members(boss, id);
+        // Hers couldn't be approved before either: this change isn't what took it.
+        await expect(ends([hers, his])).resolves.toStrictEqual([
+          PENDING,
+          REVOKED,
+        ]);
+      }
+    );
 
     it("asks the database as much for many that wait as for one", async () => {
       const boss = await pageOf(owner);

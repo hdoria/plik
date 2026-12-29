@@ -8,8 +8,12 @@
 import { and, eq, inArray, sql } from "drizzle-orm";
 import type { PoolClient } from "pg";
 
-import { askedReads, stillAsked } from "./agent-access";
+import type { Person } from "../../shared/types";
+import { permissionsOfEveryone } from "./administration";
+import { askedMessages, askedReads, stillAsked } from "./agent-access";
 import type { Asked, AskedReads } from "./agent-access";
+import { activeAgentsOf } from "./agent-rows";
+import { conversationsAt } from "./chat";
 import { drizzleOn } from "./drizzle";
 import type { Ended } from "./message-edits";
 import { agentReplies, toolApprovals } from "./schema";
@@ -20,7 +24,7 @@ export type Proposed = Pick<
 >;
 
 // The answer that proposed it, as stillAsked takes one.
-export const REPLY_ASKED = {
+const REPLY_ASKED = {
   agent_id: agentReplies.agentId,
   conversation_id: agentReplies.conversationId,
   id: agentReplies.id,
@@ -46,6 +50,88 @@ export const proposedReads = (c: PoolClient): ProposedReads => ({
   ...askedReads(c, true),
   reply: async (id) => await replyAt(c, id),
 });
+
+// What is read of one thing, once.
+const once = <T>(read: () => Promise<T>): (() => Promise<T>) => {
+  let had: Promise<T> | undefined;
+  return async () => {
+    had ??= read();
+    return await had;
+  };
+};
+export const onceEach = <T>(
+  read: (key: string) => Promise<T>
+): ((key: string) => Promise<T>) => {
+  const had = new Map<string, Promise<T>>();
+  return async (key) => {
+    const one = had.get(key) ?? read(key);
+    had.set(key, one);
+    return await one;
+  };
+};
+const byId = <T extends { id: string }>(
+  found: readonly T[]
+): ReadonlyMap<string, T> => new Map(found.map((one) => [one.id, one]));
+
+// What these proposals take, read at once: as many queries for a hundred as for one, but for each person who asked, read
+// once, and for the routine that asked for one, which has one waiting at a time. `locks`: that routine is held until the
+// commit. The conversations are not: whoever needs them held holds them already.
+export async function proposedTogether(
+  c: PoolClient,
+  rows: readonly Proposed[],
+  locks: boolean
+): Promise<ProposedReads> {
+  const replies = byId(
+    await drizzleOn(c)
+      .select(REPLY_ASKED)
+      .from(agentReplies)
+      .where(
+        inArray(
+          agentReplies.id,
+          rows.map((r) => r.replyId)
+        )
+      )
+  );
+  const conversations = byId(
+    await conversationsAt(c, [...new Set(rows.map((r) => r.conversationId))])
+  );
+  const asking = rows.flatMap(({ replyId, requestedBy }) => {
+    const reply = replies.get(replyId);
+    return reply ? [{ id: reply.request_id, personId: requestedBy }] : [];
+  });
+  const read = await askedMessages(c, asking);
+  const messages = new Map(
+    read.map((one) => [JSON.stringify([one.asked_by, one.id]), one])
+  );
+  // Those proposing, and those fixed in a channel where nobody chose who answers: the only one there does.
+  const agents = byId(
+    await activeAgentsOf(c, [
+      ...rows.map((r) => r.agentId),
+      ...[...conversations.values()].flatMap((one) =>
+        one.answers === undefined ? one.members : []
+      ),
+    ])
+  );
+  const live = askedReads(c, locks);
+  return {
+    ...live,
+    agent: async (id) => await Promise.resolve(agents.get(id)),
+    conversation: async (id) => await Promise.resolve(conversations.get(id)),
+    historyLimit: once(live.historyLimit),
+    message: async (personId, id) =>
+      await Promise.resolve(messages.get(JSON.stringify([personId, id]))),
+    others: onceEach(live.others),
+    ownerId: once(live.ownerId),
+    permissions: onceEach(live.permissions),
+    person: onceEach(live.person),
+    reply: async (id) => await Promise.resolve(replies.get(id)),
+    soleAgent: async (members) => {
+      const among =
+        members.length < 2 ? members : members.filter((id) => agents.has(id));
+      return await Promise.resolve(among.length === 1 ? among[0] : undefined);
+    },
+  };
+}
 
 // Whoever asked, where and the agent, as they are now, with that answer and whether it read what the agent knows of
 // them in private: while the proposal may still be approved.
@@ -81,13 +167,44 @@ const asIfAlone = (at: ProposedReads, agentId: string): ProposedReads => ({
     await Promise.resolve(members.includes(agentId) ? agentId : undefined),
 });
 
+// Those of these proposals in one channel that may still be approved, as `reads` has it for each. `everyone`: who is here,
+// whom the administration lock keeps as they are.
+async function stillStanding(
+  c: PoolClient,
+  rows: readonly Proposed[],
+  everyone: readonly Person[],
+  reads: (at: ProposedReads, row: Proposed) => ProposedReads = (at) => at
+): Promise<Proposed[]> {
+  if (rows.length === 0) {
+    return [];
+  }
+  const people = byId(everyone);
+  const permissions = await permissionsOfEveryone(c);
+  const at: ProposedReads = {
+    ...(await proposedTogether(c, rows, true)),
+    others: async (id) =>
+      await Promise.resolve(everyone.some((one) => one.id !== id)),
+    permissions: async (id) => await Promise.resolve(permissions.get(id) ?? []),
+    person: async (id) => await Promise.resolve(people.get(id)),
+  };
+  const standing: Proposed[] = [];
+  for (const row of rows) {
+    // oxlint-disable-next-line no-await-in-loop -- one after the other, on the transaction's connection
+    if ((await stillProposed(c, row, reads(at, row))) !== undefined) {
+      standing.push(row);
+    }
+  }
+  return standing;
+}
+
 // The proposals waiting in that channel that may be approved now, or could once whoever came goes, held until the
-// commit: those of these agents, or of any. In the transaction of the change, before it, which holds the administration lock and the conversation's row, as
-// an approval does before it takes the proposal.
+// commit: those of these agents, or of any. In the transaction of the change, before it, which holds the administration
+// lock and the conversation's row, as an approval does before it takes the proposal.
 export async function standingIn(
   c: PoolClient,
   conversationId: string,
-  agents: readonly string[] | "any"
+  agents: readonly string[] | "any",
+  everyone: readonly Person[]
 ): Promise<Proposed[]> {
   if (agents.length === 0) {
     return [];
@@ -105,31 +222,20 @@ export async function standingIn(
       )
     )
     .for("update");
-  const at = proposedReads(c);
-  const standing: Proposed[] = [];
-  for (const row of waiting) {
-    // oxlint-disable-next-line no-await-in-loop -- one after the other, on the transaction's connection
-    const still = await stillProposed(c, row, asIfAlone(at, row.agentId));
-    if (still !== undefined) {
-      standing.push(row);
-    }
-  }
-  return standing;
+  return await stillStanding(c, waiting, everyone, (at, row) =>
+    asIfAlone(at, row.agentId)
+  );
 }
 
 // After the change: of those, the ones it took from whoever asked. Returns the replies whose person has news of it.
 export async function endLost(
   c: PoolClient,
   standing: readonly Proposed[],
+  everyone: readonly Person[],
   now = Date.now()
 ): Promise<Ended[]> {
-  const lost: string[] = [];
-  for (const row of standing) {
-    // oxlint-disable-next-line no-await-in-loop -- one after the other, on the transaction's connection
-    if ((await stillProposed(c, row)) === undefined) {
-      lost.push(row.id);
-    }
-  }
+  const kept = byId(await stillStanding(c, standing, everyone));
+  const lost = standing.flatMap(({ id }) => (kept.has(id) ? [] : [id]));
   if (lost.length === 0) {
     return [];
   }
