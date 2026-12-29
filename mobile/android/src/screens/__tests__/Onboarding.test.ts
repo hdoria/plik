@@ -86,7 +86,7 @@ vi.mock("../AgentEditor", () => named("AgentEditor"));
 vi.mock("../Home", () => ({ LocalServers: null }));
 vi.mock("../Join", () => named("ProblemLine"));
 vi.mock("../StartPieces", () => ({
-  ...named("AnimatedVisibility", "OnboardingBar", "ToucanOnBlob", "ToucanTile"),
+  ...named("AnimatedVisibility", "OnboardingBar", "ProductOnBlob", "ToucanTile"),
   AnimatedContent: (props: {
     children: (state: unknown) => ReactNode;
     targetState: unknown;

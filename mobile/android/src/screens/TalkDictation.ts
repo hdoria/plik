@@ -103,7 +103,7 @@ export class Dictation {
     if (text == null) return;
     this.waiting = null;
     if (granted) { this.start(text); return; }
-    this._problem = t('Pra ditar, libere o Microfone pro Tucano nas Configurações do Android.');
+    this._problem = t('Pra ditar, libere o Microfone pro Plik nas Configurações do Android.');
     this._settings = APPLICATION_DETAILS_SETTINGS;
     this.changed();
   }
@@ -172,7 +172,7 @@ export class Dictation {
               this.stop();
               break;
             case 'not-allowed':
-              this.fail(t('Pra ditar, libere o Microfone pro Tucano nas Configurações do Android.'));
+              this.fail(t('Pra ditar, libere o Microfone pro Plik nas Configurações do Android.'));
               this._settings = APPLICATION_DETAILS_SETTINGS;
               this.changed();
               break;

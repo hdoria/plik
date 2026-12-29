@@ -264,6 +264,24 @@ const page = (
 };
 
 describe("the page", () => {
+  it("shows the keyboard only for the Plik look and keeps the same form", () => {
+    const plain = page({ step: "email" });
+    const html = inLang("en", () =>
+      signInPage(
+        { brand: { ...DEFAULT_PAGE_BRAND, skin: "plik" }, lang: "en" },
+        { step: "email" }
+      )
+    );
+    const plik = parseHTML(html).document;
+    expect(plain.querySelector(".keys")).toBeNull();
+    expect(plik.querySelector(".keys")?.getAttribute("aria-hidden")).toBe(
+      "true"
+    );
+    expect(plik.querySelector("form")?.outerHTML).toBe(
+      plain.querySelector("form")?.outerHTML
+    );
+  });
+
   it.each(LANGS)("labels its fields and names its language (%s)", (lang) => {
     const document = page(
       { email: "ana@example.com", resendIn: 30, step: "code" },

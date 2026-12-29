@@ -174,7 +174,7 @@ describe('Onde trabalha on a server', () => {
     const fetched = vi.fn(async () => new Response(JSON.stringify({ code: 'abcdefghijklmnop', link, browser: '', expiresAt: Date.now() + 60_000 })))
     vi.stubGlobal('fetch', fetched)
     try {
-      const open = [...card().querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Abrir no app PopOS')!
+      const open = [...card().querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Abrir no app Plik')!
       await act(async () => void open.dispatchEvent(new window.Event('click', { bubbles: true })))
       await act(async () => new Promise((r) => setTimeout(r, 10)))
       expect(fetched).toHaveBeenCalledWith('./pair/new', { method: 'POST' })

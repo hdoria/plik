@@ -8,13 +8,13 @@
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Para ler o QR code de conexão que o seu Tucano mostra."
+            "value": "Para ler o QR code de conexão que o seu Plik mostra."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "To read the connection QR code your Tucano shows."
+            "value": "To read the connection QR code your Plik shows."
           }
         }
       }
@@ -76,13 +76,13 @@
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pra conectar ao Tucano do seu computador pelo Wi-Fi de casa."
+            "value": "Pra conectar ao Plik do seu computador pelo Wi-Fi de casa."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "To connect to the Tucano on your computer over your home Wi-Fi."
+            "value": "To connect to the Plik on your computer over your home Wi-Fi."
           }
         }
       }
@@ -93,13 +93,13 @@
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tucano"
+            "value": "Plik"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tucano"
+            "value": "Plik"
           }
         }
       }
