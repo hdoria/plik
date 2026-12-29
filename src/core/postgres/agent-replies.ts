@@ -1282,6 +1282,15 @@ export class AgentReplies implements ChatAgents {
       if (carriesAny(row) && !state.computer && state.documents === undefined && this.options.extract !== undefined) {
         return 'unread' as const
       }
+      const hasWeb = this.web !== undefined && a.agent.web === true
+      const webOn = !alone && !unasked(row) && hasWeb
+      const noSearch = webOn ? await this.noSearch(c, row, a) : undefined
+      // Decide before reserving any older notes. When the first round can visit a site it gets no private
+      // background. An unsent match must stay searchable and forgetting it cannot revoke the reply.
+      const firstWeb = webOn && notes && !state.initial ? await this.webToolsFor(c, row, a, state, noSearch) : undefined
+      if (notes && (firstWeb?.length ?? 0) > 0) {
+        notes.older = []
+      }
       const built = await this.request(c, row, a, state, notes)
       if (!built) return undefined
       const { sent, withheld, ...context } = built
@@ -1333,10 +1342,7 @@ export class AgentReplies implements ChatAgents {
       const asks = dm && !alone && untouched && !actionBack(state.refused)
       const ran = state.computer?.used === true
       // Any page the message points to, a search and what it found, while no other source is in the answer.
-      const hasWeb = this.web !== undefined && a.agent.web === true
-      const webOn = !alone && !unasked(row) && hasWeb
-      const noSearch = webOn ? await this.noSearch(c, row, a) : undefined
-      const webTools = webOn && state.told !== true && !state.last && !writing && !ran && state.results.length === 0 && readFrom(state.uses) === undefined ? await this.webToolsFor(c, row, a, state, noSearch) : []
+      const webTools = webOn && state.told !== true && !state.last && !writing && !ran && state.results.length === 0 && readFrom(state.uses) === undefined ? firstWeb ?? await this.webToolsFor(c, row, a, state, noSearch) : []
       const web = webTools.length > 0
       // Neither the notes nor the summary, in a round that may open a page: which address it asks for, and in what order,
       // is told to the sites.

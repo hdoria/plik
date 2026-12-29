@@ -10,13 +10,13 @@ The recent exchange takes priority within the 12,000-character context limit. Wh
 
 ### Older notes about this message
 
-The server first identifies the newest confirmed notes that fit the 8,000-character note budget. Among the older ones it ranks matches against the person's current message. It reserves space for up to three whole matches with their confirmation dates (UTC), then fills the remainder with recent notes, newest first. Each date and a separator per note count against the note limit. The serialized background, including escaped characters, counts against the conversation limit.
+The server first identifies the newest confirmed notes that fit the 8,000-character note budget. Among the older ones it ranks matches against the person's current message. It reserves space for up to three whole matches with their confirmation dates (UTC), then fills the remainder with recent notes, newest first. Long matches can leave no room for recent notes. Unlike Tucano, which adds the matches on top of the recent notes, this server counts both sets against the same limit. Each date and a separator per note count against the note limit. The serialized background, including escaped characters, counts against the conversation limit.
 
-The [same local ranking](../src/core/memory-search.ts) as in [Tucano at 7f5cfa6](https://github.com/eduwxyz/tucano/commit/7f5cfa6cc2dbe0be4a51068aae4682134b1063dc) ignores filler, words of time or order and terms common across the person's eligible notes. A message with more than eight meaningful terms needs at least two matches. A weak match brings nothing back. The next message gets its own selection.
+The [same local ranking](../src/core/memory-search.ts) as in [Tucano at 7f5cfa6](https://github.com/eduwxyz/tucano/commit/7f5cfa6cc2dbe0be4a51068aae4682134b1063dc) ignores filler, words of time or order and terms common across the person's eligible notes. A message with more than eight meaningful terms needs at least two matches. A weak match brings nothing back. As in Tucano, the Turkish dotless “ı” stays distinct from “i”, so a word like “yarın” can still count as a match even though the filter lists “yarin”. The next message gets its own selection.
 
-Tucano appends matches to a message for a session it can resume. On PostgreSQL the matches stay in the private user background, separate from instructions and stored messages, without note IDs. Only personal notes in a top-level agent DM qualify. This adds no access to documents, other people's notes or the separate notes an agent keeps. A round that withholds private background also withholds these matches.
+Tucano appends matches to a message for a session it can resume. On PostgreSQL the matches stay in the private user background, separate from instructions and stored messages, without note IDs. Only personal notes in a top-level agent DM qualify. This adds no access to documents, other people's notes or the separate notes an agent keeps. When the first round can open a web page or search the web, it withholds private background. No automatic matches are selected for that reply. Older notes remain available to an explicit search, which runs separately from web access.
 
-The server repeats the original selection across provider rounds. It checks the notes again under lock before sending and before publishing an answer that used an older match. Editing or forgetting a match discards the answer. Confirming unchanged text keeps it. No partial answer appears while this check is pending.
+The server repeats the original selection across provider rounds. It checks the notes again under lock before sending and before publishing an answer that used an older match. When the request included an older match, editing or forgetting any personal note sent with it, including a recent one, discards the answer. Confirming unchanged text keeps it. No partial answer appears while this check is pending.
 
 ### Searching the remaining notes
 
@@ -57,7 +57,7 @@ Migration `0019_private_context.sql` adds the notes table and the summary fields
 
 ```sh
 npm run build
-NODE_OPTIONS=--no-experimental-sqlite POSTGRES_PROOF=1 npx --no-install vitest run test/postgres-private-context.test.ts test/postgres-memory-made-once.test.ts test/postgres-agent-knowledge.test.ts test/memory-search.test.ts test/postgres-web-agents.test.ts test/postgres-web-board-ui.test.ts --maxWorkers=1
+NODE_OPTIONS=--no-experimental-sqlite POSTGRES_PROOF=1 npx --no-install vitest run test/postgres-private-context.test.ts test/postgres-memory-made-once.test.ts test/postgres-agent-knowledge.test.ts test/postgres-agent-web.test.ts test/postgres-agent-web-search.test.ts test/memory-search.test.ts test/postgres-web-agents.test.ts test/postgres-web-board-ui.test.ts --maxWorkers=1
 ```
 
 The ranking tests cover the reference examples. The PostgreSQL knowledge tests inspect the provider requests in Portuguese, English and Turkish, including weak matches, exclusions, limits and revocation. The web chat test saves notes through the Android connection, restarts the chat server and forgets a note from another session while the reply is pending. The Chromium board test saves notes in Knowledge and asks about one after the recent notes fill the budget. Only the AI provider is simulated in that browser test.

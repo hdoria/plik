@@ -80,7 +80,9 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('agent knowledge on Postg
       const out = await (steps.shift() ?? (() => answer))(init.signal)
       return { status: 200, json: async () => ({ status: 'completed', output: Array.isArray(out) ? out : [out] }) }
     })!
-    server = agentChat(pool, { revocations: revocationsOf(alpha), service, limits: { timeoutMs: 5000 } })
+    server = agentChat(pool, { revocations: revocationsOf(alpha), service, limits: { timeoutMs: 5000 },
+      readPage: async () => { throw new Error('No page was requested') }
+    })
     await server.replies.start()
     const { code } = await new PostgresAdministration(pool).createInvite(owner, { role: 'member' })
     const joined = await new PostgresPeople(pool).join(code, 'Person ' + (++serial))
@@ -1093,6 +1095,41 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('agent knowledge on Postg
       expect(bodies).toHaveLength(4)
       expect(JSON.stringify(bodies)).not.toContain(id)
       expect(JSON.stringify(bodies)).not.toMatch(/hidden-iris|expired-iris|forgotten-iris|HIDDEN/u)
+    })
+
+    async function withWeb(handle: string) {
+      const site = await withNotes(handle)
+      await server.agents.update(owner, site.agent.id, { web: true })
+      const id = await site.add(coupon)
+      await site.fill()
+      return { ...site, id }
+    }
+
+    it('does not revoke the answer for a forgotten match withheld for web access', async () => {
+      const { actor, notes, id, ask } = await withWeb('linkforget')
+      steps.push(async () => {
+        await notes.save(actor, { op: 'forget', id }, Date.now())
+        return read('wiki_index')
+      })
+      await expect(ask({ text: 'Cupom em https://example.com/plans' })).resolves.toMatchObject({ status: 'done' })
+      expect(names(bodies[0]!)).toContain('web_read')
+      expect(JSON.stringify(bodies[0])).not.toMatch(/ZEBRA|Current reference/u)
+      expect(bodies).toHaveLength(2)
+      expect(JSON.stringify(bodies[1])).not.toContain('ZEBRA')
+    })
+
+    it('can search a match withheld for web access and recall it automatically without a link', async () => {
+      const { ask } = await withWeb('linksearch')
+      steps.push(search)
+      await expect(ask({ text: 'Cupom em https://example.com/plans' })).resolves.toMatchObject({ status: 'done' })
+      expect(names(bodies[0]!)).toStrictEqual(expect.arrayContaining(['web_read', 'search_memories']))
+      expect(JSON.stringify(bodies[0])).not.toMatch(/ZEBRA|Current reference/u)
+      expect(bodies).toHaveLength(2)
+      expect(names(bodies[1]!)).not.toContain('web_read')
+      expect(JSON.stringify(bodies[1]?.input[0])).not.toContain('ZEBRA')
+      expect(result(bodies[1]!)).toStrictEqual({ notes: [coupon] })
+      await expect(ask({ text: 'Cupom?' })).resolves.toMatchObject({ status: 'done' })
+      expect(JSON.stringify(bodies[2]?.input[0])).toContain(coupon)
     })
 
     it('recalls at most three complete notes and leaves the displaced recent note searchable across rounds', async () => {
