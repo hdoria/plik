@@ -1,5 +1,8 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { L } from '../../../shared/lang'
+import { pressOnce } from '../held-key'
+import { underKeyboard, useKeepKeyboard } from '../keep-keyboard'
+import type { Click } from '../keep-keyboard'
 import { readSession, writeSession } from '../session'
 import { getState, shortcut, useStore } from '../store'
 import { used } from '../usage'
@@ -12,9 +15,9 @@ export interface DesktopLayout {
   focus: boolean
   peek: boolean
   density: Density
-  toggle: () => void
-  hide: () => void
-  concentrate: () => void
+  toggle: (click?: Click) => void
+  hide: (click?: Click) => void
+  concentrate: (click?: Click) => void
   resize: (value: Density) => void
 }
 
@@ -52,13 +55,16 @@ export function useLayout(ready: boolean, mac: boolean): DesktopLayout {
     return () => window.removeEventListener('resize', measure)
   }, [])
 
-  useEffect(() => show(false), [auto, focus])
+  useEffect(() => show(false), [auto])
 
+  const beforeRef = useRef<HTMLElement | undefined>(undefined)
+  useKeepKeyboard(beforeRef)
   const stateRef = useRef({ ready, mac, manual, focus, peek, auto })
   stateRef.current = { ready, mac, manual, focus, peek, auto }
 
-  const toggle = (): void => {
+  const toggle = (click?: Click): void => {
     const s = stateRef.current
+    beforeRef.current = underKeyboard(click)
     if (s.auto || s.focus) show((p) => !p)
     else {
       const next = !s.manual
@@ -66,6 +72,19 @@ export function useLayout(ready: boolean, mac: boolean): DesktopLayout {
       setManual(next)
       writeSession('sidebar', next ? 'hidden' : '')
     }
+  }
+  const hide = (click?: Click): void => {
+    // Each page that opens asks for this, also with nothing to hide.
+    if (stateRef.current.peek) {
+      beforeRef.current = underKeyboard(click)
+      show(false)
+    }
+  }
+  const flipFocus = (click?: Click): void => {
+    beforeRef.current = underKeyboard(click)
+    used('focus_mode')
+    concentrate((f) => !f)
+    show(false)
   }
 
   // Capture phase so Esc over a peeking sidebar closes ONLY the sidebar,
@@ -76,7 +95,7 @@ export function useLayout(ready: boolean, mac: boolean): DesktopLayout {
       const s = stateRef.current
       if (s.peek && e.key === 'Escape' && !e.isComposing) {
         if (document.querySelector('.modal, [role="menu"], .mention-menu, .lightbox')) return
-        show(false)
+        hide()
         e.preventDefault()
         e.stopPropagation()
         return
@@ -86,7 +105,7 @@ export function useLayout(ready: boolean, mac: boolean): DesktopLayout {
       if (asksFor(e, 'B')) {
         if (!e.repeat) toggle()
       } else if (asksFor(e, 'F')) {
-        if (!e.repeat) (used('focus_mode'), concentrate((f) => !f))
+        if (!e.repeat) flipFocus()
       } else return
       e.preventDefault()
       e.stopPropagation()
@@ -101,8 +120,8 @@ export function useLayout(ready: boolean, mac: boolean): DesktopLayout {
     peek,
     density,
     toggle,
-    hide: () => show(false),
-    concentrate: () => (used('focus_mode'), concentrate((f) => !f)),
+    hide,
+    concentrate: flipFocus,
     resize: (value: Density) => {
       resize(value)
       writeSession('density', value === 'normal' ? '' : value)
@@ -123,6 +142,7 @@ export function DesktopCornerControls(): ReactNode {
         aria-label={layout.peek ? L('ui.desktop.collapse') : L('ui.desktop.expand')}
         title={`${layout.peek ? L('ui.desktop.collapse') : L('ui.desktop.expand')} · ${shortcut(platform, 'Shift+B')}`}
         onClick={layout.toggle}
+        onKeyDown={pressOnce}
       >
         <Icon name="panel" size={16} />
       </button>
@@ -132,6 +152,7 @@ export function DesktopCornerControls(): ReactNode {
         aria-pressed="true"
         title={`${L('ui.desktop.leaveFocus')} · ${shortcut(platform, 'Shift+F')}`}
         onClick={layout.concentrate}
+        onKeyDown={pressOnce}
       >
         <Icon name="shrink" size={15} />
       </button>

@@ -544,7 +544,7 @@ describe("the address I sign in with", () => {
     answer = (method) =>
       method === "askMyEmail" ? { result: PENDING.pending } : LOST;
     await submit("outra@exemplo.com");
-    expect(says("ui.rpc.noConfirmation")).toBeTruthy();
+    expect(says("ui.rpc.changeNotConfirmed")).toBeTruthy();
     expect(sentTo("nova@exemplo.com")).toBeFalsy();
     expect(says("shared.signIn.sendCode")).toBeTruthy();
   });

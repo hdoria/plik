@@ -572,7 +572,7 @@ Migration 0026 adds the decisions and their draft answers. The reply message and
 
 The server returns the caller's open DM questions and tool proposals, plus documents awaiting an administrator's review. Each read checks the caller and current access. The question id in the inbox is the agent message id used by the answer methods. The page refreshes on changes to the documents, agents, replies and membership, and when a decision expires. The server sends the time remaining until the first deadline so a fast client clock cannot trigger repeated inbox requests. Decisions still go through the same handlers as in the conversation.
 
-The inbox also returns the channel messages the caller has only to read, in a list of their own: [mentions and answers in threads](postgres-notices.md). The owner and administrators also get the [monthly AI limits that are near](postgres-reports.md#when-a-limit-is-near), until each of them dismisses them.
+The inbox also returns the channel messages the caller has only to read, in a list of their own: [mentions and answers in threads](postgres-notices.md). The owner and administrators also get the [monthly AI limits that are near](postgres-reports.md#when-a-limit-is-near), until each of them dismisses them, and the [changes proposed to the wiki](postgres-wiki-changes.md#who-is-told) that wait for one of them.
 
 ## Stopping a reply
 

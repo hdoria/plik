@@ -6,7 +6,7 @@ import { chromium } from "playwright";
 import type { Browser, Page } from "playwright";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
-import { pastTheEdge } from "./helpers/past-the-edge";
+import { pastTheEdge, stylesCame } from "./helpers/past-the-edge";
 
 const launch = async (): Promise<Browser | undefined> => {
   try {
@@ -177,6 +177,13 @@ describe.skipIf(!browser)("what goes past the edge of the window", () => {
     };
     const [said] = await Promise.all([pastTheEdge(page), askAgain()]);
     expect(said).toStrictEqual([]);
+  });
+
+  it("says which styles never came, and doesn't wait for them for ever", async () => {
+    await open("<p>Contas</p>", () => null);
+    await expect(stylesCame(page, { timeout: 500 })).rejects.toThrow(
+      "the styles that the page still doesn't have"
+    );
   });
 
   it("doesn't wait for the styles that the test itself loses", async () => {

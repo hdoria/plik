@@ -74,7 +74,8 @@ const follow = (
   };
 };
 
-// For a window (Modal), a sheet (useSheetFocus), a menu and the search ("Go to").
+// For a window (Modal), a sheet (useSheetFocus), a menu and the searches ("Go to"
+// and the wiki's).
 export const followEnter = (): (() => void) => follow("Enter", enterGoesOn);
 
 // For a window. A button opens one as Space is let go, but a list picks (Select),

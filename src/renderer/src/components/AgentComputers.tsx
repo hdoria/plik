@@ -1,23 +1,35 @@
 // Where agents run code (docs/agent-computers.md), in People and roles, for the
 // owner and administrators: the runners connected to this server and the agents
 // that may use one. Read again on every 'agent_computers' event.
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { ReactNode } from "react";
 
 import { COMPUTER_LIMITS } from "../../../shared/computers";
 import type { ComputersView, RunnerView } from "../../../shared/computers";
-import { L } from "../../../shared/lang";
-import { call } from "../rpc";
+import { L, locale } from "../../../shared/lang";
+import { call, callWithTimeout } from "../rpc";
 import { toast, useStore } from "../store";
 import { useCopy } from "../use-copy";
 import { LoadFailed } from "./AccessOrigins";
 import { confirmDialog } from "./Dialogs";
+import { EraseTooDialog } from "./EraseTooDialog";
 import { message } from "./Invite";
 import { Modal } from "./Modal";
 import { Card, Toggle } from "./Pages";
 import { Icon } from "./ui";
 
 import "../people-roles.css";
+
+// Its files may wait for a desktop there to be over, one after the other.
+const REMOVE_MS = 5 * 60_000;
+
+const whose = (
+  words: "ui.computers.holds" | "ui.computers.leaving",
+  names: readonly string[] | undefined
+): string[] => {
+  const list = new Intl.ListFormat(locale(), { type: "conjunction" });
+  return names === undefined ? [] : [L(words, { names: list.format(names) })];
+};
 
 const failed = (e: unknown): void => {
   toast(message(e));
@@ -50,8 +62,43 @@ function standing(r: RunnerView): {
   };
 }
 
+// For one that has files of the agents' desktops: whose, and what becomes of
+// them. They can only be erased from here while it is connected.
+function RemoveDialog({
+  onClose,
+  onPick,
+  runner: { connected, holds, leaving, name },
+}: {
+  onClose: () => void;
+  onPick: (erase: boolean) => void;
+  runner: RunnerView;
+}): ReactNode {
+  const said = [
+    L("ui.computers.removeBody"),
+    ...whose(
+      "ui.computers.holds",
+      holds?.map((one) => one.name)
+    ),
+    ...whose("ui.computers.leaving", leaving),
+    L(connected ? "ui.computers.holdsOn" : "ui.computers.holdsOff"),
+  ];
+  return (
+    <EraseTooDialog
+      erase={connected ? L("ui.computers.removeAndErase") : undefined}
+      keep={L("ui.computers.removeOnly")}
+      onClose={onClose}
+      onPick={onPick}
+      said={said}
+      title={L("ui.computers.removeTitle", { name })}
+    />
+  );
+}
+
 function Row({ runner: r }: { runner: RunnerView }): ReactNode {
   const [busy, setBusy] = useState<"remove" | "test" | null>(null);
+  // As it was when its removal was asked for.
+  const [leaves, setLeaves] = useState<RunnerView>();
+  const reading = useRef(false);
   const { hint, label, tone } = standing(r);
   const test = async (): Promise<void> => {
     setBusy("test");
@@ -63,23 +110,66 @@ function Row({ runner: r }: { runner: RunnerView }): ReactNode {
     }
     setBusy(null);
   };
-  const remove = async (): Promise<void> => {
+  const remove = async (erase?: string[]): Promise<boolean> => {
+    setBusy("remove");
+    let done = true;
+    try {
+      await callWithTimeout(REMOVE_MS, "removeRunner", {
+        id: r.id,
+        ...(erase === undefined ? {} : { erase }),
+      });
+    } catch (error) {
+      failed(error);
+      done = false;
+    }
+    setBusy(null);
+    return done;
+  };
+  // A desktop that closed since this list was read has files there now.
+  const readNow = async (): Promise<RunnerView | undefined> => {
+    try {
+      const { runners } = await call("agentComputers");
+      return runners.find(({ id }) => id === r.id);
+    } catch (error) {
+      failed(error);
+      return undefined;
+    }
+  };
+  // Only the files of whom the list said: the server refuses when there is
+  // somebody else, and the list is shown again with them.
+  const eraseAndRemove = async (asked: RunnerView): Promise<void> => {
+    const agreed = (asked.holds ?? []).map(({ id }) => id);
+    if (await remove(agreed)) {
+      return;
+    }
+    const now = await readNow();
+    if (now?.holds?.some(({ id }) => !agreed.includes(id)) === true) {
+      setLeaves(now);
+    }
+  };
+  const askToRemove = async (): Promise<void> => {
+    if (reading.current) {
+      return;
+    }
+    reading.current = true;
+    const now = await readNow();
+    reading.current = false;
+    if (now === undefined) {
+      return;
+    }
+    if (now.holds !== undefined || now.leaving !== undefined) {
+      setLeaves(now);
+      return;
+    }
     const sure = await confirmDialog({
       body: L("ui.computers.removeBody"),
       confirm: L("ui.computers.remove"),
       danger: true,
       title: L("ui.computers.removeTitle", { name: r.name }),
     });
-    if (!sure) {
-      return;
+    if (sure) {
+      await remove();
     }
-    setBusy("remove");
-    try {
-      await call("removeRunner", { id: r.id });
-    } catch (error) {
-      failed(error);
-    }
-    setBusy(null);
   };
   return (
     <div className="table__row people-roles__role-row" data-runner={r.id}>
@@ -109,7 +199,7 @@ function Row({ runner: r }: { runner: RunnerView }): ReactNode {
           className="btn btn--ghost btn--sm"
           disabled={busy !== null}
           onClick={() => {
-            void remove();
+            void askToRemove();
           }}
           type="button"
         >
@@ -117,6 +207,17 @@ function Row({ runner: r }: { runner: RunnerView }): ReactNode {
           <span className="sr-only"> {r.name}</span>
         </button>
       </div>
+      {leaves !== undefined && (
+        <RemoveDialog
+          onClose={() => {
+            setLeaves(undefined);
+          }}
+          onPick={(erase) => {
+            void (erase ? eraseAndRemove(leaves) : remove());
+          }}
+          runner={leaves}
+        />
+      )}
     </div>
   );
 }

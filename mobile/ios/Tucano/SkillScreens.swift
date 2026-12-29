@@ -124,7 +124,7 @@ struct SkillScreen: View {
                 }
                 if !versions.isEmpty { history(s) }
             }
-            .padding(20)
+            .padding(20).frame(maxWidth: .infinity, alignment: .leading)
         }
         .toolbar {
             if !actions.isEmpty {

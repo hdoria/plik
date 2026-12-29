@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { Finger, Standing } from '../Standing'
+import { Cover, Finger, Standing, Stops } from '../Standing'
 
 test('a card takes no decision when it has just come up, nor when what is around it has just changed', () => {
   const card = new Standing()
@@ -26,12 +26,34 @@ test('nor when it has just been moved with the same ones around it', () => {
   expect([9100, 9600].map((now) => card.takes(now, place))).toEqual([false, true])
 })
 
+test('what was under a menu takes no tap when it has just come in sight, nor one from before it did', () => {
+  const cover = new Cover()
+  expect(cover.takes(0)).toBe(true)
+  cover.left(1000)
+  expect([900, 1000, 1599, 1600].map((now) => cover.takes(now))).toEqual([false, false, false, true])
+  cover.left(5000)
+  expect([5150, 5600].map((now) => cover.takes(now))).toEqual([false, true])
+})
+
 test('a tap is from when the finger went down, however late the app gets to it', () => {
   const finger = new Finger()
   finger.down(1000)
   expect(finger.tapped(1900)).toBe(1000)
   finger.down(2000)
   expect(finger.tapped(2050)).toBe(2000)
+})
+
+test('with others down too, it is from when the first of them went down', () => {
+  const finger = new Finger()
+  finger.down(1000)
+  finger.down(1500, true)
+  expect(finger.tapped(1900)).toBe(1000)
+  // Nobody heard the first one: the next is the oldest time there is.
+  finger.up()
+  finger.down(2000, true)
+  expect(finger.tapped(2900)).toBe(2000)
+  finger.down(3000)
+  expect(finger.tapped(3900)).toBe(3000)
 })
 
 test('a tap with no finger, as a screen reader or a keyboard gives, is from now', () => {
@@ -48,4 +70,26 @@ test('a time that cannot be of this tap is not used', () => {
   expect(finger.tapped(1900)).toBe(1900)
   finger.down(Number.NaN)
   expect(finger.tapped(1900)).toBe(1900)
+})
+
+test.each([
+  ['with the first one gone', 'r1,r2', 'r2'],
+  ['with the first one still there, moved by one that has just begun', 'r1', 'r1,r2'],
+])('the second tap of a double one does not stop the reply that came to the place of the first, %s', (_, before, after) => {
+  const stops = new Stops()
+  expect(stops.takes('r1', before, 1000)).toBe(true)
+  expect([1200, 1599, 1600].map((now) => stops.takes('r2', after, now))).toEqual([false, false, true])
+})
+
+test('a quick tap on each stops both while both are where they were, and one that did not stop is asked again', () => {
+  const stops = new Stops()
+  const taps: [string, string, number][] = [['r1', 'r1,r2', 1000], ['r2', 'r1,r2', 1200], ['r2', 'r1,r2,r3', 1300]]
+  expect(taps.map((tap) => stops.takes(...tap))).toEqual([true, true, true])
+})
+
+test('the list changes by itself, and a tap right after that still stops', () => {
+  const stops = new Stops()
+  expect(stops.takes('r1', 'r1', 100)).toBe(true)
+  // The one stopped long ago is gone, and another has just begun.
+  expect(stops.takes('r2', 'r2', 5000)).toBe(true)
 })

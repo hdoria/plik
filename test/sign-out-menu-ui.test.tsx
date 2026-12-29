@@ -26,6 +26,7 @@ Object.assign(window, {
   tucano: { onNavigate: vi.fn<() => void>(), viewing: vi.fn<() => void>() },
 });
 Object.assign(globalThis, {
+  Element: window.Element,
   Event: window.Event,
   HTMLElement: window.HTMLElement,
   IS_REACT_ACT_ENVIRONMENT: true,

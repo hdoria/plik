@@ -2,7 +2,8 @@
 // back and closed. Who may is the server's to say, in one place
 // (src/core/postgres/desks.ts): whoever may not hears that there is none, and
 // this isn't on their page. Read again on every 'agent_desks' event, and on
-// 'agent_computers', since a desktop comes and goes with its runner.
+// 'agent_computers', since a desktop comes and goes with its runner, and when
+// its agent is archived or comes back.
 import {
   useCallback,
   useEffect,
@@ -12,10 +13,13 @@ import {
 } from "react";
 import type { ReactNode } from "react";
 
+import { BEGIN_EMPTY } from "../../../shared/desks";
 import type { DeskState, DeskStep, DeskView } from "../../../shared/desks";
 import { L, locale } from "../../../shared/lang";
 import type { Agent } from "../../../shared/types";
 import { confirmDialog } from "../confirm";
+import { actsOf, isStill, labelOf, questionOf, standingOf } from "../desk-page";
+import type { DeskAct } from "../desk-page";
 import { callWithTimeout } from "../rpc";
 import { serves } from "../served";
 import { personName, toast, useStore, youPerson } from "../store";
@@ -38,7 +42,15 @@ export interface Desk {
   view: DeskView | undefined;
 }
 
-export function useDesk(agentId: string): Desk {
+const isMoving = (view: DeskView | undefined): boolean =>
+  view?.state === "opening" ||
+  view?.state === "changing" ||
+  view?.state === "closing";
+
+export function useDesk({
+  archived: isArchived,
+  id: agentId,
+}: Pick<Agent, "archived" | "id">): Desk {
   const computers = useStore((s) => s.computersRev);
   const desks = useStore((s) => s.desksRev);
   const role = useStore((s) => youPerson(s)?.role);
@@ -49,11 +61,14 @@ export function useDesk(agentId: string): Desk {
         : { state: "none" },
     [agentId]
   );
-  const { found, retry } = useReadAgain(read, `${computers} ${desks} ${role}`);
+  const { found, retry } = useReadAgain(
+    read,
+    `${computers} ${desks} ${role} ${isArchived}`
+  );
   const again = useEffectEvent(retry);
-  const isMoving = found?.state === "opening" || found?.state === "changing";
+  const isOnItsWay = isMoving(found);
   useEffect(() => {
-    const timer = isMoving
+    const timer = isOnItsWay
       ? setInterval(() => {
           again();
         }, AGAIN_MS)
@@ -61,7 +76,7 @@ export function useDesk(agentId: string): Desk {
     return () => {
       clearInterval(timer);
     };
-  }, [isMoving]);
+  }, [isOnItsWay]);
   return { onRead: retry, view: found };
 }
 
@@ -103,69 +118,6 @@ function ReturnDialog({
   );
 }
 
-type Act = "open" | DeskStep;
-
-const QUESTIONS = {
-  clear: {
-    body: "ui.desk.clearBody",
-    confirm: "ui.desk.clear",
-    title: "ui.desk.clearTitle",
-  },
-  close: {
-    body: "ui.desk.closeBody",
-    confirm: "ui.desk.closeConfirm",
-    title: "ui.desk.closeTitle",
-  },
-} as const;
-
-// Where it stands, in words.
-const sayingOf = (
-  view: DeskView | undefined,
-  { isMine, who }: { isMine: boolean; who: string }
-): string =>
-  view === undefined
-    ? L("ui.workspaceManager.loading")
-    : {
-        changing:
-          who === ""
-            ? L("ui.desk.changing")
-            : L("ui.desk.changingTo", { name: who }),
-        closed: L("ui.desk.closed"),
-        held: isMine ? L("ui.desk.mine") : L("ui.desk.heldBy", { name: who }),
-        hidden: L("ui.desk.hidden"),
-        none: L("ui.desk.gone"),
-        opening: L("ui.desk.opening"),
-        shown: L("ui.desk.live"),
-      }[view.state];
-
-// What this person may do with it as it stands.
-const ACTS: Record<DeskView["state"], readonly Act[]> = {
-  changing: [],
-  closed: ["open"],
-  held: ["return", "close"],
-  hidden: ["take", "clear", "close"],
-  none: [],
-  opening: [],
-  shown: ["take", "close"],
-};
-const actsFor = (view: DeskView | undefined, isMine: boolean): readonly Act[] =>
-  view === undefined || (view.state === "held" && !isMine)
-    ? []
-    : ACTS[view.state];
-
-const labelOf = (what: Act, state: DeskView["state"] | undefined): string => {
-  if (what === "take") {
-    return L(state === "hidden" ? "ui.desk.takeAndCheck" : "ui.desk.take");
-  }
-  return {
-    clear: L("ui.desk.clear"),
-    close: L("ui.desk.close"),
-    open: L("ui.desk.open"),
-    return: L("ui.desk.return"),
-    "return-clean": L("ui.desk.closeAndReturn"),
-  }[what];
-};
-
 function Watching({ view }: { view: DeskState }): ReactNode {
   const names = useStore((s) =>
     namesOf(
@@ -181,8 +133,62 @@ function Watching({ view }: { view: DeskState }): ReactNode {
   );
 }
 
+// What is kept of it, for whoever may erase it: `view` says it to nobody else.
+function Files({
+  busy,
+  onErase,
+  view,
+}: {
+  busy: boolean;
+  onErase: () => void;
+  view: DeskView | undefined;
+}): ReactNode {
+  const files = view !== undefined && "files" in view ? view.files : undefined;
+  return (
+    files !== undefined && (
+      <div className="desk-view__bar">
+        <p className="small grow">
+          {L(files === "kept" ? "ui.desk.keptThere" : "ui.desk.erasing")}
+        </p>
+        {files === "kept" && (
+          <button
+            className="btn btn--sm"
+            disabled={busy}
+            onClick={onErase}
+            type="button"
+          >
+            {L("ui.desk.erase")}
+          </button>
+        )}
+      </div>
+    )
+  );
+}
+
+const sent = async (
+  what: DeskAct,
+  agentId: string,
+  view: DeskView
+): Promise<void> => {
+  if (what === "erase") {
+    await callWithTimeout(CHANGE_MS, "eraseDesk", { agentId });
+  } else if (what === "open" || what === "retry") {
+    await callWithTimeout(CHANGE_MS, "openDesk", { agentId });
+  } else if (what === "begin-empty") {
+    const files = BEGIN_EMPTY;
+    await callWithTimeout(CHANGE_MS, "openDesk", { agentId, files });
+  } else if (what === "use") {
+    const files = view.state === "asks" ? (view.kept?.id ?? "") : "";
+    await callWithTimeout(CHANGE_MS, "openDesk", { agentId, files });
+  } else {
+    const { id, turn } = "id" in view ? view : { id: "", turn: 0 };
+    const step = { agentId, id, step: what, turn };
+    await callWithTimeout(CHANGE_MS, "changeDesk", step);
+  }
+};
+
 export function AgentDesk({
-  agent: { id: agentId, name },
+  agent: { archived: isArchived, id: agentId, name },
   desk: { onRead, view },
 }: {
   agent: Agent;
@@ -196,56 +202,72 @@ export function AgentDesk({
   const who = useStore((s) =>
     holder === undefined ? "" : personName(s, holder)
   );
-  const [busy, setBusy] = useState<Act | null>(null);
+  const [busy, setBusy] = useState<DeskAct | null>(null);
   const [asks, setAsks] = useState(false);
   const first = useRef<HTMLButtonElement>(null);
+  const words = useRef<HTMLParagraphElement>(null);
+  // As it was last read, for what was asked before that.
+  const latest = useRef(view);
+  useEffect(() => {
+    latest.current = view;
+  }, [view]);
 
   const wasBusy = useRef(false);
+  const follows = useRef<{ since: DeskView | undefined }>(undefined);
 
-  // The button that was pressed gave its place to another.
+  // The button that was pressed gave its place to another, or to none. The next
+  // one may only be there once the desktop is read again and has settled.
   useEffect(() => {
-    const isDone = wasBusy.current && busy === null;
-    wasBusy.current = busy !== null;
-    if (isDone && document.activeElement === document.body) {
-      first.current?.focus({ preventScroll: true });
+    if (wasBusy.current && busy === null) {
+      follows.current = { since: view };
     }
-  }, [busy]);
+    wasBusy.current = busy !== null;
+    if (follows.current === undefined || busy !== null) {
+      return;
+    }
+    const { activeElement: at, body } = document;
+    const isOn = at === first.current;
+    if (!isOn && at !== body && at !== words.current) {
+      follows.current = undefined;
+      return;
+    }
+    if (!isOn) {
+      (first.current ?? words.current)?.focus({ preventScroll: true });
+    }
+    if (view !== follows.current.since && !isMoving(view)) {
+      follows.current = undefined;
+    }
+  }, [busy, view]);
 
-  const go = async (what: Act): Promise<void> => {
+  const go = async (what: DeskAct, asked: DeskView): Promise<void> => {
     setBusy(what);
     try {
-      await (what === "open"
-        ? callWithTimeout(CHANGE_MS, "openDesk", { agentId })
-        : callWithTimeout(CHANGE_MS, "changeDesk", {
-            agentId,
-            id: open?.id ?? "",
-            step: what,
-            turn: open?.turn ?? 0,
-          }));
+      await sent(what, agentId, asked);
     } catch (error) {
       toast(message(error));
     }
     onRead();
     setBusy(null);
   };
-  const press = async (what: Act): Promise<void> => {
+  const press = async (what: DeskAct): Promise<void> => {
+    if (view === undefined) {
+      return;
+    }
     if (what === "return") {
       setAsks(true);
       return;
     }
-    const words =
-      what === "clear" || what === "close" ? QUESTIONS[what] : undefined;
-    const isSure =
-      words === undefined ||
-      (await confirmDialog({
-        body: L(words.body),
-        confirm: L(words.confirm),
-        danger: true,
-        title: L(words.title),
-      }));
-    if (isSure) {
-      await go(what);
+    const question = questionOf(what, view, name);
+    if (question !== undefined) {
+      if (!(await confirmDialog({ ...question, danger: true }))) {
+        return;
+      }
+      if (!isStill(view, latest.current)) {
+        toast(L("ui.desk.changedMeanwhile"));
+        return;
+      }
     }
+    await go(what, view);
   };
 
   const state = view?.state;
@@ -255,10 +277,10 @@ export function AgentDesk({
     <div className="desk-view">
       <Card lead={L("ui.desk.lead", { name })} title={L("ui.desk.title")}>
         <div className="desk-view__bar">
-          <p className="grow" role="status">
-            {sayingOf(view, { isMine, who })}
+          <p className="grow" ref={words} role="status" tabIndex={-1}>
+            {standingOf(view, { isArchived, isMine, who })}
           </p>
-          {actsFor(view, isMine).map((what, n) => (
+          {actsOf(view, isMine).map((what, n) => (
             <button
               className={`btn btn--sm ${n === 0 ? "btn--primary" : ""}`.trim()}
               disabled={busy !== null}
@@ -273,6 +295,11 @@ export function AgentDesk({
             </button>
           ))}
         </div>
+        {open?.unkept === true && (
+          <p className="small" role="alert">
+            {L("ui.desk.unkept")}
+          </p>
+        )}
         {isSeen && (
           <DeskScreen
             isMine={isMine}
@@ -290,11 +317,18 @@ export function AgentDesk({
         {isMine && (
           <p className="muted small">{L("ui.desk.mineHint", { keys })}</p>
         )}
+        <Files
+          busy={busy !== null}
+          onErase={() => {
+            void press("erase");
+          }}
+          view={view}
+        />
         {state !== "none" && (
-          <p className="muted small">{L("ui.desk.files")}</p>
-        )}
-        {state !== "none" && (
-          <p className="muted small">{L("ui.desk.history")}</p>
+          <>
+            <p className="muted small">{L("ui.desk.files")}</p>
+            <p className="muted small">{L("ui.desk.history")}</p>
+          </>
         )}
       </Card>
       {asks && isMine && (
@@ -303,7 +337,7 @@ export function AgentDesk({
             setAsks(false);
           }}
           onPick={(step) => {
-            void go(step);
+            void go(step, open);
           }}
         />
       )}

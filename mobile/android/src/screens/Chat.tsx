@@ -9,7 +9,6 @@ import {
   FlatList,
   Keyboard,
   Linking,
-  Modal,
   Platform,
   Pressable,
   RefreshControl,
@@ -39,6 +38,7 @@ import { Refusal, useStore, type Store } from '../app/Store';
 import { AgentFace, GroupFace, PersonFace, inline, useOpenUrl } from '../ui/Components';
 import { BubbleShape, Flow, Icon, Icons, type IconName } from '../ui/Design';
 import { t, tp } from '../ui/L10n';
+import { Over } from '../ui/Over';
 import { Activity, Greeting, Sources, Suggestions } from '../ui/Presence';
 import { Sheet, TopBar } from '../ui/Scaffolds';
 import { alpha, body, useTheme, type Color } from '../ui/Theme';
@@ -186,7 +186,7 @@ export function DropdownMenu({
     top = Math.max(MENU_MARGIN, Math.min(top, H - MENU_MARGIN - menu.h));
   }
   return (
-    <Modal visible transparent animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={onDismissRequest}>
+    <Over visible transparent animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={onDismissRequest}>
       <Pressable style={{ flex: 1 }} onPress={onDismissRequest} accessible={false} />
       <View
         onLayout={(e) => {
@@ -213,7 +213,7 @@ export function DropdownMenu({
       >
         {children}
       </View>
-    </Modal>
+    </Over>
   );
 }
 
@@ -952,7 +952,8 @@ function Someone({ message, id, text, grouped, tail, inThread, openThread }: Row
   const made = store.artifactsOf(message.id);
   return (
     <View style={{ alignSelf: 'stretch', paddingLeft: 14, paddingRight: 14 + 28, paddingTop: grouped ? 3 : 14, flexDirection: 'row', alignItems: 'flex-end', gap: 8 }}>
-      {!tail ? <View style={{ width: 34 }} /> : <PersonFace person={p} size={34} />}
+      {/* The name is over the first of a group and the face under the last: only a group of one has both. */}
+      {!tail ? <View style={{ width: 34 }} /> : <PersonFace person={p} size={34} alone={grouped} />}
       <View style={{ gap: 6, flexShrink: 1, alignItems: 'flex-start' }}>
         {!grouped ? (
           <View style={{ paddingLeft: 4, flexDirection: 'row', alignItems: 'center', gap: 6 }}>

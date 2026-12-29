@@ -989,10 +989,12 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
   let toConversation = () => {}
   let toPage = () => {}
   let toDocument = () => {}
+  let toWikiChange = () => {}
   const desktop = window.tucanoDesktop
   // A notice that came with the app closed, touched with this page open (push-worker.ts).
   const openPush = (to) => {
     if (to && to.documentId) toDocument(to.folderId, to.documentId)
+    else if (to && to.changeId) toWikiChange(to.changeId)
     else if (to && to.page === 'approvals') toPage(to.page)
     else if (to && to.conversationId) toConversation(to.conversationId, to.threadId || undefined)
   }
@@ -1116,6 +1118,7 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
     onNavigate: (cb) => (toConversation = cb),
     onNavigatePage: (cb) => (toPage = cb),
     onNavigateDocument: (cb) => (toDocument = cb),
+    onNavigateWikiChange: (cb) => (toWikiChange = cb),
     viewing: (id) => {
       looking = typeof id === 'string' ? id : null
       tellViewing()
@@ -1212,7 +1215,7 @@ try {
     },
     server: publicUrl
   })
-  desks = new PostgresDesks(pool, { runners })
+  desks = new PostgresDesks(pool, { installation: database.installation.id, runners })
   postgresChat = new PostgresChatPages(pool, registry, { installation: { name: workspaceName, appearance: brand.appearance }, arrived: push.arrived, roomNear: push.room, waits: push.waits, readyTeam: readyTeamFile(dataDir), agents: { service, connectors, computers, search } })
   serveAi(postgresChat, service)
   serveConnectors(postgresChat, connectors)
@@ -1220,8 +1223,9 @@ try {
   runners.changed = () => {
     postgresChat?.computersChanged()
     computers?.look()
+    desks?.sweep()
   }
-  serveComputers(postgresChat, computers)
+  serveComputers(postgresChat, computers, desks)
   serveDesks(postgresChat, desks)
   await postgresChat.start()
   serveChannels(postgresChat, pool)
@@ -1279,7 +1283,7 @@ try {
   serveKnowledge(postgresChat, pool, service)
   serveWiki(postgresChat, pool)
   serveWikiMessages(postgresChat, pool)
-  serveWikiSources(postgresChat, pool, { extract: postgresChat.extractDocument, service })
+  serveWikiSources(postgresChat, pool, { extract: postgresChat.extractDocument, proposed: push.proposed, service })
   serveWikiChanges(postgresChat, pool)
   serveWikiReview(postgresChat, pool)
   if (voice) {

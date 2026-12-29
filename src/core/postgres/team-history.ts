@@ -65,6 +65,7 @@ const PUBLIC_TEXT: Record<string, readonly string[]> = {
   'desk.opened': ['agent'],
   'desk.watched': ['agent'],
   'desk.taken': ['agent'],
+  'desk.erased': ['agent'],
   'company.connected': ['issuer'],
   'shared_invite.closed': ['reason']
 }

@@ -8414,7 +8414,7 @@
     "Guardado. Você pode mudar ou apagar na página Memória.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Kept. You can change or delete it on the Memory page."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Guardado. Você pode mudar ou apagar na página Memória."}}}},
     "Você recusou. Nada foi guardado.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "You refused it. Nothing was kept."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Você recusou. Nada foi guardado."}}}},
     "Expirou sem decisão. Nada foi guardado.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "It expired with no decision. Nothing was kept."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Expirou sem decisão. Nada foi guardado."}}}},
-    "Nada foi guardado: seu acesso mudou antes da aprovação.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Nothing was kept: your access changed before you approved it."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Nada foi guardado: seu acesso mudou antes da aprovação."}}}},
+    "Nada foi guardado: o seu acesso, ou o do agente, mudou antes da aprovação.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Nothing was kept: your access, or the agent's, changed before you approved."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Nada foi guardado: o seu acesso, ou o do agente, mudou antes da aprovação."}}}},
     "Nada foi guardado: este agente já guarda o máximo de memórias desta conversa. Apague uma na página Memória e peça de novo.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Nothing was kept: this agent already keeps as many memories of this conversation as it can. Delete one on the Memory page and ask again."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Nada foi guardado: este agente já guarda o máximo de memórias desta conversa. Apague uma na página Memória e peça de novo."}}}},
     "Usar outro e-mail": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Use another email"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Usar outro e-mail"}}}},
     "Use a memória pessoal para preferências como “responda em português”. Guarde referências do time na wiki.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Use personal memory for preferences like “reply in English”. Keep team references in the wiki."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Use a memória pessoal para preferências como “responda em português”. Guarde referências do time na wiki."}}}},
@@ -8446,7 +8446,7 @@
     "Mudar a página da wiki": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Change the wiki page"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Mudar a página da wiki"}}}},
     "Nada foi criado: esse agente já tem todas as rotinas que pode rodar, ou a data já passou.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Nothing was created: this agent already has all the routines it may run, or that date has passed."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Nada foi criado: esse agente já tem todas as rotinas que pode rodar, ou a data já passou."}}}},
     "Nada foi criado: esse nome já é de um canal que você lê.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Nothing was created: that name is taken by a channel you read."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Nada foi criado: esse nome já é de um canal que você lê."}}}},
-    "Nada foi criado: seu acesso mudou antes da aprovação.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Nothing was created: your access changed before you approved."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Nada foi criado: seu acesso mudou antes da aprovação."}}}},
+    "Nada foi criado: o seu acesso, ou o do agente, mudou antes da aprovação.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Nothing was created: your access, or the agent's, changed before you approved."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Nada foi criado: o seu acesso, ou o do agente, mudou antes da aprovação."}}}},
     "Nada foi enviado: alguém entrou de novo neste serviço depois da proposta, talvez com outra conta. Peça de novo ao agente.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Nothing was sent: someone signed in to this service again after it was proposed, maybe with another account. Ask the agent again."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Nada foi enviado: alguém entrou de novo neste serviço depois da proposta, talvez com outra conta. Peça de novo ao agente."}}}},
     "Nada foi enviado: este serviço, ou o endereço que renova a entrada dele, não está entre os destinos que a sua equipe permite. O dono ou um administrador pode incluir, e aí é só pedir de novo ao agente.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Nothing was sent: this service, or the address that renews its sign-in, isn't one of the destinations your team allows. An owner or administrator can add it, and then ask the agent again."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Nada foi enviado: este serviço, ou o endereço que renova a entrada dele, não está entre os destinos que a sua equipe permite. O dono ou um administrador pode incluir, e aí é só pedir de novo ao agente."}}}},
     "Nada foi enviado: o acesso a este serviço mudou antes da execução.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Nothing was sent: the access to this service changed before it ran."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Nada foi enviado: o acesso a este serviço mudou antes da execução."}}}},
@@ -9918,6 +9918,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "O servidor continua no ar, com tudo."
+          }
+        }
+      }
+    },
+    "O servidor diz que se chama “%@”. Quem cuida dele escolhe esse nome, então confira o endereço.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server calls itself “%@”. Whoever runs it chooses that name, so go by the address."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O servidor diz que se chama “%@”. Quem cuida dele escolhe esse nome, então confira o endereço."
           }
         }
       }

@@ -1,7 +1,6 @@
 import { Fragment, useEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import {
   ActivityIndicator,
-  Modal,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -32,6 +31,7 @@ import type { PageChanged, WikiHistory } from '../core/WikiDesk';
 import { inline, MarkdownView } from '../ui/Components';
 import { card, GroupLabel, Icon, IconTile, Icons, Pill, PillButton, type IconName } from '../ui/Design';
 import { t, tp } from '../ui/L10n';
+import { Over } from '../ui/Over';
 import { BarAction, Confirm, Screen, Sheet, WholeTitle } from '../ui/Scaffolds';
 import { alpha, body, useTheme } from '../ui/Theme';
 import { When } from '../ui/When';
@@ -294,7 +294,7 @@ function Dropdown({ open, onDismiss, anchor, children }: { open: boolean; onDism
     top = Math.max(margin, Math.min(top, window.height - margin - size.height));
   }
   return (
-    <Modal visible transparent animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={onDismiss}>
+    <Over visible transparent animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={onDismiss}>
       <Pressable style={{ flex: 1 }} onPress={onDismiss} accessible={false} />
       <View
         onLayout={(e) => {
@@ -321,7 +321,7 @@ function Dropdown({ open, onDismiss, anchor, children }: { open: boolean; onDism
       >
         <ScrollView bounces={false}>{children}</ScrollView>
       </View>
-    </Modal>
+    </Over>
   );
 }
 
@@ -995,7 +995,7 @@ export function WikiHistoryScreen({ title }: { title: string }) {
       case 'outside': return t('Em outro app');
       case 'auto': return t('O curador');
       case null: return '';
-      default: return store.agent(who)?.name ?? t('Um agente');
+      default: return store.person(who) !== null ? store.name(who) : store.agent(who)?.name ?? t('Um agente');
     }
   };
   return (

@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react';
-import { Alert, Animated, Easing, Pressable, ScrollView, Text, TextInput, View, type StyleProp, type ViewStyle } from 'react-native';
+import { useEffect, useRef, useState, type ComponentProps, type ComponentRef, type ReactNode } from 'react';
+import { Animated, Easing, Pressable, ScrollView, Text, TextInput, View, type StyleProp, type ViewStyle } from 'react-native';
 import { Image } from 'expo-image';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import * as ImagePicker from 'expo-image-picker';
@@ -17,6 +17,7 @@ import { Refusal, useStore } from '../app/Store';
 import { AgentFace, PersonFace } from '../ui/Components';
 import { Field, Icon, Icons } from '../ui/Design';
 import { t } from '../ui/L10n';
+import { Confirm } from '../ui/Scaffolds';
 import { alpha, body, useTheme } from '../ui/Theme';
 import { AnimatedVisibility, DropdownMenu, MenuItem, Spinner, useHapticFeedback } from './Chat';
 import { PausedMention } from './Paused';
@@ -81,6 +82,8 @@ export function Composer({ conversationId, thread, standing = 'here' }: { conver
   const [sending, setSending] = useState<string | null>(null); // a file going up, by name
   const [loadingPhotos, setLoadingPhotos] = useState(0); // photos still being read
   const [readingFiles, setReadingFiles] = useState(false);
+  // What the person is asked before something they can't take back.
+  const [asked, setAsked] = useState<Omit<ComponentProps<typeof Confirm>, 'onDismiss'> | null>(null);
 
   // The leave for the agents to have the files is for one message, exactly as the person saw it: these files, in this
   // conversation, to these agents. Anything else takes it back for good.
@@ -212,17 +215,18 @@ export function Composer({ conversationId, thread, standing = 'here' }: { conver
       store.removePending(p);
     };
     if (p.doubt !== true) { take(); return; }
-    Alert.alert(t('Esta mensagem pode já estar na conversa'), t('Confira a conversa antes. Editada, ela vai como outra mensagem.'), [{ text: t('Cancelar') }, { text: t('Editar'), onPress: take }]);
+    setAsked({ title: t('Esta mensagem pode já estar na conversa'), message: t('Confira a conversa antes. Editada, ela vai como outra mensagem.'), action: t('Editar'), onConfirm: take });
   };
 
   // One the server knows no more by its id could be there twice.
   const retry = (p: PendingSend) => {
     if (!mayRepeat(p)) { store.retryPending(p); return; }
-    Alert.alert(t('Esta mensagem pode já estar na conversa'), t('Confira a conversa antes. Enviada de novo agora, ela pode aparecer duas vezes.'), [{ text: t('Cancelar') }, { text: t('Tentar novamente'), onPress: () => store.retryPending(p, true) }]);
+    setAsked({ title: t('Esta mensagem pode já estar na conversa'), message: t('Confira a conversa antes. Enviada de novo agora, ela pode aparecer duas vezes.'), action: t('Tentar novamente'), onConfirm: () => store.retryPending(p, true) });
   };
 
   const copy = (written: string) => { void Clipboard.setStringAsync(written); };
-  const discardDraft = () => Alert.alert(t('Descartar mensagem?'), undefined, [{ text: t('Cancelar') }, { text: t('Descartar'), onPress: () => { setText(''); setImages([]); setDocs([]); } }]);
+  const discard = (onConfirm: () => void) => setAsked({ title: t('Descartar mensagem?'), action: t('Descartar'), destructive: true, onConfirm });
+  const discardDraft = () => discard(() => { setText(''); setImages([]); setDocs([]); });
 
   // What's typed after the last @, while it's being typed.
   let mentionQuery: string | null = null;
@@ -285,7 +289,7 @@ export function Composer({ conversationId, thread, standing = 'here' }: { conver
             <View style={{flexDirection:'row',flexWrap:'wrap',gap:14}}>
               <Text style={[body(13),{color:T.text2}]}>{p.state==='sending'?t('Enviando…'):p.state==='queued'?t('Na fila'):p.doubt===true?t('Sem confirmação'):t('Não enviado')}</Text>
               {p.state==='failed'&&standing!=='gone'&&<Pressable accessibilityRole="button" onPress={()=>retry(p)}><Text style={{color:T.accent}}>{t('Tentar novamente')}</Text></Pressable>}
-              {p.state!=='sending'&&<Pressable accessibilityRole="button" onPress={()=>Alert.alert(t('Descartar mensagem?'),undefined,[{text:t('Cancelar')},{text:t('Descartar'),onPress:()=>store.removePending(p)}])}><Text style={{color:T.danger}}>{t('Descartar')}</Text></Pressable>}
+              {p.state!=='sending'&&<Pressable accessibilityRole="button" onPress={()=>discard(()=>store.removePending(p))}><Text style={{color:T.danger}}>{t('Descartar')}</Text></Pressable>}
               {!open&&p.text.length>0&&<Pressable accessibilityRole="button" onPress={()=>copy(p.text)}><Text style={{color:T.accent}}>{t('Copiar')}</Text></Pressable>}
               {open&&p.state!=='sending'&&!canSend&&!busy&&<Pressable accessibilityRole="button" onPress={()=>edit(p)}><Text style={{color:T.accent}}>{t('Editar')}</Text></Pressable>}
             </View>
@@ -447,6 +451,7 @@ export function Composer({ conversationId, thread, standing = 'here' }: { conver
           </AnimatedVisibility>
         </View>
       </View> : null}
+      {asked != null ? <Confirm {...asked} onDismiss={() => setAsked(null)} /> : null}
     </View>
   );
 }

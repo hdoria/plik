@@ -1,6 +1,6 @@
 # O que há para ler em "Pra você" no PostgreSQL
 
-"Pra você" tem duas partes. A primeira pede uma decisão: perguntas, ações à espera de aprovação e documentos. A segunda só pede leitura: mensagens de canal que chamam a pessoa pelo nome e respostas nas threads que ela segue. Este documento trata da segunda. A primeira está em [Inbox](postgres-agents.md#inbox).
+"Pra você" tem duas partes. A primeira pede uma decisão: perguntas, ações à espera de aprovação, documentos e [mudanças propostas para a wiki](postgres-wiki-changes.md#who-is-told). A segunda só pede leitura: mensagens de canal que chamam a pessoa pelo nome e respostas nas threads que ela segue. Este documento trata da segunda. A primeira está em [Inbox](postgres-agents.md#inbox).
 
 Quem recebe está em `src/core/postgres/notices.ts`; a lista e a leitura, em `src/core/postgres/notices-to-read.ts`; a tela, em `src/renderer/src/components/Notices.tsx`.
 

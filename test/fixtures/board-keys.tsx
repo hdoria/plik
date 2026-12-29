@@ -337,8 +337,14 @@ const reply = (data: Request): void => {
 };
 port2.addEventListener("message", ({ data }: MessageEvent<Request>) => {
   if (held?.method === data.method) {
+    // A list says what there was when it was asked for, however late it comes.
+    const list = data.method === "tasks" ? tasks : undefined;
     held.waiting.push(() => {
-      reply(data);
+      if (list) {
+        port2.postMessage({ id: data.id, result: list });
+      } else {
+        reply(data);
+      }
     });
   } else {
     reply(data);
@@ -375,6 +381,35 @@ const board = {
     );
     tell({ for: "raven", type: "tasks" });
   },
+  // The to-do as the core has it.
+  kept: (
+    id: string
+  ): Pick<Task, "agentId" | "position" | "title"> | undefined => {
+    const task = tasks.find((t) => t.id === id);
+    return (
+      task && {
+        agentId: task.agentId ?? "",
+        position: task.position,
+        title: task.title,
+      }
+    );
+  },
+  // The to-do gets another title, or other words, from another page.
+  rename: (id: string, title: string): void => {
+    board.rewrite(id, { title });
+  },
+  rewrite: (
+    id: string,
+    words: Pick<Partial<Task>, "notes" | "title">
+  ): void => {
+    tasks = tasks.map((t) => (t.id === id ? { ...t, ...words } : t));
+    tell({ for: "raven", type: "tasks" });
+  },
+  // What the to-do says, as the core has it.
+  words: (id: string): (string | undefined)[] => {
+    const task = tasks.find((t) => t.id === id);
+    return [task?.title, task?.notes];
+  },
   // From now on a start waits for its answer, or what else is said, until they are let go.
   hold: (method: Method = "startTask"): void => {
     held = { method, waiting: [] };
@@ -386,6 +421,10 @@ const board = {
       go();
     }
   },
+  // Only the first one that waits is.
+  letOneGo: (): void => {
+    held?.waiting.shift()?.();
+  },
   // From now on what is asked of a to-do is refused, all of it or only this, or no longer.
   refuse: (why?: string, only?: Method): void => {
     refusal = why === undefined ? undefined : { only, why };
@@ -394,6 +433,8 @@ const board = {
   said: (): string[] => getState().toasts.map(({ text }) => text),
   told,
   view: (): string | undefined => getState().view?.kind,
+  // How many wait for the test to let them be answered.
+  waits: (): number => held?.waiting.length ?? 0,
 };
 export type BoardKeys = typeof board;
 Object.assign(window, {

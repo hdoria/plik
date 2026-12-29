@@ -168,6 +168,26 @@ const ADMINISTERING = `SELECT d.key_hash, d.endpoint, d.p256dh, d.auth, d.lang, 
  WHERE p.active AND p.role IN ('owner', 'admin') AND ($1::text IS NULL OR d.key_hash = $1)
  ORDER BY d.key_hash`;
 
+// The devices of whoever decides what is proposed to the wiki, but for the one who
+// proposed it, while that proposal waits: also once a page moved on under it,
+// which only they can settle. All of them, or the one named.
+const PROPOSED = `SELECT d.key_hash, d.endpoint, d.p256dh, d.auth, d.lang, k.person_id, 'wiki' AS why
+  FROM wiki_changes w
+  JOIN people p ON p.active AND p.role IN ('owner', 'admin') AND p.id <> w.proposed_by
+  JOIN person_keys k ON k.person_id = p.id
+  JOIN push_devices d ON d.key_hash = k.hash
+ WHERE w.id = $1 AND w.state IN ('pending', 'conflict') AND ($2::text IS NULL OR d.key_hash = $2)
+ ORDER BY d.key_hash`;
+
+async function proposedOf(
+  c: Pool | PoolClient,
+  changeId: string,
+  keyHash: string | null
+): Promise<PushTarget[]> {
+  const { rows } = await c.query<TargetRow>(PROPOSED, [changeId, keyHash]);
+  return rows.map(targetOf);
+}
+
 type AdminsWhy = PushWhy & ("limit" | "room");
 
 async function administeringOf(
@@ -300,6 +320,22 @@ export class PostgresPushDevices {
       },
       READ
     );
+  }
+
+  // Of who decides a change proposed to the wiki, the devices to tell.
+  async proposed(changeId: string): Promise<PushTarget[]> {
+    return await proposedOf(this.#pool, changeId, null);
+  }
+
+  // The same device, if it is still to be told of that change, asked right before
+  // each notice leaves. While it waited, someone may have decided it, its source
+  // been removed, and its person may no longer decide.
+  async stillProposed(
+    changeId: string,
+    { keyHash, to }: PushTarget
+  ): Promise<PushTarget | undefined> {
+    const targets = await proposedOf(this.#pool, changeId, keyHash);
+    return targets.find((o) => o.to.endpoint === to.endpoint);
   }
 
   // Of whoever runs the installation, the devices to tell of a limit, or of the

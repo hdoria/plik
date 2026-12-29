@@ -24,13 +24,15 @@ import { setTimeout as pause } from "node:timers/promises";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { Done, RunnerLine } from "../src/core/runners/line.ts";
+import { RunnerLine } from "../src/core/runners/line.ts";
+import type { Done } from "../src/core/runners/line.ts";
 import { Runners } from "../src/core/runners/runners.ts";
 import { BoxError } from "../src/runner/box-error.ts";
 import { openDoors } from "../src/runner/closed.ts";
 import { BOX_LIMITS } from "../src/runner/protocol.ts";
 import { serve } from "../src/runner/serve.ts";
 import { Store } from "../src/runner/store.ts";
+import type { Erased } from "../src/runner/store.ts";
 import { JobError, nextOf } from "../src/runner/wire.ts";
 import type { Files, JobRequest, Mark } from "../src/runner/wire.ts";
 import { answerRunner } from "../src/server/runner-door.ts";
@@ -64,6 +66,12 @@ const fills =
     await pipeline(Readable.from([packageOf(text)]), to);
     return said;
   };
+
+const erased = async (
+  store: Store,
+  ids: string[],
+  spoiled = false
+): Promise<Erased> => await store.erase(OWNER, { ids, spoiled });
 
 const given = async (store: Store, owner = OWNER): Promise<string> => {
   let text = "";
@@ -228,6 +236,40 @@ describe.skipIf(process.platform === "win32")("kept files", () => {
       const other = await failure(store.find(OWNER));
       expect(other.code).toBe("spoiled");
       expect(give).not.toHaveBeenCalled();
+    });
+
+    it("are erased when they are the copy meant, and stay when they aren't", async () => {
+      await expect(erased(store, ["copy-1"])).resolves.toStrictEqual({
+        erased: false,
+        kept: undefined,
+      });
+      const kept = await store.save(OWNER, mark(2), fills("mine"));
+      const other = { ...OWNER, agent: "agent-2" };
+      await store.save(other, mark(1), fills("theirs"));
+      await expect(erased(store, ["copy-1"])).resolves.toStrictEqual({
+        erased: false,
+        kept,
+      });
+      await expect(store.find(OWNER)).resolves.toStrictEqual(kept);
+      const both = ["copy-1", "copy-2"];
+      await expect(erased(store, both)).resolves.toMatchObject({
+        erased: true,
+      });
+      await expect(store.find(OWNER)).resolves.toBeUndefined();
+      await expect(given(store, other)).resolves.toBe("theirs");
+    });
+
+    it("are erased when nothing says which copy they are only if that is meant", async () => {
+      await store.save(OWNER, mark(1), fills("mine"));
+      writeFileSync(only(), "nothing it would write");
+      await expect(erased(store, ["copy-1"])).resolves.toStrictEqual({
+        erased: false,
+      });
+      expect(readdirSync(folder)).toHaveLength(1);
+      await expect(erased(store, [], true)).resolves.toStrictEqual({
+        erased: true,
+      });
+      expect(readdirSync(folder)).toStrictEqual([]);
     });
 
     it("outlive a start, whatever their agent is called", async () => {
@@ -478,22 +520,25 @@ describe.skipIf(process.platform === "win32")("kept files", () => {
       expect(readdirSync(folder)).toHaveLength(1);
     });
 
-    it("leave the desktop as it is when they can't be kept now", async () => {
-      const line = await start();
-      await used(line, "one", {}, "first");
-      await save(line, "one", 1);
-      desk.unkept = "too-big";
-      const one = await failure(save(line, "one", 3));
-      expect(one.code).toBe("too-big");
-      expect(line.holds("one")).toBeTruthy();
-      await expect(store.find(OWNER)).resolves.toMatchObject(mark(1));
-      desk.unkept = undefined;
-      desk.desktop = "second";
-      line.close("one");
-      await closed();
-      // As the copy that came with the one that failed.
-      await expect(store.find(OWNER)).resolves.toMatchObject(mark(4));
-    });
+    it.each(["too-big", "timeout", "broken"] as const)(
+      "leave the desktop as it is when they can't be kept now: %s",
+      async (why) => {
+        const line = await start();
+        await used(line, "one", {}, "first");
+        await save(line, "one", 1);
+        desk.unkept = why;
+        const one = await failure(save(line, "one", 3));
+        expect(one.code).toBe(why);
+        expect(line.holds("one")).toBeTruthy();
+        await expect(store.find(OWNER)).resolves.toMatchObject(mark(1));
+        desk.unkept = undefined;
+        desk.desktop = "second";
+        line.close("one");
+        await closed();
+        // As the copy that came with the one that failed.
+        await expect(store.find(OWNER)).resolves.toMatchObject(mark(4));
+      }
+    );
 
     it.each([
       ["the link, as it closes", false, mark(4)],
@@ -547,6 +592,55 @@ describe.skipIf(process.platform === "win32")("kept files", () => {
       go();
       await Promise.all([saving, passing]);
       expect(desk.passes).toHaveLength(2);
+    });
+
+    it("are found with no desktop open", async () => {
+      const line = await start();
+      const finds = async (): Promise<Done> =>
+        await line.askStore({ ...OWNER, op: "find" }, LIFE);
+      await expect(finds()).resolves.toStrictEqual({ kept: undefined });
+      const kept = await store.save(OWNER, mark(3), fills("first"));
+      await expect(finds()).resolves.toStrictEqual({ kept });
+      writeFileSync(only(), "nothing it would write");
+      await expect(failure(finds())).resolves.toMatchObject({
+        code: "spoiled",
+      });
+      expect(line.free("desk")).toBe(1);
+      runners.drop("runner");
+      await expect(failure(finds())).resolves.toMatchObject({ code: "away" });
+    });
+
+    it("are erased once the desktop that had them has kept them", async () => {
+      const line = await start();
+      await used(line, "one", { spare: mark(5) }, "first");
+      const go = keepsWait();
+      line.close("one");
+      const erases = line.askStore(
+        { ...OWNER, ids: ["copy-5"], op: "erase", spoiled: false },
+        LIFE
+      );
+      await pause(200);
+      go();
+      await expect(erases).resolves.toMatchObject({ erased: true });
+      await expect(store.find(OWNER)).resolves.toBeUndefined();
+      // And they are free for the next one.
+      await open(line, "two", {});
+      expect(desk.desktop).toBe("");
+    });
+
+    it("aren't erased under a desktop that is open", async () => {
+      const line = await start(store, 300);
+      await used(line, "one", {}, "first");
+      await save(line, "one", 1);
+      const one = await failure(
+        line.askStore(
+          { ...OWNER, ids: ["copy-1"], op: "erase", spoiled: false },
+          LIFE
+        )
+      );
+      expect(one.code).toBe("taken");
+      expect(line.holds("one")).toBeTruthy();
+      await expect(given(store)).resolves.toBe("first");
     });
 
     it("are nothing to a box that was opened without any", async () => {
@@ -615,9 +709,11 @@ describe("what is asked of kept files", () => {
     op: "save",
     spare: mark(2),
   };
+  const finding = { ...OWNER, id: "job", kind: "desk", op: "find" };
+  const erasing = { ...finding, ids: ["copy-1"], op: "erase", spoiled: true };
 
   it("is read as it was said", () => {
-    const jobs = [opening, { ...opening, files }, saving];
+    const jobs = [opening, { ...opening, files }, saving, finding, erasing];
     expect(jobs.flatMap((job) => read(job))).toStrictEqual(jobs);
   });
 
@@ -632,6 +728,11 @@ describe("what is asked of kept files", () => {
     { ...saving, kind: "code" },
     { ...saving, spare: mark(1, "other") },
     { ...saving, mark: undefined },
+    { ...finding, kind: "code" },
+    { ...finding, agent: "../agent" },
+    { ...erasing, ids: "copy-1" },
+    { ...erasing, ids: [1] },
+    { ...erasing, spoiled: undefined },
   ])("is left out when it is anything else: %j", (job) => {
     expect(read(job)).toStrictEqual([]);
   });
@@ -646,5 +747,58 @@ describe("what is asked of kept files", () => {
     expect(
       openDoors({ ...CLOSED_DESK, room: undefined }, "desk")
     ).toStrictEqual(doors);
+  });
+});
+
+const SAID = { at: 1, id: "copy-1", n: Number.MAX_SAFE_INTEGER, size: 1 };
+// The only link of a runner, which says what a test has it say.
+const asked = async (
+  work: (line: RunnerLine) => Promise<Done>,
+  answer: object
+): Promise<Done> => {
+  const line = new RunnerLine(() => {
+    // Nobody asks what changed.
+  });
+  const { signal } = new AbortController();
+  const question = { boxes: [], hold: [] };
+  await line.next("link", question, signal);
+  const done = work(line);
+  const next = await line.next("link", question, signal);
+  line.answered(next?.jobs.at(-1)?.id ?? "", answer);
+  return await done;
+};
+
+const saves = async (n: number): Promise<Done> =>
+  await asked(
+    async (line) => {
+      const env = "one";
+      const lifeMs = LIFE;
+      const opens = line.ask({ env, lifeMs, op: "open" }, "desk", {
+        ms: LIFE,
+      });
+      opens.catch(() => null);
+      return await line.ask(
+        { ends: false, env, mark: mark(1), op: "save", spare: mark(2) },
+        "desk",
+        { ms: LIFE }
+      );
+    },
+    { kept: { ...SAID, n } }
+  );
+
+describe("what a runner says of a copy", () => {
+  it("leaves numbers for the ones after it", async () => {
+    const { kept } = await asked(
+      async (line) => await line.askStore({ ...OWNER, op: "find" }, LIFE),
+      { kept: SAID }
+    );
+    expect(kept?.id).toBe("copy-1");
+    expect(kept?.n).toBeLessThan(SAID.n - 2 ** 51);
+  });
+
+  it("is of the mark it was given, number and all", async () => {
+    await expect(saves(1)).resolves.toMatchObject({ kept: { n: 1 } });
+    const wrong = await failure(saves(7));
+    expect(wrong.code).toBe("broken");
   });
 });
