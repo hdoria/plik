@@ -30,9 +30,10 @@ import {
   goOver,
   heardOwn,
   keepRefusal,
+  noteClosed,
+  noteStopped,
   refusalFound,
   savingEdits,
-  seekRefusal,
   unansweredPicks,
   useChangedFields,
   useRefusal,
@@ -52,7 +53,7 @@ import { opensAgent, readAccess, useAgentAccess } from "../postgres-agents";
 import { call } from "../rpc";
 import { FailedError, NoAnswer, Refused } from "../rpc-errors";
 import { serves } from "../served";
-import { agentById, getState, navigate, openDialog, toast } from "../store";
+import { agentById, getState, openDialog, toast } from "../store";
 import { isPageBehind } from "../window-over";
 import { AgentAiField } from "./AgentAi";
 import { ChangedMeanwhile, FIELD_NAMES, useSeen } from "./AgentChanged";
@@ -309,37 +310,28 @@ const closes = (error: unknown, sent: AgentEdits): boolean =>
       sent.web === undefined &&
       sent.webSearch === undefined));
 
-// On its page, or in a note on the screen they went to meanwhile. Whoever the
-// page is closed to by now reads neither the agent's name nor the server's
-// words, which may say it. Without `why`, some of it never went.
+// Nobody said no: the server may have saved it, or some of it.
+const isUnsure = (error: unknown): boolean =>
+  error instanceof NoAnswer || error instanceof FailedError;
+
+// On its page, or in a note on the screen they went to meanwhile. Without `why`,
+// some of it never went.
 const refuse = (
   id: string,
   why?: string,
-  {
-    changed,
-    closed = false,
-  }: { changed?: Refusal["changed"]; closed?: boolean } = {}
+  { closed = false, ...about }: Omit<Refusal, "why"> & { closed?: boolean } = {}
 ): void => {
   const agent = agentById(getState(), id);
   const opens = opensAgent(readAccess(), agent);
-  if (opens && keepRefusal(id, why, changed)) {
+  if (opens && keepRefusal(id, why, about)) {
     return;
   }
   // To the server, an archived agent isn't there to change either.
   if (!opens || (closed && !agent.archived)) {
-    toast(
-      `${L("ui.agentPage.saveStoppedUnnamed")} ${L("ui.agentPage.goneWhy")}`
-    );
-    return;
+    noteClosed();
+  } else {
+    noteStopped(id);
   }
-  const what = L("ui.agentPage.saveStopped", { name: agent.name });
-  toast(why === undefined ? what : `${what} ${why}`, {
-    label: L("ui.agentPage.backToAgent"),
-    run: () => {
-      seekRefusal(id);
-      navigate({ id, kind: "agent" });
-    },
-  });
 };
 
 // One that was already there when the page opened was said before, by a note or
@@ -492,7 +484,7 @@ export const SaveEdits = ({
   rows: AnyRow[];
 }): ReactNode => {
   const saving = useSavingEdits(agent.id);
-  const { refusal, wanted } = useRefusal(agent.id);
+  const { isNews, refusal, wanted } = useRefusal(agent.id);
   const changed = useChangedFields(agent, edits);
   const seen = useSeen(changed);
   const place = usePlaceBack<HTMLSpanElement>(saving);
@@ -503,8 +495,8 @@ export const SaveEdits = ({
     heldRef.current = false;
   });
   const [kept, setKept] = useState<{ field: AgentField }>();
-  // The one that was already here when the page opened.
-  const [found, setFound] = useState(refusal);
+  // The one that was already here when the page opened, and was said.
+  const [found, setFound] = useState(isNews ? undefined : refusal);
   if (found !== undefined && found !== refusal) {
     setFound(undefined);
   }
@@ -541,8 +533,9 @@ export const SaveEdits = ({
           : editsRefused(agent, edits, error instanceof FailedError);
       if (ours) {
         refuse(agent.id, message(error), {
-          changed: isChanged(error) ? asking : undefined,
           closed: closes(error, edits),
+          ...(isChanged(error) ? { changed: asking } : {}),
+          ...(isUnsure(error) ? { lost: edits } : {}),
         });
       }
       return;
@@ -562,9 +555,16 @@ export const SaveEdits = ({
     if (!ours) {
       return;
     }
-    const words = failed.map(({ error, key }) => said(key, message(error)));
+    const each = Object.fromEntries(
+      failed.map(({ error, key }) => [key, said(key, message(error))])
+    );
+    const words = Object.values(each);
     if (picks.some(([key]) => !Object.hasOwn(done, key))) {
-      refuse(agent.id, words.length > 0 ? words.join(" ") : undefined);
+      refuse(
+        agent.id,
+        words.length > 0 ? words.join(" ") : undefined,
+        failed.some(({ error }) => isUnsure(error)) ? { each, lost: edits } : {}
+      );
     } else if (
       // Not while something of it was changed again.
       !Object.keys(edits).some((field) =>
