@@ -43,14 +43,14 @@ setInterval(() => {
 `;
 
 // Resolves when the page this process downloaded may be opened.
-const turn = async (): Promise<void> => {
+const turn = async (listing?: string): Promise<void> => {
   // oxlint-disable-next-line promise/avoid-new -- what the server says comes as an event
   const told = new Promise<void>((resolve) => {
     process.once("message", () => {
       resolve();
     });
   });
-  process.send?.(FETCHED);
+  process.send?.(listing === undefined ? FETCHED : { listing });
   await told;
 };
 
@@ -58,7 +58,10 @@ const isLink = (request: unknown): boolean =>
   typeof request === "object" && request !== null && "url" in request;
 
 export async function readOne(
-  read: (request: unknown, turn: () => Promise<void>) => Promise<unknown>,
+  read: (
+    request: unknown,
+    turn: (listing?: string) => Promise<void>
+  ) => Promise<unknown>,
   ms: number = READER_LIMITS.ms
 ): Promise<void> {
   // oxlint-disable-next-line promise/avoid-new -- what the server asks comes as an event
@@ -82,8 +85,8 @@ export async function readOne(
   }
   let said: unknown;
   try {
-    said = await read(request, async () => {
-      await turn();
+    said = await read(request, async (listing) => {
+      await turn(listing);
       allow(READER_LIMITS.memoryMb);
     });
   } catch {

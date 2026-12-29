@@ -169,6 +169,16 @@ describe('a message that didn’t go', () => {
 })
 
 describe('the option to send the files', () => {
+  test('explains ZIP contents before permission', () => {
+    docs = [{ ...PDF, name: 'report.zip', data: 'UEs=' }]
+    type('@lia read')
+    expect(ticked()).toBe(false)
+    expect(box()?.accessibilityHint).toContain('o conteúdo em texto')
+    expect(said()).toContain('Enviar imagens, PDFs e o conteúdo dos ZIPs para Lia')
+    box()?.onPress()
+    expect(ticked()).toBe(true)
+  })
+
   test('shows once an agent is called, off, and says who gets them', () => {
     expect(box()).toBeUndefined()
     type('@lia read')
