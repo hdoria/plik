@@ -343,6 +343,14 @@ const startOver = async (): Promise<void> => {
   await leave();
   await start();
 };
+// Another account, with no reload: the page gets everything anew.
+const comes = async (who: string): Promise<void> => {
+  you = who;
+  await act(async () => {
+    await page.store.start();
+  });
+  await settle();
+};
 const hear = async (event: CoreEvent): Promise<void> => {
   await settle(() => {
     port.onmessage({ data: { event } });
@@ -711,6 +719,18 @@ describe("an agent's save as the page starts over", () => {
     expect(tab.size).toBe(0);
   });
 
+  it("doesn't miss what was discarded, and typed again, before the list came", async () => {
+    await saveUnheard("desk", { name: "Reception", "service:mail": "write" });
+    lists = [];
+    await startOver();
+    await click(L("ui.teams.discard"));
+    await edit("desk", { name: "Reception" });
+    await arrive(lists);
+    expect(reason()).toBeNull();
+    expect(notes()).toStrictEqual([]);
+    expect(bar()).toContain(L("ui.agentPage.unsaved"));
+  });
+
   it("leaves a connector saved again before the list came to that save", async () => {
     await saveUnheard("desk", { "service:mail": "write" });
     lists = [];
@@ -957,6 +977,59 @@ describe("an agent's save as the page starts over", () => {
       await startOver();
       expect(notes()).toStrictEqual([]);
       expect(bar()).toBeNull();
+    }
+  );
+
+  it("doesn't tell the next person on the same page what was held back", async () => {
+    await saveUnheard("desk", { name: "Reception" });
+    await away();
+    visibility = "hidden";
+    await startOver();
+    expect(kept().untold).toStrictEqual(["desk"]);
+    await comes("oak");
+    expect(tab.size).toBe(0);
+    await edit("books", { role: "Counts" });
+    expect(tab.get(KEY)).not.toContain("desk");
+    await look("visible");
+    expect(notes()).toStrictEqual([]);
+    await open("desk");
+    expect(bar()).toBeNull();
+  });
+
+  it("doesn't take what the next person on the same page wants for a save of who was there", async () => {
+    await saveUnheard("desk", { "service:mail": "write" });
+    await away();
+    lists = [];
+    await startOver();
+    expect(kept().sent).toStrictEqual({ desk: { "service:mail": "write" } });
+    await comes("oak");
+    expect(tab.size).toBe(0);
+    await edit("books", { role: "Counts" });
+    expect(tab.get(KEY)).not.toContain("desk");
+    await edit("desk", { "service:mail": "write" });
+    await arrive(lists);
+    expect(notes()).toStrictEqual([]);
+    await open("desk");
+    expect(reason()).toBeNull();
+    expect(bar()).toContain(L("ui.agentPage.unsaved"));
+  });
+
+  it.each<[string, Verdict[], string]>([
+    ["refused", [{ error: NO }], "Reception"],
+    ["unanswered", [{ transport: 0 }], "Reception"],
+    ["that never went, with no name,", [], ""],
+  ])(
+    "keeps nothing of a save %s once this device was signed out",
+    async (_how, says, name) => {
+      await open("desk");
+      await edit("desk", { name });
+      expect(tab.size).toBe(1);
+      page.edits.forgetAgentEdits();
+      // The bar is still there for a moment.
+      verdicts = says;
+      await click(L("ui.dialogs.save"));
+      expect(reason()).not.toBeNull();
+      expect(tab.size).toBe(0);
     }
   );
 
