@@ -1637,6 +1637,33 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     };
 
     describe("message versions", () => {
+      it("refuses null choices and revision guards before changing a message", async () => {
+        const { dm } = await desk();
+        const messageId = await send(boss, dm, "original");
+        await finish(1, "first");
+        const correction = { messageId, text: "correction" };
+        await expect(
+          refusal(
+            boss.call("editMessage", { ...correction, answerAgain: null })
+          )
+        ).resolves.toContain("(answerAgain)");
+        await expect(
+          refusal(boss.call("editMessage", { ...correction, expectedAt: null }))
+        ).resolves.toContain("(expectedAt)");
+        await askForVersion(messageId, "replacement");
+        await finish(2, "second");
+        await expect(
+          refusal(
+            boss.call("showVersion", { messageId, n: 1, expectedAt: null })
+          )
+        ).resolves.toContain("(expectedAt)");
+        await expect(visibleWords(dm)).resolves.toStrictEqual([
+          "replacement",
+          "second",
+        ]);
+        expect(s.calls).toHaveLength(2);
+      }, 60_000);
+
       it("stops a running reply on an explicit correction and saves no old text", async () => {
         const { dm } = await desk();
         const id = await send(boss, dm, "old draft");
