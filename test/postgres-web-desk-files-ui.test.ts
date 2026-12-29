@@ -515,6 +515,89 @@ describe.skipIf(!ready)("the files of a desktop, in the browser", () => {
   );
 
   it(
+    "are said of a person before they are removed, and erased after",
+    async () => {
+      const people = new PostgresPeople(server.admin);
+      const known = await people.people();
+      const owner = known.find(({ role }) => role === "owner");
+      if (owner === undefined) {
+        throw new Error("no owner");
+      }
+      const invite = await people.createInvite(owner, { role: "admin" });
+      const context = await browser.newContext({ serviceWorkers: "block" });
+      const page = await context.newPage();
+      page.setDefaultTimeout(20_000);
+      await firstNavigation(page, `${server.url}/?invite=${invite.code}`);
+      await page.locator("#name").fill("Caio Reis");
+      await page.locator('form[action="./join"] button').click();
+      await page.locator(FIELD).waitFor();
+      await server.admin.query(
+        "UPDATE people SET prefs = prefs || jsonb_build_object('language', 'en') WHERE name = 'Caio Reis'"
+      );
+      const caio: Someone = { lang: "en", page };
+      await page.goto(`${server.url}/#/agent/${idOf("Teo")}`);
+      await page.reload();
+      const tab = said("en", "ui.desk.title");
+      await page.getByRole("tab", { exact: true, name: tab }).click();
+      await opens(caio);
+      await says(caio, partOf("en", "ui.desk.live"));
+      box.desktop = "Teo's";
+      await does(caio, "ui.desk.take");
+      await expect
+        .poll(async () => {
+          const { rowCount } = await server.admin.query(
+            "SELECT 1 FROM activity WHERE kind = 'desk.taken' AND target = $1",
+            [idOf("Teo")]
+          );
+          return rowCount;
+        })
+        .toBe(1);
+
+      await goes("#/people");
+      const name = "Caio Reis";
+      // Only the owner removes an administrator.
+      await ana.page
+        .locator(`[data-person="${name}"] select`)
+        .selectOption("member");
+      await all(async (one) => {
+        // Its row says the name, and only a reader hears it on the button.
+        const remove = said(one.lang, "ui.people.removeName2", { name });
+        const button = one.page.getByRole("button", {
+          exact: true,
+          name: remove,
+        });
+        await button.focus();
+        await one.page.keyboard.press("Enter");
+        const took = { agents: "Teo", name };
+        await dialog(one)
+          .getByText(said(one.lang, "ui.personRemoval.took", took))
+          .waitFor();
+        await expect(focused(one.page)).resolves.toBe(
+          said(one.lang, "ui.dialogs.cancel")
+        );
+      });
+      await shoot("remove-person");
+      await all(async (one) => {
+        if (one !== derya) {
+          await one.page.keyboard.press("Enter");
+          await dialog(one).waitFor({ state: "detached" });
+        }
+      });
+      await reach(derya.page, said("tr", "ui.personRemoval.erase"));
+      await derya.page.keyboard.press("Enter");
+      await all(async (one) => {
+        await one.page
+          .locator(`[data-person="${name}"]`)
+          .waitFor({ state: "detached" });
+      });
+      await expect.poll(() => box.env).toBeUndefined();
+      await expect.poll(async () => await kept(idOf("Teo"))).toBeUndefined();
+      await context.close();
+    },
+    LATE
+  );
+
+  it(
     "are said before their machine is removed, and erased there first",
     async () => {
       await goes(`#/agent/${idOf("Teo")}`, "ui.desk.title");
