@@ -132,7 +132,8 @@ import type { ProposalRefusal } from '../../shared/proposal-refusals'
 import type { DocumentRefusal } from '../../shared/document-refusals'
 import type { WikiRefusal } from '../../shared/wiki-refusals'
 import type { LimitOf } from '../../shared/ai-limit'
-import type { ChangeOffer, ChangeQuery } from '../../shared/file-change'
+import type { ChangeOffer } from '../../shared/file-change'
+import type { Params } from '../../shared/rpc'
 import { fileChange } from './file-change'
 import { filesRefusal } from '../../shared/ai-providers'
 import { adminError, isAdmin } from '../policy-people'
@@ -706,7 +707,7 @@ export class AgentReplies implements ChatAgents {
     this.chat = chat
   }
 
-  async fileChange(c: PoolClient, personId: string, query: ChangeQuery): Promise<ChangeOffer | null> {
+  async fileChange(c: PoolClient, personId: string, query: Params<'fileChange'>): Promise<ChangeOffer | null> {
     return await fileChange(c, personId, query, this.services, this.options.extract !== undefined, this.options.computers)
   }
 

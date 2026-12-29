@@ -16,9 +16,3 @@ export interface ChangeOffer {
   supported: boolean;
   versions: PictureVersion[];
 }
-
-export interface ChangeQuery {
-  clientId?: string;
-  id: string;
-  open?: boolean;
-}

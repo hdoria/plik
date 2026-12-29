@@ -4,11 +4,8 @@ import { seesAgent } from "../../shared/access";
 import { AGENT_FILES } from "../../shared/agent-files";
 import { filesRefusal } from "../../shared/ai-providers";
 import { sourceFile } from "../../shared/file-change";
-import type {
-  ChangeOffer,
-  ChangeQuery,
-  PictureVersion,
-} from "../../shared/file-change";
+import type { ChangeOffer, PictureVersion } from "../../shared/file-change";
+import type { Params } from "../../shared/rpc";
 import { canInvoke } from "./agent-access";
 import { agentsPaused } from "./agent-pause";
 import { activeAgent } from "./agents";
@@ -114,7 +111,7 @@ async function accessible(c: PoolClient, personId: string, id: string) {
 export async function fileChange(
   c: PoolClient,
   personId: string,
-  query: ChangeQuery,
+  query: Params<"fileChange">,
   services: AiServices,
   extracts: boolean,
   computers?: PostgresComputers
