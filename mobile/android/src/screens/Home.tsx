@@ -32,6 +32,7 @@ import { Pairing } from '../core/Pairing'
 import { AgentFace } from '../ui/Components'
 import { BigButton, Headline, Icon, IconTile, Icons, QuietButton, SoftButton, type IconName } from '../ui/Design'
 import { t } from '../ui/L10n'
+import { useCovers } from '../ui/Over'
 import { BarAction, Confirm, Notice, Sheet, TopBar } from '../ui/Scaffolds'
 import { alpha, body, display, Theme, useTheme, type Color } from '../ui/Theme'
 import { InviteSheet } from './Join'
@@ -89,6 +90,9 @@ export function Home({ servers }: { servers: Servers }) {
   const [, redraw] = useState(0)
   const [desk] = useState(() => new LinkDesk(() => redraw((n) => n + 1))) // a link that came from outside: asked about first, by its address
   const underWay = busy || desk.busy
+  const waiting = busy || desk.reading
+  // The conversation that is open stays under these.
+  useCovers(scanning || inviting != null || waiting)
 
   const active = list.find((s) => s.id === current) ?? (list.length === 1 ? list[0] : null)
 
@@ -346,7 +350,7 @@ export function Home({ servers }: { servers: Servers }) {
             onDismiss={() => setInviting(null)}
           />
         ) : null}
-        <Appear visible={busy || desk.reading} how="fade">
+        <Appear visible={waiting} how="fade">
           <Connecting />
         </Appear>
       </View>
