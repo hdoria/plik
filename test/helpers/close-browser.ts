@@ -7,8 +7,9 @@ import { Gate } from "./gate";
 // leave while its storage service is still starting: that process stays behind,
 // with the browser's output open. Playwright waits for it with no end, as after
 // 30 s it ends the browser, which is gone, and not what the browser started. The
-// file's hook ran out of time with every test of it passed (#1353). The two
-// together are below the shortest limit a hook has on Windows (vitest.config.ts).
+// file's hook ran out of time with every test of it passed (#1353). The shortest
+// limit a hook has is 15 s (vitest.config.ts), and 30 s on Windows, the only one
+// where ending what stayed comes on top.
 const LEAVES_WITHIN_MS = 10_000;
 const ENDS_WITHIN_MS = 10_000;
 
