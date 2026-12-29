@@ -1,4 +1,5 @@
 import { Text, View } from 'react-native';
+import { useTabShown } from '../app/Nav';
 import { Refusal, useStore } from '../app/Store';
 import { shownInTest } from '../core/AgentForm';
 import type { Agent } from '../core/Models';
@@ -36,11 +37,8 @@ export function TestBadge({ agent }: { agent: Agent }) {
   );
 }
 
-/**
- * What being in test means, on its page and over the field of its conversation, with the way out for who may give it.
- * `takes`: whether a tap was meant for it, where it moves.
- */
-export function AgentInTest({ agent, takes = () => true }: { agent: Agent; takes?: () => boolean }) {
+/** What being in test means, with the way out for who may give it. `takes`: whether a tap was meant for it. */
+function AgentInTest({ agent, takes }: { agent: Agent; takes: () => boolean }) {
   const store = useStore();
   const T = useTheme();
   const haptics = rememberHaptics();
@@ -70,6 +68,17 @@ export function AgentInTest({ agent, takes = () => true }: { agent: Agent; takes
       ) : null}
     </View>
   );
+}
+
+/**
+ * On its page, which opens under the finger: the second tap of a double tap on its card releases nobody. Only since when
+ * it is there counts, not where: scrolling moves it too.
+ */
+export function AgentInTestOnPage({ agent }: { agent: Agent }) {
+  const store = useStore();
+  const shown = useTabShown();
+  const takes = useStanding(`${shown} ${store.releases(agent)}`);
+  return <AgentInTest agent={agent} takes={takes} />;
 }
 
 /**

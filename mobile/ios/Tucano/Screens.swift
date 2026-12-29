@@ -448,7 +448,7 @@ struct AgentScreen: View {
                 VStack(spacing: 0) {
                     hero(a)
                     VStack(alignment: .leading, spacing: 22) {
-                        AgentInTest(agent: a)
+                        if a.shownInTest { AgentInTestOnPage(agent: a) }
                         if let last = store.messages.values.filter({ $0.author.agentId == a.id && $0.isAnswer }).max(by: { $0.at < $1.at }) {
                             Button { store.openResult(last) } label: {
                                 VStack(alignment: .leading, spacing: 8) {

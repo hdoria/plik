@@ -1,5 +1,5 @@
 /** How long a card stays as it is before it takes a decision, in milliseconds. */
-const SETTLING = 600
+export const SETTLING = 600
 
 /**
  * Whether a card has been where it is long enough to be the one a tap was meant for. When one is decided the next takes
@@ -19,6 +19,23 @@ export class Standing {
   /** `place`: where it is on screen, when something else than the ones around it moves it. The tap is for both or for none. */
   takes(now: number, place?: Standing): boolean {
     return this.among !== null && now - this.since >= SETTLING && place?.takes(now) !== false
+  }
+}
+
+/**
+ * Whether a tap on Stop was meant for that reply. With one stopped another may come to its place at once, and the second
+ * tap of a double one would stop that one too. Only a tap right after another Stop is held back: the list also changes by
+ * itself, as when a reply begins, and whoever is in a hurry to stop it has to be heard.
+ */
+export class Stops {
+  private last: { readonly id: string; readonly among: string; readonly at: number } | null = null
+
+  /** `among`: the ones on screen, as `Standing` takes them. With the same ones as at the last tap, each is where it was. */
+  takes(id: string, among: string, now: number): boolean {
+    const { last } = this
+    if (last !== null && last.id !== id && last.among !== among && now - last.at < SETTLING) return false
+    this.last = { id, among, at: now }
+    return true
   }
 }
 

@@ -21,6 +21,30 @@ of the root `npm` scripts. The `Mobile` workflow (`.github/workflows/mobile.yml`
 and checks their types; for the iPhone's screens, with
 [`ios/scripts/typecheck.sh`](ios/README.md#como-é-por-dentro), which runs the same on your Mac.
 
+## A connection link from outside
+
+Any web page or message can have the phone open a `popos://connect` or `tucano://connect` link, so the app asks before it uses
+one. `LinkDesk`, in each app's core, holds what comes after the first yes:
+
+1. The question has the server's address. Nothing goes to that address before the yes, not even to find out if it is there.
+2. After it, the app reads the name that the server gives itself, from its public `/brand.json` (`SaidName`). The request has
+   no code, key or cookie, and the wait shows on screen meanwhile.
+3. A company's server gets a second question, with the address and the name. The name proves nothing: whoever runs the server
+   chooses it. A no there uses nothing of the link, and the same link can be opened again.
+4. The code is used after the last yes.
+
+There is no second question when the server doesn't answer within a second, answers with an error, a redirect or over 16 KB,
+is from before the brand, has the product's own brand, or says a name that the app won't show: one with hidden characters, over
+40 characters or that reads like an address. A computer at home, whose link has a fingerprint, has no brand and isn't asked.
+
+The second question has the same buttons in the same place as the first, so it comes at least 0.6 seconds after the first yes:
+the second tap of a double tap lands on the wait. From the first yes until the link is used or let go, no other one from outside
+takes its place.
+
+A link that you paste, or read with the app's own camera, connects without these questions. An invite opens its own page. The
+rules for a name are also the desktop app's ([The server's name](../docs/desktop-client.md#the-servers-name)):
+`said-name-cases.json` has names to show and to refuse, and the tests of the three run on it. Change a rule in all three.
+
 ## Third-party
 
 - Agent avatars: [Open Bot Avatar](https://github.com/DominikScholz/open-bot-avatar) by Dominik
