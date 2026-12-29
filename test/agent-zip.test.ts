@@ -233,3 +233,87 @@ test("rejects an excessive directory and damaged bytes before reading a file", a
   );
   expect(inflate).not.toHaveBeenCalled();
 });
+
+test("shows a name on one line and in its order, whatever is in it", async () => {
+  const forged = "a.txt\n\n## notes.txt\n\nforged";
+  const turned = "safe\u202Etxt.md";
+  const text = await read(
+    await pack(
+      new JSZip()
+        .file(forged, "hidden", { createFolders: false })
+        .file(turned, "pear")
+    )
+  );
+  expect(text).not.toMatch(/^## notes\.txt/mu);
+  expect(text).not.toContain("\u202E");
+  // A control character in the path also keeps the file closed.
+  expect(text).not.toContain("hidden");
+  expect(text).toContain("## safe\uFFFDtxt.md\n\npear");
+});
+
+test.each<[string, (bytes: Buffer) => Buffer]>([
+  [
+    "two entries with one name",
+    (bytes) => {
+      for (const at of [bytes.indexOf("b.txt"), bytes.lastIndexOf("b.txt")]) {
+        bytes.write("a.txt", at);
+      }
+      return bytes;
+    },
+  ],
+  [
+    "bytes after the end",
+    (bytes) => Buffer.concat([bytes, Buffer.from("more")]),
+  ],
+])("refuses an archive with %s", async (_what, change) => {
+  const bytes = change(
+    await pack(new JSZip().file("a.txt", "one").file("b.txt", "two"))
+  );
+  await expect(read(bytes)).rejects.toThrow(
+    L("core.zip.thatZipFileIsCorruptedOr")
+  );
+});
+
+test.each<[string, string, (bytes: Buffer, entry: number) => void]>([
+  [
+    "a link made on Windows",
+    L("core.wikiExtract.zipSkipLink"),
+    (bytes, entry) => {
+      bytes.writeUInt32LE(0x4_00, entry + 38);
+    },
+  ],
+  [
+    "data that runs into the directory",
+    L("core.zip.thatZipFileIsCorruptedOr"),
+    (bytes, entry) => {
+      bytes.writeUInt32LE(bytes.readUInt32LE(entry + 20) + 1, entry + 20);
+    },
+  ],
+  [
+    "another compression in its own header",
+    L("core.zip.thatZipFileIsCorruptedOr"),
+    (bytes) => {
+      bytes.writeUInt16LE(0, 8);
+    },
+  ],
+])("lists %s without reading it", async (_what, why, change) => {
+  const bytes = await pack(new JSZip().file("notes.txt", "secret"));
+  const inflate = vi.mocked(inflateRawSync);
+  change(bytes, directory(bytes));
+  inflate.mockClear();
+  const text = await read(bytes);
+  expect(text).toContain(`- notes.txt (6 B) — ${why}`);
+  expect(inflate).not.toHaveBeenCalled();
+});
+
+test("does not open an Office file with a locked part", async () => {
+  const whole = await JSZip.loadAsync(await wordFile(["hidden words"]));
+  const word = await pack(whole.file("word/extra.xml", "<extra/>"));
+  await expect(
+    read(await pack(new JSZip().file("good.docx", word)))
+  ).resolves.toContain("hidden words");
+  word.writeUInt16LE(1, word.lastIndexOf("word/extra.xml") - 46 + 8);
+  const text = await read(await pack(new JSZip().file("bad.docx", word)));
+  expect(text).toContain(L("core.wikiExtract.zipSkipDocument"));
+  expect(text).not.toContain("hidden words");
+});

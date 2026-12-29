@@ -510,6 +510,27 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(s.sent[1]).toContain("No such file");
     }, 60_000);
 
+    it("still gives only the text of the ZIP when it answers again with the internet", async () => {
+      await withNetwork();
+      await connected();
+      const s = await server({ extract: extractAttachment });
+      const d = await desk(s);
+      const asked = await d.ask([asksNetwork], {
+        ...agreed,
+        shareZip: true,
+        shareFilesWith: [d.agent.id],
+        files: [{ name: "notes.zip", data: b64(await agentZip()) }, csv],
+      });
+      s.sent.length = 0;
+      s.steps.push(runs("cat /work/notes.zip"), say("Read"));
+      await s.tools.decide(d.person.id, cardOf(asked).id, "approved");
+      await s.settle();
+      expect(s.sent[0]).toContain("cherry");
+      expect(s.sent[0]).toContain("/work/sales.csv");
+      expect(s.sent[0]).not.toContain("notes.zip");
+      expect(s.sent[1]).toContain("No such file");
+    }, 60_000);
+
     it("rechecks the ZIP and the other documents if the computer goes away while the call waits", async () => {
       await connected();
       const attempted: string[] = [];

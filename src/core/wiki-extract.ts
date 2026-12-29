@@ -312,6 +312,10 @@ const size = (n: number): string => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${
 const unsafePath = (path: string): boolean =>
   /\p{Cc}/u.test(path) || path.split('/').some((part) => part === '' || part === '..' || /^[A-Za-z]:/u.test(part))
 
+// A name as the agent reads it: one line, in the order it is written, so that it can't pass for a heading or a file
+// of the list. The archive is still read by the name it has.
+const shownPath = (path: string): string => path.replaceAll(/[\p{Cc}\u061C\u200E\u200F\u2028-\u202E\u2066-\u2069]/gu, '\uFFFD')
+
 // A CSV or Office XML part can take many times its size in the reader's 192 MiB heap.
 // Leave room for the parser and for the rest of the archive if one is too big.
 const MAX_STRUCTURED = 12 * 1024 * 1024
@@ -376,7 +380,7 @@ export async function extractZipAttachment(data: Buffer, listed?: (listing: stri
   const entries = [...zip.entries.values(), ...zip.locked].map((e) => ({ e, path: e.name.replaceAll('\\', '/') }))
     .filter(({ path }) => !path.startsWith('__MACOSX/') && !/(?:^|\/)\.DS_Store$/u.test(path))
   if (listed !== undefined && entries.length > 0) {
-    const names = entries.map(({ e, path }) => `- ${path} (${size(e.size)})${locked.has(e) ? ` — ${L('core.wikiExtract.zipSkipLocked')}` : ''}`)
+    const names = entries.map(({ e, path }) => `- ${shownPath(path)} (${size(e.size)})${locked.has(e) ? ` — ${L('core.wikiExtract.zipSkipLocked')}` : ''}`)
     await listed(clip([L('core.wikiExtract.zipListingOnly'), ...names].join('\n')))
   }
   for (const { e, path } of entries) {
@@ -394,7 +398,7 @@ export async function extractZipAttachment(data: Buffer, listed?: (listing: stri
       }
       if (IMAGES.has(ext)) return L('core.wikiExtract.zipSkipImage')
       if (e.method !== 0 && e.method !== 8) {
-        return L('core.zip.nameUsesACompressionTucano', { name: path })
+        return L('core.zip.nameUsesACompressionTucano', { name: shownPath(path) })
       }
       if (e.size > MAX_FILE) return L('core.wikiExtract.fileIsOverMaxfileMb', { maxFile: MAX_FILE / 1024 / 1024 })
       if (ext === '.csv' && e.size > MAX_STRUCTURED) {
@@ -413,7 +417,7 @@ export async function extractZipAttachment(data: Buffer, listed?: (listing: stri
         const bytes = zip.read(e.name, MAX_FILE)!
         const text = await entryText(path, ext, bytes, budget)
         if (text.trim()) {
-          parts.push(`## ${path}\n\n${text.trim()}`)
+          parts.push(`## ${shownPath(path)}\n\n${text.trim()}`)
           chars += text.length
         } else why = L('core.wikiExtract.zipSkipEmpty')
       } catch (err) {
@@ -423,7 +427,7 @@ export async function extractZipAttachment(data: Buffer, listed?: (listing: stri
         why = err instanceof Error && known.includes(err.message) ? err.message : damaged
       }
     }
-    list.push(`- ${path} (${size(e.size)})${why ? ` — ${why}` : ''}`)
+    list.push(`- ${shownPath(path)} (${size(e.size)})${why ? ` — ${why}` : ''}`)
   }
   if (!list.length) return L('core.wikiExtract.zipIsEmpty')
   return clip([L('core.wikiExtract.zipFiles', { n: list.length }), list.join('\n'), ...parts].join('\n\n'))
