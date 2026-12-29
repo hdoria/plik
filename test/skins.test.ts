@@ -93,18 +93,21 @@ function colorOf(value: string, vars: Record<string, string>): string {
 }
 
 // All that the page can be dressed in: a look, a company's color over the plain one, or none, as in the introduction.
-// The companies are made up: one's color is too pale to read on the light side and too deep on the dark one, the other's reads.
-const COMPANIES = { faint: { dark: '#16306b', light: '#ffd400' }, plain: { dark: '#7fb2ff', light: '#1f5fbf' } } as const
+// The companies are made up: one's color is too pale to read on the light side and too deep on the dark one, another's comes
+// out just at the limit when it is made to read, and the last one's reads.
+const COMPANIES = { edge: { dark: '#111111', light: '#00c2d1' }, faint: { dark: '#16306b', light: '#ffd400' }, plain: { dark: '#7fb2ff', light: '#1f5fbf' } } as const
 const EVERY_LOOK = declared(['skins.css', ":root[data-skin]:not([data-skin='desktop'])[data-skin]"])
 const NO_LOOK = { dark: declared(['styles.css', ":root[data-theme='dark']"]), light: declared(['styles.css', ':root']) }
 const inLook = (skin: Skin, side: Side): Record<string, string> => ({ ...NO_LOOK.light, ...EVERY_LOOK, ...Object.fromEntries(Object.entries(colors(skin, side)).map(([name, color]) => [`--${name}`, color])) })
 const inCompany = (company: keyof typeof COMPANIES, side: Side): Record<string, string> => ({ ...inLook(DEFAULT_SKIN, side), ...brandVars({ [side]: { accent: COMPANIES[company][side], accentText: '#ffffff' } }, side) })
-const DRESSED = (['light', 'dark'] as const).flatMap((side) => [
+const ON_A_DARK_SYSTEM = declared(['styles.css', "  :root:not([data-theme='light'])"])
+const DRESSED = [...(['light', 'dark'] as const).flatMap((side) => [
   ...SKINS.map((skin) => ({ look: true, of: `${skin} ${side}`, vars: inLook(skin, side) })),
   { look: true, of: `a faint company ${side}`, vars: inCompany('faint', side) },
+  { look: true, of: `an edge company ${side}`, vars: inCompany('edge', side) },
   { look: true, of: `a plain company ${side}`, vars: inCompany('plain', side) },
   { look: false, of: `no look ${side}`, vars: { ...NO_LOOK.light, ...NO_LOOK[side] } }
-])
+]), { look: false, of: 'no look on a dark system', vars: { ...NO_LOOK.light, ...ON_A_DARK_SYSTEM } }]
 
 describe('the looks', () => {
   it('have the same colors each, none missing', () => {
@@ -194,6 +197,36 @@ describe('the looks', () => {
       }
     }
     expect(weak).toStrictEqual([])
+  })
+
+  it('say what waits on the person in a color that reads where it is said', () => {
+    // [what is said, its property, what it is over]. The rules of completo.css are for a page with a look.
+    const said: [Rule, string, string[]][] = [
+      [['completo.css', ':root[data-skin] .ticket :is(.approval__badge, .ask__badge)'], 'color', ['--ticket', '--ticket-pale']],
+      [['completo.css', ':root[data-skin] .composer-wrap :is(.ask-strip, .approval-reminder) .icon'], 'color', ['--ticket-pale']],
+      [['completo.css', ':root[data-skin] .bd'], '--bd-warn-ink', ['--panel', '--bg', '--warn-soft']],
+      [['completo.css', '.notices__waits h3'], 'color', ['--ticket', '--ticket-pale']],
+      [['work.css', '.work-card__now.is-you'], 'color', ['--panel']],
+      [['work.css', '.stage.is-you .stage__title small'], 'color', ['--panel']],
+      [['work.css', '.piece.is-you'], 'color', ['--panel']]
+    ]
+    const weak = DRESSED.filter(({ look }) => look).flatMap(({ of, vars }) => said.flatMap(([rule, property, over]) => over.map((name) => ({ got: contrast(colorOf(declared(rule)[property]!, vars), colorOf(`var(${name})`, vars)), of: `${of}: ${rule[1]} over ${name}` })))).filter(({ got }) => !(got >= 4.5))
+    expect(weak.map(({ got, of }) => `${of} ${got.toFixed(2)}`)).toStrictEqual([])
+  })
+
+  it('warn in a color that reads on a tint of itself, as the small labels are made', () => {
+    const labels: [Rule, tone: string][] = [
+      [['styles.css', '.wk-ro'], '--warn'],
+      [['styles.css', '.pill-pick__btn'], '--tone']
+    ]
+    const weak = labels.flatMap(([rule, tone]) => {
+      const { part } = new RegExp(`^color-mix\\(in srgb, var\\(${tone}\\) (?<part>\\d+)%, transparent\\)$`, 'u').exec(declared(rule).background!)!.groups!
+      return DRESSED.map(({ of, vars }) => {
+        const warn = colorOf('var(--warn)', vars)
+        return { got: contrast(warn, mix(warn, Number(part) / 100, colorOf('var(--panel)', vars))), of: `${of}: ${rule[1]}` }
+      })
+    }).filter(({ got }) => !(got >= 4.5))
+    expect(weak.map(({ got, of }) => `${of} ${got.toFixed(2)}`)).toStrictEqual([])
   })
 
   it('draw the mark of a card that is paused in a color that reads over the warning', () => {
