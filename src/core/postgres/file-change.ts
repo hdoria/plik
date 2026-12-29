@@ -7,7 +7,7 @@ import { sourceFile } from "../../shared/file-change";
 import type { ChangeOffer, PictureVersion } from "../../shared/file-change";
 import type { Params } from "../../shared/rpc";
 import { canInvoke } from "./agent-access";
-import { agentsPaused } from "./agent-pause";
+import { pauseNow } from "./agent-pause";
 import { activeAgent } from "./agents";
 import type { AiServices } from "./ai-services";
 import { attachmentAt, attachmentData } from "./attachment-store";
@@ -144,9 +144,10 @@ export async function fileChange(
     [personId],
     agentId
   );
+  const { paused, revision: pauseRevision } = await pauseNow(c);
   const supported =
     typeof service !== "string" &&
-    !(await agentsPaused(c)) &&
+    !paused &&
     (!picture ||
       filesRefusal(service.takes, [
         { kind: "image", mime: file.mime, size: file.size },
@@ -155,6 +156,7 @@ export async function fileChange(
     agentId,
     computer: (await computers?.available(c, { agentId, personId })) === true,
     ...(open === true && code !== undefined ? { code } : {}),
+    pauseRevision,
     sent:
       clientId !== undefined &&
       (await messageReceipt(c, { clientId, conversationId, personId })) !==

@@ -22,7 +22,7 @@ export interface Paused {
   ended: { id: string; requestedBy: string; conversationId: string }[];
 }
 
-async function pauseNow(
+export async function pauseNow(
   c: PoolClient
 ): Promise<{ paused: boolean; revision: number }> {
   const [row] = await drizzleOn(c)

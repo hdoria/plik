@@ -163,14 +163,14 @@ function useOffer(target: Target | undefined, open: boolean) {
   }, [target, open, query]);
   const fresh = read?.query === query;
   const lost = fresh && read.lost === true;
+  const refresh = (): void => {
+    setAttempt((n) => n + 1);
+  };
   return {
     offer: open || fresh ? read?.offer : undefined,
     checking: !fresh || lost,
-    retry: lost
-      ? () => {
-          setAttempt((n) => n + 1);
-        }
-      : undefined,
+    refresh,
+    retry: lost ? refresh : undefined,
   };
 }
 
@@ -424,11 +424,13 @@ function usePermission(target: Target, offer: ChangeOffer, checking: boolean) {
 }
 
 function Editor({
+  refresh,
   target,
   offer,
   checking,
 }: {
   checking: boolean;
+  refresh: () => void;
   target: Target;
   offer: ChangeOffer;
 }): ReactNode {
@@ -567,9 +569,16 @@ function Editor({
         return;
       }
       const why = await sendChange(
-        { ...target, agentId: agent.id, computer: offer.computer, notes: kept },
+        {
+          ...target,
+          agentId: agent.id,
+          computer: offer.computer,
+          pauseRevision: offer.pauseRevision,
+          notes: kept,
+        },
         image,
-        unchanged
+        unchanged,
+        refresh
       );
       if (!current()) {
         return;
@@ -706,7 +715,7 @@ function Editor({
 }
 
 function OpenChange({ target }: { target: Target }): ReactNode {
-  const { offer, checking, retry } = useOffer(target, true);
+  const { offer, checking, refresh, retry } = useOffer(target, true);
   return (
     <div className="work-panel__body" aria-busy={checking}>
       {retry && (
@@ -718,7 +727,12 @@ function OpenChange({ target }: { target: Target }): ReactNode {
         </p>
       )}
       {offer ? (
-        <Editor checking={checking} target={target} offer={offer} />
+        <Editor
+          refresh={refresh}
+          checking={checking}
+          target={target}
+          offer={offer}
+        />
       ) : (
         !retry && (
           <p className="empty" role="status">

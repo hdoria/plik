@@ -12,6 +12,7 @@ export interface ChangeOffer {
   agentId: string;
   code?: string;
   computer: boolean;
+  pauseRevision: number;
   sent: boolean;
   supported: boolean;
   versions: PictureVersion[];

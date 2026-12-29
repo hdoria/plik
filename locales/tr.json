@@ -10299,6 +10299,7 @@
   "core.postgresAgentFiles.tooMany": "Mesaj başına en fazla {max} dosya ajana gider.",
   "core.postgresAgentFiles.tooBig": "Ajana gönderilen her dosya en fazla {mb} MB olabilir.",
   "core.postgresAgentFiles.tooMuch": "Ajana gönderilen dosyaların toplamı en fazla {total} MB olabilir.",
+  "core.agentPause.resumed": "Ajanlar duraklatıldı ve yeniden başlatıldı. Göndermeden önce tekrar onaylayın.",
   "core.postgresAgentFiles.computerChanged": "Ajanın bilgisayarına erişim değişti. Hedefi kontrol edip tekrar seçin.",
   "core.postgresAgentFiles.chosenGone": "Seçtiğin dosyalardan biri artık burada değil. Yeniden seç.",
   "core.postgresAgentFiles.chosenUnread": "Seçtiğin dosyalardan biri, birinin bu konuşmaya katılmasından önce gönderilmiş, bu yüzden ajana gitmez ve hiçbir şey gönderilmedi. Göndermek için o dosyayı bu mesaja ekle.",

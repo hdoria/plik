@@ -421,6 +421,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       );
       const change = {
         chosenComputer: false,
+        pauseRevision: 0,
         chosenFiles: [id],
         clientId: randomUUID(),
         conversationId,
@@ -451,6 +452,19 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         await s.replies.pause(owner, false);
       }
       await expect(written(conversationId)).resolves.toBe(before + 1);
+      await expect(read()).resolves.toMatchObject({
+        pauseRevision: 2,
+        sent: false,
+        supported: true,
+      });
+      await expect(send(s, ana, change)).rejects.toThrow(
+        L("core.agentPause.resumed")
+      );
+      await expect(
+        send(s, ana, { ...change, pauseRevision: undefined })
+      ).rejects.toThrow(L("core.agentPause.resumed"));
+      await expect(written(conversationId)).resolves.toBe(before + 1);
+      change.pauseRevision = 2;
       const offline = agentChat(s.pool, { revocations: revocationsOf(alpha) });
       await expect(
         answerRpc(offline.chat, { id: ana }, "sendMessage", change)

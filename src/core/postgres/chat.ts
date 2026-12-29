@@ -204,7 +204,7 @@ interface SentBefore {
 }
 
 // What a person's send carries.
-export type SendParams = SentContent & { conversationId: string; clientId?: string; shareFilesWith?: readonly string[] | undefined }
+export type SendParams = SentContent & { conversationId: string; pauseRevision?: number; clientId?: string; shareFilesWith?: readonly string[] | undefined }
 
 type Lock = 'FOR UPDATE' | 'FOR NO KEY UPDATE' | 'FOR SHARE'
 
@@ -437,6 +437,11 @@ export class PostgresChat {
       // Between two people nothing calls an agent. Anywhere else, agent-replies.ts knows whom the message calls.
       const chosen = (p.chosenFiles?.length ?? 0) > 0
       if ((p.shareFiles || chosen) && (conversation.pair === true || this.options.agents === undefined)) throw new Refusal(L('core.postgresAgentFiles.notCalled'))
+      // A late send must still have permission under this pause revision.
+      // Already committed sends were confirmed by their receipt above.
+      if (p.chosenComputer !== undefined && (await refuseWhilePaused(c)) !== p.pauseRevision) {
+        throw new Refusal(L('core.agentPause.resumed'))
+      }
       const target = p.threadId ? threadOf(person, conversation, p.threadId, await storedMessage(c, p.threadId), limit) : undefined
       const asked = this.options.agents ? await questionFor(c, conversation, person.id, typed, now, p.clientId, target) : undefined
       // Files chosen here are of the messages here: it stays where it was written, and a question of a thread waits there.

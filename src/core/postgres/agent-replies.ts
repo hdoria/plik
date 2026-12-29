@@ -857,7 +857,7 @@ export class AgentReplies implements ChatAgents {
     // A change request must queue its reply in this transaction. Ordinary
     // chat can still be saved while agents are paused or offline.
     if (s.chosenComputer !== undefined) {
-      await refuseWhilePaused(c)
+      // The chat already checked the pause revision under the administration lock.
       if (this.services.state() === 'unavailable') {
         throw new Refusal(L('core.postgresTasks.offline'))
       }

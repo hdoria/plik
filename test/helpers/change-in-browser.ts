@@ -434,10 +434,14 @@ async function pauseDuringChange(page: Page, db: Pool): Promise<void> {
     );
     return rows.map(({ id }) => typeof id);
   };
+  let resumeBeforeWrite = false;
   const hold = async (route: Route): Promise<void> => {
     const body: unknown = route.request().postDataJSON();
     if (isRecord(body) && body.method === "sendMessage") {
       await pause();
+      if (resumeBeforeWrite) {
+        await resume();
+      }
     }
     await route.fallback();
   };
@@ -481,6 +485,19 @@ async function pauseDuringChange(page: Page, db: Pool): Promise<void> {
     await page.unroute("**/rpc?*", hold);
     await expect(requests()).resolves.toStrictEqual([]);
     await resume();
+    await ready();
+    // A complete pause and resume while the write is in transit must
+    // invalidate its permission, even though the agent can now answer.
+    resumeBeforeWrite = true;
+    await page.route("**/rpc?*", hold);
+    await allow.check();
+    await send.press("Enter");
+    await panel
+      .getByRole("status")
+      .filter({ hasText: /retomados|Enviado pra/u })
+      .waitFor();
+    await page.unroute("**/rpc?*", hold);
+    await expect(requests()).resolves.toStrictEqual([]);
     await ready();
     await allow.press("Space");
     await send.press("Enter");

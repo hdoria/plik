@@ -11,7 +11,7 @@ import type { Change } from "../src/renderer/src/file-change";
 import { callWithTimeout } from "../src/renderer/src/rpc";
 import { NoAnswer, RpcRejection } from "../src/renderer/src/rpc-errors";
 import { AGENT_FILES } from "../src/shared/agent-files";
-import { setLang } from "../src/shared/lang";
+import { L, setLang } from "../src/shared/lang";
 
 vi.mock(import("../src/renderer/src/rpc"));
 const rpc = vi.mocked(callWithTimeout);
@@ -30,6 +30,7 @@ const file = {
 const change: Change = {
   agentId: "one",
   computer: false,
+  pauseRevision: 8,
   file,
   handle: "lia",
   notes: [
@@ -48,6 +49,7 @@ const image = {
 const offer = {
   agentId: "one",
   computer: false,
+  pauseRevision: 8,
   sent: false,
   supported: true,
   versions: [],
@@ -64,6 +66,7 @@ describe("an explicit change request", () => {
     const message = changeMessage(change, image);
     expect(message).toMatchObject({
       chosenComputer: false,
+      pauseRevision: 8,
       chosenFiles: ["original"],
       images: [image],
       shareFiles: true,
@@ -136,6 +139,24 @@ describe("an explicit change request", () => {
       "fileChange",
     ]);
     expect(rpc.mock.calls[2]?.[2]).toStrictEqual(rpc.mock.calls[0]?.[2]);
+  });
+
+  it("checks a confirmed receipt before rejecting an outdated pause revision", async () => {
+    const resumed = { ...offer, pauseRevision: 10 };
+    rpc
+      .mockResolvedValueOnce(resumed)
+      .mockResolvedValueOnce({ ...resumed, sent: true });
+    const refresh = vi.fn<() => void>();
+    const attempt = async () =>
+      await sendChange(change, image, () => true, refresh);
+    await expect(attempt()).resolves.toBe(L("core.agentPause.resumed"));
+    expect(refresh).toHaveBeenCalledOnce();
+    await expect(attempt()).resolves.toBe("");
+    expect(refresh).toHaveBeenCalledOnce();
+    expect(rpc.mock.calls.map(([, method]) => method)).toStrictEqual([
+      "fileChange",
+      "fileChange",
+    ]);
   });
 
   it("keeps a lost send through a temporarily inaccessible offer", async () => {

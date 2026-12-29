@@ -1738,7 +1738,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         const d = await desk(s);
         ({ id } = d.agent);
         const chosen = await sentBefore(d);
-        const reply = await d.ask([], { ...chosen, chosenComputer: true });
+        const reply = await d.ask([], {
+          ...chosen,
+          chosenComputer: true,
+          pauseRevision: 0,
+        });
         expect(called).toBe(when === "after");
         expect(reply).toMatchObject({ reason: "revoked", status: "refused" });
         const answer = await sql.query(
@@ -1783,6 +1787,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const request = {
         ...share,
         chosenComputer: true,
+        pauseRevision: 0,
         clientId: "marked-map",
         images: [{ ...plan, marks: original }],
       };
@@ -1834,6 +1839,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         chosenFiles: [id],
         shareFilesWith: [d.agent.id],
         chosenComputer: false,
+        pauseRevision: 0,
         clientId: "one-source-request",
       };
       await s.replies.stop();
@@ -2221,6 +2227,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const original = rows[0]?.id ?? "";
       const asked = await d.ask([asksNetwork], {
         chosenComputer: true,
+        pauseRevision: 0,
         chosenFiles: [original],
         images: [{ ...plan, marks: original }],
         shareFiles: true,

@@ -127,7 +127,7 @@ export async function answerRpc(chat: PostgresChat, person: Pick<Person, 'id'>, 
       const { conversationId, text, threadId, images, files, mode, steerTo, clientId, shareFiles, shareFilesWith, shareZip, chosenFiles, chosenComputer, sharePersonalDocs, searchWeb } = request
       const attachments = readAttachments(images ?? [], files ?? [])
       const markedPicture = marksChosen(attachments, request)
-      return void (await chat.sendMessage(person, { conversationId, text, threadId, attachments, markedPicture, mode, steerTo, clientId: clientId ?? undefined, ...shared(request), ...chosenHere(chosenFiles, shareFilesWith, chosenComputer), ...zipChoice(shareZip, shareFiles, chosenFiles, shareFilesWith), ...(sharePersonalDocs ? { sharePersonalDocs: true } : {}), searchWeb: searchWeb === true }, now))
+      return void (await chat.sendMessage(person, { conversationId, text, threadId, attachments, markedPicture, pauseRevision: request.pauseRevision, mode, steerTo, clientId: clientId ?? undefined, ...shared(request), ...chosenHere(chosenFiles, shareFilesWith, chosenComputer), ...zipChoice(shareZip, shareFiles, chosenFiles, shareFilesWith), ...(sharePersonalDocs ? { sharePersonalDocs: true } : {}), searchWeb: searchWeb === true }, now))
     }
     case 'fileChange': {
       return await chat.fileChange(person, changeQuery(params))

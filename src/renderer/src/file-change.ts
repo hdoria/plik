@@ -17,6 +17,7 @@ export interface Change {
   file: Artifact;
   handle: string;
   notes: FileNote[];
+  pauseRevision: number;
   threadId?: string;
   viewer: string;
 }
@@ -72,6 +73,7 @@ export function changeMessage(
   }
   return {
     chosenComputer: change.computer,
+    pauseRevision: change.pauseRevision,
     chosenFiles: [file.id],
     conversationId: file.conversationId,
     shareFilesWith: [agentId],
@@ -95,7 +97,8 @@ export const forgetChanges = (): void => {
 export async function sendChange(
   change: Change,
   image: ImageUpload | undefined,
-  current: () => boolean
+  current: () => boolean,
+  refresh?: () => void
 ): Promise<string> {
   const message = changeMessage(change, image);
   const unavailable = L("ui.fileChange.unavailable");
@@ -139,6 +142,12 @@ export async function sendChange(
       ) {
         throw new OfferUnavailableError();
       }
+      if (offer.pauseRevision !== change.pauseRevision) {
+        // The page missed the pause events. Replace its stale offer so the
+        // next explicit consent can succeed without discarding the notes.
+        refresh?.();
+        throw new OfferUnavailableError(L("core.agentPause.resumed"));
+      }
       try {
         await callWithTimeout(120_000, "sendMessage", { ...message, clientId });
       } catch (error) {
@@ -154,7 +163,7 @@ export async function sendChange(
     });
   } catch (error) {
     if (error instanceof OfferUnavailableError) {
-      return unavailable;
+      return error.message || unavailable;
     }
     throw error;
   }
