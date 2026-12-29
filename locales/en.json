@@ -7722,7 +7722,7 @@
   "ui.memory.stillTrue2": "Still true",
   "ui.memory.teachItSomethingAboutYou": "Teach it something about you. E.g. {me} prefers small PRs.",
   "ui.memory.viewPreviousVersion": "View previous version",
-  "ui.memory.privateDMs": "In a private chat, the AI service can receive recent notes and search by keyword for up to 5 other notes. Notes stay out of channels. Forget a note to leave it out of future requests.",
+  "ui.memory.privateDMs": "In a private chat with an agent, the AI can receive recent notes and up to 3 older notes related to your message. The agent can search for up to 5 others by keyword. Channels and routines get no notes. Forget a note to leave it out of future requests.",
   "ui.conversation.privateSummaryHint": "Write a summary or send up to 12 recent messages from this DM to the AI service to replace it. Future replies here can use the saved summary.",
   "ui.myEmail.askAgain": "That code no longer works. Ask for another.",
   "ui.myEmail.change": "Change",

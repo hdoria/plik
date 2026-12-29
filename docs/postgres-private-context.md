@@ -4,11 +4,23 @@ Open Knowledge to keep a note for your own use. A note can help with later repli
 
 ## What reaches the model
 
-With a service configured, the server sends the recent conversation to OpenAI. For top-level messages in an agent DM, it can include the saved summary and the person's recent notes. The server sends this background as user material. The [agent's instructions](postgres-agents.md#what-leaves-the-server) stay separate.
+With a service configured, the server sends the recent conversation to the configured AI provider. For top-level messages in an agent DM, it can include the saved summary and the person's own notes. The server sends this background as user material. The [agent's instructions](postgres-agents.md#what-leaves-the-server) stay separate.
 
-The recent exchange takes priority within the 12,000-character context limit. What the agent [keeps of that conversation](postgres-agent-memories.md) goes next, and then the summary, if the whole of it fits. Notes follow in order of confirmation, newest first, up to 8,000 characters and whatever space remains. A note older than 60 days needs confirmation before it can appear again. Forgetting a note excludes it from later requests. It cannot retract text already sent to a provider or quoted in a message.
+The recent exchange takes priority within the 12,000-character context limit. What the agent [keeps of that conversation](postgres-agent-memories.md) goes next, and then the summary, if the whole of it fits. Notes share up to 8,000 characters of the space left. A note older than 60 days needs confirmation before it can appear again. Forgetting a note excludes it from later requests. It cannot retract text already sent to a provider or quoted in a message.
 
-If the active notes exceed the 8,000-character note budget, an agent can search the remaining notes by keyword in a top-level DM. The server ranks them locally and sends up to 5 complete matches with at most 8,000 characters of text in all. It sends no note IDs. The search covers only notes beyond that budget. A shorter conversation budget can still leave out a note from the recent set.
+### Older notes about this message
+
+The server first identifies the newest confirmed notes that fit the 8,000-character note budget. Among the older ones it ranks matches against the person's current message. It reserves space for up to three whole matches with their confirmation dates (UTC), then fills the remainder with recent notes, newest first. Long matches can leave no room for recent notes. Unlike Tucano, which adds the matches on top of the recent notes, this server counts both sets against the same limit. Each date and a separator per note count against the note limit. The serialized background, including escaped characters, counts against the conversation limit.
+
+The [same local ranking](../src/core/memory-search.ts) as in [Tucano at 7f5cfa6](https://github.com/eduwxyz/tucano/commit/7f5cfa6cc2dbe0be4a51068aae4682134b1063dc) ignores filler, words of time or order and terms common across the person's eligible notes. A message with more than eight meaningful terms needs at least two matches. A weak match brings nothing back. As in Tucano, the Turkish dotless “ı” stays distinct from “i”, so a word like “yarın” can still count as a match even though the filter lists “yarin”. The next message gets its own selection.
+
+Tucano appends matches to a message for a session it can resume. On PostgreSQL the matches stay in the private user background, separate from instructions and stored messages, without note IDs. Only personal notes in a top-level agent DM qualify. This adds no access to documents, other people's notes or the separate notes an agent keeps. When the first round can open a web page or search the web, it withholds private background. No automatic matches are selected for that reply. Older notes remain available to an explicit search, which runs separately from web access.
+
+The server repeats the original selection across provider rounds. It checks the notes again under lock before sending and before publishing an answer that used an older match. When the request included an older match, editing or forgetting any personal note sent with it, including a recent one, discards the answer. Confirming unchanged text keeps it. No partial answer appears while this check is pending.
+
+### Searching the remaining notes
+
+An agent can search by keyword for notes that did not fit, including recent notes displaced by a match or a shorter conversation budget. The server ranks them locally and sends up to 5 complete matches with at most 8,000 characters of text in all. It sends no note IDs.
 
 Only the first service round can request this search. After a search the service can only answer. Threads, channels, routines and new attempts never offer it. If the person edits or forgets a returned note before publication, the server drops the answer. A usage receipt records the operation name without the query or text.
 
@@ -45,5 +57,7 @@ Migration `0019_private_context.sql` adds the notes table and the summary fields
 
 ```sh
 npm run build
-POSTGRES_PROOF=1 npx --no-install vitest run test/postgres-private-context.test.ts test/postgres-memory-made-once.test.ts test/postgres-agent-knowledge.test.ts test/memory-search.test.ts test/postgres-web-board-ui.test.ts --maxWorkers=1
+NODE_OPTIONS=--no-experimental-sqlite POSTGRES_PROOF=1 npx --no-install vitest run test/postgres-private-context.test.ts test/postgres-memory-made-once.test.ts test/postgres-agent-knowledge.test.ts test/postgres-agent-web.test.ts test/postgres-agent-web-search.test.ts test/memory-search.test.ts test/postgres-web-agents.test.ts test/postgres-web-board-ui.test.ts --maxWorkers=1
 ```
+
+The ranking tests cover the reference examples. The PostgreSQL knowledge tests inspect the provider requests in Portuguese, English and Turkish, including weak matches, exclusions, limits and revocation. The web chat test saves notes through the Android connection, restarts the chat server and forgets a note from another session while the reply is pending. The Chromium board test saves notes in Knowledge and asks about one after the recent notes fill the budget. Only the AI provider is simulated in that browser test.

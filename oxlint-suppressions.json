@@ -10937,7 +10937,7 @@
       "count": 1
     },
     "curly": {
-      "count": 14
+      "count": 12
     },
     "import/consistent-type-specifier-style": {
       "count": 1
@@ -10964,7 +10964,7 @@
       "count": 2
     },
     "typescript/strict-boolean-expressions": {
-      "count": 4
+      "count": 3
     }
   },
   "src/core/postgres/message-receipts.ts": {
@@ -39354,7 +39354,7 @@
       "count": 18
     },
     "typescript/no-unsafe-member-access": {
-      "count": 45
+      "count": 44
     },
     "typescript/no-unsafe-return": {
       "count": 2
