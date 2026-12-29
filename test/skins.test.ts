@@ -54,6 +54,26 @@ const PAIRS: [string, string][] = [
   ['bar-dim', 'bar']
 ]
 
+// The rings that show where the keyboard is or which look is on, and what each is drawn over: [file, rule] of both.
+// The colors are read from those rules, so a ring that goes back to a color that fades is caught, and so is a new box.
+type Rule = [file: string, selector: string]
+const CARD: Rule[] = [['styles.css', '.approval'], ['completo.css', ':root[data-skin] .ticket,\n:root[data-skin] .conversation .ticket']]
+const RINGS: { ring: Rule; over: Rule[] }[] = [
+  { ring: ['styles.css', '.approval__title:focus-visible'], over: CARD },
+  { ring: ['styles.css', '.approval__notes:focus-visible'], over: CARD },
+  { ring: ['postgres-agents.css', '.agent-page__save .field__error:focus-visible'], over: [['postgres-agents.css', '.agent-page__save']] },
+  { ring: ['completo.css', ".looks__side .skins__one[aria-checked='true'] .skin-tile"], over: [['completo.css', ':root[data-skin] .form-modal.looks']] }
+]
+// The look's colors a rule paints a property with.
+function paintedWith([file, selector]: Rule, property: 'outline' | 'background'): string[] {
+  const [, rule, ...others] = readFileSync(join(import.meta.dirname, '..', 'src/renderer/src', file), 'utf-8').split(`\n${selector} {\n`)
+  expect(others, `${selector} is in ${file} once`).toStrictEqual([])
+  const value = new RegExp(`^  ${property}(?:-color)?: (?<value>[^;]+);`, 'mu').exec(rule?.split('\n}')[0] ?? '')?.groups?.value ?? ''
+  const names = [...value.matchAll(/var\(--(?<name>[\w-]+)\)/gu)].map((m) => m.groups!.name!)
+  expect(names, `${property} of ${selector} in ${file}`).not.toStrictEqual([])
+  return names
+}
+
 describe('the looks', () => {
   it('have the same colors each, none missing', () => {
     const names = Object.keys(colors('mata', 'light')).filter((k) => !k.startsWith('art-')).sort()
@@ -95,6 +115,27 @@ describe('the looks', () => {
           }
       }
     expect(weak).toEqual([])
+  })
+
+  it('show the ring of the keyboard and of the look that is on, on both sides', () => {
+    // All that skins.css has, so a look made later is measured too.
+    expect(new Set([...css.matchAll(/^\.skin-tile\[data-skin='(?<skin>[\w-]+)'\] \{/gmu)].map((m) => m.groups!.skin))).toStrictEqual(new Set(SKINS))
+    const pairs = RINGS.flatMap(({ ring, over }) => paintedWith(ring, 'outline').flatMap((line) => over.flatMap((box) => paintedWith(box, 'background')).map((under) => ({ line, of: ring[1], under }))))
+    const weak: string[] = []
+    for (const skin of SKINS) {
+      for (const side of ['light', 'dark'] as const) {
+        const c = colors(skin, side)
+        for (const { line, of, under } of pairs) {
+          expect(Object.keys(c), `${of} is in the look's colors`).toContain(line)
+          expect(Object.keys(c), `what ${of} is over is in the look's colors`).toContain(under)
+          const got = contrast(c[line]!, c[under]!)
+          if (!(got >= 3)) {
+            weak.push(`${skin} ${side}: ${of}, ${line} over ${under} ${got.toFixed(2)}`)
+          }
+        }
+      }
+    }
+    expect(weak).toStrictEqual([])
   })
 
   it('are a choice of each person, and only one of them', () => {

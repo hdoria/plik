@@ -1,13 +1,13 @@
 # Avisos com o app fechado, no PostgreSQL
 
-Cada pessoa escolhe, em cada aparelho, se quer ser avisada do que chega quando o app não está aberto. O aviso aparece na tela do celular ou do computador, como o de qualquer aplicativo, e um toque leva à conversa, no que acabou de chegar, e não onde a pessoa tinha parado de ler, ao documento que espera por ela ou a **Pra você**.
+Cada pessoa escolhe, em cada aparelho, se quer ser avisada do que chega quando o app não está aberto. O aviso aparece na tela do celular ou do computador, como o de qualquer aplicativo, e um toque leva à conversa, no que acabou de chegar, e não onde a pessoa tinha parado de ler, ao documento ou à proposta da wiki que espera por ela ou a **Pra você**.
 
 A escolha fica em **Pessoas e papéis**, no cartão **Avisos com o app fechado**, com três opções:
 
 | Opção | O que avisa |
 | --- | --- |
 | Tudo | Toda mensagem que a pessoa ainda não leu, e o que é para ela. |
-| O que é para mim | Pedido de aprovação, pergunta de um agente, menção, resposta em thread que ela acompanha, o que lhe escrevem numa conversa direta, seja pessoa ou agente, documento que espera a aprovação dela e, para quem administra, limite mensal de IA perto do fim. |
+| O que é para mim | Pedido de aprovação, pergunta de um agente, menção, resposta em thread que ela acompanha, o que lhe escrevem numa conversa direta, seja pessoa ou agente, documento que espera a aprovação dela e, para quem administra, proposta de mudança da wiki e limite mensal de IA perto do fim. |
 | Nada | Nenhum aviso. É como todo aparelho começa. |
 
 O navegador só pergunta se pode avisar quando a pessoa escolhe uma das duas primeiras.
@@ -25,9 +25,9 @@ Não é preciso conta, chave nem variável nova. O servidor precisa alcançar po
 
 ## O que sai do servidor
 
-O aviso diz o nome da instalação e uma frase pronta, no idioma do aparelho: "Mencionaram você", por exemplo. Nunca diz quem escreveu, em que canal nem o que escreveu, de um documento não diz o nome, a pasta nem quem mandou, e de um limite não diz de quem é nem quanto foi usado, porque a tela bloqueada é de quem passar por ela.
+O aviso diz o nome da instalação e uma frase pronta, no idioma do aparelho: "Mencionaram você", por exemplo. Nunca diz quem escreveu, em que canal nem o que escreveu, de um documento não diz o nome, a pasta nem quem mandou, de uma proposta da wiki não diz a página, a fonte nem quem propôs, e de um limite não diz de quem é nem quanto foi usado, porque a tela bloqueada é de quem passar por ela.
 
-O serviço do navegador entrega, mas não lê. A frase e o endereço da conversa, do documento ou da página, só com os códigos deles, vão cifrados para aquele aparelho (RFC 8291), sempre com o mesmo tamanho. O serviço fica sabendo que esta instalação avisou aquele aparelho, a que horas e com que urgência. Também percebe quando dois avisos são da mesma conversa, os dois de documentos ou os dois de limites, para um tomar o lugar do outro, mas não qual é a conversa nem que são de documentos ou de limites.
+O serviço do navegador entrega, mas não lê. A frase e o endereço da conversa, do documento, da proposta ou da página, só com os códigos deles, vão cifrados para aquele aparelho (RFC 8291), sempre com o mesmo tamanho. O serviço fica sabendo que esta instalação avisou aquele aparelho, a que horas e com que urgência. Também percebe quando dois avisos são da mesma conversa, os dois de documentos, os dois da wiki ou os dois de limites, para um tomar o lugar do outro, mas não qual é a conversa nem que são de documentos, da wiki ou de limites.
 
 A cada envio, o servidor diz ao serviço o endereço dele, para quem cuida do serviço saber de quem é: o de `TUCANO_URL` ou, sem ele, aquele em que atende. Quando só a própria máquina responde ali, como em `localhost`, não diz nenhum.
 
@@ -52,6 +52,16 @@ Numa pasta da equipe que [pede aprovação](postgres-documents.md#approval), o a
 - Todos os documentos ocupam um lugar só na tela, com o mais novo, e a troca não toca de novo: vinte arquivos mandados de uma vez não viram vinte toques. O toque abre o mais novo, e os outros estão em **Pra você**.
 - Se o documento já não estiver lá quando a pessoa tocar, abre a pasta em que ele estava ou, sem ela, a tela de Documentos, que diz que ele não está mais ali.
 
+### Proposta de mudança da wiki
+
+Uma [proposta de mudança](postgres-wiki-changes.md) só vale depois que o dono ou um administrador aprova. Quando ela nasce, eles são avisados, nas duas opções, menos quem a pediu.
+
+- Avisa a proposta feita a partir de uma fonte e a que alguém pede de novo depois de um conflito. Entrar em conflito não avisa: ela continua à espera, em **Pra você**.
+- A que já esperava não avisa quem vira administrador depois. Aparece em **Pra você**.
+- Todas as propostas ocupam um lugar só na tela, com a mais nova, e a troca não toca de novo: vinte fontes lidas de uma vez não viram vinte toques. O toque abre a mais nova na wiki, com as outras logo abaixo.
+- Se a proposta já foi decidida quando a pessoa tocar, abrem as que ainda esperam.
+- Quem está com a wiki aberta também é avisado: o servidor só sabe qual conversa cada página tem na tela.
+
 ### Limite de IA perto do fim
 
 Quando 80% de um [limite mensal de IA](postgres-reports.md#when-a-limit-is-near) já foi usado, ou quando um pedido não coube nele antes disso, o dono e os administradores são avisados, nas duas opções. Vale para o limite da instalação, de um agente ou de uma pessoa. Quem atingiu o próprio limite sem ter um desses papéis não recebe este aviso.
@@ -68,13 +78,13 @@ Quando os arquivos das conversas passam de 80% do [espaço da equipe](server.md#
 
 ## Quando para
 
-O registro do aparelho fica em `push_devices`, preso à chave com que ele entrou. O registro some na mesma transação em que a pessoa sai, [desconecta o aparelho](postgres-devices.md), é [suspensa](postgres-suspension.md) ou removida, e quando uma cópia é restaurada. Antes de cada envio, também numa nova tentativa, o servidor confere de novo se o registro ainda vale, se a mensagem continua lá e por ler e se a pessoa ainda lê a conversa. De um documento, confere se aquela versão continua à espera naquela pasta e se a pessoa ainda decide ali: decidido, na lixeira, apagado, com outra versão ou em outra pasta, o aviso não sai, e o que passou a esperar de novo tem o seu. De um limite, confere se a pessoa ainda administra, se não o dispensou e se ele ainda é o mesmo, no mesmo mês. Do espaço dos arquivos, confere se ela ainda administra, se não dispensou o aviso e se ele continua acima de 80%. O motivo também é o da hora: se o pedido de aprovação já foi decidido e a mensagem segue por ler, o aviso sai como o de uma mensagem comum. O que já foi entregue ao serviço do navegador não volta.
+O registro do aparelho fica em `push_devices`, preso à chave com que ele entrou. O registro some na mesma transação em que a pessoa sai, [desconecta o aparelho](postgres-devices.md), é [suspensa](postgres-suspension.md) ou removida, e quando uma cópia é restaurada. Antes de cada envio, também numa nova tentativa, o servidor confere de novo se o registro ainda vale, se a mensagem continua lá e por ler e se a pessoa ainda lê a conversa. De um documento, confere se aquela versão continua à espera naquela pasta e se a pessoa ainda decide ali: decidido, na lixeira, apagado, com outra versão ou em outra pasta, o aviso não sai, e o que passou a esperar de novo tem o seu. De uma proposta da wiki, confere se ela ainda espera, também em conflito, e se a pessoa ainda decide: aprovada, recusada ou com a fonte removida, o aviso não sai. De um limite, confere se a pessoa ainda administra, se não o dispensou e se ele ainda é o mesmo, no mesmo mês. Do espaço dos arquivos, confere se ela ainda administra, se não dispensou o aviso e se ele continua acima de 80%. O motivo também é o da hora: se o pedido de aprovação já foi decidido e a mensagem segue por ler, o aviso sai como o de uma mensagem comum. O que já foi entregue ao serviço do navegador não volta.
 
 Também apaga o registro o serviço que responde que aquele endereço não existe mais (404 ou 410), e quem entra com outra conta no mesmo navegador e liga os avisos. Se a nova pessoa não ligar, a página cancela a inscrição antiga ao abrir.
 
 ## Quando o serviço falha
 
-O envio acontece depois que a mensagem, com os arquivos dela, o documento ou a conta do mês foi gravada e não segura o chat, a resposta nem quem mandou o arquivo. Cada aviso tem até 3 tentativas, com 10 segundos cada, e espera o prazo que o serviço pedir, até 5 minutos. Quando o prazo vem como uma data, a espera se conta a partir da hora que o serviço põe na mesma resposta; a do servidor só vale se essa faltar ou não se ler. Um aviso mais novo que toma o lugar do que esperava respeita esse mesmo prazo. Se o motivo mudou enquanto ele esperava, vale o prazo pedido para o motivo novo, e ele não sai quando outro mais novo já vai por esse motivo. Quem cede o lugar não volta: se a mensagem mais nova for apagada, ou o motivo dela mudar, antes de o aviso sair, aquele aparelho não é avisado da antiga, que continua por ler no app. O mesmo vale entre dois documentos ou dois limites, e o que ficou sem aviso continua em **Pra você**. Os prazos contam o tempo passado, e acertar o relógio do servidor não os muda. Depois da última tentativa o aviso se perde, e a mensagem continua por ler no app.
+O envio acontece depois que a mensagem, com os arquivos dela, o documento, a proposta ou a conta do mês foi gravada e não segura o chat, a resposta, quem mandou o arquivo nem quem pediu a proposta. Cada aviso tem até 3 tentativas, com 10 segundos cada, e espera o prazo que o serviço pedir, até 5 minutos. Quando o prazo vem como uma data, a espera se conta a partir da hora que o serviço põe na mesma resposta; a do servidor só vale se essa faltar ou não se ler. Um aviso mais novo que toma o lugar do que esperava respeita esse mesmo prazo. Se o motivo mudou enquanto ele esperava, vale o prazo pedido para o motivo novo, e ele não sai quando outro mais novo já vai por esse motivo. Quem cede o lugar não volta: se a mensagem mais nova for apagada, ou o motivo dela mudar, antes de o aviso sair, aquele aparelho não é avisado da antiga, que continua por ler no app. O mesmo vale entre dois documentos, duas propostas ou dois limites, e o que ficou sem aviso continua em **Pra você**. Os prazos contam o tempo passado, e acertar o relógio do servidor não os muda. Depois da última tentativa o aviso se perde, e a mensagem continua por ler no app.
 
 São no máximo 8 envios ao mesmo tempo, na instalação toda, e 3 para o mesmo serviço. O que responde em até 2 segundos pode ter mais, até 6, enquanto sobrarem 2 vagas para os outros; se demora ou falha, volta a 3. Assim, um serviço que para de responder atrasa os próprios avisos, não os dos outros.
 
@@ -93,7 +103,7 @@ O log diz só que um serviço recusou, com o código da resposta. O endereço do
 
 ## O que ainda não avisa
 
-O aplicativo nativo do celular e o app de mesa não recebem estes avisos. As [propostas de mudança da wiki](postgres-wiki-changes.md) esperam na tela da wiki, sem aviso e sem aparecer em **Pra você**.
+O aplicativo nativo do celular e o app de mesa não recebem estes avisos.
 
 ## Testes
 
@@ -101,6 +111,7 @@ O aplicativo nativo do celular e o app de mesa não recebem estes avisos. As [pr
 - `test/postgres-push.test.ts`: quem é avisado, o que sai, cada jeito de um aparelho parar e o que deixa de valer entre duas tentativas, no PostgreSQL (`POSTGRES_PROOF=1`), com um serviço de mentira.
 - `test/push-worker.test.ts`: o que o `/sw.js` mostra e aonde o toque leva, com o app fechado e com a página aberta.
 - `test/postgres-document-approvals.test.ts`: de que arquivo se avisa e a quem, na hora em que ele passa a esperar.
+- `test/postgres-wiki-curation.test.ts`: de que proposta se avisa, só depois de gravada.
 - `test/postgres-ai-limit.test.ts`: de que limite se avisa, quando e uma vez só, também com chamadas ao mesmo tempo, e quem o vê e o dispensa. `test/postgres-limits-near-server.test.ts`: o mesmo no servidor montado.
 - `test/postgres-attachment-room-near.test.ts`: quando se avisa do espaço dos arquivos, uma vez a cada subida, e quem o vê e o dispensa.
 - `test/push-card-ui.test.tsx`: o cartão e o que a página faz ao abrir.

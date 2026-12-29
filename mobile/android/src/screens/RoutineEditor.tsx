@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, type ComponentRef } from 'react';
-import { Modal, Pressable, ScrollView, Text, View, useWindowDimensions, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
+import { Pressable, ScrollView, Text, View, useWindowDimensions, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { Refusal, useStore } from '../app/Store';
 import { deepEqual, type Routine } from '../core/Models';
 import { RoutineClock } from '../core/RoutineClock';
 import { RoutineDesk } from '../core/RoutineDesk';
 import { RoutineForm, newRoutine, type RoutineFields } from '../core/RoutineForm';
 import { L10n, t } from '../ui/L10n';
+import { Over } from '../ui/Over';
 import { Confirm } from '../ui/Scaffolds';
 import { alpha, body, display, useTheme } from '../ui/Theme';
 import { RoutineSources } from './RoutineSources';
@@ -291,7 +292,7 @@ function TimePickerDialog({ hour, minute, is24Hour, onTimeSet, onDismiss }: { ho
   const periods = dayPeriods();
   const pm = h >= 12;
   return (
-    <Modal visible transparent animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={onDismiss}>
+    <Over visible transparent animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={onDismiss}>
       <Pressable onPress={onDismiss} accessible={false} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.32)', alignItems: 'center', justifyContent: 'center' }}>
         <Pressable onPress={() => {}} accessible={false} style={{ width: Math.min(360, Math.max(280, width - 48)), backgroundColor: T.panel, borderRadius: 28, padding: 24 }}>
           <Text accessibilityRole="header" style={[body(14, 'semibold'), { color: T.text2 }]}>{t('Hora')}</Text>
@@ -329,7 +330,7 @@ function TimePickerDialog({ hour, minute, is24Hour, onTimeSet, onDismiss }: { ho
           </View>
         </Pressable>
       </Pressable>
-    </Modal>
+    </Over>
   );
 }
 

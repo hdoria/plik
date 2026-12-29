@@ -94,6 +94,7 @@ import {
   UNDO_HOURS,
   limitsNearCount,
   roomNearCount,
+  wikiWaitingCount,
   noticesToRead
 } from '../store'
 import { ActivityPane, AdminOnly, OpenInAppButton, PeoplePane } from './People'
@@ -126,6 +127,7 @@ import { ProposalForYou, useProposalsForYou } from './PostgresToolApprovals'
 import { NoticesToRead } from './InboxNotices'
 import { LimitsNear } from './LimitsNear'
 import { RoomNear } from './RoomNear'
+import { WikiWaiting } from './WikiWaiting'
 import { accountLabel, ApprovalCard, QuestionCard, questionDrafts, toolWords } from './Conversation'
 import { ProposalCard } from './Tuca'
 import { confirmDeleteAgent, confirmDialog, ContextMenu, type MenuItem, type MenuState } from './Dialogs'
@@ -2126,7 +2128,7 @@ export function InboxPage(): ReactNode {
   const gone = (inbox.answered ?? []).filter((q) => questionDrafts.get(q.id)?.trim() && !inbox.questions.some((x) => x.id === q.id))
   const questions = [...inbox.questions.map((q) => ({ q, done: false })), ...gone.map((q) => ({ q, done: true }))]
   const { close, decide, shown: tools, waits } = useProposalsForYou(inbox.toolProposals ?? [])
-  const nothing = tools.length + inbox.approvals.length + questions.length + proposals.length + (inbox.harness?.length ?? 0) + docsWaiting.length + docDates.length + limitsNearCount({ inbox }) + roomNearCount({ inbox }) + toRead === 0
+  const nothing = tools.length + inbox.approvals.length + questions.length + proposals.length + (inbox.harness?.length ?? 0) + docsWaiting.length + docDates.length + wikiWaitingCount({ inbox }) + limitsNearCount({ inbox }) + roomNearCount({ inbox }) + toRead === 0
   const where = (conversationId: string | undefined, agentId: string): string => {
     const conv = conversations.find((c) => c.id === conversationId)
     const who = agents.find((x) => x.id === agentId)?.name
@@ -2202,6 +2204,7 @@ export function InboxPage(): ReactNode {
         </>
       )}
       <DocInboxSections docs={docsWaiting} dates={docDates} />
+      <WikiWaiting />
       <LimitsNear />
       <RoomNear />
       <NoticesToRead />

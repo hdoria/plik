@@ -329,7 +329,7 @@ describe("a save of an agent whose page was left before the answer", () => {
     async (what, change, verdict, why) => {
       const words =
         why ??
-        `${what === "a channel" ? "#money: " : ""}${L("ui.rpc.noConfirmation")}`;
+        `${what === "a channel" ? "#money: " : ""}${L("ui.rpc.changeNotConfirmed")}`;
       verdicts = [verdict];
       await saveAndLeave(DESK, change);
       expect(notes()).toStrictEqual([]);

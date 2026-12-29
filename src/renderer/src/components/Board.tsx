@@ -162,6 +162,30 @@ const useCards = (read: ReadCards, open: string | null): Cards => {
   return next
 }
 
+// My to-dos. One saved from here is as the server answered it at once: the list on screen doesn't say so until it comes
+// back, and what is saved next, which always takes the title along, would put the old one over the new.
+interface Answers {
+  list: Task[] | null
+  tasks: Map<string, Task>
+}
+// Only over the list that was here when they came: a newer one knows better, also what another device wrote.
+const withAnswers = (list: Task[] | null, answers: Answers): Task[] =>
+  list && list === answers.list ? list.map((t) => answers.tasks.get(t.id) ?? t) : (list ?? NO_TASKS)
+function useTasks(): { tasks: Task[]; saved: (task: Task) => void; latest: (t: Task) => Task } {
+  const list = useStore((s) => s.tasks)
+  const [answers, setAnswers] = useState<Answers>({ list: null, tasks: new Map() })
+  // The same, for what goes on after a wait, before the page is drawn again.
+  const known = useRef(answers)
+  const saved = (task: Task): void => {
+    const { tasks } = getState()
+    known.current = { list: tasks, tasks: new Map([...(known.current.list === tasks ? known.current.tasks : []), [task.id, task]]) }
+    setAnswers(known.current)
+  }
+  // The to-do as it is by now. One that is gone stays as it was: the server says so when asked for it.
+  const latest = (t: Task): Task => withAnswers(getState().tasks, known.current).find((x) => x.id === t.id) ?? t
+  return { tasks: useMemo(() => withAnswers(list, answers), [list, answers]), saved, latest }
+}
+
 // The messages the cards are drawn from. Every agent at work changes them at each step, and no card shows a step:
 // only an open one does. With none open, they stay the ones on screen until something a card shows changes.
 function useCardMessages(steps: boolean): State['messages'] {
@@ -184,7 +208,7 @@ export function BoardPage(): ReactNode {
   const former = useStore((s) => s.former)
   const conversations = useStore((s) => s.conversations)
   const routines = useStore((s) => s.routines)
-  const tasks = useStore((s) => s.tasks) ?? NO_TASKS
+  const { tasks, saved, latest } = useTasks()
   const inbox = useInbox()
   const can = useCan()
   const pg = onPostgres()
@@ -222,7 +246,7 @@ export function BoardPage(): ReactNode {
   const [q, setQ] = useState('')
   const [pop, setPop] = useState<{ x: number; y: number; kind: 'pick' | 'help'; task?: string } | null>(null)
   const [preview, setPreview] = useState<string[] | null>(null) // the to-dos' order while one is dragged
-  const [moved, setMoved] = useState<Record<string, number>>({}) // a to-do's new place, until the list comes back
+  const [moved, setMoved] = useState<Record<string, { position: number }>>({}) // a to-do's new place, while it is being saved
   const [over, setOver] = useState<string | null>(null) // the column or agent a dragged to-do is over
   const root = useRef<HTMLDivElement>(null)
   const colsRef = useRef<HTMLDivElement>(null)
@@ -231,9 +255,8 @@ export function BoardPage(): ReactNode {
   const addRef = useRef<HTMLInputElement>(null)
   const searchRef = useRef<HTMLInputElement>(null)
 
-  useEffect(() => setMoved({}), [tasks])
   const sortedTasks = useMemo(() => {
-    const list = tasks.map((t) => (t.id in moved ? { ...t, position: moved[t.id]! } : t)).sort((a, b) => a.position - b.position || a.createdAt - b.createdAt)
+    const list = tasks.map((t) => ({ ...t, ...moved[t.id] })).sort((a, b) => a.position - b.position || a.createdAt - b.createdAt)
     return preview ? preview.map((id) => list.find((t) => t.id === id)!).filter(Boolean) : list
   }, [tasks, moved, preview])
   const now = minute * 60_000
@@ -318,10 +341,34 @@ export function BoardPage(): ReactNode {
   })
 
   // ---------- to-dos ----------
+  // What is on its way to the server for each to-do. One goes at a time: every save takes the title along, and two sent
+  // together may get there in any order, with the older one staying.
+  const sending = useRef(new Map<string, Promise<Task>>())
+  const send = async (task: Partial<Task> & { title: string }): Promise<Task> => {
+    const { id } = task
+    if (id === undefined) {
+      return await saveTaskOnce(task)
+    }
+    const before = sending.current.get(id)
+    const turn = (async () => {
+      if (before) {
+        await Promise.allSettled([before])
+      }
+      return await saveTaskOnce(task)
+    })()
+    sending.current.set(id, turn)
+    await Promise.allSettled([turn])
+    if (sending.current.get(id) === turn) {
+      sending.current.delete(id)
+    }
+    return await turn
+  }
   const save = async (task: Partial<Task> & { title: string }): Promise<Task | undefined> => {
     if (!canSave) return undefined
     try {
-      return await saveTaskOnce(task)
+      const kept = await send(task)
+      saved(kept)
+      return kept
     } catch (e) {
       // Leaving a field saves it, and so does the click that left it: refused twice, it is said once.
       const why = e instanceof Error ? e.message : L('ui.board.couldntSaveTheTask')
@@ -333,11 +380,27 @@ export function BoardPage(): ReactNode {
   }
   // An open to-do keeps what was written in it: it closes, gives way to another card or lets a to-do start once its
   // words are saved, and stays open, with them, when they couldn't be.
-  const leaveTask = useRef<(() => Promise<Task | undefined>) | null>(null)
-  // This to-do once the open one was left, with the words just saved if it is the open one. Nothing if they weren't.
-  const leftAs = async (t: Task): Promise<Task | undefined> => {
-    const left = leaveTask.current ? await leaveTask.current() : t
-    return left && left.id !== t.id ? t : left
+  const leaveTask = useRef<Leave | null>(null)
+  // This to-do as it is once the open one was left, whichever that is. Nothing if its words couldn't be saved.
+  const leftAs = async (t: Task): Promise<Task | undefined> => (!leaveTask.current || (await leaveTask.current.words()) ? latest(t) : undefined)
+  // What is being changed in each to-do, with a drop or in the open one: `went` once all of it was saved.
+  const changes = useRef(new Map<string, Promise<{ kept: Task | undefined; went: boolean }>>())
+  // A change is saved with the to-do's title. In the open one it waits for the words written there, and changes nothing
+  // when they couldn't be saved. The changes of a to-do go one at a time, so the last is the one that stays.
+  const change = async (t: Task, to: (now: Task) => Partial<Task> & { title: string }): Promise<Task | undefined> => {
+    const before = changes.current.get(t.id)
+    const turn = (async () => {
+      const last = await before
+      const left = leaveTask.current?.id === t.id ? await leftAs(t) : latest(t)
+      const kept = left && (await save(to(left)))
+      return { kept, went: last?.went !== false && kept !== undefined }
+    })()
+    changes.current.set(t.id, turn)
+    const { kept } = await turn
+    if (changes.current.get(t.id) === turn) {
+      changes.current.delete(t.id)
+    }
+    return kept
   }
   // One start per to-do at a time, from the press on, also while the open one is saved: a second click, key or drop
   // meanwhile does nothing.
@@ -350,6 +413,11 @@ export function BoardPage(): ReactNode {
     startingRef.current.add(asked.id)
     setStarting(new Set(startingRef.current))
     try {
+      // Changed just before, it starts with that, or not at all when any of it couldn't be saved.
+      const changed = await changes.current.get(asked.id)
+      if (changed?.went === false) {
+        return
+      }
       const kept = await leftAs(asked)
       const t = kept && who !== undefined ? await save({ id: kept.id, title: kept.title, agentId: who }) : kept
       if (!t || !canStart) return
@@ -401,11 +469,19 @@ export function BoardPage(): ReactNode {
   }
 
   // ---------- dragging a to-do: to Fazendo starts it, onto an agent gives it, within A fazer moves it ----------
-  const drag = useRef<{ id: string; el: HTMLElement; x0: number; y0: number; on: boolean; dx: number; dy: number; clone?: HTMLElement } | null>(null)
+  const drag = useRef<{ id: string; el: HTMLElement; x0: number; y0: number; on: boolean; dx: number; dy: number; order: string[]; clone?: HTMLElement } | null>(null)
   const justDragged = useRef(false)
   const onTaskDown = (e: ReactPointerEvent, t: Task): void => {
     if (e.button !== 0 || (e.target as HTMLElement).closest('button')) return
-    drag.current = { id: t.id, el: e.currentTarget as HTMLElement, x0: e.clientX, y0: e.clientY, on: false, dx: 0, dy: 0 }
+    drag.current = { id: t.id, el: e.currentTarget as HTMLElement, x0: e.clientX, y0: e.clientY, on: false, dx: 0, dy: 0, order: [] }
+  }
+  // Its new place shows from the drop on. Once saved, the to-do has it by itself; if it couldn't be, it goes back. Let go
+  // somewhere else meanwhile, it stays there.
+  const place = async (t: Task, position: number): Promise<void> => {
+    const there = { position }
+    setMoved((m) => ({ ...m, [t.id]: there }))
+    await change(t, ({ id, title }) => ({ id, title, position }))
+    setMoved((m) => (m[t.id] === there ? Object.fromEntries(Object.entries(m).filter(([id]) => id !== t.id)) : m))
   }
   useEffect(() => {
     const target = (x: number, y: number): { who?: string; col?: string; el: Element | null } => {
@@ -429,7 +505,8 @@ export function BoardPage(): ReactNode {
         clone.animate([{ transform: 'rotate(0) scale(1)' }, { transform: 'rotate(2deg) scale(1.04)' }], { duration: 220, fill: 'forwards', easing: 'cubic-bezier(.22,1.2,.36,1)' })
         d.clone = clone
         d.el.classList.add('ghost')
-        setPreview(sortedTasks.map((t) => t.id))
+        d.order = sortedTasks.map((t) => t.id)
+        setPreview(d.order)
       }
       d.clone!.style.left = `${e.clientX - d.dx}px`
       d.clone!.style.top = `${e.clientY - d.dy}px`
@@ -441,12 +518,13 @@ export function BoardPage(): ReactNode {
           const r = o.getBoundingClientRect()
           return e.clientY < r.top + r.height / 2
         })
-        setPreview((p) => {
-          const list = (p ?? sortedTasks.map((t) => t.id)).filter((x) => x !== d.id)
-          const at = after ? list.indexOf(after.dataset.card!.slice(2)) : list.length
-          const next = [...list.slice(0, at), d.id, ...list.slice(at)]
-          return p && p.join() === next.join() ? p : next
-        })
+        const list = d.order.filter((x) => x !== d.id)
+        const at = after ? list.indexOf(after.dataset.card!.slice(2)) : list.length
+        const next = [...list.slice(0, at), d.id, ...list.slice(at)]
+        if (d.order.join() !== next.join()) {
+          d.order = next
+          setPreview(next)
+        }
       }
     }
     const up = (e: PointerEvent): void => {
@@ -456,8 +534,7 @@ export function BoardPage(): ReactNode {
       justDragged.current = true
       setTimeout(() => (justDragged.current = false), 60)
       const { who, col } = target(e.clientX, e.clientY)
-      const t = tasks.find((x) => x.id === d.id)
-      const order = preview
+      const t = sortedTasks.find((x) => x.id === d.id)
       setOver(null)
       const land = (): void => {
         d.clone?.remove()
@@ -467,7 +544,7 @@ export function BoardPage(): ReactNode {
       if (!t) return land()
       if (who && canSave) {
         land()
-        void save(assignTask(t, who, t.conversationId ? convs.get(t.conversationId) : undefined)).then((x) => x && toast(L('ui.board.itsTheirsNow', { hasName: !!agents.get(who)?.name, name: agents.get(who)?.name ? agents.get(who)!.name : undefined, name2: agents.get(who)?.name, hasName2: agents.get(who)?.name != null })))
+        void change(t, (left) => assignTask(left, who, left.conversationId ? convs.get(left.conversationId) : undefined)).then((x) => x && toast(L('ui.board.itsTheirsNow', { hasName: !!agents.get(who)?.name, name: agents.get(who)?.name ? agents.get(who)!.name : undefined, name2: agents.get(who)?.name, hasName2: agents.get(who)?.name != null })))
         return
       }
       if (col === 'doing' && canStart) {
@@ -476,19 +553,14 @@ export function BoardPage(): ReactNode {
         return
       }
       // Within A fazer: its new place, between its neighbours.
-      setPreview((p) => {
-        const list = p ?? order ?? []
-        const i = list.indexOf(t.id)
-        const pos = (id: string | undefined): number | undefined => (id ? sortedTasks.find((x) => x.id === id)?.position : undefined)
-        const before = pos(list[i - 1])
-        const after = pos(list[i + 1])
-        const position = before !== undefined && after !== undefined ? (before + after) / 2 : before !== undefined ? before + 1 : after !== undefined ? after - 1 : t.position
-        if (position !== t.position && canSave) {
-          setMoved((m) => ({ ...m, [t.id]: position }))
-          void save({ id: t.id, title: t.title, position })
-        }
-        return p
-      })
+      const i = d.order.indexOf(t.id)
+      const pos = (id: string | undefined): number | undefined => (id ? sortedTasks.find((x) => x.id === id)?.position : undefined)
+      const before = pos(d.order[i - 1])
+      const after = pos(d.order[i + 1])
+      const position = before !== undefined && after !== undefined ? (before + after) / 2 : before !== undefined ? before + 1 : after !== undefined ? after - 1 : t.position
+      if (position !== t.position && canSave) {
+        void place(t, position)
+      }
       const home = root.current?.querySelector<HTMLElement>(`[data-card="t:${t.id}"]`)?.getBoundingClientRect()
       if (home && d.clone) {
         d.clone.animate([{ left: d.clone.style.left, top: d.clone.style.top, transform: 'rotate(2deg) scale(1.04)' }, { left: `${home.left}px`, top: `${home.top}px`, transform: 'none' }], { duration: 280, easing: 'cubic-bezier(.22,1.2,.36,1)' }).onfinish = land
@@ -506,7 +578,7 @@ export function BoardPage(): ReactNode {
   const away = (then: () => void): void => {
     const leave = open?.startsWith('t:') ? leaveTask.current : null
     if (!leave) return then()
-    void leave().then((ok) => ok && then())
+    void leave.words().then((ok) => ok && then())
   }
   const closeOpen = (): void => away(() => setOpen(null))
   // A click beside the cards leaves the keyboard on none of them, also when what it closed was saved first.
@@ -812,7 +884,7 @@ export function BoardPage(): ReactNode {
           void start(t)
         }
       } : undefined} />}
-      {openTask && <TaskPanel key={openTask.id} t={openTask} team={team} conversations={conversations} leave={leaveTask} canSave={canSave} canStart={canStart} {...(agentsOff === undefined ? {} : { agentsOff })} starting={starting.has(openTask.id)} onClose={() => setOpen(null)} save={save} onStart={(t) => void start(t)} onRemove={serves('removeTask') ? async (t) => {
+      {openTask && <TaskPanel key={openTask.id} t={openTask} team={team} conversations={conversations} leave={leaveTask} canSave={canSave} canStart={canStart} {...(agentsOff === undefined ? {} : { agentsOff })} starting={starting.has(openTask.id)} onClose={() => setOpen(null)} save={save} change={(to) => void change(openTask, to)} onStart={(t) => void start(t)} onRemove={serves('removeTask') ? async (t) => {
         setOpen(null)
         await call('removeTask', { id: t.id }).catch((e: unknown) => toast(e instanceof Error && e.message ? e.message : L('ui.board.couldntDeleteTheTask')))
       } : undefined} />}
@@ -1304,9 +1376,17 @@ function CardPanel({ c, ctx, onNav, onClose, onAgain }: { c: BoardCard; ctx: Ctx
 
 // ---------- a to-do, being written ----------
 
-function TaskPanel({ t, team, conversations, leave, canSave, canStart, agentsOff, starting, onClose, save, onStart, onRemove }: { t: Task; team: Agent[]; conversations: Conversation[]; leave: RefObject<(() => Promise<Task | undefined>) | null>; canSave: boolean; canStart: boolean; agentsOff?: string; starting: boolean; onClose: () => void; save: (t: Partial<Task> & { title: string }) => Promise<Task | undefined>; onStart: (t: Task) => void; onRemove?: (t: Task) => void }): ReactNode {
+// How the board leaves the open one: `words` saves what was written in it, and answers nothing when it couldn't.
+interface Leave {
+  id: string
+  words: () => Promise<Task | undefined>
+}
+
+function TaskPanel({ t, team, conversations, leave, canSave, canStart, agentsOff, starting, onClose, save, change, onStart, onRemove }: { t: Task; team: Agent[]; conversations: Conversation[]; leave: RefObject<Leave | null>; canSave: boolean; canStart: boolean; agentsOff?: string; starting: boolean; onClose: () => void; save: (t: Partial<Task> & { title: string }) => Promise<Task | undefined>; change: (to: (now: Task) => Partial<Task> & { title: string }) => void; onStart: (t: Task) => void; onRemove?: (t: Task) => void }): ReactNode {
   const [title, setTitle] = useState(t.title)
   const [notes, setNotes] = useState(t.notes ?? '')
+  // As it is, while it starts or when nothing can be saved.
+  const fixed = !canSave || starting
   const a = t.agentId ? team.find((x) => x.id === t.agentId) : undefined
   const places = conversations.filter((c) => takesTask(c, t.agentId))
   // A destination the person no longer reads, set aside or without the agent: said so, never shown as the DM it isn't.
@@ -1316,19 +1396,16 @@ function TaskPanel({ t, team, conversations, leave, canSave, canStart, agentsOff
   // The words as last saved, and the save on its way: a blur and a close right after it save them once.
   const kept = useRef({ title: t.title, notes: t.notes ?? '' })
   const saving = useRef<{ title: string; notes: string; done: Promise<Task | undefined> } | null>(null)
-  // What was saved from here: the list may not say so yet.
-  const savedHere = useRef<{ title: string; notes: string } | null>(null)
   const words = async (): Promise<Task | undefined> => {
     // An empty title keeps the saved one, or the one on its way.
     const tt = title.trim() || (saving.current ?? kept.current).title
     // Words that went back to the saved ones are saved again when others are on their way.
-    if (!saving.current && tt === kept.current.title && notes === kept.current.notes) return { ...t, ...savedHere.current }
+    if (!saving.current && tt === kept.current.title && notes === kept.current.notes) return t
     if (!canSave) return undefined
     if (saving.current && saving.current.title === tt && saving.current.notes === notes) return saving.current.done
     const done = save({ id: t.id, title: tt, notes }).then((x) => {
       if (x) {
         kept.current = { title: tt, notes }
-        savedHere.current = kept.current
       }
       if (saving.current?.done === done) saving.current = null
       return x
@@ -1346,7 +1423,7 @@ function TaskPanel({ t, team, conversations, leave, canSave, canStart, agentsOff
   useLayoutEffect(() => {
     newest.current = words
   })
-  useImperativeHandle(leave, () => left)
+  useImperativeHandle(leave, () => ({ id: t.id, words: left }))
   const close = (): void => void words().then((x) => x && onClose())
   return (
     <aside className="bd-side" role="dialog" aria-label={t.title}>
@@ -1359,16 +1436,16 @@ function TaskPanel({ t, team, conversations, leave, canSave, canStart, agentsOff
           <button className="bd-icon-btn" onClick={close} aria-label={L('ui.board.close')}>✕</button>
         </div>
         <div className="bd-form">
-          <input className="title-in" value={title} maxLength={MAX_TASK_TITLE} readOnly={!canSave || starting} onChange={(e) => setTitle(e.target.value)} onBlur={() => void words()} aria-label={L('ui.board.title')} />
+          <input className="title-in" value={title} maxLength={MAX_TASK_TITLE} readOnly={fixed} onChange={(e) => setTitle(e.target.value)} onBlur={() => void words()} aria-label={L('ui.board.title')} />
           <label>
             {L('ui.board.detailsForTheAgent')}
-            <textarea value={notes} maxLength={MAX_TASK_NOTES} readOnly={!canSave || starting} onChange={(e) => setNotes(e.target.value)} onBlur={() => void words()} placeholder={L('ui.board.includeContextCompletion')} />
+            <textarea value={notes} maxLength={MAX_TASK_NOTES} readOnly={fixed} onChange={(e) => setNotes(e.target.value)} onBlur={() => void words()} placeholder={L('ui.board.includeContextCompletion')} />
           </label>
           <label>
             {L('ui.board.whoDoesIt2')}
             <span className="bd-pick">
               {team.map((x) => (
-                <button key={x.id} type="button" aria-pressed={t.agentId === x.id} disabled={!canSave} onClick={() => void save(assignTask({ ...t, title: title.trim() || t.title }, x.id, conversations.find((c) => c.id === t.conversationId)))}>
+                <button key={x.id} type="button" aria-pressed={t.agentId === x.id} disabled={fixed} onClick={() => { change((now) => assignTask(now, x.id, conversations.find((c) => c.id === now.conversationId))) }}>
                   <AgentAvatar agent={x} size={22} />{x.name}
                 </button>
               ))}
@@ -1378,7 +1455,10 @@ function TaskPanel({ t, team, conversations, leave, canSave, canStart, agentsOff
             {/* Where it goes: a channel the agent is in, or its DM. */}
             <label>
               {L('ui.board.where')}
-              <select value={t.conversationId ?? ''} disabled={!canSave} onChange={(e) => void save({ id: t.id, title: title.trim() || t.title, conversationId: e.target.value })}>
+              <select value={t.conversationId ?? ''} disabled={fixed} onChange={(e) => {
+                const conversationId = e.target.value
+                change((now) => ({ id: now.id, title: now.title, conversationId }))
+              }}>
                 <option value="">{a ? L('ui.board.dmWithName', { name: a.name }) : 'DM'}</option>
                 {lost && <option value={t.conversationId} disabled>{L('ui.board.channelUnavailable')}</option>}
                 {places.map((c) => <option key={c.id} value={c.id}>#{c.name}</option>)}
@@ -1386,9 +1466,9 @@ function TaskPanel({ t, team, conversations, leave, canSave, canStart, agentsOff
             </label>
             <label>
               {L('ui.board.due')}
-              <input type="date" value={dueValue} disabled={!canSave} onChange={(e) => {
+              <input type="date" value={dueValue} disabled={fixed} onChange={(e) => {
                 const [y, m, d] = e.target.value.split('-').map(Number)
-                void save({ id: t.id, title: title.trim() || t.title, dueAt: y && m && d ? new Date(y, m - 1, d, 12).getTime() : 0 })
+                change((now) => ({ id: now.id, title: now.title, dueAt: y && m && d ? new Date(y, m - 1, d, 12).getTime() : 0 }))
               }} />
             </label>
           </div>
