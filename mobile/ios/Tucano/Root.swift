@@ -145,16 +145,16 @@ struct RootView: View {
         // meant for the app's own bar, which floats in the same place.
         ZStack {
             place(0) { stack(0) { TodayScreen(openConversation: $openFromToday) } }
-            place(1) { stack(1) { ChatsScreen() } }
-            place(2) { stack(2) { TeamScreen() } }
-            place(3) { stack(3) { MoreScreen(switchServer: switchServer) } }
+            place(1) { stack(1) { ChatsScreen().lineNotice(at: .bottom) } }
+            place(2) { stack(2) { TeamScreen().lineNotice(at: .bottom) } }
+            place(3) { stack(3) { MoreScreen(switchServer: switchServer).lineNotice(at: .bottom) } }
         }
         .tint(Theme.accent)
         .environment(store)
         .background { GeometryReader { g in Color.clear.onAppear { bottomSafe = g.safeAreaInsets.bottom }.onChange(of: g.safeAreaInsets.bottom) { bottomSafe = $1 } }.ignoresSafeArea(.keyboard) }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboard = true }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboard = false }
-        .overlay(alignment: .top) { status }
+        .overlay(alignment: .top) { if store.phase == .signedOut { AccessGoneBanner(server: store.server, reconnect: switchServer) } }
         .overlay(alignment: .top) {
             if let n = store.notice {
                 Label(n, systemImage: "checkmark.circle.fill").font(.footnote.weight(.semibold)).foregroundStyle(Theme.good)
@@ -265,7 +265,7 @@ struct RootView: View {
                 .navigationDestination(for: Route.self) { route in
                     // On pushed screens too, so another tab (or this one's top) is a tap away, from
                     // anywhere; not on a conversation, where the composer sits.
-                    destination(route, i)
+                    destination(route)
                         .safeAreaInset(edge: .bottom, spacing: 0) { bar(shown: !keyboard && !route.isConversation) }
                 }
         }
@@ -299,8 +299,12 @@ struct RootView: View {
         }
     }
 
-    @ViewBuilder private func destination(_ route: Route, _ i: Int) -> some View {
-        if let area = route.area, !store.has(area) { NotServed() } else { screen(route) }
+    @ViewBuilder private func destination(_ route: Route) -> some View {
+        if let area = route.area, !store.has(area) {
+            NotServed().lineNotice(at: .bottom)
+        } else {
+            screen(route).lineNotice(at: route.hasOwnBottom ? nil : .bottom)
+        }
     }
 
     @ViewBuilder private func screen(_ route: Route) -> some View {
@@ -329,31 +333,6 @@ struct RootView: View {
         case .wikiSchema: WikiSchemaScreen()
         case .wikiHistory(let t): WikiHistoryScreen(title: t)
         }
-    }
-
-    @ViewBuilder private var status: some View {
-        switch store.phase {
-        case .connecting where store.agents.isEmpty:
-            Label("Conectando ao seu servidor…", systemImage: "antenna.radiowaves.left.and.right").banner()
-        case .offline where store.server.pin != nil:
-            // A Tucano on a computer at home: only on its Wi-Fi, with the computer on.
-            Label("Longe do computador: só no Wi-Fi de casa. Se ele mudou de rede, leia o QR de novo.", systemImage: "wifi.exclamationmark").banner(Theme.warn)
-        case .offline:
-            Label("Sem conexão: tentando de novo", systemImage: "wifi.exclamationmark").banner(Theme.warn)
-        case .signedOut:
-            AccessGoneBanner(server: store.server, reconnect: switchServer)
-        default: EmptyView()
-        }
-    }
-}
-
-private extension View {
-    func banner(_ color: Color = Theme.text2) -> some View {
-        self.font(.footnote.weight(.semibold)).foregroundStyle(color)
-            .padding(.horizontal, 14).padding(.vertical, 8)
-            .background(.regularMaterial, in: Capsule())
-            .padding(.top, 4)
-            .transition(.move(edge: .top).combined(with: .opacity))
     }
 }
 
@@ -598,7 +577,7 @@ struct FullTucano: View {
     var body: some View {
         ServerWebView(server: server, onOpenWindow: { preview = $0 }, onDownloaded: { shared = $0 })
             .ignoresSafeArea(edges: .bottom)
-            .navigationTitle(server.name).navigationBarTitleDisplayMode(.inline)
+            .sheetTitle(server.name)
             .sheet(item: $preview) { url in
                 NavigationStack {
                     ServerWebView(server: server, start: url)

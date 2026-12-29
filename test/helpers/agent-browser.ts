@@ -233,6 +233,11 @@ const MADE: Record<string, (said: string) => string> = {
   // Says it so that a cut falls in the middle of it.
   "/welcome-cut": (password) =>
     `<title>-${password.repeat(200)}</title><p>-${password.repeat(3000)}</p><button>-${password.repeat(200)}</button>`,
+  // Says a password over and over, and then the end, in which a cut falls 20 on.
+  "/cut-after": (end) => {
+    const words = `${"hunter2xyz".repeat(48)}${end}`;
+    return `<title>${words}</title><p>${"hunter2xyz".repeat(1998)}${end}</p><input role="${words}" aria-label="${words}" value="${words}">`;
+  },
   "/within": (page) => `<iframe src="${page}"></iframe>`,
 };
 

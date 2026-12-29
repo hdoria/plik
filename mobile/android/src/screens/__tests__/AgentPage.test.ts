@@ -1,12 +1,14 @@
 import { createElement as h, type ReactElement } from 'react'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { Agent, Conversation, Routine } from '../../core/Models'
+import { L10n } from '../../ui/L10n'
 import { followsFinger } from '../../ui/Standing'
 import { ChannelSettings, MemberPicker, NewChannelSheet } from '../Channels'
+import { ActivityFeed } from '../ActivityFeed'
 import { AgentScreen, RoutinesScreen } from '../Team'
 import { clearScreen, onScreen, type Piece } from './onScreen'
 
-const phone = vi.hoisted(() => ({ store: {} as Record<string, unknown>, shown: true }))
+const phone = vi.hoisted(() => ({ store: {} as Record<string, unknown>, shown: true, uses24hours: false }))
 const named = vi.hoisted(() => (...names: string[]) => Object.fromEntries(names.map((name) => [name, name])))
 // The pictures are required, not imported: Metro makes a number of each.
 vi.hoisted(() => {
@@ -18,16 +20,19 @@ vi.mock('react-native', () => ({ ...named('ActivityIndicator', 'FlatList', 'Pres
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) }))
 vi.mock('react-native-svg', () => ({ default: 'Svg', Rect: 'Rect' }))
 vi.mock('expo-image', () => named('Image'))
+vi.mock('expo-localization', () => ({
+  getLocales: () => [{ languageCode: 'pt', languageTag: 'pt-BR' }],
+  getCalendars: () => [{ uses24hourClock: phone.uses24hours }],
+}))
+vi.mock('../../app/Brand', () => ({ useBrandName: () => 'Tucano' }))
 vi.mock('../../app/Nav', () => ({ Route: {}, useNav: () => ({ back: () => {} }), useTabShown: () => phone.shown }))
 vi.mock('../../app/Store', () => ({ Refusal: class {}, useStore: () => phone.store, useStoreRef: () => phone.store }))
 vi.mock('../../ui/Avatars', () => named('DrawnAgent'))
 vi.mock('../../ui/Components', () => named('AgentFace'))
 vi.mock('../../ui/Design', () => ({ ...named('GroupLabel', 'Icon', 'IconTile', 'WorkingRing'), Icons: { AutoMirrored: { Rounded: {} } } }))
-vi.mock('../../ui/L10n', () => ({ L10n: { locale: 'pt-BR' }, t: (x: string, ...args: unknown[]) => args.reduce<string>((text, a) => text.replace('%@', String(a)), x) }))
 vi.mock('../../ui/Presence', () => ({ Presence: { isWorking: () => false }, feminine: () => false, presence: () => ({ kind: 'free' }) }))
 vi.mock('../../ui/Scaffolds', () => ({ ...named('Confirm', 'Empty', 'Screen', 'Sheet'), TopBar: ({ actions }: { actions: ReactElement }) => actions }))
 vi.mock('../../ui/Theme', () => ({ alpha: () => '', body: () => ({}), display: () => ({}), useTheme: () => ({ agent: () => '', agentSoft: () => '', agentText: () => '' }) }))
-vi.mock('../../ui/When', () => ({ When: { ago: () => '' } }))
 vi.mock('../AgentEditor', () => ({ ...named('AgentEditor'), effortName: (x: string) => x }))
 vi.mock('../AgentMemories', () => named('AgentMemoriesOf'))
 vi.mock('../AgentTransfer', () => named('AgentExport', 'AgentImport'))
@@ -50,6 +55,7 @@ beforeEach(() => {
   clearScreen()
   offer = null
   phone.shown = true
+  L10n.setLanguage('pt')
   phone.store = {
     get agents() { return team }, get team() { return team }, agent: (id: string) => team.find((a) => a.id === id) ?? null,
     agentsOff: null, offers: () => offer, releases: () => false, serves: () => true, exportsAgents: false, isAdmin: false,
@@ -302,6 +308,24 @@ test.each([
   expect(said()).toContain(now)
   phone.store.agentsOff = null
   expect(said()).not.toContain(now)
+})
+
+test.each([
+  ['pt', false, '2:15 PM', 'Próxima:'],
+  ['en', true, '14:15', 'Next:'],
+] as const)('Today and Routines agree on the next run with %s and a 24-hour clock of %s', (language, uses24hours, time, next) => {
+  L10n.setLanguage(language)
+  phone.uses24hours = uses24hours
+  const routine = Routine.decode({ id: 'r', name: 'Check orders', enabled: true, nextAt: new Date(2027, 0, 10, 14, 15).getTime() })
+  Object.assign(phone.store, {
+    routines: [routine], upcomingRoutines: [routine], working: [], isAsking: () => false,
+    conversation: () => null, agent: () => null, canEdit: () => false, runs: () => false,
+  })
+  const visible = (view: ReactElement): string => words(onScreen(view)).join(' ').replace(/\s+/g, ' ')
+  expect(visible(h(ActivityFeed))).toContain(time)
+  const list = visible(h(RoutinesScreen))
+  expect(list).toContain(next)
+  expect(list).toContain(time)
 })
 
 test('a routine asked to run has its button off until the answer comes, a tap on it opens nothing, and the others stay as they are', () => {
