@@ -16,6 +16,7 @@ import { callTool, fakeEngine } from '../src/core/engines/fake'
 import type { Engine } from '../src/core/engines/types'
 import { Gateway, textResult } from '../src/core/gateway'
 import { Runner } from '../src/core/runs'
+import { latch } from './helpers/latch'
 
 const ready = { installed: true, loggedIn: true }
 
@@ -25,12 +26,15 @@ let settings: Settings
 let events: CoreEvent[]
 
 // Two commands at once, as an engine with parallel tool calls sends them; then one more.
-function parallel(id: EngineId): Engine {
+function parallel(id: EngineId, releaseFirst: () => void): Engine {
   return {
     id,
     async *run(turn) {
       if (turn.mcpUrl) {
-        await Promise.all([callTool(turn.mcpUrl, 'bash', { command: 'git worktree list' }), callTool(turn.mcpUrl, 'bash', { command: 'ls -la build' })])
+        await Promise.all([
+          callTool(turn.mcpUrl, 'bash', { command: 'git worktree list' }).finally(releaseFirst),
+          callTool(turn.mcpUrl, 'bash', { command: 'ls -la build' }).finally(releaseFirst)
+        ])
         await callTool(turn.mcpUrl, 'bash', { command: 'echo ok' })
       }
       yield { type: 'text', delta: 'feito' }
@@ -39,19 +43,23 @@ function parallel(id: EngineId): Engine {
   }
 }
 
-// The first command takes longer than the second, so they overlap and end apart.
-const computers = {
-  call: async (_a: unknown, _name: string, args: Record<string, unknown>) => {
-    const command = String(args['command'])
-    await new Promise((ok) => setTimeout(ok, command.startsWith('git') ? 80 : 20))
-    return { result: textResult(formatExec({ code: 0, stdout: 'one\ntwo', stderr: '' }, 10)) }
-  }
-}
-
 async function run(engine: EngineId, modelId: string): Promise<Step[]> {
   db.saveAgent({ id: 'theo', name: 'Theo', handle: 'theo', role: '', color: 'sky', instructions: '', modelId, effort: 'low', limit: 1_000_000, used: 0, grants: {}, memory: 'auto', computer: true, computerKind: 'mac', archived: false })
   db.createConversation({ id: 'dm', kind: 'dm', name: 'theo', members: ['theo'] })
-  const engines = Object.fromEntries((['claude', 'codex', 'opencode', 'pi', 'antigravity', 'cursor'] as EngineId[]).map((e) => [e, e === engine ? parallel(e) : fakeEngine(e)])) as Record<EngineId, Engine>
+  // Either request can reach the computer first. Hold that one until the engine has
+  // received the other reply, even if the second connection takes a while to open.
+  const finished = latch()
+  let first = true
+  const computers = {
+    call: async () => {
+      if (first) {
+        first = false
+        await finished.opened
+      }
+      return { result: textResult(formatExec({ code: 0, stdout: 'one\ntwo', stderr: '' }, 10)) }
+    }
+  }
+  const engines = Object.fromEntries((['claude', 'codex', 'opencode', 'pi', 'antigravity', 'cursor'] as EngineId[]).map((e) => [e, e === engine ? parallel(e, finished.open) : fakeEngine(e)])) as Record<EngineId, Engine>
   const runner = new Runner({ db, engines, settings: async () => settings, emit: (e) => events.push(e), workDir: mkdtempSync(join(tmpdir(), 'pt-w-')), gateway, computers })
   await runner.send('dm', 'confere o worktree')
   await runner.idle()

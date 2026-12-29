@@ -44894,15 +44894,6 @@
     "curly": {
       "count": 1
     },
-    "no-promise-executor-return": {
-      "count": 1
-    },
-    "promise/param-names": {
-      "count": 1
-    },
-    "typescript/dot-notation": {
-      "count": 1
-    },
     "typescript/no-confusing-void-expression": {
       "count": 2
     },
@@ -44919,7 +44910,7 @@
       "count": 1
     },
     "typescript/strict-void-return": {
-      "count": 2
+      "count": 1
     },
     "unicorn/import-style": {
       "count": 1
