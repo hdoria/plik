@@ -18,6 +18,7 @@ import {
 import type { SettingsPageId } from "../src/renderer/src/settings-structure";
 import { inLang, L } from "../src/shared/lang";
 import type { Lang } from "../src/shared/lang";
+import { closeBrowser } from "./helpers/close-browser";
 
 // Where the app's components are drawn, to be measured in the browser as they come out.
 const dom = parseHTML("<!doctype html><html><body></body></html>");
@@ -87,7 +88,7 @@ const browser = await launch();
 vi.setConfig({ hookTimeout: 30_000, testTimeout: 30_000 });
 
 afterAll(async () => {
-  await browser?.close();
+  await closeBrowser(browser);
 });
 
 const LINES = Array.from({ length: 60 }, (_, line) => `Line ${line}`);
