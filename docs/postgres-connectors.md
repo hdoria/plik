@@ -31,7 +31,7 @@ A sign-in at the service's page works once, for the person who started it, withi
 `connectService` takes a `clientId`, the id that the page gives each request, with up to 100 visible characters. The same request sent again with the same id connects nothing more, also when both arrive together. It answers with the connector that the first one made. The receipt stays in `made_receipts` for 7 days ([made-once.ts](../src/core/postgres/made-once.ts)). It is written with the connector, so a request that failed leaves none.
 
 - The server checks first that the person still manages connectors, with the refusal of any other request. Then comes the receipt, and only then the allowed destinations, the limit of connectors and the name. Whoever lost that access hears nothing of what was connected.
-- The service isn't asked again. While the first request is still with the service, the same one waits for it. If the first ends in a refusal, the second tries by itself.
+- The service isn't asked again. While the first request is still with the service, the same one waits for it. If the first ends in a refusal, the second tries by itself. When several wait for it, nothing promises which one tries next, and only one is ever connected.
 - The key is part of the request, like the service, its address, its name and the way to sign in. The same id with any of these changed is refused. The page sends a corrected key as another request, so the service is always asked about it.
 - A connector renamed meanwhile keeps its new name. One connected again with another key keeps that key: the older request doesn't put its own back.
 - One that was removed isn't connected again. The refusal has the code `not-found`, and what the page sends next is another request.
