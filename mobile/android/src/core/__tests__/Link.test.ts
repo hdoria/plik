@@ -375,6 +375,52 @@ describe('LinkTests', { timeout: 30_000 }, () => {
     events.cancel()
   })
 
+  test('what is asked as the line ends goes on the next one', async () => {
+    const s = await server()
+    let held = 0
+    const keeping: Http = { ...fetchHttp, stream: async (r) => ({ ...(await fetchHttp.stream(r)), held: () => held }) }
+    const l = new Link(s.origin, s.token, null, Link.OPENING, keeping)
+    // Asked at once by whoever hears what ended the line.
+    let asked: Promise<JSON | null> | undefined
+    const stop = l.incoming((i) => {
+      if (i.kind === 'hello' && i.client === 'c1') {
+        held = Link.HELD + 1
+        s.push('c1', 'event: ping\ndata: \n\n')
+      }
+      if (i.kind === 'ping') {
+        held = 0
+        asked = l.call('markRead')
+      }
+    })
+    while (asked === undefined) await delay(10)
+    expect(await asked).toEqual({ ok: true })
+    expect(s.calls.map(([c]) => c)).toEqual(['c2'])
+    stop()
+  })
+
+  test('only a state that came counts as the start of a line', async () => {
+    const s = await server()
+    let held = 0
+    const keeping: Http = { ...fetchHttp, stream: async (r) => ({ ...(await fetchHttp.stream(r)), held: () => held }) }
+    const l = new Link(s.origin, s.token, null, Link.OPENING, keeping)
+    const events = l.incoming()
+    expect(await next(events)).toEqual({ kind: 'hello', client: 'c1' })
+    s.answer = () => '"error":"busy"'
+    expect(await failure(l.call('snapshot'))).toBeInstanceOf(Link.Failure.Refused)
+    expect(await next(events)).toEqual({ kind: 'synced' })
+    s.answer = () => '"result":{"ok":true}'
+    held = Link.HELD + 1
+    expect(await l.call('snapshot')).toEqual({ ok: true })
+    expect(await next(events)).toEqual({ kind: 'synced' })
+    s.push('c1', 'event: ping\ndata: \n\n')
+    expect(await next(events)).toEqual({ kind: 'ping' })
+    s.push('c1', 'event: ping\ndata: \n\n')
+    expect(await next(events)).toEqual({ kind: 'ping' })
+    expect(s.opens).toBe(1)
+    l.stop()
+    events.cancel()
+  })
+
   test('coming back, a line is taken for dead after more than a moment away or a beat without a word', () => {
     expect(Link.stale(0, 3)).toBe(false)
     expect(Link.stale(4, 24)).toBe(false)

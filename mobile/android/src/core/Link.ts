@@ -377,9 +377,11 @@ export class Link {
             else d.resolve(incoming.result)
           }
           if (this.snapshots.delete(incoming.id)) {
-            if (incoming.error === null) this.served = Served.of(incoming.result)
+            if (incoming.error === null) {
+              this.served = Served.of(incoming.result)
+              base ??= response.held?.() ?? 0
+            }
             this.channel?.trySend({ kind: 'synced' })
-            base ??= response.held?.() ?? 0
           }
           break
         }
@@ -407,7 +409,11 @@ export class Link {
       // line is alive, and that what was asked is on its way.
       if (buffer.length >= LARGE && g === this.generation) this.heard = this.movedAt = now()
       // The platform holds too much of this line: it ends here, where nothing is cut, and run() opens another.
-      if (whole && buffer.length === 0 && this.waiting.size === 0 && (response.held?.() ?? 0) - (base ?? 0) > Link.HELD) return
+      if (whole && buffer.length === 0 && this.waiting.size === 0 && (response.held?.() ?? 0) - (base ?? 0) > Link.HELD) {
+        // What is asked from now on waits for that one: on this line, its answer would never come.
+        if (this.current(g)) this.client = null
+        return
+      }
     }
   }
 
