@@ -35,6 +35,13 @@ struct ApprovalsTests {
         #expect(try reply(Self.unavailable, inside: #""alsoTells":"everyone","#).held(paused: true) == nil)
     }
 
+    @Test("is another to the ones around it as it is held and as it is free again")
+    func around() throws {
+        let (free, held) = (try reply(), try reply(Self.unavailable))
+        #expect(Set([free.standsAs(paused: false), free.standsAs(paused: true), held.standsAs(paused: false)]).count == 3)
+        #expect(try reply(#""draft":"So far","#).standsAs(paused: false) == free.standsAs(paused: false))
+    }
+
     @Test("the book says how the one on an older card is by now, held or free again")
     func book() throws {
         let free = try reply()
@@ -64,7 +71,8 @@ struct ApprovalsTests {
         #"{"id":"c","kind":"channel","name":"team",\#(more)"members":\#(members),"people":[{"id":"me","since":\#(since)}]}"#
     }
     private func moves(_ event: String, agents: [String] = [Self.agent], conversations: [String] = [Self.channel()]) throws -> Bool {
-        let e = try #require(Event.decode(read(event)))
+        let told: JSON = try read(event)
+        let e = try #require(Event.decode(told))
         return e.movesApprovals(try agents.map { try read($0) }, try conversations.map { try read($0) })
     }
 
@@ -74,7 +82,8 @@ struct ApprovalsTests {
     func moved(_ event: String) throws { #expect(try moves(event)) }
 
     @Test("may have changed with who answers in a channel, or reads it", arguments: [
-        Self.channel(#""answers":"auto","#), Self.channel(#""lead":"a","#), Self.channel(members: "[]"), Self.channel(since: 2), Self.channel(#""archived":true,"#),
+        ApprovalsTests.channel(#""answers":"auto","#), ApprovalsTests.channel(#""lead":"a","#), ApprovalsTests.channel(members: "[]"),
+        ApprovalsTests.channel(since: 2), ApprovalsTests.channel(#""archived":true,"#),
     ])
     func movedThere(_ channel: String) throws { #expect(try moves(#"{"type":"conversation","conversation":\#(channel)}"#)) }
 
@@ -86,7 +95,7 @@ struct ApprovalsTests {
     }
 
     @Test("not with a message, another name, a reply's news or a pause, which this phone hears by itself", arguments: [
-        #"{"type":"conversation","conversation":\#(Self.channel(#""unread":3,"#))}"#,
+        #"{"type":"conversation","conversation":\#(ApprovalsTests.channel(#""unread":3,"#))}"#,
         #"{"type":"agent","agent":{"id":"a","name":"Bia","used":4}}"#,
         #"{"type":"agent_draft","conversationId":"c","replyId":"r","draft":"So far"}"#,
         #"{"type":"agent_replies","conversationId":"c","replies":[]}"#,

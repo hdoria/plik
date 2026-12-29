@@ -94,6 +94,10 @@ public struct AgentReply: Decodable, Identifiable, Hashable, Sendable {
         return paused ? .paused : nil
     }
 
+    /// What the ones it is in a list with are told of it, for their taps (Standing.swift): held or free again, it grows or
+    /// shrinks, and moves the ones below.
+    public func standsAs(paused: Bool) -> String { "\(id) \(held(paused: paused)?.rawValue ?? "")" }
+
     public var choosing: Bool { picked == "choosing" }
     public var going: Bool { !leadOut && (status == "pending" || status == "running") }
 

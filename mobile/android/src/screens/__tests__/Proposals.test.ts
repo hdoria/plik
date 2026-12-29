@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import type { JSON as Json } from '../../core/Models'
 import { cardOf, type OwnTexts } from '../../core/Proposals'
 import { AgentReply } from '../../core/Replies'
+import { ApprovalsScreen } from '../Approvals'
 import { ChatProposal, Proposal } from '../Proposals'
 import { clearScreen, onScreen, type Piece } from './onScreen'
 
@@ -19,12 +20,12 @@ vi.mock('react-native', () => ({
   Platform: { OS: 'android' }, ScrollView: 'ScrollView', Text: 'Text', View: 'View', useWindowDimensions: () => ({ height: 800 }),
 }))
 const shown = vi.hoisted(() => ({ now: true }))
-vi.mock('../../app/Nav', () => ({ useTabShown: () => shown.now }))
+vi.mock('../../app/Nav', () => ({ useNav: () => ({ back: () => {} }), useTabShown: () => shown.now }))
 vi.mock('../../app/Store', () => ({ Refusal, useStore: () => phone.store, useStoreRef: () => phone.store }))
 vi.mock('../../ui/Components', () => ({ AgentFace: 'AgentFace' }))
-vi.mock('../../ui/Design', () => ({ QuietButton: 'QuietButton', SoftButton: 'SoftButton' }))
+vi.mock('../../ui/Design', () => ({ QuietButton: 'QuietButton', SoftButton: 'SoftButton', card: () => ({}) }))
 vi.mock('../../ui/L10n', () => ({ L10n: { locale: 'en' }, t: (x: string) => x }))
-vi.mock('../../ui/Scaffolds', () => ({ Sheet: 'Sheet' }))
+vi.mock('../../ui/Scaffolds', () => ({ Screen: 'Screen', Sheet: 'Sheet' }))
 vi.mock('../../ui/Theme', () => ({ body: () => ({}), useTheme: () => ({}) }))
 vi.mock('../TeamKit', () => ({
   FormColumn: 'FormColumn', FormError: 'FormError', FormField: 'FormField', FormSection: 'FormSection', FormSheet: 'FormSheet',
@@ -72,7 +73,7 @@ beforeEach(() => {
   const keep = (all: Map<string, OwnTexts>) => (id: string, texts: OwnTexts | null) => void (texts === null ? all.delete(id) : all.set(id, texts))
   phone.store = {
     agent: () => null, isDeciding: () => false, serverZone: 'UTC',
-    proposals: () => waiting, endedProposal: () => null, showsEnds: () => () => {}, sawProposal: () => {},
+    proposals: () => waiting, endedProposal: () => null, endedProposals: () => [], showsEnds: () => () => {}, sawProposal: () => {},
     wordsOver: (id: string) => used.get(id) ?? null, writeOver: keep(used),
     wordsTyped: (id: string) => typed.get(id) ?? null, typeOver: keep(typed),
     decideProposal: decided,
@@ -375,6 +376,23 @@ describe('one that can only be refused for now', () => {
     expect(decided).not.toHaveBeenCalled()
     await tap(list, title, 1)
     expect(decided).toHaveBeenCalledTimes(1)
+  })
+
+  test('a tap decides nothing of the one below, which went up or down with it', async () => {
+    const approvals: Place = () => h(ApprovalsScreen)
+    const below = free(SHORT, 'below')
+    waiting = [free(SHORT, 'over'), below]
+    onScreen(approvals())
+    now += 600
+    for (const over of [held(SHORT, 'over'), free(SHORT, 'over')]) {
+      decided.mockClear()
+      onScreen(approvals())
+      waiting = [over, below]
+      await tap(approvals, 'Aprovar', 599)
+      expect(decided).not.toHaveBeenCalled()
+      await tap(approvals, 'Aprovar', 1)
+      expect(decided).toHaveBeenCalledWith(below, true, null)
+    }
   })
 
   test('says why to who hears the screen as it takes the place of the buttons: once, however many cards', () => {

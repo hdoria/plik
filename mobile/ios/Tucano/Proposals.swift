@@ -209,6 +209,7 @@ struct ProposalView: View {
     var onDecided: () -> Void = {}
     @Environment(Store.self) private var store
     @Environment(\.tabShown) private var tabShown
+    @State private var inSight = false // not under another screen of the tab
     @State private var opened: Opened?
     @State private var editing = false
     @State private var refused: String?
@@ -296,8 +297,9 @@ struct ProposalView: View {
 
     /// It came in place of a button. On a card that comes with it, it is read as the rest of the card.
     private func sayHeld(_ held: Held?) {
-        guard let held, tabShown, heldSaid.first(held, at: ProcessInfo.processInfo.systemUptime) else { return }
-        say(held.words)
+        guard let held, tabShown, inSight, heldSaid.first(held, at: ProcessInfo.processInfo.systemUptime) else { return }
+        // After what is being said, as of the same pause over the field (Paused.swift), and not in place of it.
+        UIAccessibility.post(notification: .announcement, argument: NSAttributedString(string: held.words, attributes: [.accessibilitySpeechQueueAnnouncement: true]))
     }
 
     @ViewBuilder private func actions(_ p: ToolProposal, _ shown: ToolProposal, _ texts: [String: String], held: Held?, approve: Bool, open: @escaping () -> Void) -> some View {
@@ -310,6 +312,8 @@ struct ProposalView: View {
                 Button("Ver e aprovar", action: open).accessibilityLabel(named(String(localized: "Ver e aprovar"), shown)).buttonStyle(SoftButtonStyle(color: Theme.action, text: .white))
             }
         }
+        .onAppear { inSight = true }
+        .onDisappear { inSight = false }
         .onChange(of: held) { sayHeld(held) }
         if held != nil, !approve { whole(shown, open: open) }
         if held == nil, !p.editableTexts.isEmpty { Button("Editar o texto") { editing = true }.accessibilityLabel(named(String(localized: "Editar o texto"), shown)).buttonStyle(.quiet) }

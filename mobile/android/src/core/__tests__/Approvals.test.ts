@@ -32,6 +32,12 @@ describe('a proposal that waits', () => {
     expect(reply({ approvalUnavailable: true }, inside).held(true)).toBeNull()
   })
 
+  test('is another to the ones around it as it is held and as it is free again', () => {
+    const [free, held] = [reply(), reply({ approvalUnavailable: true })]
+    expect(new Set([free.standsAs(false), free.standsAs(true), held.standsAs(false)]).size).toBe(3)
+    expect(reply({ draft: 'So far' }).standsAs(false)).toBe(free.standsAs(false))
+  })
+
   test('goes on held with other words of its reply', () => {
     expect(reply({ approvalUnavailable: true, draft: 'So' }).with({ draft: 'So far' }).held(false)).toBe('changed')
   })

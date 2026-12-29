@@ -100,6 +100,11 @@ export class AgentReply {
     return paused ? 'paused' : null
   }
 
+  /** What the ones it is in a list with are told of it, for their taps (Standing.ts): held or free again, it grows or shrinks, and moves the ones below. */
+  standsAs(paused: boolean): string {
+    return `${this.id} ${this.held(paused) ?? ''}`
+  }
+
   get choosing(): boolean {
     return this.picked === 'choosing'
   }
