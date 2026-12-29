@@ -42,6 +42,8 @@ export const SCREEN_PROGRAMS = [
   // The screen reads its keyboard with these two, and is given its own with
   // the second.
   "/usr/bin/dash",
+  // What the windows say of themselves goes by these two (bus.ts).
+  "/usr/bin/dbus-daemon",
   "/usr/bin/icesh",
   "/usr/bin/xkbcomp",
   "/usr/bin/xmodmap",
@@ -49,6 +51,7 @@ export const SCREEN_PROGRAMS = [
   "/usr/bin/xsel",
   "/usr/bin/xset",
   "/usr/bin/xsetroot",
+  "/usr/libexec/at-spi2-registryd",
 ] as const;
 
 // The screen's keyboard (letters.ts).

@@ -1,11 +1,14 @@
-// The two lines to a desktop (docs/adr/0021): one gives pictures, the other
-// takes acts. Each request says the turn it is of, and one of a turn that is
-// over gets nothing and does nothing.
+// The lines to a desktop (docs/adr/0021): one gives pictures, one takes a
+// person's acts, and one is an agent's, which reads and acts in words. Each
+// request says the turn it is of, and one of a turn that is over gets nothing
+// and does nothing.
 import type { Duplex } from "node:stream";
 
 import { firstLine, isRecord, isTurn, lineOf } from "../protocol.ts";
 import { askingOf, stepsOf } from "./acts.ts";
 import type { Step } from "./acts.ts";
+import { agentAsk } from "./agent.ts";
+import type { AgentAsk, Answer } from "./agent.ts";
 import type { Turns } from "./passing.ts";
 import type { Picture, Pictures } from "./picture.ts";
 
@@ -15,6 +18,8 @@ const STILL_MS = 20_000;
 const REQUEST = 16_000;
 
 export interface Desktop {
+  // Nothing: the turn was over first.
+  agent: (ask: AgentAsk, goes: () => boolean) => Promise<Answer | undefined>;
   // Whether all of it was done. It stops as soon as `goes` says no.
   do: (steps: readonly Step[], goes: () => boolean) => Promise<boolean>;
   pictures: Pick<Pictures, "after">;
@@ -128,11 +133,39 @@ const handsOf =
     }
   };
 
+const agentOf =
+  (desktop: Desktop, turns: Pick<Turns, "is">): Line =>
+  async (link) => {
+    await each(link, async (asked) => {
+      const asking = agentAsk(asked);
+      if (asking === undefined) {
+        await say(link, INVALID);
+        return;
+      }
+      const { ask, turn } = asking;
+      // One who hung up won't hear what came of it, so no more of it is done.
+      const goes = (): boolean => turns.is(turn) && !link.destroyed;
+      try {
+        const answer = await desktop.agent(ask, goes);
+        if (answer === undefined || !goes()) {
+          await say(link, OLD);
+          return;
+        }
+        const { did, ...what } = answer;
+        const said = Buffer.from(JSON.stringify(what));
+        await say(link, { did, ok: true, size: said.length, turn }, said);
+      } catch {
+        await say(link, BROKEN);
+      }
+    });
+  };
+
 export const linesOf = (
   desktop: Desktop,
   turns: Pick<Turns, "is">
 ): ReadonlyMap<string, Line> =>
   new Map([
+    ["agent", agentOf(desktop, turns)],
     ["hands", handsOf(desktop, turns)],
     ["screen", screenOf(desktop, turns)],
   ]);
