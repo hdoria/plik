@@ -2,8 +2,9 @@ import { createHash } from 'node:crypto'
 import { type IncomingMessage, type Server, type ServerResponse, createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterEach, describe, expect, test } from 'vitest'
-import { fetchHttp } from '../Http'
+import { type Http, fetchHttp } from '../Http'
 import { delay, L } from '../L'
+import { LineWait } from '../LineWait'
 import { Channel, Link } from '../Link'
 import { Artifact, type JSON, Skill, Snapshot, encodeJSON, obj, parseJSON, plain } from '../Models'
 import { Pin } from '../Pin'
@@ -333,6 +334,43 @@ describe('LinkTests', { timeout: 30_000 }, () => {
       ['c2', '{"conversationId":"conv-1"}'],
       ['c2', '{"conversationId":null}'],
     ])
+    l.stop()
+    events.cancel()
+  })
+
+  test('a line the platform keeps whole is opened again past the limit, where nothing is cut', async () => {
+    const s = await server()
+    // React Native's side: how much of the line it says it still holds.
+    let held = 0
+    const keeping: Http = { ...fetchHttp, stream: async (r) => ({ ...(await fetchHttp.stream(r)), held: () => held }) }
+    const l = new Link(s.origin, s.token, null, Link.OPENING, keeping)
+    const events = l.incoming()
+    expect(await next(events)).toEqual({ kind: 'hello', client: 'c1' })
+    // The snapshot a line starts with is bigger than the limit by itself: the line stays.
+    held = Link.HELD + 1
+    expect(await l.call('snapshot')).toEqual({ ok: true })
+    expect(await next(events)).toEqual({ kind: 'synced' })
+    s.push('c1', 'event: ping\ndata: \n\n')
+    expect(await next(events)).toEqual({ kind: 'ping' })
+    // Past the limit since then, with an answer still to come: the line stays.
+    s.answer = () => null
+    const pulled = l.call('snapshot')
+    while (s.calls.length < 2) await delay(10)
+    held += Link.HELD + 1
+    s.push('c1', 'event: ping\ndata: \n\n')
+    expect(await next(events)).toEqual({ kind: 'ping' })
+    // The answer came whole, with the start of the next event behind it: the line still stays.
+    s.push('c1', 'data: {"id":2,"result":{"ok":true}}\n\nevent: pi')
+    expect(await pulled).toEqual({ ok: true })
+    expect(await next(events)).toEqual({ kind: 'synced' })
+    s.push('c1', 'ng\n')
+    await delay(50)
+    // That event ended too: only now the line ends, and another opens. At once, as the line lasted (LineWait).
+    await delay(LineWait.SHORTEST * 1000 + 100)
+    s.push('c1', 'data: \n\n')
+    expect(await next(events)).toEqual({ kind: 'ping' })
+    expect(await next(events)).toEqual({ kind: 'hello', client: 'c2' })
+    expect(s.opens).toBe(2)
     l.stop()
     events.cancel()
   })
