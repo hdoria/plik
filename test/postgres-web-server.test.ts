@@ -536,7 +536,10 @@ describe.skipIf(!PROOF)('the web server on PostgreSQL', () => {
     const given = /data-page="(?<version>[\w-]+)"/u.exec(page)?.groups?.version
     await expect(opensWith('Mozilla/5.0')).resolves.toBe(`event: page\ndata: ${given}\n\nevent: hello\ndata: its id`)
     await expect(opensWith('okhttp/4.12.0')).resolves.toBe('event: hello\ndata: its id')
-    const stranger = await fetch(at(server, '/'))
+    // As a browser asks for it: that is the page to sign in, not the bare refusal.
+    const stranger = await fetch(at(server, '/'), { headers: { accept: 'text/html' } })
+    expect(stranger.status).toBe(401)
+    expect(stranger.headers.get('content-type')).toMatch(/^text\/html/u)
     await expect(stranger.text()).resolves.not.toContain('data-page')
     // File routes require a session and reveal nothing about an unknown id.
     const NONE = '00000000-0000-0000-0000-000000000000'
