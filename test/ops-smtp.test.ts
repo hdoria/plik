@@ -158,16 +158,20 @@ test.each([
   }
 );
 
-test("a certificate made for another name is refused", async () => {
-  const smtp = await fake({ starttls: true, tls: PAIR });
-  // Another way to write 127.0.0.1, which the certificate doesn't have.
-  const other = { ca: PAIR.cert, host: "127.1" };
-  const error = await why(send(smtp.port, "starttls", other));
-  expect(error.message).toMatch(
-    /securing the connection: ERR_TLS_CERT_ALTNAME_INVALID$/u
-  );
-  expect(smtp.heard).toStrictEqual(["EHLO [127.0.0.1]", "STARTTLS"]);
-});
+// The commands are for Linux and macOS, where this address reaches 127.0.0.1.
+// The certificate, from an authority that is known here, doesn't have it.
+test.skipIf(process.platform === "win32")(
+  "a certificate made for another host is refused",
+  async () => {
+    const smtp = await fake({ starttls: true, tls: PAIR });
+    const other = { ca: PAIR.cert, host: "::ffff:127.0.0.1" };
+    const error = await why(send(smtp.port, "starttls", other));
+    expect(error.message).toMatch(
+      /securing the connection: ERR_TLS_CERT_ALTNAME_INVALID$/u
+    );
+    expect(smtp.heard).toStrictEqual(["EHLO [127.0.0.1]", "STARTTLS"]);
+  }
+);
 
 test("what was said before TLS counts for nothing", async () => {
   const smtp = await scripted(["220 hi", "250 STARTTLS", "220 go\r\n250 AUTH"]);
@@ -255,7 +259,7 @@ test("the last answer may take longer, and nothing goes on without end", async (
     said === "250 taken" ? 1500 : 0
   );
   await send(slow.port, "none", { stepMs: 1000 });
-  expect(slow.heard.at(8)).toMatch(/^Date: /u);
+  expect(slow.heard.at(7)).toMatch(/^Date: /u);
   // The email is there, and nobody knows whether it was taken.
   const mute = await scripted([...talk, ...rest]);
   const lost = await why(send(mute.port, "none", { stepMs: 200 }));
