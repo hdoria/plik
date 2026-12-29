@@ -183,15 +183,20 @@ The questions before connecting to a server or forgetting one, and the notices a
 ### An Enter held down in the menu
 
 A menu takes an item as Enter goes down. The questions of **Connect with the copied link** and of a server in **Forget a
-server** open at once, with **Cancel** already chosen, and an Enter still down presses it by itself. On Linux and Windows that
-no doesn't count (`src/main/menu-key.ts`): the question comes back once the key is let go.
+server** don't wait for the key, open with **Cancel** already chosen, and an Enter still down presses it by itself. On Linux
+and Windows that no doesn't count (`src/main/menu-key.ts`): the question comes back once the key is let go.
 
 - Chromium doesn't tell the app that an Enter was let go when it went down in the menu. What the app hears is the key repeating
-  on one of its pages, once the question is gone: within 0.2 s of the answer, it is the menu's key. An Enter pressed anew takes
-  longer than that to repeat, so its no counts.
-- Until 0.2 s go by with no repeat, the page gets none of them, or they would press whatever has the focus there.
+  on a page of any of its windows, once the question is gone: within 0.2 s of the answer, it is the menu's key. An Enter
+  pressed anew takes longer than that to repeat, so its no counts. On Windows the time is 0.45 s: at its slowest, a key there
+  repeats each 0.4 s.
+- On Linux a button counts 0.25 s after its key goes down, so a key let go right after its first repeat answers and is then
+  heard nowhere. There, the first no that a button gives in the first second of the question brings it back too. Esc counts at
+  once: Linux tells it apart from the button. On Windows a key let go between its first two repeats, 0.03 s apart as it comes,
+  still answers.
+- Until that time goes by with no repeat, the page gets none of them, or they would press whatever has the focus there.
 - A key that is never let go ends the question 10 s after it chose the item.
-- The notice that nothing copied connects comes back too.
+- The notice that what was copied is not a link comes back too.
 - A click doesn't go through any of this. Nor does a Mac, where Enter doesn't press a button that is also the one to cancel.
 
 ### The server's name

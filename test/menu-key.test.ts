@@ -16,6 +16,7 @@ import { latch } from "./helpers/latch";
 
 const ELECTRON = "electron";
 interface Asks {
+  cancelId?: number;
   defaultId?: number;
   message: string;
 }
@@ -30,7 +31,8 @@ class Page extends EventEmitter {
   loadURL = vi.fn<() => Promise<void>>().mockResolvedValue();
   setWindowOpenHandler = vi.fn<() => void>();
 }
-const { showMessageBox, signOut, views } = vi.hoisted(() => ({
+const { pages, showMessageBox, signOut, views } = vi.hoisted(() => ({
+  pages: vi.fn<() => unknown[]>(),
   showMessageBox: vi.fn<(...given: unknown[]) => Promise<unknown>>(),
   signOut: vi.fn<(origin: string, key: string) => Promise<boolean>>(),
   views: [] as unknown[],
@@ -55,6 +57,7 @@ vi.doMock(ELECTRON, () => ({
       setPermissionRequestHandler: nothing,
     }),
   },
+  webContents: { getAllWebContents: pages },
 }));
 vi.mock(import("../src/main/said-name"), () => ({
   saidName: async () => await Promise.resolve("Somewhere"),
@@ -70,8 +73,13 @@ const [YES, NO] = [0, 1];
 // What a key held down takes to repeat, and then between two repeats.
 const FIRST = 500;
 const NEXT = 33;
-// With nothing heard for that long, the key was let go.
-const QUIET = 200;
+// With nothing heard for that long, the key was let go. Windows can be set to
+// repeat a key each 0.4 s.
+const quiet = (): number => (process.platform === "win32" ? 450 : 200);
+const slowest = (): number => (process.platform === "win32" ? 400 : NEXT);
+// The shortest time from an Enter that answers to its first repeat, as the
+// systems come: GTK answers with it 0.25 s after it goes down.
+const anew = (): number => (process.platform === "win32" ? 500 : 250);
 const MOST = 10_000;
 // What Electron says of who chose an item: anything but a mouse button is an
 // accelerator to it.
@@ -128,22 +136,26 @@ const passes = async (ms: number): Promise<void> => {
   await vi.advanceTimersByTimeAsync(ms);
 };
 // A key held down is heard again. Whether the page never gets it.
-const again = async (on: Page, key = "Enter"): Promise<boolean> => {
+const again = async (
+  on: Page,
+  key = "Enter",
+  isAutoRepeat = true
+): Promise<boolean> => {
   const preventDefault = vi.fn<() => void>();
   on.emit(
     "before-input-event",
     { preventDefault },
-    { isAutoRepeat: true, key, type: "keyDown" }
+    { isAutoRepeat, key, type: "keyDown" }
   );
   await passes(0);
   return preventDefault.mock.calls.length > 0;
 };
 // The same, for that long. Whether the page got none of it.
-const holds = async (on: Page, ms: number): Promise<boolean> => {
+const holds = async (on: Page, ms: number, each = NEXT): Promise<boolean> => {
   let isKept = true;
-  for (let at = 0; at < ms; at += NEXT) {
+  for (let at = 0; at < ms; at += each) {
     // oxlint-disable-next-line no-await-in-loop -- one after the other
-    await passes(NEXT);
+    await passes(each);
     // oxlint-disable-next-line no-await-in-loop -- one after the other
     isKept = (await again(on)) && isKept;
   }
@@ -152,6 +164,10 @@ const holds = async (on: Page, ms: number): Promise<boolean> => {
 const answers = async (response: number): Promise<void> => {
   dialogs.at(-1)?.answer(response);
   await passes(0);
+};
+// Esc, or the question's window closed.
+const givesUp = async (): Promise<void> => {
+  await answers(dialogs.at(-1)?.cancelId ?? 0);
 };
 const messages = (): string[] => dialogs.map(({ message }) => message);
 const listeners = (on = page): number => on.listenerCount("before-input-event");
@@ -172,6 +188,7 @@ beforeEach(() => {
   dialogs = [];
   page = new Page();
   views.length = 0;
+  pages.mockReset().mockImplementation(() => [page, ...views]);
   invited.mockReset().mockResolvedValue();
   signOut.mockReset().mockResolvedValue(true);
   showMessageBox.mockReset().mockImplementation(async (...given) => {
@@ -192,6 +209,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   runOn(system);
+  vi.unstubAllGlobals();
   vi.useRealTimers();
   rmSync(dir, { force: true, recursive: true });
 });
@@ -225,7 +243,7 @@ describe.each(onEach(["linux", "win32"]))(
       await answers(NO);
       // Held still, and no page gets it.
       await expect(holds(page, 1100)).resolves.toBeTruthy();
-      await passes(QUIET - 1);
+      await passes(quiet() - 1);
       expect(messages()).toStrictEqual([asks]);
       await passes(1);
       expect(messages()).toStrictEqual([asks, asks]);
@@ -243,11 +261,11 @@ describe.each(onEach(["linux", "win32"]))(
       await answers(NO);
       await holds(page, 300);
       // The computer is slow, and the key seems let go.
-      await passes(QUIET);
+      await passes(quiet());
       expect(messages()).toHaveLength(2);
       await answers(NO);
       await holds(page, 300);
-      await passes(QUIET);
+      await passes(quiet());
       expect(messages()).toStrictEqual([asks, asks, asks]);
     });
 
@@ -259,28 +277,77 @@ describe.each(onEach(["linux", "win32"]))(
       await passes(0);
       expect(messages()).toStrictEqual([asks]);
       expect(listeners()).toBe(0);
+      await passes(by === BY_KEY ? 1000 : 0);
       await answers(NO);
-      await passes(QUIET);
+      // Only the key has to be listened for.
+      expect(listeners()).toBe(by === BY_KEY ? 1 : 0);
+      await passes(quiet());
       expect(listeners()).toBe(0);
       await passes(MOST);
       expect(messages()).toStrictEqual([asks]);
+    });
+
+    it("comes back with the key at the slowest it repeats", async () => {
+      choose(servers(), item, BY_KEY);
+      await passes(FIRST);
+      await answers(NO);
+      await expect(holds(page, 2000, slowest())).resolves.toBeTruthy();
+      expect(messages()).toStrictEqual([asks]);
+      await passes(quiet());
+      expect(messages()).toStrictEqual([asks, asks]);
+    });
+
+    it("comes back the same with a window of a server's file in front", async () => {
+      const file = new Page();
+      pages.mockImplementation(() => [page, file]);
+      choose(servers(), item, BY_KEY);
+      await passes(FIRST);
+      await answers(NO);
+      await expect(holds(file, 1100)).resolves.toBeTruthy();
+      await passes(quiet());
+      expect(messages()).toStrictEqual([asks, asks]);
+      expect(listeners(file)).toBe(0);
     });
 
     it("takes the no of another Enter, also one held down", async () => {
       choose(servers(), item, BY_KEY);
       await passes(2000);
       await answers(NO);
-      // The shortest time that Windows waits before a key repeats.
-      await passes(250);
+      await passes(anew());
       await expect(again(page)).resolves.toBeFalsy();
       await passes(MOST);
       expect(messages()).toStrictEqual([asks]);
     });
 
-    it("takes the no of an Esc held down", async () => {
+    it("leaves to the page an Enter pressed right after its no", async () => {
+      choose(servers(), item, BY_KEY);
+      await passes(2000);
+      await answers(NO);
+      await passes(quiet() / 2);
+      await expect(again(page, "Enter", false)).resolves.toBeFalsy();
+      await passes(MOST);
+      expect(messages()).toStrictEqual([asks]);
+    });
+
+    it("comes back once when the key was let go as it began to repeat", async () => {
+      choose(servers(), item, BY_KEY);
+      // What a button on Linux takes, after the 0.66 s of the first repeat there.
+      await passes(910);
+      await answers(NO);
+      await passes(quiet());
+      // Windows answers with the first repeat, and hears the next one.
+      const all = platform === "linux" ? [asks, asks] : [asks];
+      expect(messages()).toStrictEqual(all);
+      await answers(NO);
+      await passes(MOST);
+      expect(messages()).toStrictEqual(all);
+    });
+
+    it("takes the no of Esc at once, also one held down", async () => {
       choose(servers(), item, BY_KEY);
       await passes(FIRST);
-      await answers(NO);
+      await givesUp();
+      expect(listeners()).toBe(platform === "linux" ? 0 : 1);
       await expect(again(page, "Escape")).resolves.toBeFalsy();
       await passes(MOST);
       expect(messages()).toStrictEqual([asks]);
@@ -310,7 +377,7 @@ describe.each(onEach(["linux", "win32"]))(
       await passes(FIRST);
       await answers(NO);
       await expect(holds(shown, 1100)).resolves.toBeTruthy();
-      await passes(QUIET);
+      await passes(quiet());
       expect(messages()).toStrictEqual([asks, asks]);
       expect(listeners(shown)).toBe(0);
     });
@@ -334,10 +401,10 @@ describe.each(onEach(["linux", "win32"]))(
       await answers(NO);
       await holds(page, 1100);
       expect(messages()).toStrictEqual([asks]);
-      await passes(QUIET);
+      await passes(quiet());
       expect(messages()).toStrictEqual([asks, asks]);
       await answers(NO);
-      await passes(QUIET);
+      await passes(quiet());
       expect(messages()).toHaveLength(3);
       expect(messages()[2]).toBe(
         L("main.servers.connectToTheTucanoAtName", {
@@ -373,9 +440,25 @@ describe("the menu's items that ask something", () => {
     const [notice] = messages();
     await answers(0);
     await holds(page, 1100);
-    await passes(QUIET);
+    await passes(quiet());
     expect(messages()).toStrictEqual([notice, notice]);
     await answers(0);
+    await passes(MOST);
+    expect(messages()).toHaveLength(2);
+  });
+
+  it("say once that a link no longer connects, after a yes", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>().mockRejectedValue(new Error("No network"))
+    );
+    copied = LINK.replace("invite=", "code=");
+    choose(servers(), CONNECTS.item, BY_KEY);
+    await passes(700);
+    await answers(YES);
+    expect(messages()).toHaveLength(2);
+    await answers(0);
+    expect(listeners()).toBe(0);
     await passes(MOST);
     expect(messages()).toHaveLength(2);
   });

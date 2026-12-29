@@ -5,24 +5,31 @@
 // back on a page of the app, and there the app hears the key repeat.
 import { once } from "node:events";
 
-import type { Event, Input, KeyboardEvent, WebContents } from "electron";
+import { webContents } from "electron";
+import type { Event, Input, KeyboardEvent } from "electron";
 
 // A key held down repeats more often than this. One pressed anew takes longer
-// to repeat for the first time.
+// to repeat for the first time. At its slowest, Windows lets 0.4 s go by between
+// two repeats.
 const REPEATS_MS = 200;
+const REPEATS_ON_WINDOWS_MS = 450;
+// On Linux a button counts 0.25 s after its key goes down, so a key let go in
+// between is heard on no page. This is what its first repeat, at 0.66 s, and
+// that take, and a little more.
+const UNHEARD_MS = 1000;
 // A key that is never let go: after this long, its answer counts.
 const MOST_MS = 10_000;
 
-// Whether the Enter that chose an item of the menu is what answered just now.
-// Over once it is let go, and until then its repeats press nothing in a page.
-export type AnsweredByMenuKey = () => Promise<boolean>;
+// Whether the Enter that chose an item of the menu is what pressed a button just
+// now, of a question that was open for that long, in milliseconds. Over once it
+// is let go, and until then its repeats press nothing in a page.
+export type AnsweredByMenuKey = (took: number) => Promise<boolean>;
 
 // Nothing for a click: what Electron calls an accelerator is anything but a
 // mouse button. Nor on a Mac, where Enter doesn't press a button that is also
 // the one to cancel.
 export function menuKey(
-  chosen: KeyboardEvent | undefined,
-  pagesNow: () => readonly WebContents[]
+  chosen: KeyboardEvent | undefined
 ): AnsweredByMenuKey | undefined {
   if (
     process.platform === "darwin" ||
@@ -30,29 +37,34 @@ export function menuKey(
   ) {
     return undefined;
   }
+  const repeats =
+    process.platform === "win32" ? REPEATS_ON_WINDOWS_MS : REPEATS_MS;
   const since = performance.now();
-  return async () => {
+  let isFirst = true;
+  return async (took) => {
+    let isMenus = isFirst && process.platform === "linux" && took < UNHEARD_MS;
+    isFirst = false;
     const left = since + MOST_MS - performance.now();
     if (left <= 0) {
       return false;
     }
-    const pages = pagesNow();
+    // Of any window: each one has the menu, also that of a server's file.
+    const pages = webContents.getAllWebContents();
     const over = new AbortController();
     const ends = (): void => {
       over.abort();
     };
-    let isDown = false;
-    let quiet = setTimeout(ends, REPEATS_MS);
+    let quiet = setTimeout(ends, repeats);
     const most = setTimeout(() => {
-      isDown = false;
+      isMenus = false;
       ends();
     }, left);
     const hears = (event: Event, { isAutoRepeat, key, type }: Input): void => {
       if (type === "keyDown" && key === "Enter" && isAutoRepeat) {
         event.preventDefault();
-        isDown = true;
+        isMenus = true;
         clearTimeout(quiet);
-        quiet = setTimeout(ends, REPEATS_MS);
+        quiet = setTimeout(ends, repeats);
       }
     };
     for (const page of pages) {
@@ -67,6 +79,6 @@ export function menuKey(
         page.off("before-input-event", hears);
       }
     }
-    return isDown;
+    return isMenus;
   };
 }

@@ -167,9 +167,21 @@ export class Questions {
     leaving: Leaving,
     byMenuKey?: AnsweredByMenuKey
   ): Promise<Answer | undefined> {
-    const answer = await this.ask(asks, leaving);
-    const isOver = answer?.response === (asks.cancelId ?? 0);
-    return isOver && (await byMenuKey?.()) === true
+    if (byMenuKey === undefined) {
+      return await this.ask(asks, leaving);
+    }
+    // Linux tells Esc apart from the button it stands for, and Esc is never the
+    // menu's key.
+    const no = asks.cancelId ?? 0;
+    const esc = process.platform === "linux" ? (asks.buttons?.length ?? 1) : no;
+    const answer = await this.ask({ ...asks, cancelId: esc }, leaving);
+    if (answer === undefined) {
+      return undefined;
+    }
+    if (esc !== no && answer.response === esc) {
+      return { ...answer, response: no };
+    }
+    return answer.response === no && (await byMenuKey(answer.took))
       ? await this.read(asks, leaving, byMenuKey)
       : answer;
   }

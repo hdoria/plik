@@ -5,7 +5,7 @@
 // (src/preload/server.ts) only hands the app the notifications to show. Each server keeps its own
 // session (cookies, storage), apart from this app's and from the others'.
 import { BrowserWindow, session, shell, WebContentsView } from 'electron'
-import type { KeyboardEvent, MenuItemConstructorOptions, Session, WebContents } from 'electron'
+import type { MenuItemConstructorOptions, Session, WebContents } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { hostname } from 'node:os'
@@ -280,7 +280,8 @@ export class Servers {
     const r = await this.pair(link, true, from, byMenuKey)
     if (r !== 'invalid' && r !== 'used' && r !== 'unreachable') return
     const { title, detail } = pairProblem(r)
-    const says = async (): Promise<void> => { await this.questions.say({ type: 'warning', message: title, detail }, byMenuKey) }
+    // The other two come after a yes, which the menu's key doesn't give.
+    const says = async (): Promise<void> => { await this.questions.say({ type: 'warning', message: title, detail }, r === 'invalid' ? byMenuKey : undefined) }
     await (from === 'system' && r === 'invalid' ? this.questions.fromOutside(says) : says())
   }
 
@@ -885,15 +886,6 @@ export class Servers {
     return this.list().map((s): MenuItemConstructorOptions => ({ label: serverName(s.origin), click: () => void this.show(s.id) }))
   }
 
-  // The key that chose an item of the menu that asks something.
-  private keyOf(event: KeyboardEvent | undefined): AnsweredByMenuKey | undefined {
-    return menuKey(event, () => {
-      const window = this.deps.window()
-      const shown = [...(window === null ? [] : [window]), ...this.views.values()]
-      return shown.map(({ webContents }) => webContents).filter((page) => !page.isDestroyed())
-    })
-  }
-
   // For the app's menu: this computer, each server, and pairing.
   menu(pasted: () => string | Promise<string>): MenuItemConstructorOptions[] {
     const list = this.list()
@@ -901,9 +893,9 @@ export class Servers {
       { label: L('main.servers.thisComputer'), click: () => (this.showLocal(), this.deps.showLocal()) },
       ...this.windowsMenu(),
       { type: 'separator' },
-      { label: L('main.servers.connectWithTheCopiedLink'), click: (_item, _window, event) => void Promise.resolve(pasted()).then((t) => this.pairFromOutside(t, 'menu', this.keyOf(event))) },
+      { label: L('main.servers.connectWithTheCopiedLink'), click: (_item, _window, event) => void Promise.resolve(pasted()).then((t) => this.pairFromOutside(t, 'menu', menuKey(event))) },
       ...(list.length
-        ? [{ label: L('main.servers.forgetAServer'), submenu: list.map((s): MenuItemConstructorOptions => ({ label: serverName(s.origin), click: (_item, _window, event) => void this.forget(s.id, true, this.keyOf(event)) })) }]
+        ? [{ label: L('main.servers.forgetAServer'), submenu: list.map((s): MenuItemConstructorOptions => ({ label: serverName(s.origin), click: (_item, _window, event) => void this.forget(s.id, true, menuKey(event)) })) }]
         : [])
     ]
   }
