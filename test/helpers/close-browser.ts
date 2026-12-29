@@ -2,11 +2,11 @@ import type { Browser } from "playwright";
 
 import { Gate } from "./gate";
 
-// A browser asked to leave takes about a second. The first Chrome of one of
-// CI's Windows machines can leave and a process it started stay behind, with the
-// browser's output still open: Playwright waits for that one too, up to 30 s, as
-// long as some files give their hook, and the file failed with every test of it
-// passed (#1353). Below the shortest limit a hook has (vitest.config.ts).
+// A browser asked to leave takes about a second. On CI's Windows, Chrome can
+// leave and a process it started stay behind, with the browser's output still
+// open: Playwright waits for that one too, up to 30 s, as long as some files give
+// their hook, and the file failed with every test of it passed (#1353). Below the
+// shortest limit a hook has (vitest.config.ts).
 const LEAVES_WITHIN_MS = 10_000;
 
 // For the end of a test file: its tests are over, and nothing they measured
