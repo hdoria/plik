@@ -456,7 +456,7 @@ describe.skipIf(!browser)("the keys of the wiki", () => {
     }
   );
 
-  describe("the search, opened by its button", () => {
+  describe("the search, as it closes", () => {
     const PICKS = [
       {
         how: "a click",
@@ -498,6 +498,19 @@ describe.skipIf(!browser)("the keys of the wiki", () => {
         writing: "Harvest",
       });
       await expect(hasFocus("body")).resolves.toBeTruthy();
+    });
+
+    // The tab goes to the map, and would close the page.
+    it("gives way to the page picked by Enter with the keyboard on the tab of the wiki before", async () => {
+      await open("wiki", ".wk-stage");
+      await page.locator('.hub__tab[data-tab="wiki"]').focus();
+      await page.keyboard.press("/");
+      await page.locator(`${FIELD}:focus`).waitFor();
+      await page.keyboard.press("Enter");
+      await page.locator(PAGE).waitFor();
+      await page.waitForTimeout(150);
+      await expect(shown()).resolves.toStrictEqual({ page: 1, wide: 0 });
+      await expect(opened()).resolves.toStrictEqual(NOTHING);
     });
 
     it("leaves the keyboard in a question over it, which then gives it back", async () => {

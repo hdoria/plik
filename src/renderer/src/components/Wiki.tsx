@@ -1265,7 +1265,8 @@ export function WikiSearch({ pages, onClose }: { pages: WikiPageInfo[]; onClose:
   useLayoutEffect(() => {
     close.current = onClose
   }, [onClose])
-  // The keyboard goes back to the button that opened it, which the Enter that picked, still held down, would press again.
+  // As Enter picks, the keyboard goes back to what had it, such as the button that opened this, which that same Enter would
+  // press. The field keeps the press from it (`preventDefault`), and this keeps what is said of one still held down.
   useLayoutEffect(followEnter, [])
   // On the page, not in the field: a click beside it, or Tab, takes the keyboard out of it. It gives the field the keyboard
   // too: with `autoFocus`, the field would have it by then, and there would be nothing to give it back to.
@@ -1312,7 +1313,10 @@ export function WikiSearch({ pages, onClose }: { pages: WikiPageInfo[]; onClose:
               }
               if (e.key === 'ArrowDown') (e.preventDefault(), setAt((a) => Math.min(a + 1, rows.length)))
               else if (e.key === 'ArrowUp') (e.preventDefault(), setAt((a) => Math.max(a - 1, 0)))
-              else if (e.key === 'Enter') open(rows[at]?.title)
+              else if (e.key === 'Enter') {
+                e.preventDefault()
+                open(rows[at]?.title)
+              }
             }}
           />
           <kbd>esc</kbd>
