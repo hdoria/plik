@@ -331,7 +331,8 @@ function restore(): Map<string, AgentEdits> {
 const knownOf = (id: string): Known => known.get(id) ?? NOTHING;
 
 const keepInTab = (): void => {
-  // A page that was signed out keeps no more.
+  // A page that was signed out keeps no more, though its bar is there for a moment
+  // yet, and may be asked to save.
   if (signedOut) {
     return;
   }
@@ -650,10 +651,8 @@ export const savingEdits = (id: string, sent: AgentEdits): void => {
   back.delete(id);
   sending.set(id, sent);
   answers.set(id, { shown: agentById(getState(), id) });
-  if (!signedOut) {
-    known.set(id, withSent(knownOf(id), sent));
-    keepInTab();
-  }
+  known.set(id, withSent(knownOf(id), sent));
+  keepInTab();
   tell();
 };
 
@@ -844,7 +843,7 @@ const note = (id: string): void => {
 // at it: it waits for them.
 const sayUntold = (): void => {
   mine();
-  if (signedOut || untold.size === 0) {
+  if (untold.size === 0) {
     return;
   }
   if (document.visibilityState === "hidden") {
