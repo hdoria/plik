@@ -207,11 +207,24 @@ describe("text sizes in the iPhone app", () => {
 
     // VoiceOver already reads it whole at the top, and with the normal size of text the form is as it was.
     const source = read("Forms.swift");
-    const title = source.slice(source.indexOf("struct WholeTitle"));
+    const title = source.slice(source.indexOf("struct TitleInFull"));
     expect(title.slice(0, title.indexOf("\n}\n"))).toContain(
       ".accessibilityHidden(true)"
     );
     expect(source).toContain("large && cut ? title : nil");
+  });
+
+  it("every invite sheet shows its full title when large text no longer fits in the bar", () => {
+    expect(
+      read("Invites.swift").match(
+        /\.sheetTitle\(String\(localized: "Convidar alguém"\)\)/gu
+      )
+    ).toHaveLength(3);
+    const forms = read("Forms.swift");
+    expect(forms).toMatch(
+      /\.safeAreaInset\(edge: \.top, spacing: 0\) \{\s+if large && cut && !scrolls \{\s+TitleInFull\(title: title\)/u
+    );
+    expect(forms).toContain("SheetTitle(title: title, scrolls: false)");
   });
 
   it("a part that stops at a height scrolls there", () => {

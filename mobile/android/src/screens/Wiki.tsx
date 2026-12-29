@@ -1449,6 +1449,7 @@ export function WikiEditor({ page, saved, onDismiss }: { page: WikiPage; saved: 
         title={page.title}
         confirm={t('Salvar')}
         confirmEnabled={dirty}
+        titleScrolls
         busy={busy}
         dismissable={!dirty && !busy}
         onCancel={() => { if (!busy) { if (dirty) setAsking(true); else onDismiss(); } }}

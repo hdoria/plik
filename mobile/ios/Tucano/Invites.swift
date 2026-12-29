@@ -135,7 +135,7 @@ struct InviteMaker: View {
                 }
             }
             .padding(24).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).background(Theme.bg)
-            .navigationTitle("Convidar alguém").navigationBarTitleDisplayMode(.inline)
+            .sheetTitle(String(localized: "Convidar alguém"))
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancelar") { dismiss() } } }
         }
     }
@@ -193,7 +193,7 @@ private struct InviteForm: View {
         NavigationStack {
             why.textStyle(.body).multilineTextAlignment(.center)
                 .padding(24).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).background(Theme.bg)
-                .navigationTitle("Convidar alguém").navigationBarTitleDisplayMode(.inline)
+                .sheetTitle(String(localized: "Convidar alguém"))
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fechar") { dismiss() } } }
         }
     }
@@ -251,7 +251,7 @@ private struct InviteForm: View {
             }
             .disabled(busy)
             .scrollContentBackground(.hidden).background(Theme.bg)
-            .navigationTitle("Convidar alguém").navigationBarTitleDisplayMode(.inline)
+            .sheetTitle(String(localized: "Convidar alguém"))
             .discardGuard(dirty: self.draft.dirty, busy: busy)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {

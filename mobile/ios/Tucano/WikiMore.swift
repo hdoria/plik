@@ -26,7 +26,7 @@ struct WikiAddSheet: View {
                 if let error { Text(error).foregroundStyle(Theme.danger) }
             }
             .scrollContentBackground(.hidden).background(Theme.bg)
-            .navigationTitle(kind == .note ? "Nota pra wiki" : "Link pra wiki").navigationBarTitleDisplayMode(.inline)
+            .sheetTitle(kind == .note ? String(localized: "Nota pra wiki") : String(localized: "Link pra wiki"))
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancelar") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
@@ -81,7 +81,7 @@ struct WikiSourcesScreen: View {
         .sheet(isPresented: Binding(get: { reading != nil }, set: { if !$0 { reading = nil } })) {
             NavigationStack {
                 ScrollView { MarkdownView(text: reading?.text ?? "", style: .body).padding(20).frame(maxWidth: .infinity, alignment: .leading) }.background(Theme.bg)
-                    .navigationTitle(reading?.title ?? "").navigationBarTitleDisplayMode(.inline)
+                    .sheetTitle(reading?.title ?? "")
                     .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fechar") { reading = nil } } }
             }
         }
@@ -265,7 +265,7 @@ struct WikiVersionSheet: View {
         NavigationStack {
             ScrollView { MarkdownView(text: version.after ?? String(localized: "(apagada)"), style: .body).padding(20).frame(maxWidth: .infinity, alignment: .leading) }.background(Theme.bg)
                 .safeAreaInset(edge: .top) { if let error { Text(error).font(.footnote).foregroundStyle(Theme.danger).padding(8).frame(maxWidth: .infinity).background(Theme.bg) } }
-                .navigationTitle(When.ago(version.at)).navigationBarTitleDisplayMode(.inline)
+                .sheetTitle(When.ago(version.at))
                 .toolbar {
                     if version.after != nil {
                         ToolbarItem(placement: .confirmationAction) {

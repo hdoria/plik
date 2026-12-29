@@ -339,7 +339,7 @@ private struct WordsEditor: View {
                 }
             }
             .scrollContentBackground(.hidden).background(Theme.bg)
-            .navigationTitle("Editar o texto").navigationBarTitleDisplayMode(.inline)
+            .sheetTitle(String(localized: "Editar o texto"))
             .discardGuard(dirty: fields.contains { f in typed[f.at].map { $0 != started[f.at] ?? f.text } ?? false }) { store.typedWords[proposal.id] = nil }
             .toolbar { ToolbarItem(placement: .confirmationAction) { SavingButton("Usar", busy: false, action: use) } }
         }

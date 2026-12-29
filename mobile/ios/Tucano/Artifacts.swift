@@ -81,7 +81,7 @@ struct ImageViewer: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .background(.black)
-            .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+            .sheetTitle(title)
             .toolbarBackground(.visible, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Fechar") { dismiss() } }
@@ -116,8 +116,7 @@ struct ServerPage: View {
             ServerWebView(server: store.server, start: opened ?? url, onOpenWindow: { (opened, shown) = ($0, nil) }, onShown: { shown = $0 }, onDownloaded: { shared = $0 })
             .id(opened ?? url)
             .ignoresSafeArea(edges: .bottom)
-            .navigationTitle(url.host?.hasPrefix(String(url.port ?? 0)) == true ? String(localized: "Prévia") : url.lastPathComponent.removingPercentEncoding ?? "")
-            .navigationBarTitleDisplayMode(.inline)
+            .sheetTitle(url.host?.hasPrefix(String(url.port ?? 0)) == true ? String(localized: "Prévia") : url.lastPathComponent.removingPercentEncoding ?? "")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Fechar") {

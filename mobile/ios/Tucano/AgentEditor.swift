@@ -414,8 +414,7 @@ struct CharacterPicker: View {
                 .disabled(locked)
             }
             .background(Theme.bg)
-            .navigationTitle("Personagem")
-            .navigationBarTitleDisplayMode(.inline)
+            .sheetTitle(String(localized: "Personagem"))
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Pronto") { dismiss() } } }
         }
         .tint(Theme.accent)

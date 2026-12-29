@@ -80,7 +80,7 @@ struct RoutineEditor: View {
                 }
             }
             .scrollContentBackground(.hidden).background(Theme.bg)
-            .navigationTitle(existing == nil ? "Nova rotina" : "Rotina").navigationBarTitleDisplayMode(.inline)
+            .sheetTitle(existing == nil ? String(localized: "Nova rotina") : String(localized: "Rotina"))
             .routineSources($sources, of: existing, choice: choice)
             .discardGuard(dirty: start != nil && fields != start, busy: busy)
             .toolbar {

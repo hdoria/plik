@@ -237,7 +237,7 @@ struct SkillEditor: View {
             .safeAreaInset(edge: .top, spacing: 0) {
                 if let notice = desk.notice { SaveNotice(notice: notice, ready: form.ready) { close { await desk.saveOver() } } }
             }
-            .navigationTitle(desk.new ? "Nova skill" : "Editar skill").navigationBarTitleDisplayMode(.inline)
+            .sheetTitle(desk.new ? String(localized: "Nova skill") : String(localized: "Editar skill"))
             .discardGuard(dirty: form.dirty, busy: desk.busy)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { SavingButton("Salvar", busy: desk.busy, disabled: !form.ready) { close { await desk.save() } } }
@@ -284,7 +284,7 @@ private struct SaveNotice: View {
                     .padding(20).frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .background(Theme.bg)
-                .navigationTitle("Versão atual").navigationBarTitleDisplayMode(.inline)
+                .sheetTitle(String(localized: "Versão atual"))
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fechar") { seeing = nil } } }
             }
             .tint(Theme.accent)

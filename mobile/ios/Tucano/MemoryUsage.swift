@@ -86,7 +86,7 @@ struct MemoryEditor: View {
                 if let error { Section { Text(error).foregroundStyle(Theme.danger) } }
             }
             .scrollContentBackground(.hidden).background(Theme.bg)
-            .navigationTitle(memory == nil ? "Nova memória" : "Editar memória").navigationBarTitleDisplayMode(.inline)
+            .sheetTitle(memory == nil ? String(localized: "Nova memória") : String(localized: "Editar memória"))
             .discardGuard(dirty: text != (memory?.text ?? ""), busy: busy)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {

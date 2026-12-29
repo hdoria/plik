@@ -577,7 +577,7 @@ struct FullTucano: View {
     var body: some View {
         ServerWebView(server: server, onOpenWindow: { preview = $0 }, onDownloaded: { shared = $0 })
             .ignoresSafeArea(edges: .bottom)
-            .navigationTitle(server.name).navigationBarTitleDisplayMode(.inline)
+            .sheetTitle(server.name)
             .sheet(item: $preview) { url in
                 NavigationStack {
                     ServerWebView(server: server, start: url)
