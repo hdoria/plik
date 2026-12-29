@@ -278,6 +278,16 @@ describe.skipIf(isWindows)("one that asks", () => {
     await expect(bus.ask(asking("One"))).rejects.toThrow("The bus is gone");
   });
 
+  it("hears no more after an answer that is too long, and says so", async () => {
+    const long = "x".repeat(BUS_LIMITS.message);
+    const bus = await busAt((_member, serial) => [
+      busAnswer(serial, "s", [long]),
+    ]);
+    expect(bus.isOpen).toBeTruthy();
+    await expect(bus.ask(asking("One"))).rejects.toThrow("The bus is gone");
+    expect(bus.isOpen).toBeFalsy();
+  });
+
   // A screen with a framed window and a menu, one of them under every point.
   const screenAt = async (over: number, extension = 1): Promise<Windows> => {
     const answer = screenAnswers(over, extension);

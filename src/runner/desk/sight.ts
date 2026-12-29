@@ -357,17 +357,16 @@ export const sameIn = (
     ? items.find((one) => isSameItem(one, item))
     : undefined;
 
-// What is typed in. A button that was just used may say it is, beside what really
-// is. LibreOffice doesn't always say so of a document, so one with nothing else to
-// type in, and no menu over it, is.
+// What is typed in, unless that is a password, which isn't always among the items
+// (Secret in look.ts). A button that was just used may say it is, beside what
+// really is. LibreOffice doesn't always say so of a document, so one with nothing
+// else to type in, and no menu over it, is.
 export const focusOf = ({ items, whole }: Look): Item | undefined => {
   const focused = items.filter(({ is }) => is.includes("focused"));
-  const others = items.some(({ kind, over }) => over || kind === "password");
   return (
-    focused.find(({ kind }) => kind === "password") ??
     focused.findLast(({ is }) => is.includes("writable")) ??
     focused.at(-1) ??
-    (whole && !others
+    (whole && !items.some(({ over }) => over)
       ? items.find(({ kind }) => kind === "document")
       : undefined)
   );

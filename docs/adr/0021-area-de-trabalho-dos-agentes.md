@@ -237,7 +237,7 @@ A primeira versão do uso pelo agente é **só por texto**: ele lê a janela pel
 **O agente usa as mãos da pessoa**, pelo mesmo portão e com o mesmo turno. Ele não tem outro caminho para agir num programa.
 
 - **A caixa lê de novo antes de cada gesto.** Se a janela, o item ou o que está sob o ponteiro não é mais o que o agente leu, nada é tocado, e ele recebe a leitura nova.
-- **Num campo de senha, ele não digita nem aperta tecla.** Se não dá para saber onde a tecla cairia, também não. Quem escreve senha é uma pessoa.
+- **Num campo de senha, ele não digita nem aperta tecla.** Vale também para um campo que está fora da vista, porque a decisão sai de tudo o que foi lido, e não só do que é dito a ele. Se a leitura não veio inteira, ele só age onde se escreve ou se anda com o teclado: um botão pode dizer que tem o teclado quando ele já está em outro lugar. Com a leitura inteira e sem senha, uma tecla é aceita mesmo que nada diga onde ela cai. Quem escreve senha é uma pessoa.
 - **As teclas são uma lista fechada**, sem letras. Senão ele escreveria letra por letra, por fora dessa regra.
 - **Ele abre um programa da barra ou um arquivo da pasta**, pelo nome, e não escolhe as palavras com que o programa começa.
 
@@ -314,7 +314,7 @@ Medido em 27/12/2026 na caixa `desk`, em três rodadas, fora do servidor do pilo
 
 Dez por segundo custa ao banco pouco mais da metade de 30, e quem digita sem parar vê a tela tão cedo quanto com 30.
 
-**A leitura em texto**, medida em 29/12/2026 na mesma máquina: 38 MB a mais na caixa desde a primeira. Com os sete programas abertos e lidos, os programas ocupam 494 MB, e a caixa chega a 1.080 de 1.536 MB com o que o sistema guarda dos arquivos já lidos. Ler a janela leva de 10 a 60 ms nos programas pequenos, e até 0,6 segundo numa planilha com os outros abertos. Um gesto, com a espera pelo programa e a leitura seguinte, leva de 0,3 a 1,8 segundo, e abrir um programa, até 2,3. Com um programa parado, a leitura espera por ele 2 segundos e diz que não o leu. Uma leitura do LibreOffice tem perto de 100 itens e 13 KB.
+**A leitura em texto**, medida em 29/12/2026 na mesma máquina: até 49 MB a mais na caixa desde a primeira. Com os sete programas abertos e lidos, os programas ocupam 506 MB, e a caixa chega a 1.092 de 1.536 MB com o que o sistema guarda dos arquivos já lidos. Ler a janela leva de 10 a 60 ms nos programas pequenos, e até 0,6 segundo numa planilha com os outros abertos. Um gesto, com a espera pelo programa e a leitura seguinte, leva de 0,3 a 1,8 segundo, e abrir um programa, até 2,7. Com um programa parado, a leitura espera por ele 2 segundos e diz que não o leu. Uma leitura do LibreOffice tem perto de 100 itens e 13 KB.
 
 **Falta medir**, no PR que constrói cada parte: tamanho do pacote guardado, tempo para fechar guardando e o custo no servidor do piloto. Os limites deste texto (15 minutos, 12 horas, 10 minutos de espera, tamanho do pacote e número de caixas) são confirmados com isso.
 

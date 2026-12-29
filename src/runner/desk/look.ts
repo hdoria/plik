@@ -97,6 +97,11 @@ export interface Look {
   windows: Titled[];
 }
 
+// Whether there is a password field in what was read, and whether the keyboard is
+// in it. An item doesn't say it all: one that is out of view isn't among them.
+export const SECRETS = ["focused", "none", "there"] as const;
+export type Secret = (typeof SECRETS)[number];
+
 // In place of what a password field has, however much that is.
 export const HIDDEN = "(hidden)";
 

@@ -218,6 +218,34 @@ describe("the windows, as their programs say them", () => {
     expect(found.length).toBeLessThan(TREE_LIMITS.nodes);
   });
 
+  it("say that a part may be missing when a list of them is refused", async () => {
+    const sheet = new BusWindows({
+      at: ALL,
+      kids: [
+        {
+          at: box(0, 0, 80, 20),
+          kids: Array.from({ length: TREE_LIMITS.kids + 1 }, (_none, nth) => ({
+            at: box(0, nth * 20, 80, 20),
+            role: ROLE.cell,
+          })),
+          name: "Sheet",
+          role: ROLE.table,
+        },
+      ],
+      role: ROLE.window,
+    });
+    await expect(readAll(sheet)).resolves.toMatchObject({ cut: false });
+    sheet.refuses = ["GetAccessibleAt Sheet"];
+    await expect(readAll(sheet)).resolves.toMatchObject({ cut: true });
+
+    const programs = new Tree(async () => {
+      await Promise.resolve();
+      throw new Error("Refused");
+    });
+    await expect(programs.programs()).resolves.toStrictEqual([]);
+    expect(programs.isCut).toBeTruthy();
+  });
+
   it("are given up when a program doesn't answer in time", async () => {
     const bus = new BusWindows({ at: ALL, role: ROLE.window });
     bus.lateMs = 60_000;
@@ -412,16 +440,13 @@ describe("what an agent is told of them", () => {
   it("knows what is typed in", () => {
     const field = item({ is: ["focused", "writable"], name: "field" });
     const pressed = item({ is: ["focused"], name: "pressed" });
-    const secret = item({ is: ["focused"], kind: "password", name: "secret" });
     const page = item({ is: ["writable"], kind: "document", name: "page" });
     expect(focus(true, field, pressed)).toBe("field");
-    expect(focus(true, field, secret, pressed)).toBe("secret");
     expect(focus(true, item({}), pressed)).toBe("pressed");
     // A document doesn't always say so of itself.
     expect(focus(true, page)).toBe("page");
     expect(focus(false, page)).toBeUndefined();
     expect(focus(true, page, item({ over: true }))).toBeUndefined();
-    expect(focus(true, page, item({ kind: "password" }))).toBeUndefined();
   });
 });
 

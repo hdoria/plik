@@ -32,6 +32,9 @@ interface Waiting {
   heard: (body: unknown[]) => void;
 }
 
+// Nothing more is answered, unlike one question that is refused.
+export const GONE = new Error("The bus is gone");
+
 export type Ask = (call: Call) => Promise<unknown[]>;
 
 export class Bus {
@@ -55,7 +58,7 @@ export class Bus {
     });
     link.on("close", () => {
       for (const one of this.waiting.values()) {
-        one.failed(new Error("The bus is gone"));
+        one.failed(GONE);
       }
       this.waiting.clear();
     });
@@ -74,11 +77,16 @@ export class Bus {
     return bus;
   }
 
+  // One that is gone stays so: whoever wants to ask more opens another.
+  get isOpen(): boolean {
+    return !this.link.destroyed;
+  }
+
   readonly ask: Ask = async (call) =>
     // oxlint-disable-next-line promise/avoid-new -- a socket has events, not promises
     await new Promise((resolve, reject) => {
       if (this.link.destroyed) {
-        reject(new Error("The bus is gone"));
+        reject(GONE);
         return;
       }
       this.serial += 1;

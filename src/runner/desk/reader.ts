@@ -8,7 +8,7 @@ import { createInterface } from "node:readline";
 import { isRecord, lineOf } from "../protocol.ts";
 import { become } from "./become.ts";
 import { Bus } from "./bus.ts";
-import type { Look, ProgramName, Titled } from "./look.ts";
+import type { Look, ProgramName, Secret, Titled } from "./look.ts";
 import { SCREEN } from "./programs.ts";
 import { isLoose, isNote, lookFrom, titled } from "./sight.ts";
 import { isIn, Tree } from "./tree.ts";
@@ -70,8 +70,10 @@ const look = async (): Promise<{
   look: Look;
   over?: number | undefined;
   pid?: number | undefined;
+  secret: Secret;
 }> => {
-  bus ??= await Bus.open();
+  // A program can end this one, with an answer that is too large.
+  bus = bus?.isOpen === true ? bus : await Bus.open();
   const tree = new Tree(bus.ask);
   const pid = await screen.front();
   const windows = await windowsOf(tree);
@@ -97,10 +99,9 @@ const look = async (): Promise<{
         (isIn(one.node, "showing") || isIn(one.node, "iconified"))
     )
     .map(({ node, program }): Titled => titled(node, program));
-  if (tree.isCut) {
+  if (tree.isLate) {
     // What it didn't answer in time may still come.
     bus.end();
-    bus = undefined;
   }
   return {
     at: front?.node.at,
@@ -115,6 +116,7 @@ const look = async (): Promise<{
     }),
     over,
     pid: front?.pid,
+    secret: tree.secret,
   };
 };
 

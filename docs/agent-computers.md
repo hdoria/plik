@@ -410,15 +410,15 @@ An agent sees no picture. The line `agent` gives it what the windows have, in wo
 | `click`, `scroll` | On an item it was told of |
 | `type`, `key` | Where the keyboard goes. The keys are a closed list, with no letters |
 
-What is there is the window in front, item by item, with the menu that is open over it: what each is, its name, its text and where it is. Of the other windows, the program and the title. It has at most 900 items and 24,000 characters, 4,000 of one text, and says when something is missing.
+What is there is the window in front, item by item, with the menu that is open over it: what each is, its name, its text and where it is. Of the other windows, the program and the title. It has at most 900 items and 24,000 characters, 4,000 of one text, and says when something is, or may be, missing.
 
 - **The programs say it themselves,** by the interface that readers for blind people use (AT-SPI). Its bus is the screen's: the programs can't end it, take its name or start what came with it. The text of a PDF or a picture isn't there.
 - **Another process reads it,** as the screen's user, which can do nothing to the program that holds the box. It takes at most 2 seconds of a program that doesn't answer, and is ended at 5.
 - **It acts with the person's hands.** Before a click the box reads the window again, takes the pointer there, and asks the screen whose window is under it. If anything isn't as the agent read it, it does nothing and answers `changed`.
-- **Of a password field only the name is said,** and always the same word for what is in it, so its length doesn't leave the box either. It takes no text and no key from an agent there: the answer is `secret`.
+- **Of a password field only the name is said,** and always the same word for what is in it, so its length doesn't leave the box either. It takes no text and no key from an agent there, also when the field is out of view: the answer is `secret`.
 - **It waits for the program,** until it has nothing left to do, up to 1.5 seconds, or 5 when it opens.
 
-The other answers are `focus`, when there is nowhere to type or a menu has the keys, `lines`, when the field takes only one, and `missing`, when there is no such file or no program for it.
+The other answers are `focus`, when there is nowhere to type, a menu has the keys, or a part of the window couldn't be read and nothing sure says where they go, `lines`, when the field takes only one, and `missing`, when there is no such file or no program for it.
 
 ### Its files
 

@@ -15,7 +15,13 @@ import { Eyes } from "../src/runner/desk/eyes.ts";
 import { linesOf } from "../src/runner/desk/lines.ts";
 import type { Desktop } from "../src/runner/desk/lines.ts";
 import { HIDDEN } from "../src/runner/desk/look.ts";
-import type { Item, Look, Spot, Titled } from "../src/runner/desk/look.ts";
+import type {
+  Item,
+  Look,
+  Secret,
+  Spot,
+  Titled,
+} from "../src/runner/desk/look.ts";
 import { STARTS } from "../src/runner/desk/opens.ts";
 import { PASSING } from "../src/runner/desk/passing.ts";
 import { Pictures } from "../src/runner/desk/picture.ts";
@@ -55,9 +61,13 @@ const SECRET = item({ is: ["focused"], kind: "password", text: HIDDEN });
 const COPY = item({ is: [], kind: "menu item", name: "Copy", over: true });
 
 // One with this on it, which notes what was done.
-const body = (look: Look, over: Partial<Body> = {}) => {
+const body = (
+  look: Look,
+  over: Partial<Body> = {},
+  secret: Secret = "none"
+) => {
   const did: string[] = [];
-  const seen: Seen = { at: AT, look, over: undefined, pid: PID };
+  const seen: Seen = { at: AT, look, over: undefined, pid: PID, secret };
   const under: Under = { at: AT, isLoose: false, pid: PID };
   const steps = (all: readonly Step[]): void => {
     did.push(
@@ -219,18 +229,21 @@ describe("an agent that writes", () => {
     expect(at.did()).toHaveLength(1);
   });
 
-  it.each([
-    ["the password field", lookWith([SECRET])],
+  it.each<[string, Look, Secret]>([
+    ["the password field", lookWith([SECRET]), "focused"],
     [
-      "a password field among others",
-      lookWith([item({ is: ["focused"], kind: "button" }), SECRET]),
+      "a password field, with a button that says it is typed in",
+      lookWith([{ ...SAVE, is: ["focused"] }, SECRET]),
+      "focused",
     ],
+    ["one that is out of view", lookWith([FIELD]), "focused"],
     [
       "one that doesn't say it is typed in",
       lookWith([{ ...SECRET, is: ["writable"] }]),
+      "there",
     ],
-  ])("does nothing at all in %s", async (_name, look) => {
-    const at = body(look);
+  ])("does nothing at all in %s", async (_name, look, secret) => {
+    const at = body(look, {}, secret);
     await expect(at.asks({ do: "type", text: "x" })).resolves.toBe("secret");
     for (const key of ["space", "ctrl+v", "backspace", "enter"]) {
       // oxlint-disable-next-line no-await-in-loop -- one after the other
@@ -265,6 +278,27 @@ describe("an agent that writes", () => {
       at.asks({ do: "key", item: spotOf(FIELD), key: "enter" })
     ).resolves.toBe(why);
     expect(at.did()).toStrictEqual([]);
+  });
+
+  it("goes on beside a password field that isn't what is typed in", async () => {
+    const at = body(lookWith([FIELD, { ...SECRET, is: [] }]), {}, "there");
+    await expect(at.asks({ do: "type", text: "x" })).resolves.toBe("yes");
+  });
+
+  it("believes no button of what is typed in when a part is missing", async () => {
+    const part = { whole: false };
+    const button = body(lookWith([{ ...SAVE, is: ["focused"] }], part));
+    await expect(button.asks({ do: "key", key: "enter" })).resolves.toBe(
+      "focus"
+    );
+    expect(button.did()).toStrictEqual([]);
+    // A large sheet is never read whole, and its cells don't say they are written in.
+    const cell = item({ is: ["focused"], kind: "cell", name: "A1" });
+    for (const one of [cell, FIELD, { ...COPY, is: ["focused" as const] }]) {
+      const at = body(lookWith([one], part));
+      // oxlint-disable-next-line no-await-in-loop -- one after the other
+      await expect(at.asks({ do: "key", key: "enter" })).resolves.toBe("yes");
+    }
   });
 
   it("writes only where letters go", async () => {
@@ -342,7 +376,13 @@ describe("an agent that points", () => {
     const look = lookWith([COPY]);
     const over: Partial<Body> = {
       see: async () =>
-        await Promise.resolve({ at: AT, look, over: 50, pid: PID }),
+        await Promise.resolve({
+          at: AT,
+          look,
+          over: 50,
+          pid: PID,
+          secret: "none",
+        }),
     };
     const on = { do: "click", item: spotOf(COPY) };
     for (const [pid, did] of [
@@ -379,6 +419,7 @@ describe("an agent that points", () => {
           look: lookWith([SAVE]),
           over: undefined,
           pid: PID,
+          secret: "none",
         })
     );
     const at = body(lookWith([SAVE]), {
@@ -538,17 +579,30 @@ describe("what reads the windows", () => {
   const LOOK = lookWith([]);
 
   it("is started when it is first asked, and once", async () => {
-    const { eyes, starts } = eyesOf(say({ at: AT, look: LOOK, pid: PID }));
+    const { eyes, starts } = eyesOf(
+      say({ at: AT, look: LOOK, pid: PID, secret: "there" })
+    );
     expect(starts()).toBe(0);
     const [one, two] = await Promise.all([eyes.look(), eyes.look()]);
-    expect(one).toStrictEqual({ at: AT, look: LOOK, over: undefined, pid: 41 });
+    expect(one).toStrictEqual({
+      at: AT,
+      look: LOOK,
+      over: undefined,
+      pid: 41,
+      secret: "there",
+    });
     expect(two).toStrictEqual(one);
     expect(starts()).toBe(1);
     eyes.end();
   });
 
   it("is believed only as far as what it says is one", async () => {
-    const { eyes } = eyesOf(say({ look: { ...LOOK, items: [SECRET, {}] } }));
+    const { eyes } = eyesOf(
+      `if (n === 1) { ${say({ look: { ...LOOK, items: [SECRET, {}] }, secret: "none" })} } else ${say({ look: LOOK })}`
+    );
+    await expect(eyes.look()).rejects.toThrow("Not a look");
+    // Nor without a word on the passwords.
+    eyes.end();
     await expect(eyes.look()).rejects.toThrow("Not a look");
     await expect(eyes.under(1, 1)).resolves.toBeUndefined();
     await expect(eyes.windows()).resolves.toStrictEqual([]);
@@ -557,7 +611,7 @@ describe("what reads the windows", () => {
 
   it("is another one after it ended, or said something else", async () => {
     const { eyes, starts } = eyesOf(
-      `if (n === 1) process.exit(); else if (n === 2) console.log("no"); else ${say({ look: LOOK })}`
+      `if (n === 1) process.exit(); else if (n === 2) console.log("no"); else ${say({ look: LOOK, secret: "none" })}`
     );
     await expect(eyes.look()).rejects.toThrow("ended before");
     await expect(eyes.look()).rejects.toThrow("JSON");
@@ -569,7 +623,9 @@ describe("what reads the windows", () => {
   it("is ended when it takes too long, and what it says late is nobody's", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
-      const { eyes, starts } = eyesOf(`if (n > 1) { ${say({ look: LOOK })} }`);
+      const { eyes, starts } = eyesOf(
+        `if (n > 1) { ${say({ look: LOOK, secret: "none" })} }`
+      );
       const [late] = await Promise.all([
         Promise.allSettled([eyes.look()]),
         vi.advanceTimersByTimeAsync(PASSING.eyesMs),

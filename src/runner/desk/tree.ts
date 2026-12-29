@@ -4,9 +4,10 @@
 import { setTimeout } from "node:timers/promises";
 
 import type { Call, Word } from "./bus-wire.ts";
-import { ITSELF } from "./bus.ts";
+import { GONE, ITSELF } from "./bus.ts";
 import type { Ask } from "./bus.ts";
 import { LOOK_LIMITS } from "./look.ts";
+import type { Secret } from "./look.ts";
 import type { Place } from "./windows.ts";
 
 export const TREE_LIMITS = {
@@ -39,6 +40,7 @@ export const STATE_OF = {
   selected: 23,
   sensitive: 24,
   showing: 25,
+  visible: 30,
 } as const;
 
 export interface Node {
@@ -80,6 +82,9 @@ const WITH_TEXT = new Set([
 ]);
 const WITH_LABEL = new Set([11, 40, 51, 52, 61, 79]);
 
+// What a closed one has isn't typed in, and there is much of it.
+const IN_MENU = new Set<number>([8, ROLE.menu, 35, 45]);
+
 const listOf = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 const refOf = (v: unknown): Ref | undefined => {
   const [to, path] = listOf(v);
@@ -110,11 +115,14 @@ const placeOf = (v: unknown): Place | undefined => {
 };
 
 export class Tree {
-  // Whether anything was left out.
+  // Whether anything was left out, or may have been.
   isCut = false;
+  // Whether what is asked now may still be answered later.
+  isLate = false;
+  // Of all that was read, also of what isn't told because it doesn't show.
+  secret: Secret = "none";
   private readonly ask: Ask;
   private left: number = TREE_LIMITS.nodes;
-  private isLate = false;
   private readonly late: Promise<unknown[]>;
 
   constructor(ask: Ask, ms: number = TREE_LIMITS.ms) {
@@ -129,6 +137,7 @@ export class Tree {
   // Each program that has windows, by its process, which is the kernel's word.
   async programs(): Promise<{ at: Ref; pid: number }[]> {
     const [all] = await this.of(LIST, "Accessible", "GetChildren");
+    this.needs(Array.isArray(all));
     const found = await Promise.all(
       refsOf(all).map(async (at) => {
         const [pid] = await this.said({
@@ -158,16 +167,25 @@ export class Tree {
     if (node.role !== ROLE.password) {
       const kids = await this.shown(at, node);
       const all = await Promise.all(
-        kids.map(async (kid) => {
-          const inside = await this.alone(kid);
-          return inside !== undefined && isIn(inside, "showing")
-            ? await this.whole(kid, inside)
-            : undefined;
-        })
+        kids.map(async (kid) => await this.part(kid))
       );
       node.kids.push(...all.filter((one) => one !== undefined));
     }
     return node;
+  }
+
+  // Undefined: it doesn't show. What is out of view, as where a page was scrolled
+  // from, is read all the same: the keyboard may still be there.
+  private async part(at: Ref): Promise<Node | undefined> {
+    const node = await this.alone(at);
+    if (node === undefined) {
+      return node;
+    }
+    const shows = isIn(node, "showing");
+    if (shows || (isIn(node, "visible") && !IN_MENU.has(node.role))) {
+      await this.whole(at, node);
+    }
+    return shows ? node : undefined;
   }
 
   // Nothing of it, when it doesn't answer: it may be gone, or stand still.
@@ -180,9 +198,15 @@ export class Tree {
       const said = await Promise.race([this.ask(call), this.late]);
       this.isCut ||= this.isLate;
       return said;
-    } catch {
+    } catch (error) {
+      this.needs(error !== GONE);
       return [];
     }
+  }
+
+  // Something could be missing without this.
+  private needs(isThere: boolean): void {
+    this.isCut ||= !isThere;
   }
 
   private async of(
@@ -217,6 +241,7 @@ export class Tree {
   // Of its own program alone: no other answers in its place.
   private async kids(at: Ref): Promise<Ref[]> {
     const [kids] = await this.of(at, "Accessible", "GetChildren");
+    this.needs(Array.isArray(kids));
     return refsOf(kids).filter(([to]) => to === at[0]);
   }
 
@@ -232,6 +257,7 @@ export class Tree {
       this.property(at, "Accessible", "Name"),
       this.of(at, "Component", "GetExtents", ON_SCREEN),
     ]);
+    this.needs(typeof role === "number" && Array.isArray(states));
     const where = placeOf(place);
     const node: Node = {
       kids: [],
@@ -242,10 +268,25 @@ export class Tree {
     if (where !== undefined) {
       node.at = where;
     }
+    if (node.role === ROLE.password) {
+      this.needs(where !== undefined);
+      this.hides(node);
+    }
     if (isIn(node, "showing")) {
       await this.reads(at, node);
     }
     return node;
+  }
+
+  private hides(node: Node): void {
+    if (isIn(node, "focused")) {
+      this.secret = "focused";
+    } else if (
+      this.secret === "none" &&
+      (isIn(node, "showing") || isIn(node, "visible"))
+    ) {
+      this.secret = "there";
+    }
   }
 
   // What is written in it, and what it is called by what is next to it.
@@ -333,7 +374,9 @@ export class Tree {
 
   // What to look for inside.
   private async shown(at: Ref, node: Node): Promise<Ref[]> {
-    const many = numberOf(await this.property(at, "Accessible", "ChildCount"));
+    const count = await this.property(at, "Accessible", "ChildCount");
+    this.needs(typeof count === "number");
+    const many = numberOf(count);
     if (many === 0) {
       return [];
     }
@@ -372,6 +415,7 @@ export class Tree {
           ["i", first.row + Math.floor(nth / columns)],
           ["i", first.column + (nth % columns)]
         );
+        this.needs(Array.isArray(cell));
         return refOf(cell);
       })
     );

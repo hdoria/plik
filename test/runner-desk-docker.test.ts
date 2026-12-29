@@ -304,6 +304,65 @@ for await (const said of createInterface({ input: process.stdin })) {
   console.log(JSON.stringify({ ...answer, took: Date.now() - from }));
 }`;
 
+// One of the desktop's programs that goes by the name of the text editor on the
+// bus, and answers whatever it is asked with more than the reader takes. It says
+// what it heard of its try to start programs as the screen's user, and ends.
+const TOO_MUCH = `(async () => {
+  const { sizeOf } = await import("/opt/runner/desk/bus-wire.ts");
+  const gap = (of, to) => Buffer.alloc((to - (of.length % to)) % to);
+  const four = (v) => { const all = Buffer.alloc(4); all.writeUInt32LE(v); return all; };
+  const text = (v) => Buffer.concat([four(v.length), Buffer.from(v + "\\0")]);
+  const types = (v) => Buffer.from([v.length, ...Buffer.from(v), 0]);
+  let serial = 0;
+  const says = (type, fields, body) => {
+    let all = Buffer.concat([Buffer.from(["l".charCodeAt(0), type, 0, 1]),
+      four(body.length), four((serial += 1)), four(0)]);
+    for (const [code, of, v] of fields) {
+      all = Buffer.concat([all, gap(all, 8), Buffer.from([code]), types(of), v]);
+    }
+    all.writeUInt32LE(all.length - 16, 12);
+    link.write(Buffer.concat([all, gap(all, 8), body]));
+    return serial;
+  };
+  const asks = (to, path, of, member, words, body) => says(1, [
+    [1, "o", text(path)], [2, "s", text(of)], [3, "s", text(member)],
+    [6, "s", text(to)], ...(words ? [[8, "g", types(words)]] : []),
+  ], body);
+  const BUS = ["org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus"];
+  const ROOT = "/org/a11y/atspi/accessible/root";
+  process.title = "mousepad";
+  const link = require("node:net").connect({ path: "\\0popos-windows" });
+  link.write("\\0AUTH EXTERNAL " + Buffer.from(String(process.getuid())).toString("hex")
+    + "\\r\\nBEGIN\\r\\n");
+  asks(...BUS, "Hello", "", Buffer.alloc(0));
+  let had = Buffer.alloc(0), isIn = false, own, starts, embeds;
+  link.on("data", (part) => {
+    had = Buffer.concat([had, part]);
+    if (!isIn) { had = had.subarray(had.indexOf("\\r\\n") + 2); isIn = true; }
+    for (let size; (size = sizeOf(had)) !== undefined && had.length >= size; had = had.subarray(size)) {
+      const said = had.toString("latin1", 0, size);
+      const names = said.match(/:1\\.\\d+/g) ?? [];
+      if (had[1] === 1) {
+        says(2, [[5, "u", four(had.readUInt32LE(8))],
+          [6, "s", text(names.find((one) => one !== own))], [8, "g", types("s")]],
+          text("x".repeat(600_000)));
+      } else if (own === undefined) {
+        own = names[0];
+        const pair = Buffer.concat([text("A"), Buffer.alloc(2), text("b")]);
+        starts = asks(...BUS, "UpdateActivationEnvironment", "a{ss}",
+          Buffer.concat([four(pair.length), four(0), pair]));
+        const at = text(own);
+        embeds = asks("org.a11y.atspi.Registry", ROOT, "org.a11y.atspi.Socket", "Embed", "(so)",
+          Buffer.concat([at, gap(at, 4), text(ROOT)]));
+      } else if (said.includes("AccessDenied")) {
+        console.log("refused");
+      } else if (had[1] === 2) {
+        console.log("in");
+      }
+    }
+  });
+})();`;
+
 interface Answer {
   // Of an agent's, whose look or files are in place of a picture.
   did: unknown;
@@ -1303,6 +1362,43 @@ describe.runIf(process.env.RUNNER_PROOF === "1")("an agent's desktop", () => {
       const look = await link.sees(1);
       expect(focused(look)?.text).toBe("Olá");
     }, 20_000);
+  }, 60_000);
+
+  it("says that a part is missing when a program breaks the reading, and reads again", async () => {
+    await opened();
+    await link.ask("pass", { fresh: true, turn: 1 });
+    const { front: window } = await link.sees(1, {
+      do: "open",
+      program: "text",
+    });
+    const program = `const child = require("node:child_process").spawn(
+      process.execPath, ["-e", ${JSON.stringify(TOO_MUCH)}],
+      { detached: true, stdio: ["ignore", "pipe", "ignore"] });
+    let said = "";
+    child.stdout.on("data", (part) => {
+      said += part;
+      if (said.split("\\n").length > 2) { console.log(child.pid + " " + said.trim().split("\\n")); process.exit(); }
+    });`;
+    const [pid, said] = asUser(program).trim().split(" ");
+    // Nor can it say what the screen's user starts programs with.
+    expect(said).toBe("refused,in");
+    for (const what of [
+      { do: "key", key: "enter", window },
+      { do: "type", text: "x", window },
+    ]) {
+      // oxlint-disable-next-line no-await-in-loop -- one after the other
+      const { did, look } = await link.agent(1, what);
+      expect({ did, whole: look.whole }).toStrictEqual({
+        did: "focus",
+        whole: false,
+      });
+    }
+    asUser(`process.kill(${pid}, "SIGKILL")`);
+    await vi.waitFor(async () => {
+      const look = await link.sees(1);
+      expect(look.whole).toBeTruthy();
+      expect(focused(look)?.text).toBe("");
+    }, 5000);
   }, 60_000);
 
   it("lets no program of the desktop's end the bus, or pass for its list", async () => {

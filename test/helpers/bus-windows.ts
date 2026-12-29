@@ -66,6 +66,8 @@ export class BusWindows {
   readonly asked: string[] = [];
   // Set, it answers this much later.
   lateMs = 0;
+  // Set, these questions are refused, by the words they are noted in.
+  refuses: readonly string[] = [];
   private readonly all: Said[] = [];
   private readonly parents = new Map<Said, Said>();
 
@@ -90,7 +92,11 @@ export class BusWindows {
     }
     const [, name] = call.words ?? [];
     const what = call.member === "Get" ? String(name?.[1]) : call.member;
-    this.asked.push(`${what} ${one.name ?? ""}`.trim());
+    const asked = `${what} ${one.name ?? ""}`.trim();
+    this.asked.push(asked);
+    if (this.refuses.includes(asked)) {
+      throw new Error("Refused");
+    }
     return [this.says(one, what, call)];
   };
 

@@ -7,8 +7,8 @@ import type { ChildProcessByStdio } from "node:child_process";
 import type { Readable, Writable } from "node:stream";
 
 import { firstLine, isRecord, lineOf } from "../protocol.ts";
-import { LOOK_LIMITS, lookOf, titledOf } from "./look.ts";
-import type { Look, Titled } from "./look.ts";
+import { LOOK_LIMITS, lookOf, SECRETS, titledOf } from "./look.ts";
+import type { Look, Secret, Titled } from "./look.ts";
 import { PASSING } from "./passing.ts";
 import type { Listed, Place, Under } from "./windows.ts";
 
@@ -22,6 +22,7 @@ export interface Seen {
   // The processes of the menu over the windows, and of the one in front.
   over: number | undefined;
   pid: number | undefined;
+  secret: Secret;
 }
 
 export type Opened = Listed & Titled;
@@ -76,9 +77,16 @@ export class Eyes {
 
   async look(): Promise<Seen> {
     const said = await this.ask({ do: "look" });
-    const { at, look: found, over, pid } = isRecord(said) ? said : {};
+    const {
+      at,
+      look: found,
+      over,
+      pid,
+      secret: has,
+    } = isRecord(said) ? said : {};
     const look = lookOf(found);
-    if (look === undefined) {
+    const secret = SECRETS.find((one) => one === has);
+    if (look === undefined || secret === undefined) {
       throw new Error("Not a look");
     }
     return {
@@ -86,6 +94,7 @@ export class Eyes {
       look,
       over: isWhole(over) ? over : undefined,
       pid: isWhole(pid) ? pid : undefined,
+      secret,
     };
   }
 

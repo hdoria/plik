@@ -8,7 +8,7 @@ import type { Act, Step } from "./acts.ts";
 import type { Opened, Seen } from "./eyes.ts";
 import type { FolderSaid } from "./files-said.ts";
 import { spotOf, titledOf } from "./look.ts";
-import type { Item, Look, Spot, Titled } from "./look.ts";
+import type { Item, Kind, Look, Spot, Titled } from "./look.ts";
 import { isFileName, isStart, STARTS, wordsFor } from "./opens.ts";
 import { SIZE } from "./picture.ts";
 import { focusOf, isNear, isSameItem, sameIn } from "./sight.ts";
@@ -180,20 +180,31 @@ export const agentAsk = (
     : undefined;
 };
 
+// What is used by key and not only pressed. A button that was just used still
+// says the keyboard is in it, when it is in something else by now.
+const USED_BY_KEY: ReadonlySet<Kind> = new Set<Kind>([
+  "cell",
+  "document",
+  "list item",
+  "paragraph",
+  "table",
+]);
+const isSure = (focus: Item | undefined): boolean =>
+  focus !== undefined &&
+  (focus.over || focus.is.includes("writable") || USED_BY_KEY.has(focus.kind));
+
 // Undefined: any key may be pressed there.
 const whyNoKey = (
-  look: Look,
+  { look, secret }: Seen,
   focus: Item | undefined,
   item: Spot | undefined
 ): Did | undefined => {
-  if (
-    focus?.kind === "password" ||
-    (focus === undefined && look.items.some(({ kind }) => kind === "password"))
-  ) {
+  const isSaid = look.items.some(({ is }) => is.includes("focused"));
+  if (secret === "focused" || (secret === "there" && !isSaid)) {
     return "secret";
   }
-  // One that can't be told may be of a password that was left out.
-  if (focus === undefined && !look.whole) {
+  // What was left out may be a password with the keyboard in it.
+  if (!look.whole && !isSure(focus)) {
     return "focus";
   }
   const isOther =
@@ -222,15 +233,16 @@ const whyNoText = (
 };
 
 const whyNot = (
-  look: Look,
+  seen: Seen,
   { act, item, of }: Extract<AgentAsk, { do: "press" }>
 ): Did | undefined => {
+  const { look } = seen;
   if (look.front?.program !== of.program || look.front.title !== of.title) {
     return "changed";
   }
   const focus = focusOf(look);
   return (
-    whyNoKey(look, focus, item) ??
+    whyNoKey(seen, focus, item) ??
     (act.do === "type" ? whyNoText(look, focus, act.text) : undefined)
   );
 };
@@ -283,8 +295,8 @@ export class Agent {
   }
 
   private async press(ask: Extract<AgentAsk, { do: "press" }>): Promise<Did> {
-    const { look } = await this.body.see();
-    return whyNot(look, ask) ?? (await this.does(...stepsOf(ask.act)));
+    const seen = await this.body.see();
+    return whyNot(seen, ask) ?? (await this.does(...stepsOf(ask.act)));
   }
 
   // The pointer goes there first, and what is under it by then is what counts.
