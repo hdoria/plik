@@ -549,7 +549,7 @@ struct MessageRow: View, Equatable {
                 Button(action: openThread) {
                     HStack {
                         Label("Thread arquivada", systemImage: "archivebox").foregroundStyle(Theme.actionText)
-                        Text(text).foregroundStyle(Theme.text2).lineLimit(1)
+                        Text(text).foregroundStyle(Theme.text2).lines(1, large: 2)
                         Spacer()
                     }.font(.subheadline).frame(minHeight: 44)
                 }

@@ -8914,7 +8914,6 @@
   "ui.store.rules.youCanTakeTheItemOutOfThe": "Öğeyi istediğin zaman Mağazadan kaldırabilirsin. Bu kuralları çiğneyen ya da doğrulanmış bir bildirimi olan öğeleri biz de kaldırırız ve ısrar eden hesabı engelleriz.",
   "ui.store.someone": "Biri",
   "ui.store.tryAgain": "Yeniden dene.",
-  "ui.store.iCouldntArchiveTheThread": "Konuyu arşivleyemedim.",
   "ui.store.iCouldntDeleteTheMessage": "Mesajı silemedim.",
   "ui.store.iCouldntSwitchVersions": "Sürüm değiştirilemedi.",
   "ui.store.threadUnconfirmed": "Konudaki değişiklik doğrulanamadı.",

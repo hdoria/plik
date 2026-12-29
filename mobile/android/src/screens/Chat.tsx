@@ -829,6 +829,21 @@ export function Hello({ agent, conversationId }: { agent: Agent; conversationId:
   );
 }
 
+function ArchivedThread({ text, openThread }: { text: string; openThread: () => void }) {
+  const T = useTheme();
+  const { fontScale } = useWindowDimensions();
+  const larger = fontScale > 1;
+  return (
+    <Pressable onPress={openThread} accessibilityRole="button" style={{ flexDirection: larger ? 'column' : 'row', alignItems: larger ? 'stretch' : 'center', gap: 8, minHeight: 44 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+        <Icon name={Icons.Archive} size={16} color={T.text3} />
+        <Text style={[body(13), { color: T.actionText, flexShrink: 1 }]}>{t('Thread arquivada')}</Text>
+      </View>
+      <Text numberOfLines={larger ? 2 : 1} style={[body(13), { color: T.text2 }, !larger && { flex: 1 }]}>{text}</Text>
+    </Pressable>
+  );
+}
+
 /** One message: who, when, what. A long press: copy it, keep it in the wiki, report it. */
 function MessageRow({ message, grouped, tail, inThread, openThread }: { message: Message; grouped: boolean; tail: boolean; inThread: boolean; openThread: () => void }) {
   const store = useStore();
@@ -846,13 +861,7 @@ function MessageRow({ message, grouped, tail, inThread, openThread }: { message:
   const copy = t('Copiar');
 
   if (!inThread && message.threadArchivedAt != null) {
-    return (
-      <Pressable onPress={openThread} accessibilityRole="button" style={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44 }}>
-        <Icon name={Icons.Archive} size={16} color={T.text3} />
-        <Text style={[body(13), { color: T.actionText }]}>{t('Thread arquivada')}</Text>
-        <Text numberOfLines={1} style={[body(13), { color: T.text2, flex: 1 }]}>{text}</Text>
-      </Pressable>
-    );
+    return <ArchivedThread text={text} openThread={openThread} />;
   }
 
   let content: ReactNode;

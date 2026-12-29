@@ -11270,7 +11270,6 @@
   "ui.store.rules.youCanTakeTheItemOutOfThe": "You can take the item out of the Store whenever you want. We also take out what breaks these rules or has a confirmed report, and block an account that keeps at it.",
   "ui.store.someone": "Someone",
   "ui.store.tryAgain": "Try again.",
-  "ui.store.iCouldntArchiveTheThread": "I couldn't archive the thread.",
   "ui.store.yourLanguageHasntCome": "Your language, {language}, hasn’t arrived yet. I’ll keep trying.",
   "ui.store.words.eight": "eight",
   "ui.store.words.five": "five",
