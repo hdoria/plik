@@ -3,7 +3,8 @@
 // instead of the core. Nothing here reaches the SQLite core.
 //
 // - /events: the page's line. It opens with `hello` and the line's id, then carries each answer to the page's
-//   calls and each event for its person, as `data: <Wire>`. It connects the page to ChatSessions
+//   calls and each event for its person, as `data: <Wire>`. Before `hello`, a browser hears which page the server has
+//   now (`page`), for one it brought back from before an update to load again. It connects the page to ChatSessions
 //   (src/core/postgres/sessions.ts), so the chat's events, handed over only once their change committed, reach
 //   every page of their person connected before them. Read the opening when the bridge asks for its first
 //   snapshot: permissions may have changed since hello. Events wait on the line and follow it in order: none is
@@ -286,6 +287,8 @@ export class PostgresChatPages {
   private readonly watching = new Set<() => void>()
   // Told of each conversation where a reply was queued, began or ended (onReplies).
   private readonly followingReplies = new Set<(conversationId: string) => void>()
+  // Which page this server gives now (pageVersion, app-files.ts). Unset, no line says it.
+  pageNow?: () => string | undefined
   private agentVoice = false
   private accessRevision = 0
   // The latest news of access and of teams on their way out, so the older of the two never arrives last.
@@ -786,7 +789,9 @@ export class PostgresChatPages {
     }
     const line: Line = { person: person.id, ...(device !== undefined ? { device } : {}), muted: false, session, send, reopen, end: close, access: 0, waiting: true, word: 0, holding: 1, held: [], reading: false, ended: false, unsent: stream.unsent, running: 0, overdue: 0, less: [], lessBytes: 0, open: () => !res.destroyed && res.socket?.destroyed === false, phone: !isPage(req.headers['user-agent']), former: '', manages: false }
     this.lines.set(id, line)
-    stream.write(`event: hello\ndata: ${id}\n\n`)
+    // A phone app has no page, and its line stays as it was.
+    const has = line.phone ? undefined : this.pageNow?.()
+    stream.write(`${has === undefined ? '' : `event: page\ndata: ${has}\n\n`}event: hello\ndata: ${id}\n\n`)
     // A page that never asks for its opening (not the bridge): the events go out without it after a while.
     const letGo = setTimeout(() => {
       if (!line.waiting) return
