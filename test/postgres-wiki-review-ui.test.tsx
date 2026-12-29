@@ -1,7 +1,7 @@
 import { parseHTML } from 'linkedom'
 import { act } from 'react'
 import type { Root } from 'react-dom/client'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, test, vi } from 'vitest'
 import type { State } from '../src/renderer/src/store'
 import { setServed } from '../src/renderer/src/served'
 import { L } from '../src/shared/lang'
@@ -25,6 +25,7 @@ vi.mock('../src/renderer/src/store', async (original) => ({
 }))
 const { createRoot } = await import('react-dom/client')
 const { WikiView } = await import('../src/renderer/src/components/Wiki')
+const { FailedError, NoAnswer } = await import('../src/renderer/src/rpc-errors')
 const base = (await import('../src/renderer/src/store')).getState()
 const host = document.getElementById('root')!
 const buttons = () => [...host.querySelectorAll('button')].map((b) => b.textContent?.trim())
@@ -40,8 +41,8 @@ function available(...methods: Method[]) {
   setServed({ postgres: { methods: ['snapshot', ...WIKI_METHODS, ...methods] } })
 }
 
-async function render(view: State['view'], role: Role = 'owner') {
-  fake = { ...base, ready: true, view, people: [{ id: 'one', name: 'Dora Exemplo', role, about: '' }], you: 'one' }
+async function render(view: State['view'], role: Role = 'owner', wikiRev = 0) {
+  fake = { ...base, ready: true, view, wikiRev, people: [{ id: 'one', name: 'Dora Exemplo', role, about: '' }], you: 'one' }
   await act(async () => root.render(<WikiView />))
 }
 
@@ -83,6 +84,74 @@ it('offers the review independently and recovers from both review and dismissal 
   expect(rpc).toHaveBeenCalledWith('wikiDismissFinding', { id: '7' })
   expect(host.textContent).toContain('Refusal from server')
   expect(rpc.mock.calls.map(([method]) => method)).not.toContain('wikiChanges')
+})
+
+test.each([
+  ['review', 'wikiRunReview', 'wikiReview', L('ui.wiki.reviewNow')],
+  ['pending', 'wikiApplyWaiting', 'wikiChanges', L('ui.wiki.approveAllListcount', { listCount: 2 })]
+] as const)('in %s, a lost reading never takes the place of what the change before it said', async (tab, change, reading, label) => {
+  available(...WIKI_REVIEW_METHODS, ...WIKI_CHANGE_METHODS)
+  await render({ kind: 'wiki', tab })
+  failed = change
+  await click(label)
+  expect(host.textContent).toContain('Refusal from server')
+  const asked = rpc.mock.calls.length
+  const answers = rpc.getMockImplementation()!
+  rpc.mockImplementation(async (method: Method, params: unknown): Promise<unknown> => {
+    if (method === reading) {
+      throw new NoAnswer(L('ui.rpc.notAnswered'))
+    }
+    return await answers(method, params)
+  })
+  await render({ kind: 'wiki', tab }, 'owner', 1)
+  expect(rpc.mock.calls.slice(asked).some(([method]) => method === reading)).toBeTruthy()
+  expect(host.querySelector('.wk-pane .field__error')?.textContent).toBe('Refusal from server')
+})
+
+test.each<[string, Error]>([
+  ['the server does not answer', new NoAnswer(L('ui.rpc.notAnswered'))],
+  ['the server fails', new FailedError(L('ui.rpc.notAnswered'))]
+])('keeps the proposals on screen when %s, says so until they come, and drops them on a refusal', async (_how, lost) => {
+  available(...WIKI_CHANGE_METHODS)
+  const pane = { kind: 'wiki', tab: 'pending' } as const
+  await render(pane)
+  const answers = rpc.getMockImplementation()!
+  const lose = (error: Error): void => {
+    rpc.mockImplementation(async (method: Method, params: unknown): Promise<unknown> => {
+      if (method === 'wikiChanges') {
+        throw error
+      }
+      return await answers(method, params)
+    })
+  }
+  const said = () => [...host.querySelectorAll('.field__error')].map((p) => p.textContent)
+  lose(lost)
+  await render(pane, 'owner', 1)
+  expect(host.querySelectorAll('.wiki-change')).toHaveLength(3)
+  expect(said()).toContain(L('ui.rpc.notAnswered'))
+  rpc.mockImplementation(answers)
+  await render(pane, 'owner', 2)
+  expect(host.textContent).not.toContain(L('ui.rpc.notAnswered'))
+  lose(new Error('Not yours to see'))
+  await render(pane, 'owner', 3)
+  expect(host.querySelectorAll('.wiki-change')).toHaveLength(0)
+  expect(host.textContent).toContain('Not yours to see')
+})
+
+test('a reading of the proposals that a newer one overtook says nothing when it is lost', async () => {
+  available(...WIKI_CHANGE_METHODS)
+  const answers = rpc.getMockImplementation()!
+  let lose: ((error: Error) => void) | undefined
+  const old = new Promise<never>((_resolve, reject) => { lose = reject })
+  rpc.mockImplementation(async (method: Method, params: { state?: string }): Promise<unknown> =>
+    method === 'wikiChanges' && params.state === undefined ? await old : await answers(method, params)
+  )
+  await render({ kind: 'wiki', tab: 'pending' })
+  rpc.mockImplementation(answers)
+  await render({ kind: 'wiki', tab: 'pending' }, 'owner', 1)
+  await act(async () => { lose?.(new NoAnswer(L('ui.rpc.notAnswered'))) })
+  expect(host.querySelectorAll('.wiki-change')).toHaveLength(3)
+  expect(host.textContent).not.toContain(L('ui.rpc.notAnswered'))
 })
 
 it('lets a member read findings without administrative actions or a schema editor', async () => {
