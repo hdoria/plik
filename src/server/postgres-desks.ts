@@ -195,11 +195,15 @@ export function serveDesks(
   };
   on("agentDesk", async (personId, p) => await desks.view(personId, p.agentId));
   on("openDesk", async (personId, p) => {
-    await desks.open(personId, p.agentId);
+    await desks.open(personId, p.agentId, p.files);
     return await desks.view(personId, p.agentId);
   });
   on("changeDesk", async (personId, p) => {
     await desks.change(personId, p);
+    return await desks.view(personId, p.agentId);
+  });
+  on("eraseDesk", async (personId, p) => {
+    await desks.erase(personId, p.agentId);
     return await desks.view(personId, p.agentId);
   });
 }

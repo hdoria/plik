@@ -1,13 +1,16 @@
 // Computers linked to a server's runners on this machine: the HTTP door and the
 // link are the real ones, each box is only an object (fake-box.ts), and its way
 // out has no container of its own (runner-way-out.ts).
+import { mkdirSync } from "node:fs";
 import { createServer } from "node:http";
+import path from "node:path";
 
 import type { PostgresComputers } from "../../src/core/postgres/computers";
 import type { Runners } from "../../src/core/runners/runners.ts";
 import type { Out } from "../../src/runner/outs.ts";
 import { serve } from "../../src/runner/serve.ts";
 import type { ServeOptions } from "../../src/runner/serve.ts";
+import { Store } from "../../src/runner/store.ts";
 import { answerRunner } from "../../src/server/runner-door.ts";
 import { RunnerLive } from "../../src/server/runner-live.ts";
 import type { FakeBox } from "./fake-box";
@@ -24,12 +27,14 @@ export interface Linked {
 export interface RunnerDoor {
   close: () => Promise<void>;
   // The program on the other machine, with this key. network: whether its boxes
-  // have a way out. times: shorter waits.
+  // have a way out. times: shorter waits. disk: which machine it is, for the
+  // files of its desktops. Unset, the key says.
   link: (
     key: string,
     boxes: FakeBox[],
     network?: boolean,
-    times?: ServeOptions["times"]
+    times?: ServeOptions["times"],
+    disk?: string
   ) => Linked;
 }
 
@@ -44,8 +49,18 @@ const stoppable = (out: Out, linked: Pick<Linked, "isOut">): Out => {
 
 export async function runnerDoor(
   computers: PostgresComputers,
-  runners: Runners
+  runners: Runners,
+  // Where the machines' disks are. Unset, none keeps files.
+  disks?: string
 ): Promise<RunnerDoor> {
+  const storeOf = (disk: string): Store | undefined => {
+    if (disks === undefined) {
+      return undefined;
+    }
+    const folder = path.join(disks, disk);
+    mkdirSync(folder, { recursive: true });
+    return new Store(folder, 0);
+  };
   const at = {
     runnerOf: async (key: string) => await computers.runnerOf(key),
     runners,
@@ -73,12 +88,12 @@ export async function runnerDoor(
   const linked = async (
     key: string,
     boxes: FakeBox[],
-    o: Pick<ServeOptions, "signal" | "times"> & {
+    o: Pick<ServeOptions, "signal" | "store" | "times"> & {
       own: Pick<Linked, "isOut">;
       network: boolean;
     }
   ): Promise<void> => {
-    const { network, own, signal, times } = o;
+    const { network, own, signal, store, times } = o;
     const ways = await Promise.all(
       boxes.map(async ({ name }) => await wayOutFor(name))
     );
@@ -90,6 +105,7 @@ export async function runnerDoor(
       refused: [],
       say: quiet,
       signal,
+      store,
       url,
       ...(times === undefined ? {} : { times }),
     });
@@ -111,7 +127,7 @@ export async function runnerDoor(
       door.closeAllConnections();
       door.close();
     },
-    link: (key, boxes, network = true, times?) => {
+    link: (key, boxes, network = true, times?, disk = key) => {
       const stop = new AbortController();
       const own: Linked = {
         isOut: false,
@@ -124,6 +140,7 @@ export async function runnerDoor(
         network,
         own,
         signal: stop.signal,
+        store: storeOf(disk),
         times,
       });
       links.push({ done, stop });

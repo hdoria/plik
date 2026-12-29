@@ -4,7 +4,7 @@
 // here what it leaves out there: a closed channel, a folder or a routine the
 // reader doesn't see. People, connected services and WhatsApp are the owner's
 // and the admins'.
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { ReactNode } from "react";
 
 import { seesAgent, withTeams } from "../../../shared/access";
@@ -668,13 +668,14 @@ const Opened = ({ agent }: { agent: Agent }): ReactNode => {
   }
   const tabs = tabsOf(runs, hasDesk || hadDesk);
   const tab = useTab("agent", tabs);
+  const openTab = useRef<HTMLButtonElement>(null);
   // Changes nothing, and so renders nothing again, unless a pick was settled.
   useEffect(() => {
     dropSettled(agent.id, all, runs && !waits && !agent.archived);
   });
   return (
     <Page head={<AgentHead agent={agent} edits={edits} />}>
-      <Tabs page="agent" tabs={tabs} />
+      <Tabs openTab={openTab} page="agent" tabs={tabs} />
       {agent.archived && <ArchivedNote agent={agent} />}
       <OneVoice>
         <div className="agent-page">
@@ -690,7 +691,9 @@ const Opened = ({ agent }: { agent: Agent }): ReactNode => {
         </div>
       </OneVoice>
       {/* Outside the tab's box, or it stays under an open look panel. */}
-      {!agent.archived && <SaveEdits agent={agent} edits={edits} rows={all} />}
+      {!agent.archived && (
+        <SaveEdits agent={agent} edits={edits} openTab={openTab} rows={all} />
+      )}
     </Page>
   );
 };

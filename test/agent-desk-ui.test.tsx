@@ -221,7 +221,7 @@ describe("an agent's desktop on its page", () => {
     await show();
     expect(text('[role="status"]')).toBe(L("ui.desk.closed"));
     expect(buttons()).toStrictEqual([L("ui.desk.open")]);
-    // That what is saved there doesn't last is said before anybody opens it.
+    // What becomes of the files is said before anybody opens it.
     expect(text()).toContain(L("ui.desk.files"));
 
     view = { state: "opening" };
@@ -230,6 +230,21 @@ describe("an agent's desktop on its page", () => {
       { method: "openDesk", params: { agentId: "lia" } },
     ]);
     expect(text('[role="status"]')).toBe(L("ui.desk.opening"));
+    expect(buttons()).toStrictEqual([]);
+    expect(pictures).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["while its files are kept", { state: "closing" }, "ui.desk.closing"],
+    [
+      "until someone chooses its files",
+      { kept: { at: 1, id: "c1" }, state: "asks", why: "other" },
+      "ui.desk.asks",
+    ],
+  ] as const)("lets nothing be done %s", async (_when, is, says) => {
+    view = is;
+    await show();
+    expect(text('[role="status"]')).toBe(L(says));
     expect(buttons()).toStrictEqual([]);
     expect(pictures).not.toHaveBeenCalled();
   });

@@ -6,7 +6,8 @@
 // drawing (helpers/fake-desk.ts). Needs `npm run build`, Chromium (Playwright)
 // and Docker: runs only with POSTGRES_PROOF=1. DESKS_SHOTS=<folder> keeps
 // pictures of what it saw.
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { chromium } from "playwright";
@@ -17,6 +18,7 @@ import { PostgresAdministration } from "../src/core/postgres/administration";
 import { PostgresPeople } from "../src/core/postgres/people";
 import { SIZE } from "../src/runner/desk/picture.ts";
 import { serve } from "../src/runner/serve.ts";
+import { Store } from "../src/runner/store.ts";
 import { builtServer, builtServerReady } from "./helpers/built-server";
 import type { BuiltServer } from "./helpers/built-server";
 import { FakeDesk } from "./helpers/fake-desk";
@@ -145,6 +147,7 @@ describe.skipIf(!ready)("an agent's desktop, in the browser", () => {
   let caio: Page;
   const stop = new AbortController();
   const box = new FakeDesk("1");
+  let disk = "";
   const errors = errorsByCase();
 
   const newPage = async (): Promise<Page> => {
@@ -209,6 +212,7 @@ describe.skipIf(!ready)("an agent's desktop, in the browser", () => {
   };
 
   beforeAll(async () => {
+    disk = mkdtempSync(path.join(tmpdir(), "desks-"));
     server = await builtServer("Pomar");
     server.command("owner", "Ana Prado");
     await server.start({});
@@ -270,6 +274,7 @@ describe.skipIf(!ready)("an agent's desktop, in the browser", () => {
     await link;
     await browser?.close();
     await server?.clean();
+    rmSync(disk, { force: true, recursive: true });
   }, LATE);
 
   it(
@@ -303,6 +308,7 @@ describe.skipIf(!ready)("an agent's desktop, in the browser", () => {
         key,
         say: () => {},
         signal: stop.signal,
+        store: new Store(disk, 0),
         url: new URL(address),
       });
       await card.getByRole("switch", { name: "Lia" }).click();
@@ -582,9 +588,9 @@ describe.skipIf(!ready)("an agent's desktop, in the browser", () => {
 
       await press(ana, "Fechar área de trabalho");
       const asks = ana.getByRole("dialog");
-      await asks.getByText("todos os arquivos dela são apagados").waitFor();
+      await asks.getByText("os arquivos salvos estarão lá").waitFor();
       await asks
-        .getByRole("button", { name: "Fechar e apagar os arquivos" })
+        .getByRole("button", { name: "Fechar área de trabalho" })
         .click();
       await says(ana, "Está fechada");
       expect(box.env).toBeUndefined();
