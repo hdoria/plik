@@ -12529,6 +12529,8 @@
   "core.wikiExtract.zipSkipEmpty": "empty",
   "core.wikiExtract.zipSkipImage": "not read: an image",
   "core.wikiExtract.zipSkipLocked": "not read: password-protected",
+  "core.wikiExtract.zipListingOnly": "Only the ZIP listing is available. The server could not finish reading the contents.",
+  "core.wikiExtract.zipSkipDocument": "not read because the document is damaged or password-protected",
   "core.wikiExtract.zipSkipLink": "skipped link or special file",
   "core.wikiExtract.zipSkipPath": "not read: its path points outside the .zip",
   "core.wikiExtract.zipSkipTotal": "not read: the limit of what is read from one .zip was reached",

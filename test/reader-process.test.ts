@@ -235,6 +235,45 @@ test(
   MINUTE
 );
 
+test(
+  "keeps the ZIP listing when a single entry exhausts the reader",
+  async () => {
+    speaks("en");
+    const read = documentReader(path.join(dir, "files.mjs"), 20_000);
+    const bytes = await new JSZip()
+      .file(
+        "large.pdf",
+        pdf("too much", 4 * READER_LIMITS.memoryMb * 1024 * 1024)
+      )
+      .file("note.txt", "peach")
+      .generateAsync({ type: "nodebuffer" });
+    const text = await read("file.zip", bytes, undefined, true);
+    expect(text).toContain("Only the ZIP listing");
+    expect(text).toContain("- large.pdf (");
+    expect(text).toContain("- note.txt (5 B)");
+    expect(text).not.toContain("peach");
+  },
+  MINUTE
+);
+
+test(
+  "reads the first rows of an eight MiB CSV, counts the rest and still reads the next entry",
+  async () => {
+    speaks("en");
+    const read = documentReader(path.join(dir, "files.mjs"), 20_000);
+    const bytes = await new JSZip()
+      .file("table.csv", "1;2;3\n".repeat(1_400_000))
+      .file("notes.txt", `peach${" ".repeat(128 * 1024)}stone`)
+      .generateAsync({ compression: "DEFLATE", type: "nodebuffer" });
+    const text = await read("file.zip", bytes, undefined, true);
+    expect(text).toContain("| 1 | 2 | 3 |");
+    expect(text).toContain("1399599");
+    expect(text).toContain("stone");
+    expect(text).toContain("## notes.txt\n\npeach");
+  },
+  MINUTE
+);
+
 // As many as a company's own sheets have, with days, money and percentages, which each took memory outside V8.
 test(
   "reads a sheet of 40 thousand rows",

@@ -12529,6 +12529,8 @@
   "core.wikiExtract.zipSkipEmpty": "vazio",
   "core.wikiExtract.zipSkipImage": "não lido: é uma imagem",
   "core.wikiExtract.zipSkipLocked": "não lido: protegido por senha",
+  "core.wikiExtract.zipListingOnly": "Só a lista do ZIP está disponível. O servidor não conseguiu concluir a leitura do conteúdo.",
+  "core.wikiExtract.zipSkipDocument": "não lido por estar danificado ou protegido por senha",
   "core.wikiExtract.zipSkipLink": "não lido por ser um link ou um arquivo especial",
   "core.wikiExtract.zipSkipPath": "não lido: o caminho aponta pra fora do .zip",
   "core.wikiExtract.zipSkipTotal": "não lido: chegou no limite do que se lê de um .zip",

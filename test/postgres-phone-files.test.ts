@@ -10,6 +10,7 @@ import type { Server } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+import JSZip from "jszip";
 import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
@@ -323,6 +324,26 @@ describe.skipIf(!PROOF)("a file for the agent, from a phone", () => {
     expect(asked[before + 2]).not.toMatch(
       /cherry|not really packed|Maple|withheld/u
     );
+  }, 60_000);
+
+  it("delivers the first rows, the omitted count and the next file of a large ZIP", async () => {
+    const zip = await new JSZip()
+      .file("large.csv", "1;2;3\n".repeat(1_400_000))
+      .file("next.txt", "fig")
+      .generateAsync({ compression: "DEFLATE", type: "nodebuffer" });
+    const media = {
+      docs: [fileOf("rows.zip", "application/zip", zip)],
+      images: [],
+    };
+    const before = asked.length;
+    const text = "Read the table and the fruit";
+    store.enqueue(dm, null, text, media, await ticked(text, dm, media));
+    await settled();
+    expect(asked[before]).toContain("large.csv (8.0 MB)");
+    expect(asked[before]).toContain("| 1 | 2 | 3 |");
+    expect(asked[before]).toContain("1399599");
+    expect(asked[before]).toContain("next.txt (3 B)");
+    expect(asked[before]).toContain("fig");
   }, 60_000);
 
   it("reaches the agent named in a channel", async () => {

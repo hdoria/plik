@@ -10289,6 +10289,8 @@
   "core.wikiExtract.zipSkipEmpty": "boş",
   "core.wikiExtract.zipSkipImage": "okunmadı: bir görsel",
   "core.wikiExtract.zipSkipLocked": "okunmadı: parola korumalı",
+  "core.wikiExtract.zipListingOnly": "Yalnızca ZIP listesi kullanılabilir. Sunucu içeriği okumayı tamamlayamadı.",
+  "core.wikiExtract.zipSkipDocument": "belge hasarlı veya parola korumalı olduğu için okunmadı",
   "core.wikiExtract.zipSkipLink": "bağlantı veya özel dosya atlandı",
   "core.wikiExtract.zipSkipPath": "okunmadı: yolu .zip'in dışını gösteriyor",
   "core.wikiExtract.zipSkipTotal": "okunmadı: bir .zip'ten okunabilecek sınıra ulaşıldı",

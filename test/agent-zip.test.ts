@@ -62,6 +62,30 @@ test("preserves other files when a structured entry cannot fit the reader", asyn
   expect(text).toContain("## notes.txt\n\npear");
 });
 
+test("skips overlong fields and overly wide CSV rows without losing the next file", async () => {
+  const zip = new JSZip()
+    .file("field.csv", "x".repeat(400_001))
+    .file("wide.csv", "x;".repeat(4096))
+    .file("note.txt", "apricot");
+  const text = await read(await pack(zip));
+  expect(text.split(L("core.wikiExtract.zipSkipTotal"))).toHaveLength(3);
+  expect(text).toContain("## note.txt\n\napricot");
+});
+
+test("distinguishes damage to an entry from damage to the archive", async () => {
+  const bytes = await pack(
+    new JSZip()
+      .file("locked.xlsx", "not an Office package")
+      .file("empty\\", "ignored")
+      .file("data.tsv", Buffer.from("café", "latin1"))
+  );
+  const text = await read(bytes);
+  expect(text).toContain(L("core.wikiExtract.zipSkipDocument"));
+  expect(text).not.toContain(L("core.zip.thatZipFileIsCorruptedOr"));
+  expect(text).not.toContain("empty/");
+  expect(text).toContain("café");
+});
+
 test("lists unsafe paths, links, executables, images and nested archives without reading them", async () => {
   const zip = new JSZip();
   for (const name of [

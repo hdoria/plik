@@ -298,6 +298,10 @@ async function requestNow({ wanted }: Reading): Promise<ReadRequest | undefined>
   return destinations && { url: wanted.url, destinations }
 }
 
+// A listing is only a fallback for the ZIP reader. It is never kept for a different request.
+const isListing = (value: unknown): value is { listing: string } =>
+  typeof value === 'object' && value !== null && 'listing' in value && typeof value.listing === 'string' && value.listing.length <= MOST.text
+
 // From beginning to end, for a reading that has its turn.
 async function readWhole(r: Reading): Promise<unknown> {
   const request = await requestNow(r)
@@ -308,6 +312,13 @@ async function readWhole(r: Reading): Promise<unknown> {
   const reader = startReader(r)
   try {
     const said = await reader.ask(request, r.timeout)
+    if ('zipAttachment' in request && request.zipAttachment === true && isListing(said)) {
+      const text = await reader.ask(OPEN, end - Date.now())
+      if (leftBy(r.signal)) {
+        return undefined
+      }
+      return typeof text === 'string' && text !== '' ? text : said.listing
+    }
     return 'url' in request && said === FETCHED ? await reader.ask(OPEN, end - Date.now()) : said
   } finally {
     await reader.end()

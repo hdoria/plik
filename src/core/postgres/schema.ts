@@ -544,8 +544,9 @@ export const agentReplies = pgTable(
     sharesFiles: boolean('shares_files').notNull().default(false),
     // 0094: whether every file of it does, to the agent's computer (docs/agent-computers.md) or, without one, as text the
     // server read (reply-documents.ts).
-    sharesZip: boolean('shares_zip').notNull().default(false),
     sharesAnyFile: boolean('shares_any_file').notNull().default(false),
+    // 0115: permission to send ZIP contents as text, separately from other documents.
+    sharesZip: boolean('shares_zip').notNull().default(false),
     // 0113: files of earlier messages that the person chose for it, and the message each came with (chosen-files.ts).
     chosenFiles: text('chosen_files').array(),
     chosenFrom: text('chosen_from').array(),

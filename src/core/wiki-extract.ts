@@ -20,7 +20,7 @@ export const MAX_PAGE = 5 * 1024 * 1024
 const TEXT = new Set(['.txt', '.md', '.markdown', '.json', '.log', '.yml', '.yaml'])
 export const ACCEPTS = ['.pdf', '.docx', '.xlsx', '.csv', ...TEXT]
 
-const tidy = (s: string): string => s.replace(/\r\n/g, '\n').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim()
+const tidy = (s: string): string => s.replace(/\r\n/g, '\n').replace(/(?<![ \t])[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim()
 // What says a text was cut counts too: whoever keeps a file's text takes no more than MAX_TEXT of it.
 const clip = (s: string): string => {
   const text = tidy(s)
@@ -32,7 +32,7 @@ const clip = (s: string): string => {
 const plainText = (data: Buffer): string => windowsText(data) ?? new TextDecoder().decode(data)
 
 // A grid as a Markdown table; a long one keeps its first rows.
-function table(rows: string[][], max = 400): string {
+function table(rows: string[][], max = 400, omitted = 0): string {
   let width = 0
   for (const r of rows) {
     width = Math.max(width, r.length)
@@ -42,13 +42,24 @@ function table(rows: string[][], max = 400): string {
   const pad = (r: string[]): string[] => Array.from({ length: width }, (_, k) => cell(r[k] ?? ''))
   const [head, ...body] = rows
   const lines = [`| ${pad(head!).join(' | ')} |`, `| ${Array(width).fill('---').join(' | ')} |`, ...body.slice(0, max).map((r) => `| ${pad(r).join(' | ')} |`)]
-  if (body.length > max) lines.push(L('core.wikiExtract.bodycountMoreRowsLeftOut', { bodyCount: body.length - max }))
+  if (body.length + omitted > max) lines.push(L('core.wikiExtract.bodycountMoreRowsLeftOut', { bodyCount: body.length + omitted - max }))
   return lines.join('\n')
 }
 
-export function parseCsv(text: string): string[][] {
+export function parseCsv(text: string, limit?: { rows: number; omitted: number }): string[][] {
   const rows: string[][] = []
   const sep = csvSeparator(text)
+  // Keep counting nonempty rows for the note, without retaining a whole table of tiny cells.
+  const keep = (cells: string[]): void => {
+    if (!cells.some((cell) => cell.trim() !== '')) {
+      return
+    }
+    if (limit !== undefined && rows.length >= limit.rows) {
+      limit.omitted += 1
+    } else {
+      rows.push(cells)
+    }
+  }
   let row: string[] = []
   let cur = ''
   let quoted = false
@@ -62,11 +73,20 @@ export function parseCsv(text: string): string[][] {
     else if (ch === sep) row.push(cur), (cur = '')
     else if (ch === '\n' || ch === '\r') {
       if (ch === '\r' && text[i + 1] === '\n') i++
-      row.push(cur), rows.push(row), (row = []), (cur = '')
+      row.push(cur)
+      keep(row)
+      row = []
+      cur = ''
     } else cur += ch
+    if (limit !== undefined && (cur.length > MAX_TEXT || row.length >= 4096)) {
+      throw new Error(L('core.wikiExtract.zipSkipTotal'))
+    }
   }
-  if (cur || row.length) row.push(cur), rows.push(row)
-  return rows.filter((r) => r.some((c) => c.trim()))
+  if (cur !== '' || row.length > 0) {
+    row.push(cur)
+    keep(row)
+  }
+  return rows
 }
 
 // A .docx or .xlsx is a zip. Before handing one to a parser, its own table of contents says how big it
@@ -331,14 +351,20 @@ async function entryText(path: string, ext: string, bytes: Buffer, budget: { use
     if (bytes.subarray(0, 5).toString('latin1') !== '%PDF-') {
       throw new Error(L('core.wikiExtract.zipSkipBinary'))
     }
-  } else if (bytes.includes(0) || !(isUtf8(bytes) || (ACCEPTS.includes(ext) && isWindowsText(bytes)))) {
+  } else if (bytes.includes(0) || !(isUtf8(bytes) || ((ACCEPTS.includes(ext) || ext === '.tsv') && isWindowsText(bytes)))) {
     throw new Error(L('core.wikiExtract.zipSkipBinary'))
   }
-  return ACCEPTS.includes(ext) ? await extractFile(path, bytes) : bytes.toString('utf-8')
+  if (ext === '.csv') {
+    const limit = { rows: 401, omitted: 0 }
+    const rows = parseCsv(plainText(bytes), limit)
+    return clip(table(rows, limit.rows - 1, limit.omitted))
+  }
+  return ACCEPTS.includes(ext) ? await extractFile(path, bytes) : plainText(bytes)
 }
 
-export async function extractAttachment(name: string, data: Buffer): Promise<string> {
-  if (extname(name).toLowerCase() !== '.zip') return extractFile(name, data)
+// The isolated reader gives its parent the directory before starting any parser. If one file
+// takes the whole process down the agent can still identify all entries, without guessing.
+export async function extractZipAttachment(data: Buffer, listed?: (listing: string) => Promise<void>): Promise<string> {
   if (data.length > MAX_FILE) throw new Error(L('core.wikiExtract.fileIsOverMaxfileMb', { maxFile: MAX_FILE / 1024 / 1024 }))
   const zip = zipFromBuffer(data, MAX_ZIP_ENTRIES)
   const locked = new Set(zip.locked)
@@ -347,9 +373,13 @@ export async function extractAttachment(name: string, data: Buffer): Promise<str
   let read = 0
   const budget = { used: 0 }
   let chars = 0
-  for (const e of [...zip.entries.values(), ...zip.locked]) {
-    const path = e.name.replace(/\\/g, '/')
-    if (path.startsWith('__MACOSX/') || /(^|\/)\.DS_Store$/.test(path)) continue
+  const entries = [...zip.entries.values(), ...zip.locked].map((e) => ({ e, path: e.name.replaceAll('\\', '/') }))
+    .filter(({ path }) => !path.startsWith('__MACOSX/') && !/(?:^|\/)\.DS_Store$/u.test(path))
+  if (listed !== undefined && entries.length > 0) {
+    const names = entries.map(({ e, path }) => `- ${path} (${size(e.size)})${locked.has(e) ? ` — ${L('core.wikiExtract.zipSkipLocked')}` : ''}`)
+    await listed(clip([L('core.wikiExtract.zipListingOnly'), ...names].join('\n')))
+  }
+  for (const { e, path } of entries) {
     const ext = extname(path).toLowerCase()
     // Why this one isn't read, decided from the table of contents alone; undefined: read it.
     const skip = (): string | undefined => {
@@ -389,13 +419,19 @@ export async function extractAttachment(name: string, data: Buffer): Promise<str
       } catch (err) {
         // Parser errors may quote private bytes or library internals. Only name known failures.
         const known = [L('core.wikiExtract.zipSkipBinary'), L('core.wikiExtract.zipSkipTotal'), L('core.wikiExtract.thisPdfHasNoTextItMustBe')]
-        why = err instanceof Error && known.includes(err.message) ? err.message : L('core.zip.thatZipFileIsCorruptedOr')
+        const damaged = ['.pdf', '.docx', '.xlsx'].includes(ext) ? L('core.wikiExtract.zipSkipDocument') : L('core.zip.thatZipFileIsCorruptedOr')
+        why = err instanceof Error && known.includes(err.message) ? err.message : damaged
       }
     }
     list.push(`- ${path} (${size(e.size)})${why ? ` — ${why}` : ''}`)
   }
   if (!list.length) return L('core.wikiExtract.zipIsEmpty')
   return clip([L('core.wikiExtract.zipFiles', { n: list.length }), list.join('\n'), ...parts].join('\n\n'))
+}
+
+export async function extractAttachment(name: string, data: Buffer): Promise<string> {
+  if (extname(name).toLowerCase() !== '.zip') return extractFile(name, data)
+  return await extractZipAttachment(data)
 }
 
 export type Fetcher = (url: string, init: { headers: Record<string, string>; signal: AbortSignal }) => Promise<Response>

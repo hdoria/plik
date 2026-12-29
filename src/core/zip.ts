@@ -70,6 +70,8 @@ function checkDirectory(end: Buffer, e: number, offset: number, length: number, 
   }
 }
 
+const folder = (name: string, strict: boolean): boolean => name.endsWith('/') || (strict && name.endsWith('\\'))
+
 function directory(at: At, dirOffset: number, dirSize: number, count: number, strict: boolean): Pick<Zip, 'entries' | 'locked'> {
   const dir = at(dirOffset, dirSize)
   const names = new Set<string>()
@@ -96,7 +98,7 @@ function directory(at: At, dirOffset: number, dirSize: number, count: number, st
     if (strict && (p > dir.length || nameLen === 0 || names.has(name))) {
       throw broken()
     }
-    if (name.endsWith('/')) continue
+    if (folder(name, strict)) continue
     let encrypted = flagged(flags, 0x41)
     if (strict) {
       names.add(name)
