@@ -97,9 +97,9 @@ const changeAnswer = (prompt: unknown): Response | undefined => {
     const parts = prompt.filter(isRecord);
     const text = String(parts[0]?.text);
     if (
-      text.includes("1. (45%, 50%) Aumente o título") &&
+      text.includes("1. (45%, 50%) Use verde na barra de Natal") &&
       text.includes("2. (") &&
-      text.includes("Use azul")
+      text.includes("Aumente o título")
     ) {
       const hashes = parts
         .filter((p) => p.type === "input_image")

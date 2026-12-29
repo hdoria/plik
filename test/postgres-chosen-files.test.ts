@@ -17,6 +17,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { PostgresAdministration } from "../src/core/postgres/administration";
 import { agentChat } from "../src/core/postgres/agent-chat";
+import { aiServices } from "../src/core/postgres/ai-services";
 import { PostgresChannels } from "../src/core/postgres/channels";
 import { CHOOSE_RULE, FILES_RULE } from "../src/core/postgres/files-note";
 import { PostgresMessageEdits } from "../src/core/postgres/message-edits";
@@ -429,6 +430,22 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           ($3::text,1,'text','area.py.txt','text/plain; charset=utf-8',$4::bytea)) AS f(id,ordinal,kind,name,mime,data)
          WHERE m.conversation_id=$5 AND m.author_kind='agent'`,
         [first, PNG, source, code, c.id]
+      );
+      const offline = agentChat(s.pool, {
+        revocations: revocationsOf(alpha),
+        service: {
+          ...aiServices(service),
+          resolve: async () =>
+            await Promise.reject(new Error("fixture offline")),
+        },
+      });
+      await expect(
+        answerRpc(offline.chat, { id: ana }, "fileChange", { id: first })
+      ).rejects.toThrow("fixture offline");
+      await expect(
+        answerRpc(s.chat, { id: ana }, "fileChange", {})
+      ).rejects.toThrow(
+        L("shared.rpcShapes.invalidRequestField", { field: "id" })
       );
       await expect(offer(source, outsider)).resolves.toBeNull();
       await expect(offer(randomUUID())).resolves.toBeNull();

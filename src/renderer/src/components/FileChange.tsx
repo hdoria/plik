@@ -85,7 +85,9 @@ function useTarget(id: string) {
 }
 
 function useOffer(target: Target | undefined, open: boolean) {
+  const revision = useStore((s) => s.computersRev);
   const [read, setRead] = useState<{
+    revision: number;
     target: Target;
     offer: ChangeOffer | null;
   }>();
@@ -103,16 +105,19 @@ function useOffer(target: Target | undefined, open: boolean) {
         }),
       (offer) => {
         setRead({
+          revision,
           offer: offer?.agentId === target.agent.id ? offer : null,
           target,
         });
       },
       () => {
-        setRead({ offer: null, target });
+        setRead({ revision, offer: null, target });
       }
     );
-  }, [target, open]);
-  return read && read.target === target ? read.offer : undefined;
+  }, [target, open, revision]);
+  return read && read.target === target && read.revision === revision
+    ? read.offer
+    : undefined;
 }
 
 export function ChangeButton({
@@ -374,6 +379,14 @@ function Editor({
     setNotes(found < 0 ? [...kept, { ...spot, text: "" }] : kept);
     setActive(found < 0 ? kept.length : found);
   };
+  const select = (i: number): void => {
+    const selected = notes[i];
+    if (sending || !selected || i === active) {
+      return;
+    }
+    setNotes(kept);
+    setActive(kept.indexOf(selected));
+  };
   const edit = (i: number): ReactNode => {
     const note = notes[i];
     if (!note || active !== i) {
@@ -436,7 +449,7 @@ function Editor({
         return;
       }
       const why = await sendChange(
-        { ...target, agentId: agent.id, notes: kept },
+        { ...target, agentId: agent.id, computer: offer.computer, notes: kept },
         image,
         current
       );
@@ -490,9 +503,24 @@ function Editor({
                 notes={notes}
                 active={active}
                 mark={mark}
-                select={setActive}
+                select={select}
               />
               {active !== undefined && edit(active)}
+              {notes.map((note, i) =>
+                note.text.trim() && i !== active && "x" in note ? (
+                  <button
+                    type="button"
+                    className="patch__note"
+                    disabled={sending}
+                    key={`${note.x},${note.y}:${i}`}
+                    onClick={() => {
+                      select(i);
+                    }}
+                  >
+                    {i + 1}. {note.text}
+                  </button>
+                ) : null
+              )}
             </>
           )}
         </div>
@@ -524,7 +552,8 @@ function Editor({
                 {L(picture ? "ui.fileChange.picture" : "ui.fileChange.source", {
                   name: agent.name,
                   file: file.name,
-                })}
+                })}{" "}
+                {offer.computer && L("ui.fileChange.computer")}
               </label>
               <button
                 type="button"

@@ -15,7 +15,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { serve } from "../src/runner/serve.ts";
 import { builtServer, builtServerReady } from "./helpers/built-server";
 import type { BuiltServer } from "./helpers/built-server";
-import { changeInBrowser } from "./helpers/change-in-browser";
+import { changeInBrowser, salesChart } from "./helpers/change-in-browser";
 import { FakeBox } from "./helpers/fake-box";
 import { firstNavigation } from "./helpers/first-navigation";
 import { withoutFirstSetup } from "./helpers/first-setup";
@@ -210,7 +210,7 @@ describe.skipIf(!ready)("the agents' computer, in the browser", () => {
       await shootConsent(page);
 
       // What it makes there comes with its answer.
-      const chart = await page.locator(".composer").screenshot();
+      const chart = await salesChart(page);
       for (const box of boxes) {
         box.makes.set("/work/Vendas por cidade.png", chart);
         box.makes.set(
@@ -258,7 +258,7 @@ describe.skipIf(!ready)("the agents' computer, in the browser", () => {
       await page.getByRole("button", { name: "Pessoas e papéis" }).click();
 
       await page.locator(".sidebar").getByText("Lia").first().click();
-      const next = await sheet.screenshot();
+      const next = await salesChart(page, true);
       for (const box of boxes) {
         box.makes.set("/work/Vendas por cidade.png", next);
       }

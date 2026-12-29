@@ -11,6 +11,7 @@ export interface PictureVersion {
 export interface ChangeOffer {
   agentId: string;
   code?: string;
+  computer: boolean;
   sent: boolean;
   supported: boolean;
   versions: PictureVersion[];

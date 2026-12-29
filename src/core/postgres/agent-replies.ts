@@ -707,7 +707,7 @@ export class AgentReplies implements ChatAgents {
   }
 
   async fileChange(c: PoolClient, personId: string, query: ChangeQuery): Promise<ChangeOffer | null> {
-    return await fileChange(c, personId, query, this.services, this.options.extract !== undefined)
+    return await fileChange(c, personId, query, this.services, this.options.extract !== undefined, this.options.computers)
   }
 
   service(): AgentServiceState {

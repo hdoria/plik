@@ -1582,3 +1582,9 @@
   pointer-events: none;
   border-radius: 50%;
 }
+.file-change .picture .patch__note {
+  position: static;
+  margin: 0;
+  width: min(100%, 42ch);
+  overflow-wrap: anywhere;
+}

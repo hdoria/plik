@@ -15,6 +15,7 @@ import { activeAgent } from "./agents";
 import type { AiServices } from "./ai-services";
 import { attachmentAt, attachmentData } from "./attachment-store";
 import { conversationAt } from "./chat";
+import type { PostgresComputers } from "./computers";
 import { drizzleOn } from "./drizzle";
 import { readableAttachments, reader } from "./history";
 import { everyReaderSees } from "./message-readers";
@@ -129,7 +130,8 @@ export async function fileChange(
   personId: string,
   query: ChangeQuery,
   services: AiServices,
-  extracts: boolean
+  extracts: boolean,
+  computers?: PostgresComputers
 ): Promise<ChangeOffer | null> {
   const { id, clientId, open } = query;
   if (clientId !== undefined && !isClientId(clientId)) {
@@ -168,6 +170,7 @@ export async function fileChange(
       ]) === undefined);
   return {
     agentId,
+    computer: (await computers?.available(c, { agentId, personId })) === true,
     ...(open === true && code !== undefined ? { code } : {}),
     sent:
       clientId !== undefined &&

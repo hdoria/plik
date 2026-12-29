@@ -12,9 +12,7 @@ import { NoAnswer, RpcRejection } from "../src/renderer/src/rpc-errors";
 import { AGENT_FILES } from "../src/shared/agent-files";
 import { setLang } from "../src/shared/lang";
 
-vi.mock(import("../src/renderer/src/rpc"), () => ({
-  callWithTimeout: vi.fn<typeof callWithTimeout>(),
-}));
+vi.mock(import("../src/renderer/src/rpc"));
 const rpc = vi.mocked(callWithTimeout);
 const file = {
   agentId: "",
@@ -30,6 +28,7 @@ const file = {
 };
 const change: Change = {
   agentId: "one",
+  computer: false,
   file,
   handle: "lia",
   notes: [
@@ -45,7 +44,13 @@ const image = {
   mime: "image/png",
   name: "copy.png",
 };
-const offer = { agentId: "one", sent: false, supported: true, versions: [] };
+const offer = {
+  agentId: "one",
+  computer: false,
+  sent: false,
+  supported: true,
+  versions: [],
+};
 const send = async () => await sendChange(change, image, () => true);
 beforeEach(() => {
   setLang("en");
@@ -151,6 +156,7 @@ describe("an explicit change request", () => {
     rpc
       .mockResolvedValueOnce(offer)
       .mockResolvedValueOnce({ ...offer, supported: false })
+      .mockResolvedValueOnce({ ...offer, computer: true })
       .mockResolvedValueOnce({ ...offer, agentId: "other" });
     let live = true;
     await sendChange(change, image, () => {
@@ -160,7 +166,9 @@ describe("an explicit change request", () => {
     });
     await send();
     await send();
+    await send();
     expect(rpc.mock.calls.map(([, m]) => m)).toStrictEqual([
+      "fileChange",
       "fileChange",
       "fileChange",
       "fileChange",

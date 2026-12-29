@@ -13131,6 +13131,7 @@
   "ui.skills.batch.description": "Say when to use it.",
   "ui.skills.batch.body": "Write the recipe.",
   "ui.skills.batch.duplicate": "There's already a skill called {name}.",
+  "ui.fileChange.computer": "The original file also goes to the agent’s computer.",
   "ui.fileChange.point": "Use the arrow keys and Enter or click the picture to mark a point.",
   "ui.fileChange.picture": "Send “{file}” and the marked copy to {name} with this message only. The AI service receives both pictures.",
   "ui.fileChange.source": "Send “{file}” to {name} with this message only. The AI service can read all the code.",

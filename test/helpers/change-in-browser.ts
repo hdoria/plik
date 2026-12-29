@@ -10,6 +10,36 @@ import { expect } from "vitest";
 const digest = (data: Buffer): string =>
   createHash("sha256").update(data).digest("hex").slice(0, 16);
 
+// Two versions of the same fictional report. The first is the one marked.
+export async function salesChart(page: Page, revised = false): Promise<Buffer> {
+  const png = await page.evaluate((changed) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 640;
+    canvas.height = 320;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) {
+      throw new Error("Canvas unavailable");
+    }
+    ctx.fillStyle = "#f6f9ff";
+    ctx.fillRect(0, 0, 640, 320);
+    ctx.fillStyle = "#1c2b46";
+    ctx.font = "bold 29px sans-serif";
+    ctx.fillText("Vendas por cidade", 36, 54);
+    ctx.font = "21px sans-serif";
+    for (const [i, name] of ["Recife", "Natal", "Salvador"].entries()) {
+      const y = 94 + i * 72;
+      const total = (changed ? 17 : 12) + i * 6;
+      ctx.fillStyle = changed ? "#177c6c" : "#5254bd";
+      ctx.fillRect(164, y, total * 13, 34);
+      ctx.fillStyle = "#1c2b46";
+      ctx.fillText(name, 36, y + 24);
+      ctx.fillText(String(total), 180 + total * 13, y + 24);
+    }
+    return canvas.toDataURL().split(",")[1] ?? "";
+  }, revised);
+  return Buffer.from(png, "base64");
+}
+
 export async function changeInBrowser(
   page: Page,
   db: Pool,
@@ -69,14 +99,21 @@ export async function changeInBrowser(
         )
     )
     .toBe(2);
+  expect(await pair.first().getAttribute("src")).not.toBe(
+    await pair.last().getAttribute("src")
+  );
   await shot("compare");
   await panel.getByRole("button", { name: "Versão 1" }).click();
   const point = panel.locator(".picture__image");
   await point.press("ArrowLeft");
   await point.press("Enter");
+  await note("Use verde na barra de Natal");
+  await point.click({ position: { x: 18, y: 25 } });
   await note("Aumente o título");
-  await point.click({ position: { x: 36, y: 42 } });
-  await note("Use azul");
+  await panel
+    .getByRole("button", { name: "1. Use verde na barra de Natal" })
+    .waitFor();
+  await expect(count()).resolves.toBe(before);
   await shot("image");
   await send(before);
   const { rows } = await db.query<{

@@ -13,6 +13,7 @@ import { UnconfirmedRequests } from "./unconfirmed-requests";
 export type FileNote = PictureMark | { line: number; text: string };
 export interface Change {
   agentId: string;
+  computer: boolean;
   file: Artifact;
   handle: string;
   notes: FileNote[];
@@ -113,7 +114,8 @@ export async function sendChange(
     if (
       !current() ||
       offer?.supported !== true ||
-      offer.agentId !== change.agentId
+      offer.agentId !== change.agentId ||
+      offer.computer !== change.computer
     ) {
       return unavailable;
     }
