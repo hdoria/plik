@@ -356,7 +356,7 @@ function Destination({ entry }: { entry: Entry }) {
     case 'connectors': return <ConnectorsScreen />
     case 'connector': return <ConnectorScreen id={route.id} />
     case 'wikiChanges': return <WikiChangesScreen />
-    case 'wikiChange': return <WikiChangeScreen id={route.id} />
+    case 'wikiChange': return <WikiChangeScreen id={route.id} waiting={route.waiting} />
     case 'skills': return <SkillsScreen />
     case 'skill': return <SkillScreen id={route.id} />
     case 'inbox': return <InboxScreen />
