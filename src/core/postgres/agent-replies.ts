@@ -816,7 +816,7 @@ export class AgentReplies implements ChatAgents {
       const agreed = s.shareAnyFile === true && attached.length > 0
       const computes = (agreed || chosen.length > 0) && await this.allCompute(c, agents, s.person.id)
       if (s.chosenComputer !== undefined && (agents.length !== 1 || s.chosenComputer !== computes)) {
-        throw new Refusal(L('core.postgresAgentFiles.computerChanged'), FILES_CHOSEN)
+        throw new Refusal(L('shared.fileChange.computerChanged'), FILES_CHOSEN)
       }
       if (sharesZip) {
         const inline = agentFiles(all, agreed && !computes, true)

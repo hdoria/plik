@@ -1,3 +1,4 @@
+export const CHANGE_PAUSED = "change-paused";
 export const CHANGE_RESUMED = "change-resumed";
 
 // Only files that can be shown line for line. Their ordinary download type

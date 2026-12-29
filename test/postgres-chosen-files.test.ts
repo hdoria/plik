@@ -439,9 +439,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const before = await written(conversationId);
       await s.replies.pause(owner, true);
       try {
-        await expect(send(s, ana, change)).rejects.toThrow(
-          L("core.agentPause.paused")
-        );
+        await expect(send(s, ana, change)).rejects.toMatchObject({
+          code: "change-paused",
+          message: L("core.agentPause.paused"),
+        });
         await expect(read()).resolves.toMatchObject({
           paused: true,
           pauseRevision: 1,
@@ -461,11 +462,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         supported: true,
       });
       await expect(send(s, ana, change)).rejects.toThrow(
-        L("core.agentPause.resumed")
+        L("shared.fileChange.resumed")
       );
       await expect(
         send(s, ana, { ...change, pauseRevision: undefined })
-      ).rejects.toThrow(L("core.agentPause.resumed"));
+      ).rejects.toThrow(L("shared.fileChange.resumed"));
       await expect(written(conversationId)).resolves.toBe(before + 1);
       change.pauseRevision = 2;
       const offline = agentChat(s.pool, { revocations: revocationsOf(alpha) });

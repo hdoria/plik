@@ -1,5 +1,5 @@
 import { AGENT_FILES, FILES_CHOSEN } from "../../shared/agent-files";
-import { CHANGE_RESUMED } from "../../shared/file-change";
+import { CHANGE_PAUSED, CHANGE_RESUMED } from "../../shared/file-change";
 import type { ChangeOffer } from "../../shared/file-change";
 import { L } from "../../shared/lang";
 import { decodedLength } from "../../shared/message-attachments";
@@ -99,7 +99,7 @@ interface ChangeEditor {
   // itself cause that change before its receipt arrives.
   current: () => boolean;
   unchanged: () => boolean;
-  refresh: () => void;
+  refresh: (reason: "availability" | "consent") => void;
 }
 
 // The view can miss a notification. Re-read the full offer before asking
@@ -107,25 +107,27 @@ interface ChangeEditor {
 function checkOffer(
   change: Change,
   offer: ChangeOffer | null,
-  refresh: () => void
+  refresh: ChangeEditor["refresh"]
 ): void {
   if (!offer || offer.agentId !== change.agentId) {
-    refresh();
+    refresh("availability");
     throw new OfferUnavailableError();
   }
+  if (offer.paused) {
+    refresh("availability");
+    throw new OfferUnavailableError(L("ui.postgresAgents.paused"));
+  }
   if (offer.computer !== change.computer) {
-    refresh();
-    throw new OfferUnavailableError(
-      L("core.postgresAgentFiles.computerChanged")
-    );
+    refresh("consent");
+    throw new OfferUnavailableError(L("shared.fileChange.computerChanged"));
   }
   if (!offer.supported) {
-    refresh();
+    refresh("availability");
     throw new OfferUnavailableError();
   }
   if (offer.pauseRevision !== change.pauseRevision) {
-    refresh();
-    throw new OfferUnavailableError(L("core.agentPause.resumed"));
+    refresh("consent");
+    throw new OfferUnavailableError(L("shared.fileChange.resumed"));
   }
 }
 
@@ -178,12 +180,15 @@ export async function sendChange(
         await callWithTimeout(120_000, "sendMessage", { ...message, clientId });
       } catch (error) {
         if (error instanceof RpcRejection && !(error instanceof FailedError)) {
-          if (
-            error instanceof Refused &&
-            (error.code === CHANGE_RESUMED || error.code === FILES_CHOSEN) &&
-            unchanged()
-          ) {
-            refresh();
+          if (error instanceof Refused && unchanged()) {
+            if (error.code === CHANGE_PAUSED) {
+              refresh("availability");
+            } else if (
+              error.code === CHANGE_RESUMED ||
+              error.code === FILES_CHOSEN
+            ) {
+              refresh("consent");
+            }
           }
           return error.message;
         }

@@ -69,3 +69,7 @@ Decision after review of d983240b9. A tab can miss a computer grant or revocatio
 ## Losing just the resume event
 
 Decision after review of 3d353b955. A fresh offer reports whether the installation is paused separately from whether the model accepts a file. A read for the current draft may reconcile a missed pause or resume only if no newer pause notification or session change intervened. This changes the local display and never calls the administrative pause operation. While blocked, let the person check again without writing, losing notes or restoring earlier permission.
+
+## A pause during the last read or the write
+
+Decision after review of c127c0a8a. A tab may miss the pause while a request is in flight. Identify a refusal during an active pause by code for file changes. Recheck availability without writing and tie the pause explanation to the paused state. A refreshed editor must keep the notes and let the person confirm once after the agents resume. Use shared translations for destination and revision changes reported by either the page or the server.

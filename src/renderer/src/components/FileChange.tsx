@@ -583,7 +583,7 @@ function Editor({
       if (!current()) {
         return;
       }
-      let refreshing = false;
+      let explainConsent = false;
       const why = await sendChange(
         {
           ...target,
@@ -596,8 +596,10 @@ function Editor({
         {
           current,
           unchanged,
-          refresh: () => {
-            refreshing = true;
+          refresh: (reason) => {
+            // Explain a change of permission on the new offer. Availability
+            // warnings only describe the offer that was just refused.
+            explainConsent = reason === "consent";
             refresh();
           },
         }
@@ -608,7 +610,7 @@ function Editor({
       if (why) {
         setNotice({
           text: why,
-          forOffer: refreshing ? undefined : available.current.offer,
+          forOffer: explainConsent ? undefined : available.current.offer,
         });
       } else {
         setNotes([]);

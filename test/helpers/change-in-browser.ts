@@ -252,6 +252,10 @@ async function missedComputer(page: Page): Promise<void> {
     await page.locator('html[data-drop-computers="1"]').waitFor();
     await expect(checkbox.isChecked()).resolves.toBe(true);
     await review(true);
+    await panel
+      .getByRole("status")
+      .filter({ hasText: "O acesso ao computador do agente mudou." })
+      .waitFor();
     await checkbox.check();
     await changeAccess(false);
     await review(false);
@@ -666,6 +670,24 @@ async function pauseDuringChange(page: Page, db: Pool): Promise<void> {
     await page.unroute("**/rpc?*", hold);
     await expect(requests()).resolves.toStrictEqual([]);
     await ready();
+    // The last read can catch a missed pause before any write. Its warning
+    // must leave with the pause, without blaming the chosen file.
+    observer = admin;
+    await page.evaluate(() => {
+      document.documentElement.dataset.dropPauses = "0";
+    });
+    await allow.check();
+    await pause();
+    await page.locator('html[data-drop-pauses="1"]').waitFor();
+    await send.press("Enter");
+    await page.locator(".paused-banner").waitFor();
+    await page.evaluate(() => {
+      delete document.documentElement.dataset.dropPauses;
+    });
+    observer = page;
+    await resume();
+    await ready();
+    await expect(panel.getByRole("status").count()).resolves.toBe(0);
     // The editor heard the pause but missed only the resume. An unrelated
     // computer refresh and an explicit recheck must each restore the draft.
     const missResume = async () => {
@@ -706,6 +728,33 @@ async function pauseDuringChange(page: Page, db: Pool): Promise<void> {
     await page.locator('html[data-drop-pauses="2"]').waitFor();
     await ready();
     await page.unroute("**/rpc?*", hold);
+    // A full cycle missed before the last read uses the page's translation.
+    await allow.check();
+    await pause();
+    await resume();
+    await page.locator('html[data-drop-pauses="4"]').waitFor();
+    await send.press("Enter");
+    await ready();
+    await panel
+      .getByRole("status")
+      .filter({ hasText: "Os agentes foram pausados e retomados." })
+      .waitFor();
+    // Hold the write through the pause alone. The refusal must lead to
+    // a disabled editor even without an event, then a single new consent.
+    resumeBeforeWrite = false;
+    await page.route("**/rpc?*", hold);
+    await allow.check();
+    await send.press("Enter");
+    await page.locator('html[data-drop-pauses="5"]').waitFor();
+    await panel.getByRole("button", { name: "Tentar de novo" }).waitFor();
+    await page.unroute("**/rpc?*", hold);
+    await expect(allow.isDisabled()).resolves.toBe(true);
+    await page.locator(".paused-banner").waitFor();
+    await resume();
+    await page.locator('html[data-drop-pauses="6"]').waitFor();
+    await panel.getByRole("button", { name: "Tentar de novo" }).press("Enter");
+    await ready();
+    await expect(panel.getByRole("status").count()).resolves.toBe(0);
     await expect(requests()).resolves.toStrictEqual([]);
     await allow.press("Space");
     await send.press("Enter");

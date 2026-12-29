@@ -62,7 +62,7 @@ const offer = {
 const editor = {
   current: () => true,
   unchanged: () => true,
-  refresh: vi.fn<() => void>(),
+  refresh: vi.fn<(reason: "availability" | "consent") => void>(),
 };
 const send = async () => await sendChange(change, image, editor);
 beforeEach(() => {
@@ -201,7 +201,16 @@ describe("an explicit change request", () => {
       .mockResolvedValueOnce(offer)
       .mockRejectedValueOnce(new Refused("Expired", "change-resumed"));
     await expect(send()).resolves.toBe("Expired");
-    expect(editor.refresh).toHaveBeenCalledOnce();
+    expect(editor.refresh).toHaveBeenCalledExactlyOnceWith("consent");
+    expect(rpc).toHaveBeenCalledTimes(2);
+  });
+
+  it("checks availability after a missed pause during the write, without resending", async () => {
+    rpc
+      .mockResolvedValueOnce(offer)
+      .mockRejectedValueOnce(new Refused("Paused", "change-paused"));
+    await expect(send()).resolves.toBe("Paused");
+    expect(editor.refresh).toHaveBeenCalledExactlyOnceWith("availability");
     expect(rpc).toHaveBeenCalledTimes(2);
   });
 
@@ -214,7 +223,7 @@ describe("an explicit change request", () => {
         .mockResolvedValueOnce(changed)
         .mockResolvedValueOnce({ ...changed, sent: true });
       await expect(sendChange(draft, image, editor)).resolves.toBe(
-        L("core.postgresAgentFiles.computerChanged")
+        L("shared.fileChange.computerChanged")
       );
       expect(editor.refresh).toHaveBeenCalledOnce();
       await expect(sendChange(draft, image, editor)).resolves.toBe("");
@@ -256,8 +265,8 @@ describe("an explicit change request", () => {
       pauseRevision: 9,
       supported: false,
     });
-    await expect(send()).resolves.not.toBe("");
-    expect(editor.refresh).toHaveBeenCalledOnce();
+    await expect(send()).resolves.toBe(L("ui.postgresAgents.paused"));
+    expect(editor.refresh).toHaveBeenCalledExactlyOnceWith("availability");
     expect(rpc).toHaveBeenCalledOnce();
   });
 
@@ -269,7 +278,7 @@ describe("an explicit change request", () => {
     const refresh = vi.fn<() => void>();
     const attempt = async () =>
       await sendChange(change, image, { ...editor, refresh });
-    await expect(attempt()).resolves.toBe(L("core.agentPause.resumed"));
+    await expect(attempt()).resolves.toBe(L("shared.fileChange.resumed"));
     expect(refresh).toHaveBeenCalledOnce();
     await expect(attempt()).resolves.toBe("");
     expect(refresh).toHaveBeenCalledOnce();
