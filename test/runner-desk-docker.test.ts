@@ -1231,6 +1231,30 @@ describe.runIf(process.env.RUNNER_PROOF === "1")("an agent's desktop", () => {
 
   // ---------- in words, for an agent ----------
 
+  it("opens a file beyond the list and refuses missing files and links", async () => {
+    await opened();
+    await link.ask("pass", { fresh: true, turn: 1 });
+    asUser(`
+      for (let n = 0; n < 500; n++) fs.writeFileSync("${FILES}/a" + n + ".txt", "");
+      fs.mkdirSync("${FILES}/notes");
+      fs.writeFileSync("${FILES}/notes/z.txt", "Beyond the list");
+      fs.symlinkSync("notes", "${FILES}/alias");
+      fs.symlinkSync("notes/z.txt", "${FILES}/alias.txt");
+    `);
+    const { jpeg } = await link.ask("agent", { do: "files", turn: 1 });
+    expect(JSON.parse(jpeg.toString())).toMatchObject({
+      files: { whole: false },
+    });
+    for (const name of ["notes/missing.txt", "alias/z.txt", "alias.txt"]) {
+      // oxlint-disable-next-line no-await-in-loop -- one request on the line at a time
+      await expect(
+        link.agent(1, { do: "open", file: name })
+      ).resolves.toMatchObject({ did: "missing" });
+    }
+    const looked = await link.sees(1, { do: "open", file: "notes/z.txt" });
+    expect(focused(looked)?.text).toBe("Beyond the list");
+  });
+
   it("says what its windows have, and does what is asked of what it said", async () => {
     await opened();
     await link.ask("pass", { fresh: true, turn: 1 });

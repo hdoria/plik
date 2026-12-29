@@ -471,6 +471,8 @@ It closes after 15 minutes with nobody using or watching it, and after 12 hours 
 
 The page asks for one picture at a time, at `GET /desk/<agent>/picture`, and the answer waits up to 20 seconds for something to change. However many people watch, the box makes each picture once, and is asked for at most ten a second. One that shows what somebody just did may come sooner, so while a person acts there may be up to twice that. What a person does goes to `POST /desk/<agent>/hands`. A click without an answer is never done again, and what already waited behind one that failed isn't done either: a password would go wherever the keyboard was before that click.
 
+An agent's list of desktop files can be cut short. Opening a supported file checks its name directly in the desktop folder, even if the list left it out. It only opens regular files and refuses links, including links in the path to a file.
+
 ### On the agent's page
 
 The tab **Desktop** is there for whoever may use it, while a runner with a desktop is connected. It opens the desktop, shows the screen and who else watches, takes it, gives it back and closes it.
