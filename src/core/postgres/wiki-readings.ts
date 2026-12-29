@@ -9,12 +9,14 @@ import type { Pool, PoolClient } from "pg";
 import type { WikiChange } from "../../shared/types";
 import { askOnce } from "../ai/call-time";
 import type { AgentService, ReplyOutcome } from "../ai/service";
+import { NAME_BYTES, NAME_CHARACTERS } from "../clip";
 import { isAdmin } from "../policy-people";
 import { shareAdministration } from "./administration";
 import { presentPerson } from "./agents";
 import type { AiServices } from "./ai-services";
 import { measured } from "./ai-usage";
 import { drizzleOn } from "./drizzle";
+import { historyLimit } from "./opening";
 import {
   conversations,
   wikiCaptures as grants,
@@ -141,10 +143,13 @@ async function claim(
   await lock(c, id);
   const db = drizzleOn(c);
   const waiting = and(eq(queue.conversationId, id), isNull(queue.batch));
+  // The first invite can move the history boundary through a waiting batch.
+  // Drop only the ineligible lines before checking either trigger again.
   await c.query(
     `DELETE FROM wiki_readings q USING messages m WHERE q.message_id=m.id
-    AND q.conversation_id=$1 AND q.batch IS NULL AND (m.deleted_at IS NOT NULL OR btrim(m.text)='')`,
-    [id]
+    AND q.conversation_id=$1 AND q.batch IS NULL
+    AND (m.deleted_at IS NOT NULL OR btrim(m.text)='' OR m.at < $2)`,
+    [id, await historyLimit(c)]
   );
   const {
     rows: [pending],
@@ -204,6 +209,37 @@ async function unchanged(
   return isDeepStrictEqual(initial, await material(c, initial.channel, batch));
 }
 
+// Under the wiki lock, leave a page already awaiting approval to its reviewer.
+// Two decisions must be independently approvable, in either order. Never edit
+// another proposal or append to an unrelated page with a numbered title.
+async function destination(c: PoolClient, initial: Reading) {
+  const { title, page } = initial;
+  const pending = await c.query(
+    "SELECT 1 FROM wiki_changes WHERE state='pending' AND base ? $1 LIMIT 1",
+    [pageKey(title)]
+  );
+  if (pending.rowCount === 0) {
+    return {
+      op: page === undefined ? "create" : "append",
+      page: title,
+    } as const;
+  }
+  // Reserve room for a space, parentheses and the decimal suffix.
+  const stem = clip(pageKey(title), NAME_CHARACTERS - 14, NAME_BYTES - 14);
+  const { rows } = await c.query<{ key: string }>(
+    `SELECT key FROM wiki_pages WHERE starts_with(key, $1)
+     UNION SELECT k FROM wiki_changes CROSS JOIN LATERAL jsonb_object_keys(base) AS k
+     WHERE state='pending' AND starts_with(k, $1)`,
+    [stem]
+  );
+  const occupied = new Set(rows.map(({ key }) => key));
+  let n = 2;
+  while (occupied.has(pageKey(`${stem} (${n})`))) {
+    n += 1;
+  }
+  return { op: "create", page: `${stem} (${n})` } as const;
+}
+
 async function finish(
   c: PoolClient,
   initial: Reading,
@@ -250,13 +286,7 @@ async function finish(
     return undefined;
   }
   return await proposeWikiChange(db, initial.actor, {
-    ops: [
-      {
-        op: initial.page === undefined ? "create" : "append",
-        page: initial.title,
-        text,
-      },
-    ],
+    ops: [{ ...(await destination(c, initial)), text }],
   });
 }
 

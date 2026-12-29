@@ -109,7 +109,13 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
                   {
                     type: "message",
                     content: [
-                      { type: "output_text", text: "The release is Friday." },
+                      {
+                        type: "output_text",
+                        text:
+                          calls.length === 1
+                            ? "The release is Friday."
+                            : "Meet at noon.",
+                      },
                     ],
                   },
                 ],
@@ -188,7 +194,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     afterEach(async () => {
       await stopClock();
       await pool.query(
-        "DELETE FROM wiki_captures; DELETE FROM wiki_changes; DELETE FROM ai_limit; DELETE FROM ai_person_limits; DELETE FROM ai_usage; DELETE FROM ai_months; DELETE FROM ai_person_months; UPDATE people SET access=NULL WHERE role='member'"
+        "DELETE FROM wiki_captures; DELETE FROM wiki_changes; DELETE FROM wiki_pages; DELETE FROM ai_limit; DELETE FROM ai_person_limits; DELETE FROM ai_usage; DELETE FROM ai_months; DELETE FROM ai_person_months; UPDATE people SET access=NULL WHERE role='member'"
       );
       await stop();
       if (failures > 0) {
@@ -218,6 +224,20 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     };
     const quiet = async () =>
       await pool.query("UPDATE wiki_readings SET queued_at=queued_at-600000");
+    const suggest = async (text: string) => {
+      await send(text);
+      await quiet();
+      const proposal = await readForWiki(pool, ai);
+      if (proposal === undefined) {
+        throw new Error("Missing proposal");
+      }
+      return proposal;
+    };
+    const approve = async ({ id }: WikiChange) => {
+      await expect(boss.call("wikiApplyChange", { id })).resolves.toMatchObject(
+        { state: "applied" }
+      );
+    };
     const restrict = async () => {
       await pool.query("UPDATE people SET access=$1 WHERE id=$2", [
         { mode: "picked", agents: [], sectors: [], channels: [] },
@@ -264,6 +284,26 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await restrict();
       await expect(toggle(true)).rejects.toThrow(Error);
       expect(calls).toStrictEqual([]);
+    });
+
+    it("keeps eligible messages when the first invite sets a history boundary", async () => {
+      await stopClock();
+      await toggle(true);
+      await send("Earlier than history");
+      await pool.query(
+        "UPDATE messages SET at=at-10000 WHERE id IN (SELECT message_id FROM wiki_readings)"
+      );
+      await new PostgresAdministration(pool).createInvite(owner, {
+        role: "member",
+      });
+      await send("After the invite");
+      await expect(pending()).resolves.toBe(2);
+      await quiet();
+      await readForWiki(pool, ai);
+      expect(calls).toHaveLength(1);
+      expect(calls[0]).toContain("After the invite");
+      expect(calls[0]).not.toContain("Earlier than history");
+      await expect(pending()).resolves.toBe(0);
     });
 
     it("resumes the quiet wait across server and database restarts, counts one call, and requires approval", async () => {
@@ -343,6 +383,38 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await waitFor("later", () => proposals.length === 2);
       expect(calls[1]).toContain("Later");
       expect(calls[1]).not.toContain("Twelfth");
+      await expect(
+        boss.call("wikiApplyWaiting", { ids: proposals })
+      ).resolves.toMatchObject({ applied: 2, left: 0 });
+      const pages = await pool.query<{ body: string }>(
+        "SELECT body FROM wiki_pages"
+      );
+      const written = pages.rows.map(({ body }) => body).join("\n");
+      expect(written).toContain("The release is Friday.");
+      expect(written).toContain("Meet at noon.");
+      expect(calls).toHaveLength(2);
+    });
+
+    it("allows decisions in reverse order and leaves published numbered pages intact", async () => {
+      await stopClock();
+      await toggle(true);
+      const first = await suggest("First");
+      const second = await suggest("Second");
+      const third = await suggest("Third");
+      await approve(third);
+      await approve(second);
+      await approve(first);
+      const next = await suggest("Fourth");
+      expect(next.ops).toMatchObject([
+        { op: "append", page: first.ops[0]?.page },
+      ]);
+      const last = await suggest("Fifth");
+      expect(last.ops).toMatchObject([
+        { op: "create", page: `${first.ops[0]?.page} (4)` },
+      ]);
+      await approve(last);
+      await approve(next);
+      expect(calls).toHaveLength(5);
     });
 
     it("checks all readers again before sending and before saving", async () => {
