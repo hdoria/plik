@@ -606,9 +606,14 @@ async function pauseDuringChange(page: Page, db: Pool): Promise<void> {
     return rows.map(({ id }) => typeof id);
   };
   let resumeBeforeWrite = false;
+  let refreshDuringWrite = false;
   const hold = async (route: Route): Promise<void> => {
     const body: unknown = route.request().postDataJSON();
     if (isRecord(body) && body.method === "sendMessage") {
+      if (refreshDuringWrite) {
+        await registerElsewhere(page);
+        await panel.locator('.work-panel__body[aria-busy="false"]').waitFor();
+      }
       await pause();
       if (resumeBeforeWrite) {
         await resume();
@@ -646,6 +651,9 @@ async function pauseDuringChange(page: Page, db: Pool): Promise<void> {
     await send.press("Enter");
     await ready();
     await page.unroute("**/rpc?*", lateRead);
+    expect
+      .soft(await panel.getByText(/Confira a versão e o tamanho/u).count())
+      .toBe(0);
     await expect(requests()).resolves.toStrictEqual([]);
     await allow.check();
     await page.route("**/rpc?*", hold);
@@ -752,6 +760,21 @@ async function pauseDuringChange(page: Page, db: Pool): Promise<void> {
     await page.locator(".paused-banner").waitFor();
     await resume();
     await page.locator('html[data-drop-pauses="6"]').waitFor();
+    await panel.getByRole("button", { name: "Tentar de novo" }).press("Enter");
+    await ready();
+    await expect(panel.getByRole("status").count()).resolves.toBe(0);
+    // An unrelated refresh between the final read and the missed pause
+    // cannot make the write refusal irrelevant to this same open draft.
+    refreshDuringWrite = true;
+    await page.route("**/rpc?*", hold);
+    await allow.check();
+    await send.press("Enter");
+    await page.locator('html[data-drop-pauses="7"]').waitFor();
+    await page.locator(".paused-banner").waitFor();
+    await page.unroute("**/rpc?*", hold);
+    await expect(allow.isDisabled()).resolves.toBe(true);
+    await resume();
+    await page.locator('html[data-drop-pauses="8"]').waitFor();
     await panel.getByRole("button", { name: "Tentar de novo" }).press("Enter");
     await ready();
     await expect(panel.getByRole("status").count()).resolves.toBe(0);

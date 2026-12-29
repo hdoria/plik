@@ -73,3 +73,7 @@ Decision after review of 3d353b955. A fresh offer reports whether the installati
 ## A pause during the last read or the write
 
 Decision after review of c127c0a8a. A tab may miss the pause while a request is in flight. Identify a refusal during an active pause by code for file changes. Recheck availability without writing and tie the pause explanation to the paused state. A refreshed editor must keep the notes and let the person confirm once after the agents resume. Use shared translations for destination and revision changes reported by either the page or the server.
+
+## An offer replaced during a request
+
+Decision after review of 4bc521596. Only the exact offer the person approved can start a write. Once a write has been refused, the same open draft can recheck availability even if a different offer arrived in the meantime. A check cannot authorize or repeat a send. A warning about preparing a file belongs to the offer that started that check. A refusal during a pause can explain who may resume the agents while they remain paused.

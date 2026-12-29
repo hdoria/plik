@@ -413,10 +413,13 @@ function usePermission(target: Target, offer: ChangeOffer, checking: boolean) {
   const [sending, setSending] = useState(false);
   const [notice, setNotice] = useState<{
     text: string;
-    forOffer?: ChangeOffer;
+    forOffer?: ChangeOffer | "paused";
   }>();
-  const status =
-    notice?.forOffer && notice.forOffer !== offer ? undefined : notice?.text;
+  const applies =
+    notice?.forOffer === "paused"
+      ? offer.paused
+      : notice?.forOffer === undefined || notice.forOffer === offer;
+  const status = applies ? notice?.text : undefined;
   const feedback = (
     <>
       {blocked !== undefined &&
@@ -583,7 +586,7 @@ function Editor({
       if (!current()) {
         return;
       }
-      let explainConsent = false;
+      let forOffer: ChangeOffer | "paused" | undefined = offer;
       const why = await sendChange(
         {
           ...target,
@@ -597,9 +600,13 @@ function Editor({
           current,
           unchanged,
           refresh: (reason) => {
-            // Explain a change of permission on the new offer. Availability
-            // warnings only describe the offer that was just refused.
-            explainConsent = reason === "consent";
+            // A file warning belongs to the original offer. A pause
+            // refusal explains the pause even after a fresh read.
+            if (reason === "consent") {
+              forOffer = undefined;
+            } else if (reason === "paused") {
+              forOffer = "paused";
+            }
             refresh();
           },
         }
@@ -608,10 +615,7 @@ function Editor({
         return;
       }
       if (why) {
-        setNotice({
-          text: why,
-          forOffer: explainConsent ? undefined : available.current.offer,
-        });
+        setNotice({ text: why, forOffer });
       } else {
         setNotes([]);
         setNotice({

@@ -99,7 +99,7 @@ interface ChangeEditor {
   // itself cause that change before its receipt arrives.
   current: () => boolean;
   unchanged: () => boolean;
-  refresh: (reason: "availability" | "consent") => void;
+  refresh: (reason: "availability" | "consent" | "paused") => void;
 }
 
 // The view can miss a notification. Re-read the full offer before asking
@@ -173,6 +173,11 @@ export async function sendChange(
         return "";
       }
       if (!unchanged()) {
+        // A newer offer might itself predate a missed change. Do not
+        // write with either permission, even when the draft is still here.
+        if (current()) {
+          refresh("availability");
+        }
         throw new OfferUnavailableError();
       }
       checkOffer(change, offer, refresh);
@@ -180,9 +185,11 @@ export async function sendChange(
         await callWithTimeout(120_000, "sendMessage", { ...message, clientId });
       } catch (error) {
         if (error instanceof RpcRejection && !(error instanceof FailedError)) {
-          if (error instanceof Refused && unchanged()) {
+          // A refresh while the write was in flight invalidated permission,
+          // but the refusal still concerns the same open draft.
+          if (error instanceof Refused && current()) {
             if (error.code === CHANGE_PAUSED) {
-              refresh("availability");
+              refresh("paused");
             } else if (
               error.code === CHANGE_RESUMED ||
               error.code === FILES_CHOSEN

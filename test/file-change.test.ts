@@ -62,7 +62,7 @@ const offer = {
 const editor = {
   current: () => true,
   unchanged: () => true,
-  refresh: vi.fn<(reason: "availability" | "consent") => void>(),
+  refresh: vi.fn<(reason: "availability" | "consent" | "paused") => void>(),
 };
 const send = async () => await sendChange(change, image, editor);
 beforeEach(() => {
@@ -167,6 +167,26 @@ describe("an explicit change request", () => {
     expect(rpc.mock.calls[2]?.[2]).toStrictEqual(rpc.mock.calls[0]?.[2]);
   });
 
+  it.each([true, false])(
+    "never writes after the final read is superseded and only refreshes a current draft (%s)",
+    async (open) => {
+      let unchanged = true;
+      rpc.mockImplementationOnce(async () => {
+        unchanged = false;
+        return await Promise.resolve(offer);
+      });
+      await expect(
+        sendChange(change, image, {
+          ...editor,
+          current: () => open || unchanged,
+          unchanged: () => unchanged,
+        })
+      ).resolves.not.toBe("");
+      expect(editor.refresh).toHaveBeenCalledTimes(Number(open));
+      expect(rpc).toHaveBeenCalledOnce();
+    }
+  );
+
   it("never reads a receipt after the draft closes or refreshes it on a late refusal", async () => {
     let open = true;
     const draft = { ...editor, current: () => open, unchanged: () => open };
@@ -210,9 +230,29 @@ describe("an explicit change request", () => {
       .mockResolvedValueOnce(offer)
       .mockRejectedValueOnce(new Refused("Paused", "change-paused"));
     await expect(send()).resolves.toBe("Paused");
-    expect(editor.refresh).toHaveBeenCalledExactlyOnceWith("availability");
+    expect(editor.refresh).toHaveBeenCalledExactlyOnceWith("paused");
     expect(rpc).toHaveBeenCalledTimes(2);
   });
+
+  it.each([
+    ["change-paused", "paused"],
+    ["change-resumed", "consent"],
+    [FILES_CHOSEN, "consent"],
+  ] as const)(
+    "rechecks %s on the same draft even after an intervening offer",
+    async (code, reason) => {
+      let unchanged = true;
+      rpc.mockResolvedValueOnce(offer).mockImplementationOnce(async () => {
+        unchanged = false;
+        return await Promise.reject(new Refused("Review", code));
+      });
+      await expect(
+        sendChange(change, image, { ...editor, unchanged: () => unchanged })
+      ).resolves.toBe("Review");
+      expect(editor.refresh).toHaveBeenCalledExactlyOnceWith(reason);
+      expect(rpc).toHaveBeenCalledTimes(2);
+    }
+  );
 
   it.each([true, false])(
     "refreshes a missed computer change to %s only after checking the receipt",
