@@ -59,8 +59,8 @@ const exactTime = (at: number): number => {
 }
 
 // Files already in the conversation, for the agents the person chose them for. A client that says none says no agent.
-const chosenHere = (chosenFiles: string[] | null | undefined, to: string[] | null | undefined): Pick<SendParams, 'chosenFiles' | 'shareFilesWith'> =>
-  chosenFiles && chosenFiles.length > 0 ? { chosenFiles, shareFilesWith: to ?? [] } : {}
+const chosenHere = (chosenFiles: string[] | null | undefined, to: string[] | null | undefined, computer?: boolean): Pick<SendParams, 'chosenFiles' | 'shareFilesWith' | 'chosenComputer'> =>
+  chosenFiles && chosenFiles.length > 0 ? { chosenFiles, shareFilesWith: to ?? [], ...(typeof computer === 'boolean' ? { chosenComputer: computer } : {}) } : {}
 
 const zipChoice = (zip: boolean | null | undefined, attached: boolean | null | undefined, chosen: string[] | null | undefined, to: string[] | null | undefined): Pick<SendParams, 'shareZip' | 'shareFilesWith'> =>
   zip === true && (attached === true || (chosen?.length ?? 0) > 0) ? { shareZip: true, shareFilesWith: to ?? [] } : {}
@@ -122,9 +122,9 @@ export async function answerRpc(chat: PostgresChat, person: Pick<Person, 'id'>, 
       return void (await chat.markRead(person, params as Params<'markRead'>, now))
     case 'sendMessage': {
       // Validate uploads before hashing the send or taking the conversation lock.
-      const { conversationId, text, threadId, images, files, mode, steerTo, clientId, shareFiles, shareFilesWith, shareAnyFile, shareZip, chosenFiles, sharePersonalDocs, searchWeb } = params as Params<'sendMessage'>
+      const { conversationId, text, threadId, images, files, mode, steerTo, clientId, shareFiles, shareFilesWith, shareAnyFile, shareZip, chosenFiles, chosenComputer, sharePersonalDocs, searchWeb } = params as Params<'sendMessage'>
       const attachments = readAttachments(images ?? [], files ?? [])
-      return void (await chat.sendMessage(person, { conversationId, text, threadId, attachments, mode, steerTo, clientId: clientId ?? undefined, ...shared({ conversationId, text, shareFiles, shareFilesWith, shareAnyFile }), ...chosenHere(chosenFiles, shareFilesWith), ...zipChoice(shareZip, shareFiles, chosenFiles, shareFilesWith), ...(sharePersonalDocs ? { sharePersonalDocs: true } : {}), searchWeb: searchWeb === true }, now))
+      return void (await chat.sendMessage(person, { conversationId, text, threadId, attachments, mode, steerTo, clientId: clientId ?? undefined, ...shared({ conversationId, text, shareFiles, shareFilesWith, shareAnyFile }), ...chosenHere(chosenFiles, shareFilesWith, chosenComputer), ...zipChoice(shareZip, shareFiles, chosenFiles, shareFilesWith), ...(sharePersonalDocs ? { sharePersonalDocs: true } : {}), searchWeb: searchWeb === true }, now))
     }
     case 'fileChange': {
       return await chat.fileChange(person, changeQuery(params))

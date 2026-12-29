@@ -453,6 +453,7 @@ interface ReplyRow {
   shares_any_file: boolean
   shares_zip: boolean
   // Files of earlier messages that the person chose for it (chosen-files.ts), and the message each came with.
+  chosen_computer: boolean | null
   chosen_files: string[] | null
   chosen_from: string[] | null
   shares_personal_docs: boolean
@@ -471,7 +472,7 @@ interface ReplyRow {
   by_routine: boolean
 }
 
-const COLUMNS = `id, agent_id, conversation_id, request_id, requested_by, thread_id, status, reason, answer_id, parent_reply_id, retry_note, truncated, shares_files, shares_any_file, shares_zip, chosen_files, chosen_from, shares_personal_docs, uses_network, searches_web, web_searches, picked, picked_why, limit_of, finished_at, created_at, thread_archive_order, ${BY_ROUTINE} AS by_routine`
+const COLUMNS = `id, agent_id, conversation_id, request_id, requested_by, thread_id, status, reason, answer_id, parent_reply_id, retry_note, truncated, shares_files, shares_any_file, shares_zip, chosen_computer, chosen_files, chosen_from, shares_personal_docs, uses_network, searches_web, web_searches, picked, picked_why, limit_of, finished_at, created_at, thread_archive_order, ${BY_ROUTINE} AS by_routine`
 
 // Whether the pictures and PDFs of its message went to the model with the reply `r`: sent along with any other file, only
 // within AGENT_FILES (filesOf).
@@ -792,6 +793,9 @@ export class AgentReplies implements ChatAgents {
       // for it goes too. Without such a document it is as if they had not.
       const agreed = s.shareAnyFile === true && attached.length > 0
       const computes = (agreed || chosen.length > 0) && await this.allCompute(c, agents, s.person.id)
+      if (s.chosenComputer !== undefined && (agents.length !== 1 || s.chosenComputer !== computes)) {
+        throw new Refusal(L('core.postgresAgentFiles.computerChanged'), FILES_CHOSEN)
+      }
       if (sharesZip) {
         const inline = agentFiles(all, agreed && !computes, true)
         if (!inline.ok) {
@@ -841,8 +845,8 @@ export class AgentReplies implements ChatAgents {
     }
     for (const agent of agents) {
       await c.query(
-        `INSERT INTO agent_replies (id, agent_id, conversation_id, request_id, requested_by, thread_id, status, shares_files, shares_any_file, shares_zip, shares_personal_docs, picked, created_at, searches_web, chosen_files, chosen_from) VALUES ($1, $2, $3, $4, $5, $6, 'pending', $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
-        [randomUUID(), agent.id, s.conversation.id, s.message.id, s.person.id, s.replyThreadId ?? null, !!s.shareFiles, anyFile, sharesZip, !!s.sharePersonalDocs, own?.picked ?? null, now, s.searchWeb === true, chosen.length > 0 ? chosen.map((f) => f.id) : null, chosen.length > 0 ? chosen.map((f) => f.messageId) : null]
+        `INSERT INTO agent_replies (id, agent_id, conversation_id, request_id, requested_by, thread_id, status, shares_files, shares_any_file, shares_zip, shares_personal_docs, picked, created_at, searches_web, chosen_files, chosen_from, chosen_computer) VALUES ($1, $2, $3, $4, $5, $6, 'pending', $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
+        [randomUUID(), agent.id, s.conversation.id, s.message.id, s.person.id, s.replyThreadId ?? null, !!s.shareFiles, anyFile, sharesZip, !!s.sharePersonalDocs, own?.picked ?? null, now, s.searchWeb === true, chosen.length > 0 ? chosen.map((f) => f.id) : null, chosen.length > 0 ? chosen.map((f) => f.messageId) : null, s.chosenComputer ?? null]
       )
     }
     this.queued.set(s.message, { person: s.person.id, conversation: s.conversation.id })
@@ -944,8 +948,8 @@ export class AgentReplies implements ChatAgents {
     }
     const { archiveOrder, createdAt } = await threadAttemptTimes(c, asked.thread_id)
     await c.query(
-      `INSERT INTO agent_replies (id, agent_id, conversation_id, request_id, requested_by, thread_id, parent_reply_id, picked, shares_files, shares_any_file, shares_zip, chosen_files, chosen_from, uses_network, created_at, thread_archive_order)
-       SELECT $2, agent_id, conversation_id, request_id, requested_by, thread_id, id, picked, shares_files, shares_any_file, shares_zip, chosen_files, chosen_from, true, $3, $4 FROM agent_replies WHERE id = $1`,
+      `INSERT INTO agent_replies (id, agent_id, conversation_id, request_id, requested_by, thread_id, parent_reply_id, picked, shares_files, shares_any_file, shares_zip, chosen_computer, chosen_files, chosen_from, uses_network, created_at, thread_archive_order)
+       SELECT $2, agent_id, conversation_id, request_id, requested_by, thread_id, id, picked, shares_files, shares_any_file, shares_zip, chosen_computer, chosen_files, chosen_from, true, $3, $4 FROM agent_replies WHERE id = $1`,
       [asked.id, randomUUID(), createdAt, archiveOrder]
     )
   }
@@ -1373,7 +1377,11 @@ export class AgentReplies implements ChatAgents {
       const alone = Boolean(a.routine) || again
       const { computers } = this.options
       const who = { agentId: a.agent.id, personId: a.person.id }
-      const computes = row.uses_network || (!alone && !unasked(row) && await computers?.available(c, who) === true)
+      // A runner connecting after consent cannot acquire an inline request.
+      const computes = row.chosen_computer !== false && (row.uses_network || (!alone && !unasked(row) && await computers?.available(c, who) === true))
+      if (row.chosen_computer === true && !computes) {
+        return null
+      }
       if (state.computer === undefined) {
         state.computer = computes ? this.computerFor(row, call, state) : null
       }

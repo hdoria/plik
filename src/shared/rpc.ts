@@ -139,7 +139,8 @@ export interface Api {
   // shareFiles, which is only for the files of the message itself (src/core/postgres/chosen-files.ts)
   // searchWeb: those of them that may search the web may do it for this answer (docs/adr/0018-paginas-da-web.md); off
   // unless asked, each message, since what is on the conversation may then be in the words that go out.
-  sendMessage(p: { conversationId: string; text: string; images?: ImageUpload[]; files?: FileUpload[]; threadId?: string; mode?: 'steer'; steerTo?: string; clientId?: string; shareFiles?: boolean; shareFilesWith?: string[]; shareAnyFile?: boolean; shareZip?: boolean; chosenFiles?: string[]; sharePersonalDocs?: boolean; searchWeb?: boolean }): void // threadId: a reply in the thread that message started; mode 'steer': from a running reply's own pill, for that reply (steerTo), not a prompt
+  // chosenComputer: bind a change request to the presence or absence of a computer shown in its consent.
+  sendMessage(p: { conversationId: string; text: string; images?: ImageUpload[]; files?: FileUpload[]; threadId?: string; mode?: 'steer'; steerTo?: string; clientId?: string; shareFiles?: boolean; shareFilesWith?: string[]; shareAnyFile?: boolean; shareZip?: boolean; chosenFiles?: string[]; chosenComputer?: boolean; sharePersonalDocs?: boolean; searchWeb?: boolean }): void // threadId: a reply in the thread that message started; mode 'steer': from a running reply's own pill, for that reply (steerTo), not a prompt
   // PostgreSQL: a reaction of mine on a message, there or not from now on (src/shared/reactions.ts).
   react: (p: { messageId: string; emoji: string; on: boolean }) => void
   // PostgreSQL, with calls set up: starts a call in a conversation, or enters the one there is.

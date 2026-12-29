@@ -71,6 +71,7 @@ export function changeMessage(
     }
   }
   return {
+    chosenComputer: change.computer,
     chosenFiles: [file.id],
     conversationId: file.conversationId,
     shareFilesWith: [agentId],
@@ -78,6 +79,10 @@ export function changeMessage(
     threadId,
     ...(image ? { images: [image], shareFiles: true } : {}),
   };
+}
+
+class OfferUnavailableError extends Error {
+  override name = "OfferUnavailableError";
 }
 
 const pending = new UnconfirmedRequests<string>();
@@ -98,38 +103,50 @@ export async function sendChange(
     return unavailable;
   }
   const { id } = change.file;
+  // A different computer offer does not rule out a receipt for the same notes.
   const key = digestOf(
-    JSON.stringify([sessionScope(), change.viewer, message])
+    JSON.stringify([
+      sessionScope(),
+      change.viewer,
+      { ...message, chosenComputer: undefined },
+    ])
   );
-  return await pending.send(key, async (clientId) => {
-    if (!current()) {
-      return unavailable;
-    }
-    const read = async () =>
-      await callWithTimeout(15_000, "fileChange", { id, clientId });
-    const offer = await read();
-    if (offer?.sent === true) {
+  try {
+    return await pending.send(key, async (clientId) => {
+      if (!current()) {
+        throw new OfferUnavailableError();
+      }
+      const read = async () =>
+        await callWithTimeout(15_000, "fileChange", { id, clientId });
+      const offer = await read();
+      if (offer?.sent === true) {
+        return "";
+      }
+      if (
+        !current() ||
+        offer?.supported !== true ||
+        offer.agentId !== change.agentId ||
+        offer.computer !== change.computer
+      ) {
+        throw new OfferUnavailableError();
+      }
+      try {
+        await callWithTimeout(120_000, "sendMessage", { ...message, clientId });
+      } catch (error) {
+        if (error instanceof RpcRejection && !(error instanceof FailedError)) {
+          return error.message;
+        }
+        const after = current() ? await read() : null;
+        if (after?.sent !== true) {
+          throw error;
+        }
+      }
       return "";
-    }
-    if (
-      !current() ||
-      offer?.supported !== true ||
-      offer.agentId !== change.agentId ||
-      offer.computer !== change.computer
-    ) {
+    });
+  } catch (error) {
+    if (error instanceof OfferUnavailableError) {
       return unavailable;
     }
-    try {
-      await callWithTimeout(120_000, "sendMessage", { ...message, clientId });
-    } catch (error) {
-      if (error instanceof RpcRejection && !(error instanceof FailedError)) {
-        return error.message;
-      }
-      const after = current() ? await read() : null;
-      if (after?.sent !== true) {
-        throw error;
-      }
-    }
-    return "";
-  });
+    throw error;
+  }
 }

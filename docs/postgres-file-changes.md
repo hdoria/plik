@@ -12,7 +12,7 @@ Keep the [file consent and access rules](postgres-agents.md#files-sent-to-an-age
 | picture-versions and work-ui.test group by agent, conversation, source and marked requests. | PostgreSQL calls every attachment source anexo. Use the message author, the actual chosen file on the reply and matching filenames in the same thread. No overwrites and no new table. |
 | The reference can send the words alone if drawing fails. | Do not fall back to text. Model checks use the effective service, including the installation default, without revealing its configuration. |
 
-The native phone clients do not have Tucano's work panel or the conversation file picker. Their existing attachment options keep their scope. The ZIP support from #1400 has its own consent. A change request never opts into ZIP sharing or changes ordinary upload consent. It needs no migration.
+The native phone clients do not have Tucano's work panel or the conversation file picker. Their existing attachment options keep their scope. The ZIP support from #1400 has its own consent. A change request never opts into ZIP sharing or changes ordinary upload consent.
 
 ## Verifying delivery
 
@@ -21,3 +21,11 @@ On a [disposable installation](postgres-proof.md), run `test/postgres-web-comput
 The [comparison](images/pt/change-compare.png), [image notes](images/pt/change-image.png) and [code notes](images/pt/change-code.png) show the shared renderer before sending. A connected computer can also get the original file. The panel names this destination and checks it again before sending.
 
 `test/postgres-chosen-files.test.ts` covers the channel, a provider without vision, a missing service, a missing recipient, membership changes and the receipt. `test/file-change.test.ts` covers message construction, byte limits, lost replies, invalid text and version grouping. A renamed revision is linked when the agent replies with one picture to a message sharing the marked copy and one chosen original. Matching names alone cannot link across threads.
+
+## Binding the destination through dispatch
+
+Decision after review of 28614d8f6. A last read in the client alone cannot protect the interval between accepting the message and running the agent. Record the choice shown for this request in `agent_replies.chosen_computer` and the send receipt. Check it against the available destination inside the send transaction. A request accepted without a computer stays inline even if one becomes available later. A request that requires a computer stops if access goes away. An approved repeat with internet keeps the same destination. A null value identifies earlier callers of the ordinary file picker and preserves their existing behavior. A change request always sends the boolean.
+
+Migration numbers must be consecutive. The integrated main ends at 0116. The pending wiki branch independently uses 0117 and the second branch to merge will need to renumber its own unpublished migration. No wiki changes are included here.
+
+A missing offer cannot rule out an earlier send. Preserve its request id until the receipt is readable or a send receives a definite refusal. Rechecking computer access keeps the editor mounted for the same person and attachment. The permission applies only to the notes and destination reviewed.

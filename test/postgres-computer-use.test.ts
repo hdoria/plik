@@ -1709,6 +1709,73 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       };
     };
 
+    it("binds the selected source to the computer permission at send time", async () => {
+      const [box] = await connected();
+      box?.makes.set(
+        "/work/calc.py.txt",
+        Buffer.from("def count(): return 37")
+      );
+      const s = await server();
+      const d = await desk(s);
+      await d.ask([runs("make", "calc.py.txt"), say("Attached")]);
+      const { rows } = await sql.query<{ id: string }>(
+        `SELECT f.id FROM message_attachments f JOIN messages m ON m.id = f.message_id
+        WHERE m.conversation_id = $1 AND f.name = 'calc.py.txt'`,
+        [d.dm.id]
+      );
+      const id = rows[0]?.id ?? "";
+      const access = async (allowed: boolean): Promise<void> => {
+        await computers.setAccess(owner, { agentId: d.agent.id, allowed });
+      };
+      await access(false);
+      await expect(
+        answerRpc(s.chat, { id: d.person.id }, "fileChange", { id })
+      ).resolves.toMatchObject({ computer: false, supported: true });
+      const request = {
+        text: "calc.py.txt line 1: change the result",
+        chosenFiles: [id],
+        shareFilesWith: [d.agent.id],
+        chosenComputer: false,
+        clientId: "one-source-request",
+      };
+      await s.replies.stop();
+      await d.send(request);
+      await access(true);
+      s.sent.length = 0;
+      await s.replies.start();
+      await s.settle();
+      expect(s.sent[0]).toContain("def count(): return 37");
+      expect(s.sent[0]).not.toContain("/work/calc.py.txt");
+      expect(offers(s.sent[0], RUN_SPEC)).toBeFalsy();
+      await d.send(request);
+      await expect(
+        d.send({ ...request, chosenComputer: true })
+      ).rejects.toThrow(L("core.postgresChat.sendConflict"));
+      await expect(
+        d.send({ ...request, clientId: "changed-before-write" })
+      ).rejects.toMatchObject({ code: FILES_CHOSEN });
+      s.sent.length = 0;
+      await d.ask([runs("cat /work/calc.py.txt"), say("Done")], {
+        ...request,
+        chosenComputer: true,
+        clientId: "with-computer",
+      });
+      expect(s.sent[0]).toContain("/work/calc.py.txt");
+      expect(s.sent[1]).toContain("def count(): return 37");
+
+      await s.replies.stop();
+      await d.send({ ...request, chosenComputer: true, clientId: "revoked" });
+      await access(false);
+      s.sent.length = 0;
+      await s.replies.start();
+      await s.settle();
+      expect(s.sent).toHaveLength(0);
+      await expect(d.reply()).resolves.toMatchObject({
+        reason: "revoked",
+        status: "refused",
+      });
+    }, 60_000);
+
     it("puts a file of an earlier message on it once the person chose it", async () => {
       const [box] = await connected();
       const s = await server();

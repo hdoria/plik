@@ -63,6 +63,7 @@ describe("an explicit change request", () => {
   it("binds both marks and one allowed recipient to the selected version and thread", () => {
     const message = changeMessage(change, image);
     expect(message).toMatchObject({
+      chosenComputer: false,
       chosenFiles: ["original"],
       images: [image],
       shareFiles: true,
@@ -135,6 +136,28 @@ describe("an explicit change request", () => {
       "fileChange",
     ]);
     expect(rpc.mock.calls[2]?.[2]).toStrictEqual(rpc.mock.calls[0]?.[2]);
+  });
+
+  it("keeps a lost send through a temporarily inaccessible offer", async () => {
+    rpc
+      .mockResolvedValueOnce(offer)
+      .mockRejectedValueOnce(new NoAnswer())
+      .mockRejectedValueOnce(new NoAnswer());
+    await expect(send()).rejects.toBeInstanceOf(NoAnswer);
+    rpc.mockResolvedValueOnce(null);
+    await expect(send()).resolves.not.toBe("");
+    rpc.mockResolvedValueOnce({ ...offer, computer: true, sent: true });
+    await expect(
+      sendChange({ ...change, computer: true }, image, () => true)
+    ).resolves.toBe("");
+    const reads = rpc.mock.calls.filter(
+      ([, method]) => method === "fileChange"
+    );
+    expect(reads).toHaveLength(4);
+    for (const read of reads) {
+      expect(read[2]).toStrictEqual(reads[0]?.[2]);
+    }
+    expect(rpc).toHaveBeenCalledTimes(5);
   });
 
   it("keeps the id on uncertainty and retires it on a refusal", async () => {

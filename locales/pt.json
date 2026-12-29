@@ -1532,6 +1532,7 @@
   "core.postgresAgentFiles.tooMany": "Até {max} arquivos por mensagem vão para o agente.",
   "core.postgresAgentFiles.tooBig": "Cada arquivo enviado ao agente pode ter até {mb} MB.",
   "core.postgresAgentFiles.tooMuch": "Os arquivos enviados ao agente somam no máximo {total} MB.",
+  "core.postgresAgentFiles.computerChanged": "O acesso ao computador do agente mudou. Confira o destino e escolha de novo.",
   "core.postgresAgentFiles.chosenGone": "Um dos arquivos que você escolheu não está mais aqui. Escolha de novo.",
   "core.postgresAgentFiles.chosenUnread": "Um dos arquivos que você escolheu é de antes de alguém entrar nesta conversa, então não vai para o agente, e nada foi enviado. Para enviar, anexe esse arquivo nesta mensagem.",
   "core.postgresAgentFiles.chosenZip": "Só é possível escolher ZIPs enviados por pessoas. Desmarque o ZIP do agente e envie de novo.",
