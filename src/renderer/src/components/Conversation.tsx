@@ -4917,16 +4917,16 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
     : []
   // With a team, the people too (not in a DM: no one else reads it), by the handle the core knows them by.
   const personOptions = mention && !isDm && team ? peopleHandles(people).filter((x) => x.person.id !== you && !isChannelMention(x.handle) && (readers === undefined || readers.split(' ').includes(x.person.id)) && x.handle.startsWith(fold(mention.query))) : []
-  const options = [
-    ...agentOptions.map((agent) => ({ key: agent.id, handle: agent.handle, name: agent.name, role: agent.role, face: <AgentAvatar agent={agent} size={20} /> })),
-    ...personOptions.map(({ person, handle }) => ({ key: person.id, handle, name: person.name, role: person.about || L('ui.conversation.person'), face: <MeAvatar initials={initials(person.name)} picture={person.picture} size={20} /> }))
+  const options: { key: string; handle: string; name: string; role: string; agent?: Agent; person?: Person }[] = [
+    ...agentOptions.map((agent) => ({ key: agent.id, handle: agent.handle, name: agent.name, role: agent.role, agent })),
+    ...personOptions.map(({ person, handle }) => ({ key: person.id, handle, name: person.name, role: person.about || L('ui.conversation.person'), person }))
   ]
   // Enter still picks an individual first, unless the whole channel mention was typed.
   if (mention && pgChannel && !pair && people.length > 1) {
     const query = mention.query.toLowerCase()
     const handle = CHANNEL_MENTIONS.find((name) => name.startsWith(query))
     if (handle !== undefined) {
-      const channel = { key: '@everyone', handle, name: L('ui.conversation.channelPeople'), role: '', face: <Icon name="users" size={20} /> }
+      const channel = { key: '@everyone', handle, name: L('ui.conversation.channelPeople'), role: '' }
       if (query === handle) {
         options.unshift(channel)
       } else {
@@ -5094,7 +5094,9 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
                 pick(o)
               }}
             >
-              {o.face}
+              {o.agent && <AgentAvatar agent={o.agent} size={20} />}
+              {o.person && <MeAvatar initials={initials(o.name)} picture={o.person.picture} size={20} />}
+              {!o.agent && !o.person && <Icon name="users" size={20} />}
               <strong className="truncate" title={o.name}>{o.name}</strong>
               <span className="mention-menu__handle muted truncate" title={`@${o.handle}`}>@{o.handle}</span>
               {o.role !== '' && <span className="mention-menu__role truncate" title={o.role}>{o.role}</span>}
