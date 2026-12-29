@@ -331,6 +331,8 @@ const leave = async (): Promise<void> => {
   await settle(() => {
     root.unmount();
   });
+  // Nor do its timers write in the tab any more, as when a note's time is over.
+  page.edits.forgetAgentEdits();
   tab.clear();
   for (const [key, value] of left) {
     tab.set(key, value);
@@ -611,16 +613,22 @@ describe("an agent's save as the page starts over", () => {
     expect(reason()?.textContent).toBe(UNSURE);
   });
 
-  it("doesn't blame the save for what was typed after it", async () => {
-    await saveUnheard("desk", { name: "Reception" });
-    await edit("desk", { name: "Reception desk" });
-    save(asked[0]!);
-    await startOver();
-    expect(notes()).toStrictEqual([]);
-    expect(reason()).toBeNull();
-    expect(bar()).toContain(L("ui.agentPage.unsaved"));
-    expect(editsOf()).toStrictEqual({ name: "Reception desk" });
-  });
+  it.each<[string, AgentEdits]>([
+    ["in the same field", { name: "Reception desk" }],
+    ["in another field", { role: "Greets" }],
+  ])(
+    "doesn't blame the save for what was typed after it %s",
+    async (_where, typed) => {
+      await saveUnheard("desk", { name: "Reception" });
+      await edit("desk", typed);
+      save(asked[0]!);
+      await startOver();
+      expect(notes()).toStrictEqual([]);
+      expect(reason()).toBeNull();
+      expect(bar()).toContain(L("ui.agentPage.unsaved"));
+      expect(editsOf()).toStrictEqual(typed);
+    }
+  );
 
   it.each([
     ["never got there", false, {}],

@@ -950,7 +950,8 @@ type Saves = readonly [string, AgentEdits][];
 
 const settleAll = (saves: Saves, s: Seen): void => {
   for (const [id, sent] of saves) {
-    // Not one that was discarded or saved again meanwhile.
+    // Not one that was discarded or saved again meanwhile, nor of who was here
+    // before.
     if (back.get(id) === sent) {
       settle(id, sent, (agent, key, value) => hasIt(s, agent, key, value));
     }
@@ -966,16 +967,13 @@ const settleServices = async (
   saves: Saves,
   skills: Seen["skills"]
 ): Promise<void> => {
-  const whose = account;
   let services: Seen["services"] = null;
   try {
     services = await loadServices();
   } catch {
     // Nobody can tell whether the server has them.
   }
-  if (!signedOut && whose === accountNow()) {
-    settleAll(saves, { ...getState(), services, skills });
-  }
+  settleAll(saves, { ...getState(), services, skills });
 };
 
 const asksServices = ([, sent]: Saves[number]): boolean =>
