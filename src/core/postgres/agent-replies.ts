@@ -849,12 +849,14 @@ export class AgentReplies implements ChatAgents {
       if (this.services.state() === 'unavailable') throw new Refusal(L('core.postgresTasks.offline'))
       await refuseWhilePaused(c)
       if (!(await this.hasRoom(c, actorId, 1, now))) refuseAgent('busy')
+      // The request may have queued behind an archive. Date this new attempt under the same lock.
+      const createdAt = Date.now()
       // Sharing consent belongs to the original send: no file goes, of its message or chosen from an earlier one. Nor does the reason of a choice go
       // on: other people may read the channel by now.
       await c.query(
         `INSERT INTO agent_replies (id, agent_id, conversation_id, request_id, requested_by, thread_id, parent_reply_id, retry_note, picked, created_at)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-        [randomUUID(), held.agent_id, parent.conversation_id, parent.request_id, actorId, parent.thread_id, parent.id, direction, parent.picked, now]
+        [randomUUID(), held.agent_id, parent.conversation_id, parent.request_id, actorId, parent.thread_id, parent.id, direction, parent.picked, createdAt]
       )
       return { conversationId: parent.conversation_id }
     })

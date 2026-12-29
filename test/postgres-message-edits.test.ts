@@ -517,6 +517,54 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         }
       }, 60_000);
 
+      it("brings back an answer retried behind an archive waiting on the same conversation", async () => {
+        const { dm } = await desk();
+        const rootId = await send(boss, dm, "The orchard");
+        const first = await called(1);
+        first.answer(text("Go ahead"));
+        await s.settle();
+        const request = await send(boss, dm, "Try again later", {
+          threadId: rootId,
+        });
+        const one = await called(2);
+        one.answer(text(""));
+        await s.settle();
+        const failed = await replyTo(request);
+        expect(failed?.status).toBe("failed");
+        const stuck = async (count: number) => {
+          await waitFor("queued behind the conversation", async () => {
+            const { rows } = await sql.query<{ n: number }>(
+              "SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
+            );
+            return rows[0]?.n === count;
+          });
+        };
+        const hold = await sql.connect();
+        try {
+          await hold.query("BEGIN");
+          await hold.query(
+            "SELECT 1 FROM conversations WHERE id = $1 FOR UPDATE",
+            [dm]
+          );
+          const archived = refusal(archive(boss, rootId));
+          await stuck(1);
+          const retried = refusal(
+            boss.call("retryAgentReply", { id: failed?.id })
+          );
+          await stuck(2);
+          await hold.query("COMMIT");
+          await expect(archived).resolves.toBe("ok");
+          await expect(retried).resolves.toBe("ok");
+        } finally {
+          hold.release(true);
+        }
+        const next = await called(3);
+        await expect(markOf(boss, rootId)).resolves.toBeGreaterThan(0);
+        next.answer(text("Back now"));
+        await s.settle();
+        await expect(markOf(boss, rootId)).resolves.toBeUndefined();
+      }, 60_000);
+
       it("takes the archive time inside the turn even if the request came earlier", async () => {
         const id = await room();
         const rootId = await send(boss, id, "Still working");
