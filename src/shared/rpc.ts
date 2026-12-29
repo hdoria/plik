@@ -230,7 +230,10 @@ export interface Api {
   // The same people, and `was` the same. Gone for good. 'not-found': it already was, or isn't theirs to see.
   removeAgentMemory: (p: { id: string; was?: string }) => void
   tasks(): Task[] // my to-dos on the board (Quadro), in order
-  saveTask(p: { task: TaskInput }): Task // new (no id) at the top, or changed; throws why not (an agent I don't see, an empty title)
+  // clientId: on PostgreSQL, the page's own id for a new to-do, as in sendMessage. Asked again with the same id and the
+  // same to-do, it answers with the one the first made, as it is now, and makes nothing (src/core/postgres/made-once.ts).
+  // Removed or started since, it is refused with the code 'not-found'. A change to a to-do takes none.
+  saveTask(p: { task: TaskInput; clientId?: string }): Task // new (no id) at the top, or changed; throws why not (an agent I don't see, an empty title)
   removeTask(p: { id: string }): void
   startTask(p: { id: string }): { conversationId: string } // posts it as my message to its agent (its DM, or the channel set) and takes it off the list
   ensureTuca(p: { modelId?: string; fresh?: boolean }): { agentId: string; conversationId: string } // the Tuca, with this person's conversation with him that was last talked in; fresh starts another ("Nova conversa") and keeps the rest
@@ -582,14 +585,15 @@ export interface Api {
   teamBoards: () => { id: string; name: string }[]
   // `card`: the one the page has open, whose notes and comments come along.
   teamBoard: (p: { team: string; card?: string }) => TeamBoard
-  // New, or changed: new words come with the ones they replace (`was`) and are refused if those changed since.
-  saveTeamCard: (p: { team: string; card: TeamCardInput; was?: TeamCardWords }) => TeamCard
+  // New, or changed: new words come with the ones they replace (`was`) and are refused if those changed since. Only a
+  // new one takes a `clientId`: the same request sent again with it makes no other.
+  saveTeamCard: (p: { team: string; card: TeamCardInput; was?: TeamCardWords; clientId?: string }) => TeamCard
   // Above another card of that column, or at its end.
   moveTeamCard: (p: { team: string; id: string; column: string; before?: string }) => void
   removeTeamCard: (p: { team: string; id: string }) => void
   // A new comment or, with an `id`, one of the caller's own in other words: these come with the ones they replace (`was`)
-  // and are refused if those changed since.
-  saveTeamCardComment: (p: { team: string; card: string; id?: string; text: string; was?: string }) => TeamCardComment
+  // and are refused if those changed since. `clientId`: as in saveTeamCard.
+  saveTeamCardComment: (p: { team: string; card: string; id?: string; text: string; was?: string; clientId?: string }) => TeamCardComment
   // Whoever wrote it, the team's managers and admins.
   removeTeamCardComment: (p: { team: string; card: string; id: string }) => void
   // The team's managers' and admins': every column, in order. Refused if they changed since they were read, and one
@@ -650,7 +654,9 @@ export interface Api {
   connections: () => ConnectionsView
   // From the catalog, with what it asks for, or by its address. Asked for its tools, then kept; or the service's page
   // to sign in at, which comes back to the server's own address.
-  connectService: (p: { catalog?: string; values?: Record<string, string>; url?: string; name?: string; auth?: ConnectionAuth; token?: string; app?: ConnectionApp }) => ConnectOutcome
+  // clientId: the page's own id for this one, as in sendMessage. Asked again with the same id and the same fields, it
+  // connects nothing more and answers with the one it connected, as it is now. Not used with the service's page.
+  connectService: (p: { catalog?: string; values?: Record<string, string>; url?: string; name?: string; auth?: ConnectionAuth; token?: string; app?: ConnectionApp; clientId?: string }) => ConnectOutcome
   // The same service, signed in to again. Which agents use it stays.
   reconnectService: (p: { id: string; token?: string; app?: ConnectionApp }) => ConnectOutcome
   // Asked for its tools again. What a restored copy waits for.
@@ -680,13 +686,19 @@ export interface Api {
   addRunner: (p: { name: string }) => { id: string; key: string }
   // Opens a computer there, runs something and closes it. What went wrong is refused, in words.
   checkRunner: (p: { id: string }) => void
-  removeRunner: (p: { id: string }) => void
+  // erase: the files it has of the agents' desktops go first, or it stays.
+  removeRunner: (p: { id: string; erase?: string[] }) => void
   setComputerAccess: (p: { agentId: string; allowed: boolean }) => void
   // An agent's desktop (docs/adr/0021), PostgreSQL's: for whoever may see it and take it. Read again on 'agent_desks'.
   agentDesk: (p: { agentId: string }) => DeskView
   // Each answers once it is done, with how the desktop is then.
-  openDesk: (p: { agentId: string }) => DeskView
+  // files: chosen for one that asks, a copy's id or BEGIN_EMPTY (shared/desks.ts).
+  openDesk: (p: { agentId: string; files?: string }) => DeskView
   changeDesk: (p: { agentId: string; id: string; step: DeskStep; turn: number }) => DeskView
+  // Its files too, once the computer they are on is there. Open or not.
+  eraseDesk: (p: { agentId: string }) => DeskView
+  // The owner's and administrators', before they remove somebody: the agents on whose desktops this person may have left an account open.
+  desksTaken: (p: { id: string }) => { id: string; name: string }[]
   setMyTheme(p: { theme: Theme }): void // my own, kept with my other preferences
   setMySkin: (p: { skin: Skin }) => void // my own look: its colors and the place over the sidebar (shared/skins.ts)
   setMyLanguage(p: { language: string }): void // the interface on my devices

@@ -95,9 +95,9 @@ extension Ending {
         case .expiredSaved: String(localized: "Expirou sem decisão. Nada foi salvo.")
         case .expiredKept: String(localized: "Expirou sem decisão. Nada foi guardado.")
         case .expiredSent: String(localized: "Expirou sem decisão. Nada foi enviado.")
-        case .revokedCreated: String(localized: "Nada foi criado: seu acesso mudou antes da aprovação.")
+        case .revokedCreated: String(localized: "Nada foi criado: o seu acesso, ou o do agente, mudou antes da aprovação.")
         case .revokedSaved: String(localized: "Nada foi salvo: o seu acesso, ou o do agente, mudou antes da aprovação.")
-        case .revokedKept: String(localized: "Nada foi guardado: seu acesso mudou antes da aprovação.")
+        case .revokedKept: String(localized: "Nada foi guardado: o seu acesso, ou o do agente, mudou antes da aprovação.")
         case .revokedSent: String(localized: "Nada foi enviado: o acesso a este serviço mudou antes da execução.")
         case .pageChanged: String(localized: "Nada foi salvo: a página mudou depois que o agente leu. Peça de novo, e ele parte da página como está agora.")
         case .documentChanged: String(localized: "Nada foi salvo: depois da proposta, a pasta foi movida, renomeada ou apagada, ou mudou quem a vê, quem pode mudá-la ou quais agentes a leem. Peça de novo.")
@@ -384,7 +384,7 @@ struct ChatProposal: View {
         let waiting = store.proposals(conversationId, thread: thread).first
         if let reply = waiting ?? store.endedProposal(conversationId, thread: thread) {
             let card = VStack(spacing: 0) {
-                ProposalView(reply: reply, among: "", place: $place, staysToTell: { ended(reply.id) })
+                ProposalView(reply: reply, among: "", place: $place, staysToTell: { store.staysToTell(reply.id, conversationId, thread: thread) })
                 if waiting == nil { Button("Fechar") { store.closeProposal(reply.proposal?.id ?? "") }.buttonStyle(.quiet) }
             }
             .padding(14)
@@ -396,10 +396,5 @@ struct ChatProposal: View {
                 .padding(.horizontal, 12).padding(.bottom, 8)
                 .id(reply.id)
         }
-    }
-
-    /// The next one waiting takes the place of the one just decided.
-    private func ended(_ replyId: String) -> Bool {
-        store.proposals(conversationId, thread: thread).isEmpty && store.endedProposal(conversationId, thread: thread)?.id == replyId
     }
 }

@@ -320,6 +320,12 @@ public struct ReplyBook: Sendable {
         return !p.waits && watched.contains(p.id) ? last : nil
     }
 
+    /// Whether the card over the field is there to say how this one ended: not in a conversation out of sight, nor once the
+    /// next one waiting took its place.
+    public func staysToTell(_ replyId: String, _ conversationId: String, thread: String?, onScreen: [String]) -> Bool {
+        onScreen.contains(conversationId) && proposed(conversationId, thread: thread).isEmpty && ended(conversationId, thread: thread)?.id == replyId
+    }
+
     public mutating func close(_ proposalId: String) { watched.remove(proposalId) }
 
     /// Every one that ended, of the conversations read so far, the newest first.

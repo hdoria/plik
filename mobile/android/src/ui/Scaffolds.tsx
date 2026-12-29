@@ -5,7 +5,6 @@ import {
   Dimensions,
   Easing,
   Keyboard,
-  Modal,
   PanResponder,
   Platform,
   Pressable,
@@ -20,6 +19,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { alpha, body, useTheme, type Color } from './Theme';
 import { Icon, Icons, type IconName } from './Design';
 import { t } from './L10n';
+import { Over, useSettled } from './Over';
+import { Problem } from './Problem';
 
 // How screens are framed, the iPhone's way: a pushed screen has a bar on top with back and its
 // title in the middle (the system back gesture also goes back); a sheet rises from the bottom with
@@ -205,7 +206,7 @@ export function Sheet({
   const T = useTheme();
   const Overlay = useContext(SheetOverlay);
   const insets = useSafeAreaInsets();
-  const { height, width } = useWindowDimensions();
+  const { height, width, fontScale } = useWindowDimensions();
   const keyboard = useKeyboardHeight();
   const cancelWord = cancel === undefined ? t('Cancelar') : cancel;
   const cancelNow = onCancel ?? onDismiss;
@@ -217,6 +218,9 @@ export function Sheet({
   const [confirmRoom, setConfirmRoom] = useState({ width: 0, height: 0 });
   const spins = busy || working != null;
   const twoLines = cancelWidth + TITLE_ROOM + confirmRoom.width > width - 8;
+  // With the normal size of text the sheet is as it was: only larger letters ask for the title in the form too.
+  const larger = fontScale > 1;
+  const [cut, setCut] = useState(false);
 
   // The latest callbacks, for the gesture made once.
   const latest = useRef({ dismissable, onDismiss, onClosing, cancelNow, height });
@@ -266,7 +270,7 @@ export function Sheet({
   const holdsTouch = () => !busy;
 
   return (
-    <Modal
+    <Over
       visible={visible}
       transparent
       animationType="none"
@@ -307,6 +311,17 @@ export function Sheet({
                 {title}
               </Text>
               <View style={{ flexShrink: 1, width: Math.max(0, cancelWidth - confirmRoom.width) }} />
+              {/* Never seen nor read: the same words in the same room, which take a second line when the title is cut. */}
+              {larger ? (
+                <Text
+                  aria-hidden
+                  importantForAccessibility="no-hide-descendants"
+                  onTextLayout={(e) => setCut(e.nativeEvent.lines.length > 1)}
+                  style={[body(17, 'bold'), { position: 'absolute', left: 0, right: twoLines ? 12 : 0, opacity: 0 }]}
+                >
+                  {title}
+                </Text>
+              ) : null}
             </View>
             {/* The spinner keeps the room of the word it replaces: nothing moves while it runs. */}
             <View
@@ -317,10 +332,30 @@ export function Sheet({
             </View>
           </View>
         </View>
-        <View style={{ flex: 1 }}>{children}</View>
+        <CutTitle.Provider value={larger && cut ? title : null}>
+          <View style={{ flex: 1 }}>{children}</View>
+        </CutTitle.Provider>
       </Animated.View>
       {Overlay ? <Overlay /> : null}
-    </Modal>
+    </Over>
+  );
+}
+
+/** The sheet's title, while its bar shows only the start of it. */
+const CutTitle = createContext<string | null>(null);
+
+/**
+ * The title of the sheet it is the first thing in, whole, when the bar has no room for it. TalkBack already reads it whole
+ * there, so it doesn't stop here to read it again.
+ */
+export function WholeTitle({ style }: { style?: StyleProp<ViewStyle> }) {
+  const T = useTheme();
+  const title = useContext(CutTitle);
+  if (title === null) return null;
+  return (
+    <View aria-hidden importantForAccessibility="no-hide-descendants" style={[{ alignSelf: 'stretch', paddingHorizontal: 20 }, style]}>
+      <Text style={[body(17, 'bold'), { color: T.text }]}>{title}</Text>
+    </View>
   );
 }
 
@@ -332,16 +367,17 @@ export const SheetOverlay = createContext<ComponentType | null>(null);
 
 /**
  * Material's AlertDialog: the panel, round corners, a title, a line, the buttons at the end. What it says scrolls when it
- * is taller than the screen, as with large letters, and the buttons stay below it.
+ * is taller than the screen, as with large letters, and the buttons stay below it. `onOutside`: a tap around it, which
+ * closes it as Back does unless given. `over`: what shows above it.
  */
-function Dialog({ visible, onDismiss, title, message, buttons }: { visible: boolean; onDismiss: () => void; title: string; message?: string | null; buttons: ReactNode }) {
+function Dialog({ visible, onDismiss, onOutside = onDismiss, title, message, buttons, over = null }: { visible: boolean; onDismiss: () => void; onOutside?: () => void; title: string; message?: string | null; buttons: ReactNode; over?: ReactNode }) {
   const T = useTheme();
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   return (
-    <Modal visible={visible} transparent animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={onDismiss}>
+    <Over visible={visible} transparent animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={onDismiss}>
       <View style={{ flex: 1, backgroundColor: SCRIM, alignItems: 'center', justifyContent: 'center', paddingTop: insets.top + 24, paddingBottom: insets.bottom + 24 }}>
-        <Pressable onPress={onDismiss} accessible={false} style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0 }} />
+        <Pressable onPress={onOutside} accessible={false} style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0 }} />
         <View style={{ width: Math.min(560, Math.max(280, width - 48)), flexShrink: 1, backgroundColor: T.panel, borderRadius: 28, padding: 24 }}>
           <ScrollView bounces={false} persistentScrollbar style={{ flexGrow: 0, flexShrink: 1 }}>
             <Text accessibilityRole="header" style={[body(18, 'bold'), { color: T.text }]}>{title}</Text>
@@ -350,7 +386,8 @@ function Dialog({ visible, onDismiss, title, message, buttons }: { visible: bool
           <View style={{ flexDirection: 'row', justifyContent: 'flex-end', flexWrap: 'wrap', gap: 8, marginTop: 24 }}>{buttons}</View>
         </View>
       </View>
-    </Modal>
+      {over}
+    </Over>
   );
 }
 
@@ -368,7 +405,11 @@ function DialogButton({ title, color, onClick }: { title: string; color: Color; 
   );
 }
 
-/** A question before something happens: a title, a line, and the choices ("Apagar", "Cancelar"). */
+/**
+ * A question before something happens: a title, a line, and the choices ("Apagar", "Cancelar"). It comes up under the
+ * finger that asked for it, so the second tap of a double one neither answers nor closes it, unread, and it says so by
+ * itself: it also comes up where no server is open. Back closes it at once.
+ */
 export function Confirm({
   visible = true,
   title,
@@ -389,18 +430,23 @@ export function Confirm({
   onConfirm: () => void;
 }) {
   const T = useTheme();
+  const [ignored, setIgnored] = useState(false);
+  const settled = useSettled(visible ? [title, message, action].join('\n') : '');
+  const meant = (does: () => void) => () => { if (settled()) does(); else setIgnored(true); };
   return (
     <Dialog
       visible={visible}
       onDismiss={onDismiss}
+      onOutside={meant(onDismiss)}
       title={title}
       message={message}
       buttons={
         <>
-          <DialogButton title={cancel ?? t('Cancelar')} color={T.text2} onClick={onDismiss} />
-          <DialogButton title={action} color={destructive ? T.danger : T.actionText} onClick={() => { onDismiss(); onConfirm(); }} />
+          <DialogButton title={cancel ?? t('Cancelar')} color={T.text2} onClick={meant(onDismiss)} />
+          <DialogButton title={action} color={destructive ? T.danger : T.actionText} onClick={meant(() => { onDismiss(); onConfirm(); })} />
         </>
       }
+      over={ignored ? <Problem text={t('Toque ignorado: a pergunta tinha acabado de aparecer. Confira e toque de novo.')} onGone={() => setIgnored(false)} /> : null}
     />
   );
 }

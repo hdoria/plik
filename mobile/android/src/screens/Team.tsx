@@ -29,7 +29,7 @@ import { alpha, body, display, useTheme, type Color } from '../ui/Theme';
 import { When } from '../ui/When';
 import { AgentEditor } from './AgentEditor';
 import { AgentMemoriesOf } from './AgentMemories';
-import { AgentInTest, TestBadge } from './AgentTest';
+import { AgentInTestOnPage, TestBadge } from './AgentTest';
 import { AgentExport, AgentImport } from './AgentTransfer';
 import { computerWord } from './Computers';
 import { startsInvites } from './Invites';
@@ -145,7 +145,8 @@ function AgentCard({ store, a }: { store: Store; a: Agent }) {
       style={{ alignSelf: 'stretch', minHeight: 196, borderRadius: 28, overflow: 'hidden', backgroundColor: T.agentSoft(a.color, a.customColor), padding: 16, justifyContent: 'space-between' }}
     >
       <View>
-        <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+        {/* Large letters leave no room for the pill beside the face: it goes under it. */}
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 8 }}>
           <AgentFace agent={a} size={64} working={Presence.isWorking(presence)} />
           <TestBadge agent={a} />
         </View>
@@ -262,7 +263,7 @@ export function AgentScreen({ agentId }: { agentId: string }) {
       <ScrollView style={{ flex: 1 }}>
         <AgentHero store={store} a={a} />
         <View style={{ paddingHorizontal: 20, paddingTop: 20, paddingBottom: 28, gap: 22 }}>
-          <AgentInTest agent={a} />
+          <AgentInTestOnPage agent={a} />
           {latest && <Pressable accessibilityRole="button" onPress={()=>store.openResult(latest)} style={{backgroundColor:T.panel,borderRadius:20,padding:16,gap:8}}>
             <Text style={[body(15,'semibold'),{color:T.actionText}]}>{t('Última entrega')} · {When.ago(latest.at)}</Text>
             <Text numberOfLines={3} style={[body(15),{color:T.text2}]}>{latest.text}</Text>
@@ -654,7 +655,7 @@ function RoutineCard({ store, r, tap }: { store: Store; r: Routine; tap: () => v
       style={{ alignSelf: 'stretch', borderRadius: 22, overflow: 'hidden', backgroundColor: T.panel, paddingHorizontal: 16, paddingVertical: 12, gap: 8 }}
     >
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-        <AgentFace agent={store.agent(r.agentId)} size={28} />
+        <AgentFace agent={store.agent(r.agentId)} size={28} alone />
         <View style={{ flex: 1 }}>
           <Text style={[body(17, 'semibold'), { color: T.text }]}>{r.name}</Text>
           {store.isShared ? <Text style={[body(11), { color: T.text3 }]}>{whose}</Text> : null}

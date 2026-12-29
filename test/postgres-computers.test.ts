@@ -179,8 +179,14 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
 
     // What the server's log would have.
     const logged: string[] = [];
-    // Its links look and wait less than usual.
-    const FAST = { lookMs: 40, openMs: 200 };
+    // Its links look and wait less than usual. A link gives up on an opening after
+    // openMs, and on an internet that went away too. So it is short only until the
+    // internet is lost: a busy machine can take all of it before the link tries a
+    // box, and then one with room looks as if it had none.
+    const FAST: { lookMs: number; openMs?: number } = {
+      lookMs: 40,
+      openMs: 200,
+    };
     // The server that watches the internet of its runners, as it starts: it
     // knows only what the database has.
     const watches = async (network = true, settleMs = 150): Promise<void> => {
@@ -216,13 +222,15 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         await seen();
       }, 15_000);
     };
-    // One that was seen with the internet, and its link.
+    // One that was seen with the internet, its link, and the times of that link
+    // alone, which it reads again at each opening.
     const online = async (name: string) => {
       const { id, key } = await computers.add(owner, name);
       const box = new FakeBox("1");
       // What a check waits for.
       box.writes = "42\n";
-      const link = door.link(key, [box], true, FAST);
+      const times = { ...FAST };
+      const link = door.link(key, [box], true, times);
       await vi.waitFor(async () => {
         const { rows } = await sql.query(
           "SELECT 1 FROM runners WHERE id = $1 AND network_seen_at IS NOT NULL",
@@ -230,7 +238,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         );
         expect(rows).toHaveLength(1);
       }, 5000);
-      return { id, key, link };
+      return { id, key, link, times };
     };
 
     beforeAll(async () => {
@@ -332,7 +340,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
 
     it("tells once that the internet of one is out, and once that it is back", async () => {
       await watches();
-      const { id, link } = await online("Main");
+      const { id, link, times } = await online("Main");
       await expect(offline()).resolves.toStrictEqual([undefined]);
       link.isOut = true;
       await afterCheck(id, async () => {
@@ -340,11 +348,15 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
       // It still runs code, and what else it says tells nothing again.
       expect(runners.line(id).free("code")).toBe(1);
+      delete times.openMs;
       const open = await computers.open({
         agentId: await agent(true),
         personId: owner,
       });
       open.close();
+      // The server looks again when a computer says something new of its boxes,
+      // which opening one is not.
+      runners.changed?.();
       await setTimeout(500);
       expect(logged).toStrictEqual([
         `The agents' computer "Main" lost its internet. Start its program again (docs/agent-computers.md)`,
@@ -359,6 +371,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           `The agents' computer "Main" has its internet back`,
         ]);
       }, 5000);
+      runners.changed?.();
+      expect(logged).toHaveLength(2);
     }, 60_000);
 
     it.each([
@@ -392,7 +406,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
 
     it("says nothing of a blink", async () => {
       await watches(true, 4000);
-      const { id, link } = await online("Main");
+      const { id, link, times } = await online("Main");
       const change = vi.fn<() => void>();
       const { changed } = runners;
       runners.changed = () => {
@@ -403,6 +417,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await afterCheck(id, () => {
         expect(runners.line(id).hasOut("code")).toBeFalsy();
       });
+      delete times.openMs;
       link.isOut = false;
       await afterCheck(id, () => {
         expect(runners.line(id).hasOut("code")).toBeTruthy();

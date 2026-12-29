@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useKeyboardHeight } from '../ui/Scaffolds'
-import { AppState, Keyboard, Linking, Modal, Platform, Pressable, ScrollView, Text, View } from 'react-native'
+import { AppState, Keyboard, Linking, Platform, Pressable, ScrollView, Text, View } from 'react-native'
 import { Image } from 'expo-image'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useBrandName } from '../app/Brand'
@@ -14,13 +14,14 @@ import { type Store, useStore } from '../app/Store'
 import { PersonFace, pictureOf } from '../ui/Components'
 import { GroupLabel, Icon, IconTile, Icons, type IconName } from '../ui/Design'
 import { t } from '../ui/L10n'
+import { Over } from '../ui/Over'
 import { BarAction, Sheet } from '../ui/Scaffolds'
 import { alpha, body, display, useTheme } from '../ui/Theme'
 import { NameSheet } from './Join'
 import { ServerWebView, shareFiles } from './WebView'
 import { YouDropdownItem, YouMenuAnchor, YouToggle, youOpenOutside } from './YouForms'
 
-const toucan = require('../../assets/toucan.png')
+const productMark = require('../../assets/app-icon.png')
 
 /**
  * You: who you are on this Tucano, and the rest of it (people, routines, memory, skills, approvals,
@@ -187,7 +188,7 @@ function Header({ store, edit }: { store: Store; edit: () => void }) {
       {me != null ? (
         <PersonFace person={me} size={64} />
       ) : (
-        <Image source={toucan} contentFit="cover" style={{ width: 64, height: 64, borderRadius: 20 }} accessible={false} />
+        <Image source={productMark} contentFit="cover" style={{ width: 64, height: 64, borderRadius: 20 }} accessible={false} />
       )}
       <View style={{ flex: 1, gap: 3 }}>
         <Text numberOfLines={2} ellipsizeMode="tail" style={[display(24, 'black'), { color: T.text }]}>
@@ -342,7 +343,7 @@ export function FullTucano({ server, onClose }: { server: Server; onClose: () =>
   const token = useMemo(() => Secrets.get(server.id), [server.id])
   const [preview, setPreview] = useState<string | null>(null)
   return (
-    <Modal visible animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={onClose}>
+    <Over visible animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={onClose}>
       <View style={{ flex: 1, backgroundColor: T.bg }}>
         <CoverBar title={server.name} close={onClose} />
         {token != null ? (
@@ -360,7 +361,7 @@ export function FullTucano({ server, onClose }: { server: Server; onClose: () =>
           <ServerWebView server={server} token={token} start={preview} style={{ flex: 1, marginBottom: insets.bottom }} />
         </Sheet>
       ) : null}
-    </Modal>
+    </Over>
   )
 }
 

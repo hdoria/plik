@@ -139,22 +139,67 @@ from before either of them shows the server's answer: open the link in the brows
 
 1. Main shows its own dialog with the server's address, and [the name the server gives itself](#the-servers-name). Nothing is
    spent before the person confirms. A yes in the first 0.7 s of a question confirms nothing: it was a click or a key for
-   something else, and the same question comes back, with a time of its own. A no always counts. The system doesn't tell the
-   app when the question is in sight, so the time runs from just before the app asks for it. The button already chosen
-   depends on who brought the link:
+   something else, and the same question comes back, with a time of its own. A no counts at once. The system doesn't tell the
+   app when the question is in sight, so the time runs from just before the app asks for it.
+   [Only one is open at a time](#one-question-at-a-time). The button already chosen depends on who brought the link:
    - **On the connection page**, Enter in the link's field and on its button sends the link as it is let go, so a key held down
      doesn't go on to answer the dialog, which opens with **Connect** chosen. With Cmd down it acts as it goes down, because a
      Mac doesn't tell the page when it is let go.
    - **A link the system hands over** opens the dialog over whatever the person is typing, in any program. Both of its
      questions open with **Cancel** chosen.
-   - **Connect with the copied link**, in the menu, takes an Enter as it goes down, and shows the address only in the dialog.
-     It opens with **Cancel** chosen too.
+   - **Connect with the copied link**, in the menu, shows the address only in the dialog. It opens with **Cancel** chosen too,
+     and [an Enter still down since the menu](#an-enter-held-down-in-the-menu) doesn't answer it.
 2. `redeemCode` (`src/main/redeem.ts`) posts the code to `<origin>/pair` and gets a device key back. A used, expired or
    rate-limited code returns `used`, and the page shows why.
 3. The key is sealed with `safeStorage`. When the system's store is unavailable (or Linux's `basic_text`), nothing is
    saved and the app says so.
 4. The key becomes the `tucano` cookie (`httpOnly`, `sameSite: lax`, `secure` on https) in the server's own partition
    `persist:server-<id>`. It never appears in an address or in a log.
+
+### One question at a time
+
+The questions before connecting to a server or forgetting one, and the notices about them, wait for each other
+(`src/main/questions.ts`). With two open, the second click on the top one could go on to answer the one below, unread.
+
+- The next one opens once the one before is answered, or failed, and its time starts then. The question before forgetting a
+  server refuses a yes too soon too. The two questions of a link that the system hands over have no other in between.
+- The same link, or the same server to forget, brings no second question while the first is still to be answered. Two
+  different links have one each.
+- Any web page can hand over link after link. What they bring, questions and notices, is at most five: the ones still to be
+  answered and those of the last minute. The app lets go of the others, and says so only in its log. The links that the person
+  brings don't count, nor does a notice after their yes, as of a code already used.
+- In an app that quits, the ones still waiting don't open.
+- **On a Mac** they open over the app's window, because one with no window stops the whole app until the answer. A window that is
+  closed, hidden or minimized comes back first, or nobody would see them. The page under a question takes no click until the
+  answer. The rest goes on: a call, the notifications, the menus. If the window is gone before the answer, the question comes
+  back over a new one. When the app's own code closes or hides the window, Electron answers no for the person first: only
+  quitting does that.
+- A Mac keeps a second question over the same window unseen until the first is answered, and a second click could go on to
+  answer it. So the ones about servers wait for the ones about the camera, the screen and restarting. And with a question over
+  the window, a page's request for the camera or the screen gets a no, and one to restart nothing: they can be asked for again.
+- **On Linux and Windows** they need no window and stay when the app's window closes. One left behind other windows still holds
+  the next ones.
+
+### An Enter held down in the menu
+
+A menu takes an item as Enter goes down. The questions of **Connect with the copied link** and of a server in **Forget a
+server** don't wait for the key, open with **Cancel** already chosen, and an Enter still down presses it by itself. On Linux
+and Windows that no doesn't count (`src/main/menu-key.ts`): the question comes back once the key is let go.
+
+- Chromium doesn't tell the app that an Enter was let go when it went down in the menu. What the app hears is the key repeating
+  on a page of any of its windows, once the question is gone: within 0.2 s of the answer, it is the menu's key. An Enter
+  pressed anew takes longer than that to repeat, so its no counts. On Windows the time is 0.45 s: at its slowest, a key there
+  repeats each 0.4 s. Windows comes with a wait of 0.5 s before the first repeat. With the shortest one, 0.25 s, a no from an
+  Enter held down that long brings the question back too.
+- On Linux a button counts 0.25 s after its key goes down, so a key let go right after its first repeat answers and is then
+  heard nowhere. There, the first no that a button gives in the first second of the question brings it back too. Esc counts at
+  once: Linux tells it apart from the button. On Windows a key let go between its first two repeats, 0.03 s apart as it comes,
+  still answers.
+- From the answer until that time goes by with no repeat, the page gets none of them, or they would press whatever has the
+  focus there.
+- A key that is never let go ends the question 10 s after it chose the item.
+- The notice that what was copied is not a link comes back too.
+- A click doesn't go through any of this. Nor does a Mac, where Enter doesn't press a button that is also the one to cancel.
 
 ### The server's name
 
@@ -176,6 +221,8 @@ In both:
   can tell that someone pasted the link, or said yes to its address, also if they then say no to the name.
 - **Nothing waits more than a second for it.** After that or 16 KB, with an error, a redirect, a server from before the brand or
   the product's own brand, it goes on as if nothing had been read. A name that comes later is dropped.
+
+The phone apps do the same for a link from outside: see [A connection link from outside](../mobile/README.md#a-connection-link-from-outside).
 
 ## Connecting a service
 
@@ -249,8 +296,10 @@ a key held down doesn't go on to answer it.
   already on stays on, also with another server on screen or the window hidden. On a Mac the system then asks for the app as a whole, for the microphone too, and a refusal there
   reaches the page as one (`src/main/server-media.ts`). The app's dialog opens with **Don't allow** chosen. The
   camera's button, before a call and in it, turns it on and off as Enter is let go (`src/renderer/src/enter-let-go.ts`),
-  so a key held down doesn't refuse it before the person reads the question. The app asks nothing for the microphone,
-  whose button acts as Enter goes down.
+  so a key held down doesn't refuse it before the person reads the question. The window before a call asks for
+  the camera at once when it was left on, so the buttons that open it (**Call** and **Meet** at the top of a conversation,
+  **Join** and **Join here** on the card of a call) act as Enter is let go too, and so does the one that comes back into a
+  call. The app asks nothing for the microphone, whose button acts as Enter goes down.
 - The screen goes only to the same page, and only when the person picks it, each time (`src/main/server-screen.ts`).
   The app shows the screens and windows in a window of its own, without a script (`src/main/screen-picker.ts`). The page
   gets what was picked, never the list, a window's title or its picture, and never the computer's sound. A server out of
@@ -298,11 +347,11 @@ a key held down doesn't go on to answer it.
   **+** to add another. The workspace menu then lists none. The simple look (Leve) has no rail and keeps them in the
   menu, as does a page in an app from before `server:face`.
 - **Forget** asks first, with **Cancel** already chosen. On the connection page Enter asks as it is let go, so a key held
-  down doesn't answer it. The app then removes the server's view, clears its partition (cookies and storage) and deletes
-  its entry. Before that it ends this computer's key on the server (`src/main/sign-out.ts`,
-  [`POST /sign-out`](postgres-devices.md#signing-out-the-device-you-are-on)). When the server doesn't confirm that in 5
-  seconds, or is older than that address, the app forgets it all the same and says that the key may still work there,
-  until the person disconnects this computer in the list of their devices.
+  down doesn't answer it. [Nor does one held down in the menu](#an-enter-held-down-in-the-menu). The app then removes the
+  server's view, clears its partition (cookies and storage) and deletes its entry. Before that it ends this computer's key
+  on the server (`src/main/sign-out.ts`, [`POST /sign-out`](postgres-devices.md#signing-out-the-device-you-are-on)). When
+  the server doesn't confirm that in 5 seconds, or is older than that address, the app forgets it all the same and says
+  that the key may still work there, until the person disconnects this computer in the list of their devices.
 - A key that came ready-made in a link (`popos://connect?url=…&token=…`) may be on other devices too: forgetting the
   server leaves it working there, and the question says so.
 
@@ -314,8 +363,10 @@ a key held down doesn't go on to answer it.
   aloud and a key held down. `test/app-window.test.ts` checks who may read that and ask to restart.
 - `test/connect-link-enter-browser.test.ts` presses the keys on a server's link and on **Forget** in that page, in a browser.
   `test/said-name.test.ts` checks what the app then asks, and which button is already chosen.
+- `test/menu-key.test.ts` chooses the two items of the menu that ask something with a key held down, a short one and a click.
 - `test/restart-enter-browser.test.ts` presses the keys of the button to restart on a server's page, in a browser, and
-  `test/call-switch-enter-browser.test.ts` those of a call's buttons: the camera, the screen and the microphone.
+  `test/call-switch-enter-browser.test.ts` those of a call's buttons: the camera, the screen and the microphone, and
+  `test/call-open-enter-browser.test.ts` those of the buttons that open the window before a call.
 - `test/update-links-ui.test.tsx` checks what a server's page says of a newer version, what it calls the app, and where it
   links to, in PopOS and in a company's own app. `test/postgres-news-ui.test.tsx` checks it in the whole page on PostgreSQL.
 - `test/update-note-layout.test.tsx` measures in a browser the note at the sidebar's foot: no room with nothing to say, and a

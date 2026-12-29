@@ -69,12 +69,29 @@ const answers: Partial<Record<Method, () => unknown>> = {
 
 const { port1, port2 } = new MessageChannel();
 let refusal: string | undefined;
+// The answers to a save that wait for `answerSaves`, while they are held.
+let held: (() => void)[] | undefined;
+const saved = (params: unknown): Agent => {
+  agent = { ...agent, ...(typeof params === "object" ? params : {}) };
+  return agent;
+};
+const answerTo = ({ id, method, params }: Request): object => {
+  if (method !== "updateAgent") {
+    return { id, result: answers[method]?.() };
+  }
+  return refusal === undefined
+    ? { id, result: saved(params) }
+    : { error: refusal, id };
+};
 port2.addEventListener("message", ({ data }: MessageEvent<Request>) => {
-  port2.postMessage(
-    data.method === "updateAgent" && refusal !== undefined
-      ? { error: refusal, id: data.id }
-      : { id: data.id, result: answers[data.method]?.() }
-  );
+  const answer = (): void => {
+    port2.postMessage(answerTo(data));
+  };
+  if (data.method === "updateAgent" && held !== undefined) {
+    held.push(answer);
+  } else {
+    answer();
+  }
 });
 port2.start();
 const ignore = (): void => {
@@ -92,9 +109,24 @@ const refuseSaves = (why: string): void => {
   refusal = why;
 };
 export type RefuseSaves = typeof refuseSaves;
+// From here on, a save waits for its answer, until they all come.
+const holdSaves = (): void => {
+  held = [];
+};
+export type HoldSaves = typeof holdSaves;
+const answerSaves = (): void => {
+  const late = held ?? [];
+  held = undefined;
+  for (const answer of late) {
+    answer();
+  }
+};
+export type AnswerSaves = typeof answerSaves;
 Object.assign(window, {
   // The page of a server: the address says which screen opens.
   __TUCANO_WEB__: true,
+  answerSaves,
+  holdSaves,
   otherSaves,
   refuseSaves,
   tucano: {

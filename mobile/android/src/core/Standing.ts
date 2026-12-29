@@ -1,5 +1,5 @@
 /** How long a card stays as it is before it takes a decision, in milliseconds. */
-const SETTLING = 600
+export const SETTLING = 600
 
 /**
  * Whether a card has been where it is long enough to be the one a tap was meant for. When one is decided the next takes
@@ -23,6 +23,40 @@ export class Standing {
 }
 
 /**
+ * What opens over the screen, as a menu, a sheet or a question. It may be gone at the first tap on it, and the second one
+ * of a double tap falls on what was under it, which neither moved nor came up.
+ */
+export class Cover {
+  private gone = -Infinity
+
+  left(now: number): void {
+    this.gone = now
+  }
+
+  /** Whether what was under it has been in sight long enough to be what a tap was meant for. */
+  takes(now: number): boolean {
+    return now - this.gone >= SETTLING
+  }
+}
+
+/**
+ * Whether a tap on Stop was meant for that reply. With one stopped another may come to its place at once, and the second
+ * tap of a double one would stop that one too. Only a tap right after another Stop is held back: the list also changes by
+ * itself, as when a reply begins, and whoever is in a hurry to stop it has to be heard.
+ */
+export class Stops {
+  private last: { readonly id: string; readonly among: string; readonly at: number } | null = null
+
+  /** `among`: the ones on screen, as `Standing` takes them. With the same ones as at the last tap, each is where it was. */
+  takes(id: string, among: string, now: number): boolean {
+    const { last } = this
+    if (last !== null && last.id !== id && last.among !== among && now - last.at < SETTLING) return false
+    this.last = { id, among, at: now }
+    return true
+  }
+}
+
+/**
  * When the finger of a tap went down. The app may be busy and get to the tap much later, with the card already there
  * long enough: what counts is what was on screen under the finger. The iPhone's app has none of this: it counts from when it
  * handles the tap.
@@ -30,8 +64,9 @@ export class Standing {
 export class Finger {
   private since: number | null = null
 
-  down(at: number): void {
-    this.since = at
+  /** `joins`: others are down already. What the first one is on gets them all, and is pressed as the last one goes up. */
+  down(at: number, joins = false): void {
+    if (!joins || this.since === null) this.since = at
   }
 
   up(): void {

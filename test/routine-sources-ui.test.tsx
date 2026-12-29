@@ -373,6 +373,27 @@ describe("what a routine can look up, on its page", () => {
   );
 
   it.each(PAGES)(
+    "never silences the region a screen reader says the answer from, on $name",
+    async ({ open }) => {
+      await open(weekly);
+      const { region, stop } = listen();
+      stop();
+      // On it or around it: "off" would leave every answer unsaid.
+      const live = (): string | null | undefined =>
+        region.closest("[aria-live]")?.getAttribute("aria-live");
+      expect(live()).not.toBe("off");
+      await answered({ kinds: ["wiki"] });
+      expect(region.textContent).toBe(said(word("wiki")).join(""));
+      expect(live()).not.toBe("off");
+      await render({ routines: [{ ...weekly }, later] });
+      await settle(() => {
+        last().lose(new Refused("no", "not-found"));
+      });
+      expect(live()).not.toBe("off");
+    }
+  );
+
+  it.each(PAGES)(
     "has a screen reader say nothing when a new read brings the same, on $name",
     async ({ open }) => {
       await open(weekly);

@@ -89,11 +89,13 @@ An agent can also come from [a file](agent-transfer.md) made in another installa
 
 With an AI service, the second step opens on **Describe with AI**. The person writes the job in a sentence. `draftAgent` returns instructions, a role and up to four accesses the job seems to need, among documents, the wiki and connectors. The person edits the text and creates the agent, or asks for another draft, which replaces the text.
 
-- It requires `manage_agents`, checked again just before the text goes. Each person has one draft being written at a time.
+- It requires `manage_agents`, checked again just before the text goes.
+- Each person has one draft being written at a time, the last one they asked for. Asking for another, also on another tab or device, stops the one before it. The screen that still waits for that one says that another took its place. A request that is refused, for its length or because the person may no longer manage agents, stops nothing.
+- Closing the window doesn't stop a draft: it ends by itself, or when the person asks for another.
 - Only the description leaves the server, up to 2,000 characters. The AI service gets no names, documents or messages from the installation. The model picked under **More options** writes the draft, or the installation's default.
 - The accesses are a list to read. The server keeps none of it and grants nothing.
 - An answer that was cut, or that isn't the object the server asked for, is refused, and the person keeps their description.
-- Each draft counts toward the [month's limit](postgres-reports.md#monthly-limit) and leaves a row in `ai_usage` with the purpose `agent-draft`. Migration `0074_agent_draft_usage.sql` allows that purpose.
+- Each draft counts toward the [month's limit](postgres-reports.md#monthly-limit) and leaves a row in `ai_usage` with the purpose `agent-draft`. One that was stopped counts as [any call that was stopped](postgres-reports.md#monthly-limit): nothing if its text hadn't gone to the AI service, and otherwise all the room it took. Migration `0074_agent_draft_usage.sql` allows that purpose.
 
 The code is in `src/core/postgres/agent-drafts.ts`.
 
@@ -569,7 +571,7 @@ Migration 0026 adds the decisions and their draft answers. The reply message and
 
 The server returns the caller's open DM questions and tool proposals, plus documents awaiting an administrator's review. Each read checks the caller and current access. The question id in the inbox is the agent message id used by the answer methods. The page refreshes on changes to the documents, agents, replies and membership, and when a decision expires. The server sends the time remaining until the first deadline so a fast client clock cannot trigger repeated inbox requests. Decisions still go through the same handlers as in the conversation.
 
-The inbox also returns the channel messages the caller has only to read, in a list of their own: [mentions and answers in threads](postgres-notices.md). The owner and administrators also get the [monthly AI limits that are near](postgres-reports.md#when-a-limit-is-near), until each of them dismisses them.
+The inbox also returns the channel messages the caller has only to read, in a list of their own: [mentions and answers in threads](postgres-notices.md). The owner and administrators also get the [monthly AI limits that are near](postgres-reports.md#when-a-limit-is-near), until each of them dismisses them, and the [changes proposed to the wiki](postgres-wiki-changes.md#who-is-told) that wait for one of them.
 
 ## Stopping a reply
 

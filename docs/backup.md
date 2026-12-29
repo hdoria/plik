@@ -35,7 +35,7 @@ Give the server a credential that can add files and not delete or change them, i
 
 Without `--send` every run warns that the copies are only on this host, and `status` fails.
 
-**4. Schedule it.** Copy the four files in [`deploy/systemd`](../deploy/systemd) to `/etc/systemd/system`. Set `User` and `WorkingDirectory` in both services: the user who runs `new-client`, and the checkout it runs from.
+**4. Schedule it.** Copy the files of `popos-backup@` and `popos-registry@` in [`deploy/systemd`](../deploy/systemd) to `/etc/systemd/system`. Set `User` and `WorkingDirectory` in both services: the user who runs `new-client`, and the checkout it runs from.
 
 ```bash
 systemctl daemon-reload
@@ -44,7 +44,7 @@ systemctl enable --now popos-backup@acme.timer popos-registry@acme.timer
 
 The backup runs twice a day, so one failed run still leaves a copy less than 24 hours old. The [registry copy](#the-registry-copy) runs every 5 minutes.
 
-**5. Watch it.** `status` gives the age of the newest backup and registry copy, here and off the host. It exits with 1 when a backup is missing or older than 24 hours (`--max-hours`), when a registry copy is missing or older than 2 hours, when the newest copy of either is damaged, when no destination off the host is set, when the newest registry copy lacks the list of who may do what, and when the newest backup lacks [a file of the brand](#a-file-missing-from-the-brand). An unchanged registry is copied again every hour, so 2 hours means that its timer stopped. Have your monitoring run it, and alert when it fails or stops answering. To watch every installation of the host at once, with its server, site and disk, run [`npm run installations`](new-client.md#see-how-they-all-are) instead.
+**5. Watch it.** `status` gives the age of the newest backup and registry copy, here and off the host. It exits with 1 when a backup is missing or older than 24 hours (`--max-hours`), when a registry copy is missing or older than 2 hours, when the newest copy of either is damaged, when no destination off the host is set, when the newest registry copy lacks the list of who may do what, and when the newest backup lacks [a file of the brand](#a-file-missing-from-the-brand) or has [a brand that is refused](#a-brand-that-is-refused). An unchanged registry is copied again every hour, so 2 hours means that its timer stopped. Have your monitoring run it, and alert when it fails or stops answering. To watch every installation of the host at once, with its server, site and disk, run [`npm run installations`](new-client.md#see-how-they-all-are) instead.
 
 ## What a copy holds
 
@@ -52,14 +52,14 @@ The backup runs twice a day, so one failed run still leaves a copy less than 24 
 |---|---|
 | `database.dump.age` | The database, from `pg_dump --format=custom`: people, messages, attachments, documents and the wiki. The AI providers' keys and the connectors' sign-ins in it are encrypted under `server.key`, which goes in the other file. The sign-ins of the AI subscriptions are not in it, nor in the other file: someone signs in again after a restore. |
 | `installation.json.age` | `installation.env`, `postgres-password`, `settings.env`, `server.env`, `server.key`, the brand, and what the database should hold after a restore: its identity, migrations, and the number of rows and a digest of each table. |
-| `index.json` | Not encrypted. The slug, the installation id, the time, how far the revocation registry went, the size and SHA-256 of the other files, and which files of the brand the copy lacks, if any. |
+| `index.json` | Not encrypted. The slug, the installation id, the time, how far the revocation registry went, the size and SHA-256 of the other files, which files of the brand the copy lacks, if any, and whether the version that made it refuses the brand. |
 
 The copy leaves out:
 
 - the keys of linked WhatsApp numbers (the `wa_*` schemas), so they are linked again after a restore;
 - `owner.key` and `pair-codes.json`, which would let someone in;
 - the proxy's certificates, which a new host gets for itself;
-- `backup.env`, and files in the brand folder that `brand.json` can't name. It can name `.png` files in `art/`, and `.md` and `.txt` files in `legal/`.
+- `backup.env`, and files in the brand folder that `brand.json` can't name. It can name `.png` files in `art/`, and `.md` and `.txt` files in `legal/`. After 32 MB of those, the ones `brand.json` doesn't name are left out too.
 
 The files are in the [age](https://age-encryption.org) format. The commands download age 1.4.0 from its release, check it against a digest fixed in `ops/age.ts`, and keep it in `~/.cache/popos`. You can open a copy without this repository:
 
@@ -73,7 +73,8 @@ age -d -i ~/popos-backup.key database.dump.age | pg_restore --list
 
 - **The database.** A read-only `REPEATABLE READ` transaction exports its snapshot. `pg_dump --snapshot` and the count and digest of each table read that same snapshot. Whatever commits later is left out whole.
 - **`server.key`, `installation.env` and `postgres-password`** are written once, when the installation is made. The key is compared with the fingerprint in the database, and the id with the database's.
-- **Settings and brand** change only when an operator changes them. They are read before and after the dump. If they differ, the run fails.
+- **Settings** change only when an operator changes them. They are read before and after the dump. If they differ, the run fails.
+- **The brand** is read before and after the dump too. If it changed, the backup has what the folder had at the end, and the run says so and exits with 1. Run it again once the change is done.
 - **The registry** is read after the snapshot. The server writes a revocation there before its change commits, so the registry has every one the snapshot shows.
 
 Attachments and documents are rows in the database, so they need no point of their own.
@@ -88,11 +89,22 @@ The host can't open the copy it made, so it can't prove that your key does. Only
 
 ### A file missing from the brand
 
-When `brand.json` names an icon or a document that isn't in the folder, or that is a link or over 256 KB, the backup is made and sent without it. (The server takes a document of [up to 64 KB](branding.md#a-companys-brand).) The database matters more. The run then says which file is missing and exits with 1, and `status` fails until a backup has it. Put the file back: the server doesn't start again without it either.
+When `brand.json` names an icon or a document that isn't in the folder, or that is a link, over 256 KB or closed to the user who runs the backup, the backup is made and sent without it. (The server takes a document of [up to 64 KB](branding.md#a-companys-brand).) The database matters more. The run then says which file is missing and exits with 1, and `status` fails until a backup has it. Put the file back: the server doesn't start again without it either.
+
+### A brand that is refused
+
+The server reads the brand only when it starts. Someone can break the folder later: a comma too many in `brand.json`, an icon that isn't a PNG, a document over 64 KB, or no folder at all. The server then stays up with the brand from before, and doesn't start again with the new one. The backup is still made and sent, with what the folder has. The run says what is wrong and exits with 1, and `status` fails until a backup has a good brand. Correct the folder and run the backup again.
+
+The checkout that makes the backup can be of another version than the server. If nobody changed the folder and the server does start with it, the brand isn't broken: the checkout refuses something that the server takes. [`npm run installations`](new-client.md#see-how-they-all-are) shows the version of the server.
+
+- **The checkout is older**, and doesn't know a field of `brand.json`, for example. Update the checkout and leave the brand as it is.
+- **The checkout is newer**, and refuses [a name with a hidden character](branding.md#hidden-characters-in-a-name), for example. The server will refuse it too after its next update. Correct only what the run names.
+
+To restore a copy like this, [bring another brand](#when-the-brand-is-refused).
 
 ### How long they stay
 
-After a new good backup, the ones older than 30 days are deleted (`--keep-days`). The newest 7 always stay, and so do one not yet sent while `--send` is set and the newest one that lacks [no file of the brand](#a-file-missing-from-the-brand). A damaged copy is reported and kept.
+After a new good backup, the ones older than 30 days are deleted (`--keep-days`). The newest 7 always stay, and so do one not yet sent while `--send` is set and the newest one with its brand whole: it lacks [no file](#a-file-missing-from-the-brand) and isn't [refused](#a-brand-that-is-refused). A copy made by a version before this rule says neither, so it counts as whole. A damaged copy is reported and kept.
 
 ## The registry copy
 
@@ -116,7 +128,7 @@ This decrypts and checks every byte, and the [brand](branding.md) in the copy as
 
 A copy can lack a file that its `brand.json` names: [it was missing](#a-file-missing-from-the-brand) from the folder, or an earlier version left it out. Those didn't copy documents in `.txt`, nor files with a name that starts with `_` or `-`, and said nothing. The dry run and the restore name each one, and the brand comes back without the fields that name them: the product's icon in place of the company's, and no link to that document. To have them back, put the files in `<root>/acme/brand`, name them in its `brand.json` again and run `npm run new-client -- acme`.
 
-A version can refuse a brand that an earlier one took. The dry run and the restore then say what is wrong with it, and nothing is written. The brand inside a copy can't be corrected: restore with a checkout of the version that made the copy, and correct the installation's brand before you update it.
+This checkout can refuse the brand in the copy. The dry run and the restore then say what is wrong with it, and nothing is written. The data is still good: [bring another brand](#when-the-brand-is-refused) for it.
 
 On a host [behind Cloudflare's tunnel](new-client.md#behind-cloudflares-tunnel), write `<root>/_proxy/settings.env` before the restore. The dry run names the tunnel when it found it there. The restore ends by saying what to publish in it.
 
@@ -139,6 +151,29 @@ Then set up backups on the new host. The copy doesn't bring them.
 Compose reads `settings.env`, so nothing there is used as the copy wrote it. The domain, the TLS mode, the limits, the language and the time zone are read, checked and written to a new file. A value that isn't one of those is replaced by the usual one, with a warning. The paths are this host's.
 
 From `server.env` it takes `TUCANO_OPENAI_API_KEY` and `TUCANO_OPENAI_MODEL`. It names any other setting it finds, for you to add by hand if it is yours. That includes the `TUCANO_SMTP_*` settings. No one's sign-in address comes back either: each person confirms theirs again after coming in with a link. Nor does the [company's sign-in](server.md#signing-in-with-the-companys-account): the owner connects the provider again, and each person links their account. The image is the one given with `--image` or built from this checkout, never the one the copy names. A `--dry-run` shows it.
+
+### When the brand is refused
+
+The brand inside a copy can't be corrected. Give the restore one from a folder of this host, with `--brand`. The database and everything else still come from the copy. Try it with `--dry-run` first:
+
+```bash
+npm run restore -- acme --from /srv/fetched --key ~/popos-backup.key --brand /srv/brands/acme --dry-run
+```
+
+The folder is checked as the server checks [a company's brand](branding.md#a-companys-brand). If the server would refuse it, both runs say why and nothing is written. It can be:
+
+- **The folder where you keep the company's brand**, once it is corrected.
+- **A new folder with only a `brand.json`** that says `{"name":"Your company"}`. The data comes back now, with the product's icon and colors. Put the rest in `<root>/acme/brand` later and run `npm run new-client -- acme`.
+- **The brand of a copy**: this one, to correct it, or an earlier one. The newest backup with its brand whole is [always kept](#how-long-they-stay). `age` and `jq` take the files out. The first command below lists them, and the last one writes one of them. Repeat it for each, with its name in both places:
+
+```bash
+copy=/srv/fetched/acme/backups/20260131T030000000Z
+age -d -i ~/popos-backup.key $copy/installation.json.age | jq -r '.brand | keys[]'
+mkdir -p brand/art brand/legal
+age -d -i ~/popos-backup.key $copy/installation.json.age | jq -r '.brand["brand.json"]' | base64 -d > brand/brand.json
+```
+
+If the server that was copied started with that brand, its version accepts it, even when the version that made the copy didn't. A checkout of the server's version restores the copy as it was. Then correct the installation's brand before you update it.
 
 ### Who gets in afterwards
 
@@ -214,7 +249,7 @@ Continuous archiving, to lose minutes instead of hours, is not here.
 
 ## Test it
 
-The unit tests run with the general suite. The Docker test makes an installation, copies it while people write, destroys it and restores it on a clean root with another proxy. "Off the host" is a folder. It checks that messages, files, documents, the wiki and people come back, that people removed or suspended later stay out with the same device, that a role, a member permission, a folder and an agent cut later stay cut, that a forged copy gives the host only checked values, and each refusal above. Then it restores once more on a host behind the tunnel, with a request like the ones `cloudflared` makes and no Cloudflare. It removes what it made.
+The unit tests run with the general suite. The Docker test makes an installation, copies it while people write, destroys it and restores it on a clean root with another proxy. "Off the host" is a folder. It checks that messages, files, documents, the wiki and people come back, that a backup made with a broken brand has them too and comes back with another one, that people removed or suspended later stay out with the same device, that a role, a member permission, a folder and an agent cut later stay cut, that a forged copy gives the host only checked values, and each refusal above. Then it restores once more on a host behind the tunnel, with a request like the ones `cloudflared` makes and no Cloudflare. It removes what it made.
 
 ```bash
 NEW_CLIENT_PROOF=1 npx vitest run test/backup-docker.test.ts

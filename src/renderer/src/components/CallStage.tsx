@@ -20,6 +20,8 @@ import {
 } from "../call-room";
 import type { Mine } from "../call-room";
 import { useCallIn } from "../calls";
+import { useEnterLetGo } from "../enter-let-go";
+import { focusPage } from "../keep-keyboard";
 import { stayAwake } from "../stay-awake";
 import {
   conversationTitle,
@@ -357,18 +359,8 @@ const useKeyboardPlace = (
   useLayoutEffect(() => {
     const here = stage.current;
     return () => {
-      const page = document.querySelector("main");
-      if (page && here?.contains(document.activeElement) === true) {
-        // Only now: a page that always takes the focus takes it at every click.
-        page.tabIndex = -1;
-        page.addEventListener(
-          "blur",
-          () => {
-            page.removeAttribute("tabindex");
-          },
-          { once: true }
-        );
-        page.focus({ preventScroll: true });
+      if (here?.contains(document.activeElement) === true) {
+        focusPage();
       }
     };
   }, []);
@@ -423,6 +415,9 @@ const Stage = ({ mine }: { mine: Mine }): ReactNode => {
   );
   // In it from another page, there is nothing to leave here.
   const away = awayWords(line, agent !== undefined);
+  // Whoever went in before the app asked about the camera, and lost the line
+  // before the call did, is asked as they come back, the no already chosen.
+  const enter = useEnterLetGo();
   const comeBack = async (): Promise<void> => {
     setBusy(true);
     await run(async () => {
@@ -463,6 +458,7 @@ const Stage = ({ mine }: { mine: Mine }): ReactNode => {
         <span className="grow" />
         {out ? (
           <button
+            {...enter}
             className="btn btn--sm"
             disabled={busy}
             onClick={() => {

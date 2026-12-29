@@ -17,6 +17,17 @@ const slot = (first: () => unknown): [unknown[], number] => {
   if (!(i in own)) own[i] = first()
   return [own, i]
 }
+/** Runs after the drawing, when what it depends on changed, and what the last one left is cleaned up first, as when it leaves the screen. */
+const useEffect = (run: () => unknown, on?: unknown[]): void => {
+  const [mine, i] = slot(() => ({ on: null, clean: null }))
+  const last = mine[i] as { on: unknown[] | null; clean: unknown }
+  if (last.on !== null && on?.every((x, n) => Object.is(x, last.on?.[n]))) return
+  last.on = on ?? []
+  effects.push(() => {
+    if (typeof last.clean === 'function') last.clean()
+    last.clean = run()
+  })
+}
 export const hooks = {
   useState: (first: unknown) => {
     const [mine, i] = slot(() => (typeof first === 'function' ? (first as () => unknown)() : first))
@@ -45,30 +56,26 @@ export const hooks = {
   /** What it follows is read at each drawing. */
   useSyncExternalStore: (_: unknown, now: () => unknown) => now(),
   useReducer: (_: unknown, first: unknown) => [first, (): void => { changed = true }],
-  /** Runs after the drawing, when what it depends on changed, and what the last one left is cleaned up first, as when it leaves the screen. */
-  useEffect: (run: () => unknown, on?: unknown[]) => {
-    const [mine, i] = slot(() => ({ on: null, clean: null }))
-    const last = mine[i] as { on: unknown[] | null; clean: unknown }
-    if (last.on !== null && on?.every((x, n) => Object.is(x, last.on?.[n]))) return
-    last.on = on ?? []
-    effects.push(() => {
-      if (typeof last.clean === 'function') last.clean()
-      last.clean = run()
-    })
-  },
+  useEffect,
+  /** Here nothing happens between the drawing and what comes after it. */
+  useLayoutEffect: useEffect,
 }
 
 const cleans = (slot: unknown): slot is { clean: () => void } => typeof slot === 'object' && slot !== null && typeof (slot as { clean?: unknown }).clean === 'function'
 
 export interface Props {
   children?: ReactNode
+  action?: string
   title?: string
   label?: string
   text?: string
   placeholder?: string
   confirmEnabled?: boolean
   message?: string
+  accessible?: boolean
+  accessibilityLabel?: string
   accessibilityLiveRegion?: string
+  importantForAccessibility?: string
   autoFocus?: boolean
   enabled?: boolean
   numberOfLines?: number
@@ -87,6 +94,7 @@ export interface Props {
   dismissable?: boolean
   editable?: boolean
   onDismiss?: () => void
+  onRequestClose?: () => void
   onValueChange?: (text: string) => void
   value?: string
 }
@@ -138,6 +146,21 @@ export function onScreen(node: ReactNode): Piece[] {
     if (!changed) return pieces
   }
   throw new Error('It never stops drawing')
+}
+
+const wordsOf = (node: ReactNode): string => (Array.isArray(node) ? node.map(wordsOf).join('') : typeof node === 'string' || typeof node === 'number' ? String(node) : '')
+
+/**
+ * What a screen reader says of these, in order: a label in place of what is in it, but for what is `accessible` too, which
+ * it stops at by itself, and nothing of what is hidden from it.
+ */
+export function spoken(pieces: readonly Piece[]): string[] {
+  return pieces.flatMap(({ type, props, within }) => {
+    const mute = [props, ...within.map((outer) => outer.props)].some((p) => p.importantForAccessibility === 'no-hide-descendants')
+    if (mute || (within.some((outer) => outer.props.accessibilityLabel) && !props.accessible)) return []
+    const said = props.accessibilityLabel || (type === 'Text' ? wordsOf(props.children) : '')
+    return said === '' ? [] : [said]
+  })
 }
 
 /** Something asked for another drawing since the last one: a phone would show it by itself. */

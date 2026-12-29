@@ -595,6 +595,7 @@ describe("the screens of a call", () => {
   afterEach(async () => {
     await settle(() => {
       void leaveCall();
+      store.openDialog(null);
       root.unmount();
     });
     for (const { id } of store.getState().toasts) {
@@ -910,6 +911,91 @@ describe("the screens of a call", () => {
     // Already clicked by the browser as it went down.
     await enterOn(mute, "keyup");
     expect(media).not.toContain("microphone off");
+  });
+
+  // With the camera left on, the window before the call asks for it as it opens,
+  // and the app's question would take an Enter still down.
+  it.each([
+    ["Call", PAIR, []],
+    ["Meet", SALES, []],
+    ["Join", SALES, ["ana"]],
+    ["Join here", SALES, ["ana", "me"]],
+  ])(
+    "opens the window before a call as Enter is let go on %s",
+    async (name, conversation, inside) => {
+      kept.set("tucano.call", '{"camera":true,"microphone":true}');
+      await show(conversation, {
+        calls:
+          inside.length === 0 ? [] : [callIn(conversation, inside.map(joined))],
+      });
+      await expect(enterOn(name, "keydown")).resolves.toBeFalsy();
+      expect(store.getState().dialog).toBeNull();
+      expect(open).toBe(0);
+      await enterOn(name, "keyup");
+      expect(store.getState().dialog).toMatchObject({ kind: "call" });
+      // The microphone and the camera.
+      expect(open).toBe(2);
+    }
+  );
+
+  // With it on, the call would ask for it: the app's question would come up again,
+  // with the Enter that goes in still down.
+  it("goes in with the camera off after it was refused in the window before the call", async () => {
+    kept.set("tucano.call", '{"camera":true,"microphone":true}');
+    devices.video = "NotAllowedError";
+    await show(SALES);
+    await click("Meet");
+    expect(words()).toContain("The browser blocked the camera.");
+    await click("Start");
+    expect(wanted).toStrictEqual({ camera: false, microphone: true });
+    expect(media.at(-1)).toBe("microphone on");
+  });
+
+  // They went in before the app's question about the camera came up, and the line
+  // was lost before the call asked for it: coming back is what asks.
+  it.each([
+    ["Join again", 503],
+    ["Join here", 403],
+  ])(
+    "comes back into a call as Enter is let go on %s",
+    async (name, answer) => {
+      kept.set("tucano.call", '{"camera":true,"microphone":true}');
+      const question = latch();
+      permitting = question.opened;
+      reached = false;
+      validate = answer;
+      await show(SALES);
+      await click("Meet");
+      await click("Start");
+      reached = true;
+      expect(methods()).toStrictEqual(["startCall"]);
+      await expect(enterOn(name, "keydown")).resolves.toBeFalsy();
+      expect(methods()).toStrictEqual(["startCall"]);
+      await enterOn(name, "keyup");
+      expect(methods()).toStrictEqual(["startCall", "joinCall"]);
+      expect(media.at(-1)).toBe("camera on");
+      question.open();
+    }
+  );
+
+  it("opens nothing for an Enter whose button went away with it down", async () => {
+    const over: CoreEvent = {
+      callId: "call-sales",
+      conversationId: "sales",
+      type: "call_ended",
+      why: "over",
+    };
+    await show(SALES);
+    await enterOn("Meet", "keydown");
+    await under(callIn(SALES, [joined("ana")]));
+    // The button in its place was never pressed.
+    await enterOn("Join", "keyup");
+    await enterOn("Join", "keydown");
+    await heard(over);
+    await enterOn("Meet", "keyup");
+    await under(callIn(SALES, [joined("ana")]));
+    await enterOn("Join", "keyup");
+    expect(store.getState().dialog).toBeNull();
   });
 
   it("offers to share the screen only where that can be done", async () => {

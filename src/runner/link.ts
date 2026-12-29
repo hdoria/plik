@@ -9,6 +9,7 @@ import { checked } from "./closed.ts";
 import { rangesOf } from "./kept.ts";
 import { outsAt } from "./outs.ts";
 import { serve, UNNAMED } from "./serve.ts";
+import { Store } from "./store.ts";
 import { serverUrl } from "./wire.ts";
 
 // Blank when nobody said.
@@ -78,6 +79,7 @@ async function work(): Promise<boolean> {
     refused,
     say,
     signal: stop.signal,
+    store: new Store("/kept"),
     url,
   });
   return true;

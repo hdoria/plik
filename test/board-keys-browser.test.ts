@@ -5,7 +5,7 @@
 import { existsSync } from "node:fs";
 
 import { chromium } from "playwright";
-import type { Browser, Page } from "playwright";
+import type { Browser, BrowserContextOptions, Page } from "playwright";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import type { BoardKeys } from "./fixtures/board-keys";
@@ -14,6 +14,8 @@ import { FIXTURE_PAGE, fixturePage, untilReady } from "./helpers/fixture-page";
 declare global {
   interface Window {
     board?: BoardKeys;
+    // Whether the click of a finger came.
+    tapped?: boolean;
   }
 }
 
@@ -36,13 +38,20 @@ vi.setConfig({
 
 let serve: Awaited<ReturnType<typeof fixturePage>>;
 
+const COMPUTER: BrowserContextOptions = {
+  viewport: { height: 900, width: 1400 },
+};
+const PHONE: BrowserContextOptions = {
+  hasTouch: true,
+  isMobile: true,
+  viewport: { height: 800, width: 390 },
+};
 const visit = async (
   search: string,
-  check: (page: Page) => Promise<void>
+  check: (page: Page) => Promise<void>,
+  screen = COMPUTER
 ): Promise<void> => {
-  const context = await browser?.newContext({
-    viewport: { height: 900, width: 1400 },
-  });
+  const context = await browser?.newContext(screen);
   const page = await context?.newPage();
   if (!page) {
     throw new Error("There is no browser");
@@ -243,16 +252,306 @@ const saysNotSaved = async (page: Page): Promise<void> => {
     .toContain("Not now");
   await settle(page);
 };
+// The to-dos from the top of their column down, as the page shows them.
+const inOrder = async (page: Page): Promise<(string | undefined)[]> =>
+  await page.evaluate(() =>
+    [
+      ...document.querySelectorAll<HTMLElement>(
+        '[data-col="todo"] [data-card^="t:"]'
+      ),
+    ].map((card) => card.dataset.card)
+  );
 const isInConversation = async (page: Page): Promise<void> => {
   await expect
     .poll(async () => await page.evaluate(() => window.board?.view()))
     .toBe("conversation");
 };
-const noOneOn = async (page: Page): Promise<void> => {
+interface Point {
+  x: number;
+  y: number;
+}
+// The middle of a card's title, or of this part of it, once every card is in its place: as the board opens they slide
+// over each other, and the press would begin on another one.
+const middleOf = async (
+  page: Page,
+  card: string,
+  part = ".bd-c-title"
+): Promise<Point> => {
+  await expect
+    .poll(
+      async () =>
+        await page.evaluate(
+          () =>
+            [...document.querySelectorAll("[data-card]")].flatMap((el) =>
+              el
+                .getAnimations()
+                .filter(({ playState }) => playState === "running")
+            ).length
+        )
+    )
+    .toBe(0);
+  const held = page.locator(`[data-card="${card}"] ${part}`);
+  await held.scrollIntoViewIfNeeded();
+  const box = await held.boundingBox();
+  if (!box) {
+    throw new Error(`There is no ${part} in ${card}`);
+  }
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+};
+// The button goes down there, and stays down.
+const pressOn = async (
+  page: Page,
+  card: string,
+  part?: string
+): Promise<Point> => {
+  const spot = await middleOf(page, card, part);
+  await page.mouse.move(spot.x, spot.y);
+  await page.mouse.down();
+  return spot;
+};
+// A finger does, and what takes it up again, once it trembled and until its click came.
+const touchOn = async (
+  page: Page,
+  spot: Point
+): Promise<(tremble?: number) => Promise<void>> => {
+  const hand = await page.context().newCDPSession(page);
   await page.evaluate(() => {
-    window.board?.free("water");
+    window.tapped = false;
+    addEventListener(
+      "click",
+      () => {
+        window.tapped = true;
+      },
+      { capture: true, once: true }
+    );
   });
+  await hand.send("Input.dispatchTouchEvent", {
+    touchPoints: [spot],
+    type: "touchStart",
+  });
+  return async (tremble = 0) => {
+    if (tremble > 0) {
+      await hand.send("Input.dispatchTouchEvent", {
+        touchPoints: [{ x: spot.x + tremble, y: spot.y }],
+        type: "touchMove",
+      });
+    }
+    await hand.send("Input.dispatchTouchEvent", {
+      touchPoints: [],
+      type: "touchEnd",
+    });
+    await expect
+      .poll(async () => await page.evaluate(() => window.tapped))
+      .toBe(true);
+  };
+};
+// The to-do is taken from its place and let go over this part of the page, and the page has it down by the end.
+const dragTo = async (
+  page: Page,
+  to: string,
+  {
+    by = "mouse",
+    card = "t:water",
+  }: { by?: "finger" | "mouse"; card?: string } = {}
+): Promise<void> => {
+  const from = await middleOf(page, card);
+  const box = await page.locator(to).first().boundingBox();
+  if (!box) {
+    throw new Error(`There is no ${to}`);
+  }
+  // Above the middle of what is there.
+  const spot = { x: box.x + box.width / 2, y: box.y + box.height / 4 };
+  if (by === "mouse") {
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(spot.x, spot.y, { steps: 8 });
+    await page.locator(".bd-clone").waitFor();
+    await page.mouse.up();
+  } else {
+    const hand = await page.context().newCDPSession(page);
+    const send = async (
+      type: "touchEnd" | "touchMove" | "touchStart",
+      ...touchPoints: Point[]
+    ): Promise<void> => {
+      await hand.send("Input.dispatchTouchEvent", { touchPoints, type });
+    };
+    await send("touchStart", from);
+    await send("touchMove", {
+      x: (from.x + spot.x) / 2,
+      y: (from.y + spot.y) / 2,
+    });
+    await send("touchMove", spot);
+    await page.locator(".bd-clone").waitFor();
+    await send("touchEnd");
+  }
+  await expect
+    .poll(async () => await page.locator(".bd-clone").count())
+    .toBe(0);
+  // The board takes a click this soon after a drop for the end of the drag.
+  await page.evaluate(
+    async () =>
+      await new Promise((resolve) => {
+        setTimeout(resolve, 60);
+      })
+  );
+};
+const BUY = '[data-card="t:buy"]';
+const CEDAR = '.bd-now [data-who="cedar"]';
+// Where a to-do is let go, and what that makes of water: second in its column and with nobody on it until then.
+const DROPS = [
+  {
+    becomes: { agentId: "", position: -1 },
+    order: ["t:water", "t:buy"],
+    to: BUY,
+    where: "in another place",
+  },
+  {
+    becomes: { agentId: "cedar", position: 1 },
+    order: ["t:buy", "t:water"],
+    to: CEDAR,
+    where: "on an agent",
+  },
+];
+const kept = async (page: Page): Promise<unknown> =>
+  await page.evaluate(() => window.board?.kept("water"));
+const isKept = async (
+  page: Page,
+  task: { agentId: string; position: number; title: string }
+): Promise<void> => {
+  await expect.poll(async () => await kept(page)).toStrictEqual(task);
+};
+// What the page asks like this waits, until it is let go.
+const hold = async (
+  page: Page,
+  method: "saveTask" | "startTask" | "tasks"
+): Promise<void> => {
+  await page.evaluate((what) => {
+    window.board?.hold(what);
+  }, method);
+};
+const letGo = async (page: Page): Promise<void> => {
+  await page.evaluate(() => {
+    window.board?.letGo();
+  });
+};
+// So many of them do by now.
+const isWaiting = async (page: Page, many: number): Promise<void> => {
+  await expect
+    .poll(async () => await page.evaluate(() => window.board?.waits()))
+    .toBe(many);
+};
+const letOneGo = async (page: Page): Promise<void> => {
+  await page.evaluate(() => {
+    window.board?.letOneGo();
+  });
+  await settle(page);
+};
+const notices = async (page: Page): Promise<string[] | undefined> =>
+  await page.evaluate(() => window.board?.said());
+const isCalled = async (page: Page, title: string): Promise<void> => {
+  await page
+    .locator(`${WATER} .bd-c-title`)
+    .getByText(title, { exact: true })
+    .waitFor();
+};
+// This card is the one under the pointer by now.
+const isUnder = async (
+  page: Page,
+  spot: Point,
+  card: string
+): Promise<void> => {
+  await expect
+    .poll(
+      async () =>
+        await page.evaluate(
+          ({ x, y }) =>
+            document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-card]")
+              ?.dataset.card,
+          spot
+        )
+    )
+    .toBe(card);
+};
+const noOneOn = async (page: Page, conversationId = ""): Promise<void> => {
+  await page.evaluate((id) => {
+    window.board?.free("water", id);
+  }, conversationId);
   await page.locator(`${WATER} .nm`).getByText("No agent").waitFor();
+};
+
+// What the open to-do lets be picked, and who is on it then.
+const PICKS = [
+  {
+    agentId: "cedar",
+    pick: async (page: Page): Promise<void> => {
+      await page
+        .locator(".bd-side .bd-pick button", { hasText: "Cedar" })
+        .click();
+    },
+    what: "who does it",
+  },
+  {
+    agentId: "",
+    pick: async (page: Page): Promise<void> => {
+      await page.locator(".bd-side select").selectOption("");
+    },
+    what: "where it goes",
+  },
+  {
+    agentId: "",
+    pick: async (page: Page): Promise<void> => {
+      await page.locator('.bd-side input[type="date"]').fill("2027-01-08");
+    },
+    what: "when it is due",
+  },
+];
+const NOTES = ".bd-side textarea";
+const NEWER = "From the phone";
+const NEWER_NOTES = "The back yard too.";
+// The to-do gets these words on another device.
+const rewrite = async (
+  page: Page,
+  words: { notes?: string; title?: string }
+): Promise<void> => {
+  await page.evaluate((to) => {
+    window.board?.rewrite("water", to);
+  }, words);
+};
+// What the fields of the open to-do say.
+const saysNow = async (
+  page: Page,
+  title: string,
+  notes: string
+): Promise<void> => {
+  await expect
+    .poll(
+      async () =>
+        await Promise.all(
+          [TITLE, NOTES].map(
+            async (field) => await page.locator(field).inputValue()
+          )
+        )
+    )
+    .toStrictEqual([title, notes]);
+};
+const isSaved = async (page: Page, ...words: string[]): Promise<void> => {
+  await expect
+    .poll(async () => await page.evaluate(() => window.board?.words("water")))
+    .toStrictEqual(words);
+};
+// Where the caret is in the field with the keyboard, or what is selected in it.
+const caret = async (page: Page): Promise<unknown> =>
+  await page.evaluate(() => {
+    const field = document.activeElement;
+    return field instanceof HTMLInputElement ||
+      field instanceof HTMLTextAreaElement
+      ? [field.selectionStart, field.selectionEnd]
+      : undefined;
+  });
+const openWater = async (page: Page): Promise<void> => {
+  await rewrite(page, { notes: "Only the front." });
+  await page.locator(`${WATER} .bd-c-title`).click();
+  await saysNow(page, "To do: water", "Only the front.");
 };
 
 describe.skipIf(!browser)("the keys of the board", () => {
@@ -260,7 +559,7 @@ describe.skipIf(!browser)("the keys of the board", () => {
     serve = await fixturePage(
       FIXTURE,
       (code) =>
-        `<!doctype html><html><body><div id="root"></div>${code}</body></html>`
+        `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><div id="root"></div>${code}</body></html>`
     );
   });
 
@@ -666,6 +965,137 @@ describe.skipIf(!browser)("the keys of the board", () => {
       await expect
         .poll(async () => await told(page))
         .toStrictEqual(["start water", "start water"]);
+    });
+  });
+
+  describe("a press on a card", () => {
+    it.each([
+      {
+        card: "t:water",
+        change: (): void => window.board?.move("water", 0),
+        opens: "To do: water",
+        search: "pg",
+        under: "t:buy",
+        what: "a to-do trades places with the one before it",
+      },
+      {
+        card: "t:water",
+        change: (): void => window.board?.dropTask("buy"),
+        opens: "To do: water",
+        search: "pg",
+        under: "r:seeds",
+        what: "a routine comes over it",
+      },
+      {
+        card: TWO,
+        change: (): void => window.board?.answered("one"),
+        opens: "Do two",
+        search: "",
+        under: DAY,
+        what: "the request before it leaves",
+      },
+      {
+        card: ONE,
+        change: (): void => window.board?.answered("one"),
+        opens: "Do one",
+        search: "",
+        under: TWO,
+        what: "it goes to another column",
+      },
+    ])(
+      "opens that card when $what before the button is up",
+      async ({ card, change, opens, search, under }) => {
+        await visit(search, async (page) => {
+          const spot = await pressOn(page, card);
+          await page.evaluate(change);
+          await isUnder(page, spot, under);
+          await page.mouse.up();
+          await expect.poll(async () => await panel(page)).toBe(opens);
+          await expect(told(page)).resolves.toStrictEqual([]);
+          // The keyboard is back on the card that was pressed.
+          await press(page, "Escape");
+          await expect.poll(async () => await panel(page)).toBeNull();
+          await isOn(page, card);
+        });
+      }
+    );
+
+    it("opens that card with a finger too, and not the one that came", async () => {
+      await visit(
+        "pg",
+        async (page) => {
+          const spot = await middleOf(page, "t:water");
+          const lift = await touchOn(page, spot);
+          await page.evaluate(() => {
+            window.board?.move("water", 0);
+          });
+          await isUnder(page, spot, "t:buy");
+          await lift();
+          await expect.poll(async () => await panel(page)).toBe("To do: water");
+        },
+        PHONE
+      );
+    });
+
+    it.each([0, 7])(
+      "answers nothing with a finger on a button when another card's came, %i pixels off",
+      async (tremble) => {
+        await visit(
+          "",
+          async (page) => {
+            const spot = await middleOf(page, ONE, ".bd-btn.go");
+            const lift = await touchOn(page, spot);
+            await page.evaluate(() => {
+              window.board?.answered("one");
+            });
+            await isUnder(page, spot, TWO);
+            await lift(tremble);
+            await settle(page);
+            await expect(told(page)).resolves.toStrictEqual([]);
+            await expect(panel(page)).resolves.toBeNull();
+          },
+          PHONE
+        );
+      }
+    );
+
+    it("opens none when the card is gone before the button is up", async () => {
+      await visit("pg", async (page) => {
+        const spot = await pressOn(page, "t:water");
+        await page.evaluate(() => {
+          window.board?.dropTask("water");
+        });
+        await isUnder(page, spot, "r:seeds");
+        await page.mouse.up();
+        await settle(page);
+        await expect(panel(page)).resolves.toBeNull();
+      });
+    });
+
+    it("opens none when the pointer leaves the card before the button is up", async () => {
+      await visit("", async (page) => {
+        await pressOn(page, TWO);
+        const day = await middleOf(page, DAY);
+        await page.mouse.move(day.x, day.y);
+        await isUnder(page, day, DAY);
+        await page.mouse.up();
+        await settle(page);
+        await expect(panel(page)).resolves.toBeNull();
+      });
+    });
+
+    it("answers nothing for a button that slid away before it is up", async () => {
+      await visit("", async (page) => {
+        const spot = await pressOn(page, TWO, ".bd-btn.go");
+        await page.evaluate(() => {
+          window.board?.answered("one");
+        });
+        await isUnder(page, spot, DAY);
+        await page.mouse.up();
+        await settle(page);
+        await expect(told(page)).resolves.toStrictEqual([]);
+        await expect(panel(page)).resolves.toBeNull();
+      });
     });
   });
 
@@ -1155,6 +1585,708 @@ describe.skipIf(!browser)("the keys of the board", () => {
           `save ${WORDS}`,
           `save ${WORDS}, twice`,
           `save ${WORDS}, twice`,
+          "start water",
+        ]);
+      });
+    });
+  });
+
+  describe("a to-do let go after a drag", () => {
+    const WAS = "To do: water";
+    const WORDS = "Water it all";
+    const AS_IT_WAS = { agentId: "", position: 1, title: WAS };
+
+    describe.each(DROPS)("$where", ({ becomes, order, to }) => {
+      describe.each(["pg", ""])("(%s)", (search) => {
+        it("keeps the title just written in it, before the board hears of it", async () => {
+          await visit(search, async (page) => {
+            await noOneOn(page);
+            await write(page, "water", WORDS);
+            await hold(page, "tasks");
+            await dragTo(page, to);
+            await isKept(page, { ...becomes, title: WORDS });
+            await settle(page);
+            await expect(told(page)).resolves.toStrictEqual([
+              `save ${WORDS}`,
+              `save ${WORDS}`,
+            ]);
+            await letGo(page);
+            await settle(page);
+            await isKept(page, { ...becomes, title: WORDS });
+            await isCalled(page, WORDS);
+            await expect(inOrder(page)).resolves.toStrictEqual(order);
+            await expect(page.locator(TITLE).inputValue()).resolves.toBe(WORDS);
+          });
+        });
+
+        it("changes nothing when the title just written in it could not be saved", async () => {
+          await visit(search, async (page) => {
+            await noOneOn(page);
+            await hold(page, "saveTask");
+            await write(page, "water", WORDS);
+            await dragTo(page, to);
+            // Only the title is refused: nothing else may be asked for.
+            await page.evaluate(() => {
+              window.board?.refuse("Not now", "saveTask");
+              window.board?.letOneGo();
+            });
+            await saysNotSaved(page);
+            await isWaiting(page, 0);
+            await expect(notices(page)).resolves.toStrictEqual(["Not now"]);
+            await expect(kept(page)).resolves.toStrictEqual(AS_IT_WAS);
+            await expect(panel(page)).resolves.toBe(WAS);
+            await expect(page.locator(TITLE).inputValue()).resolves.toBe(WORDS);
+            await expect(inOrder(page)).resolves.toStrictEqual([
+              "t:buy",
+              "t:water",
+            ]);
+            // Once they can be, the next drag takes them along.
+            await page.evaluate(() => {
+              window.board?.refuse();
+              window.board?.letGo();
+            });
+            await dragTo(page, to);
+            await isKept(page, { ...becomes, title: WORDS });
+          });
+        });
+
+        it("is saved once, with none open", async () => {
+          await visit(search, async (page) => {
+            await noOneOn(page);
+            await dragTo(page, to);
+            await isKept(page, { ...becomes, title: WAS });
+            await settle(page);
+            await expect(told(page)).resolves.toStrictEqual([`save ${WAS}`]);
+            await expect(inOrder(page)).resolves.toStrictEqual(order);
+          });
+        });
+      });
+
+      it("is saved once, open with nothing new in it", async () => {
+        await visit("pg", async (page) => {
+          await noOneOn(page);
+          await write(page, "water", WAS);
+          await dragTo(page, to);
+          await isKept(page, { ...becomes, title: WAS });
+          await settle(page);
+          await expect(told(page)).resolves.toStrictEqual([`save ${WAS}`]);
+        });
+      });
+
+      it("waits for the title on its way, in the place it was let go", async () => {
+        await visit("pg", async (page) => {
+          await noOneOn(page);
+          await hold(page, "saveTask");
+          await write(page, "water", WORDS);
+          await dragTo(page, to);
+          await settle(page);
+          await expect(
+            page.evaluate(() => window.board?.waits())
+          ).resolves.toBe(1);
+          await expect(inOrder(page)).resolves.toStrictEqual(order);
+          // The list comes back with the title, while what the drag changed is still on its way.
+          await page.evaluate(() => {
+            window.board?.letGo();
+            window.board?.hold("saveTask");
+          });
+          await isCalled(page, WORDS);
+          await settle(page);
+          await isKept(page, { ...AS_IT_WAS, title: WORDS });
+          await expect(inOrder(page)).resolves.toStrictEqual(order);
+          await letGo(page);
+          await isKept(page, { ...becomes, title: WORDS });
+          await settle(page);
+          await expect(inOrder(page)).resolves.toStrictEqual(order);
+        });
+      });
+
+      it("does not wait for what is written in another", async () => {
+        await visit("pg", async (page) => {
+          await noOneOn(page);
+          await hold(page, "saveTask");
+          await write(page, "buy", WORDS);
+          await dragTo(page, to);
+          await expect
+            .poll(async () => await page.evaluate(() => window.board?.waits()))
+            .toBe(2);
+          await letGo(page);
+          await isKept(page, { ...becomes, title: WAS });
+          await expect(told(page)).resolves.toStrictEqual([
+            `save ${WORDS}`,
+            `save ${WAS}`,
+          ]);
+        });
+      });
+
+      it.each([
+        {
+          how: "closed",
+          leave: async (page: Page): Promise<void> => {
+            await page.keyboard.press("Escape");
+          },
+          next: null,
+        },
+        {
+          how: "left for another",
+          leave: async (page: Page): Promise<void> => {
+            await page.locator(`${BUY} .bd-c-title`).click();
+          },
+          next: "To do: buy",
+        },
+      ])(
+        "keeps the title of the one just $how, before the board hears of it",
+        async ({ leave, next }) => {
+          await visit("pg", async (page) => {
+            await noOneOn(page);
+            await write(page, "water", WORDS);
+            await hold(page, "tasks");
+            await leave(page);
+            await expect.poll(async () => await panel(page)).toBe(next);
+            await dragTo(page, to);
+            await isKept(page, { ...becomes, title: WORDS });
+            await settle(page);
+            await expect(told(page)).resolves.toStrictEqual([
+              `save ${WORDS}`,
+              `save ${WORDS}`,
+            ]);
+          });
+        }
+      );
+
+      it.each([true, false])(
+        "keeps the newer title it got on another device (open: %s)",
+        async (open) => {
+          await visit("pg", async (page) => {
+            await noOneOn(page);
+            await write(page, "water", WORDS);
+            await (open
+              ? page.locator(".bd-side textarea").focus()
+              : page.keyboard.press("Escape"));
+            await expect
+              .poll(async () => await told(page))
+              .toStrictEqual([`save ${WORDS}`]);
+            await isCalled(page, WORDS);
+            await page.evaluate(() => {
+              window.board?.rename("water", "From the phone");
+            });
+            await isCalled(page, "From the phone");
+            await dragTo(page, to);
+            await isKept(page, { ...becomes, title: "From the phone" });
+            await settle(page);
+            await isKept(page, { ...becomes, title: "From the phone" });
+          });
+        }
+      );
+
+      it("says why, once, when someone deleted it meanwhile", async () => {
+        await visit("pg", async (page) => {
+          await noOneOn(page);
+          await hold(page, "saveTask");
+          await write(page, "water", WORDS);
+          await dragTo(page, to);
+          await page.evaluate(() => {
+            window.board?.dropTask("water");
+          });
+          await page.locator(WATER).waitFor({ state: "detached" });
+          await letGo(page);
+          await expect
+            .poll(async () => await notices(page))
+            .toStrictEqual(["There is no such to-do"]);
+          await settle(page);
+          await expect(notices(page)).resolves.toStrictEqual([
+            "There is no such to-do",
+          ]);
+          await expect(told(page)).resolves.toStrictEqual([]);
+          await expect(inOrder(page)).resolves.toStrictEqual(["t:buy"]);
+        });
+      });
+    });
+
+    it("keeps the title just written in it with a finger, which leaves the keyboard there", async () => {
+      await visit(
+        "pg",
+        async (page) => {
+          await write(page, "water", WORDS);
+          await dragTo(page, BUY, { by: "finger" });
+          await isKept(page, { agentId: "cedar", position: -1, title: WORDS });
+          await settle(page);
+          await expect(told(page)).resolves.toStrictEqual([
+            `save ${WORDS}`,
+            `save ${WORDS}`,
+          ]);
+        },
+        { ...COMPUTER, hasTouch: true }
+      );
+    });
+
+    it("ends where it was let go last, with all that was written in it", async () => {
+      await visit("pg", async (page) => {
+        await noOneOn(page);
+        await hold(page, "saveTask");
+        await write(page, "water", "Water");
+        await dragTo(page, BUY);
+        await expect(inOrder(page)).resolves.toStrictEqual([
+          "t:water",
+          "t:buy",
+        ]);
+        await page.locator(TITLE).fill(WORDS);
+        await dragTo(page, CEDAR);
+        await dragTo(page, '[data-card="r:seeds"]');
+        await settle(page);
+        await isWaiting(page, 1);
+        await letOneGo(page);
+        // The last title goes, and then each drop, one at a time.
+        for (let left = 4; left > 0; left -= 1) {
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+          await isWaiting(page, 1);
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+          await letOneGo(page);
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+          await expect(inOrder(page)).resolves.toStrictEqual([
+            "t:buy",
+            "t:water",
+          ]);
+        }
+        await isKept(page, { agentId: "cedar", position: 1, title: WORDS });
+        await expect(told(page)).resolves.toStrictEqual([
+          "save Water",
+          ...Array.from({ length: 4 }, () => `save ${WORDS}`),
+        ]);
+      });
+    });
+
+    it("starts once the agent it was let go on is saved", async () => {
+      await visit("pg", async (page) => {
+        await noOneOn(page);
+        await hold(page, "saveTask");
+        await write(page, "water", WORDS);
+        await dragTo(page, CEDAR);
+        await dragToDoing(page);
+        await letOneGo(page);
+        await isWaiting(page, 1);
+        await expect(told(page)).resolves.toStrictEqual([`save ${WORDS}`]);
+        await letGo(page);
+        await isInConversation(page);
+        await expect(told(page)).resolves.toStrictEqual([
+          `save ${WORDS}`,
+          `save ${WORDS}`,
+          "start water",
+        ]);
+      });
+    });
+
+    it("does not start when the agent it was let go on could not be saved, also moved after that", async () => {
+      await visit("pg", async (page) => {
+        await noOneOn(page);
+        await hold(page, "saveTask");
+        await dragTo(page, CEDAR);
+        await dragTo(page, BUY);
+        await dragToDoing(page);
+        await startIs(page, "off");
+        await page.evaluate(() => {
+          window.board?.refuse("Not now", "saveTask");
+          window.board?.letOneGo();
+          window.board?.refuse();
+        });
+        await saysNotSaved(page);
+        await letGo(page);
+        await isKept(page, { ...AS_IT_WAS, position: -1 });
+        await startIs(page, "on");
+        await expect(told(page)).resolves.toStrictEqual([`save ${WAS}`]);
+        await expect(page.locator(".bd-pop").count()).resolves.toBe(0);
+      });
+    });
+
+    it("keeps the title just written in it when the one open before was deleted with its own on the way", async () => {
+      await visit("pg", async (page) => {
+        await hold(page, "saveTask");
+        await write(page, "buy", "Buy it all");
+        await dragTo(page, CEDAR, { card: "t:buy" });
+        await page.evaluate(() => {
+          window.board?.dropTask("buy");
+        });
+        await page.locator(BUY).waitFor({ state: "detached" });
+        await write(page, "water", WORDS);
+        await dragTo(page, CEDAR);
+        await isWaiting(page, 2);
+        await letGo(page);
+        await expect
+          .poll(async () => await told(page))
+          .toStrictEqual([`save ${WORDS}`, `save ${WORDS}`]);
+        await settle(page);
+        await isKept(page, { agentId: "cedar", position: 1, title: WORDS });
+      });
+    });
+
+    it("stays there while the places before are answered", async () => {
+      await visit("pg", async (page) => {
+        const top = ["t:water", "t:buy"];
+        await hold(page, "saveTask");
+        await dragTo(page, BUY);
+        await dragTo(page, '[data-card="r:seeds"]');
+        await dragTo(page, BUY);
+        await expect(inOrder(page)).resolves.toStrictEqual(top);
+        await letOneGo(page);
+        await isKept(page, { agentId: "cedar", position: -1, title: WAS });
+        await expect(inOrder(page)).resolves.toStrictEqual(top);
+        await isWaiting(page, 1);
+        await letOneGo(page);
+        await isKept(page, { agentId: "cedar", position: 1, title: WAS });
+        await expect(inOrder(page)).resolves.toStrictEqual(top);
+        await letGo(page);
+        await isKept(page, { agentId: "cedar", position: -1, title: WAS });
+        await settle(page);
+        await expect(inOrder(page)).resolves.toStrictEqual(top);
+      });
+    });
+
+    it("keeps the title just written in it, closed before all of it is saved", async () => {
+      await visit("pg", async (page) => {
+        await noOneOn(page);
+        await hold(page, "saveTask");
+        await write(page, "water", WORDS);
+        await dragTo(page, BUY);
+        await dragTo(page, CEDAR);
+        await page.keyboard.press("Escape");
+        await letOneGo(page);
+        await expect.poll(async () => await panel(page)).toBeNull();
+        await isWaiting(page, 1);
+        await letGo(page);
+        await isKept(page, { agentId: "cedar", position: -1, title: WORDS });
+        await expect(told(page)).resolves.toStrictEqual(
+          Array.from({ length: 3 }, () => `save ${WORDS}`)
+        );
+      });
+    });
+
+    it("goes to who is picked in it after that", async () => {
+      await visit("", async (page) => {
+        await noOneOn(page);
+        await hold(page, "saveTask");
+        await write(page, "water", WORDS);
+        await dragTo(page, CEDAR);
+        await page
+          .locator(".bd-side .bd-pick")
+          .getByRole("button", { exact: true, name: "Rowan" })
+          .click();
+        await settle(page);
+        await isWaiting(page, 1);
+        await letOneGo(page);
+        await isWaiting(page, 1);
+        await letGo(page);
+        await isKept(page, { agentId: "rowan", position: 1, title: WORDS });
+        await expect(told(page)).resolves.toStrictEqual(
+          Array.from({ length: 3 }, () => `save ${WORDS}`)
+        );
+      });
+    });
+
+    describe.each(PICKS)(
+      "with $what picked in it next",
+      ({ agentId, pick }) => {
+        it("takes the title just written in it", async () => {
+          await visit("pg", async (page) => {
+            await noOneOn(page, "gone");
+            await hold(page, "saveTask");
+            await write(page, "water", WORDS);
+            await dragTo(page, BUY);
+            await pick(page);
+            await letOneGo(page);
+            await isWaiting(page, 1);
+            await letGo(page);
+            await isKept(page, { agentId, position: -1, title: WORDS });
+            await expect
+              .poll(async () => await told(page))
+              .toStrictEqual(Array.from({ length: 3 }, () => `save ${WORDS}`));
+          });
+        });
+
+        it("takes the newer title it got on another device", async () => {
+          await visit("pg", async (page) => {
+            await noOneOn(page, "gone");
+            await write(page, "water", WAS);
+            await hold(page, "saveTask");
+            await page.evaluate(() => {
+              window.board?.rename("water", "From the phone");
+            });
+            await isCalled(page, "From the phone");
+            await dragTo(page, BUY);
+            await pick(page);
+            await settle(page);
+            await isWaiting(page, 1);
+            await letGo(page);
+            await expect
+              .poll(async () => await told(page))
+              .toStrictEqual(["save From the phone", "save From the phone"]);
+            await isKept(page, {
+              agentId,
+              position: -1,
+              title: "From the phone",
+            });
+          });
+        });
+      }
+    );
+
+    it("keeps the title written in it while its new place is on its way", async () => {
+      await visit("pg", async (page) => {
+        await noOneOn(page);
+        await hold(page, "saveTask");
+        await dragTo(page, BUY);
+        await write(page, "water", WORDS);
+        await page.keyboard.press("Escape");
+        await settle(page);
+        await isWaiting(page, 1);
+        await letOneGo(page);
+        await isWaiting(page, 1);
+        await letGo(page);
+        await isKept(page, { agentId: "", position: -1, title: WORDS });
+        await expect(told(page)).resolves.toStrictEqual([
+          `save ${WAS}`,
+          `save ${WORDS}`,
+        ]);
+      });
+    });
+
+    it("lets nothing be picked in it while it starts", async () => {
+      await visit("pg", async (page) => {
+        const open = page.locator(
+          ["button", "select", "input"]
+            .map((field) => `.bd-side label ${field}:not(:disabled)`)
+            .join(", ")
+        );
+        await hold(page, "saveTask");
+        await write(page, "water", WORDS);
+        // Who does it, where and when.
+        await expect(open.count()).resolves.toBe(3);
+        await dragToDoing(page);
+        await startIs(page, "off");
+        await expect(open.count()).resolves.toBe(0);
+        await letGo(page);
+        await isInConversation(page);
+      });
+    });
+
+    it("goes back when its new place could not be saved, and says why once", async () => {
+      await visit("pg", async (page) => {
+        await page.evaluate(() => {
+          window.board?.refuse("Not now", "saveTask");
+        });
+        await dragTo(page, BUY);
+        await saysNotSaved(page);
+        await expect(notices(page)).resolves.toStrictEqual(["Not now"]);
+        await expect(inOrder(page)).resolves.toStrictEqual([
+          "t:buy",
+          "t:water",
+        ]);
+      });
+    });
+  });
+
+  describe("the open to-do, when it changes on another device", () => {
+    describe.each(["pg", ""])("(%s)", (search) => {
+      it("shows its new title and details, and saves nothing", async () => {
+        await visit(search, async (page) => {
+          await openWater(page);
+          await rewrite(page, { notes: NEWER_NOTES, title: NEWER });
+          await saysNow(page, NEWER, NEWER_NOTES);
+          await page.locator(TITLE).focus();
+          await page.locator(NOTES).focus();
+          await press(page, "Escape");
+          await expect.poll(async () => await panel(page)).toBeNull();
+          await expect(told(page)).resolves.toStrictEqual([]);
+        });
+      });
+
+      it("keeps what is new in the one of them that is not written here", async () => {
+        await visit(search, async (page) => {
+          await openWater(page);
+          await rewrite(page, { title: NEWER });
+          await isCalled(page, NEWER);
+          await page.locator(NOTES).fill("Only the garden.");
+          await page.locator(TITLE).focus();
+          await isSaved(page, NEWER, "Only the garden.");
+          await rewrite(page, { notes: NEWER_NOTES });
+          await saysNow(page, NEWER, NEWER_NOTES);
+          await page.locator(TITLE).fill("Water it all");
+          await press(page, "Escape");
+          await isSaved(page, "Water it all", NEWER_NOTES);
+          await expect(told(page)).resolves.toStrictEqual([
+            `save ${NEWER}`,
+            "save Water it all",
+          ]);
+        });
+      });
+
+      it("leaves what is being written in it, with the caret where it was", async () => {
+        await visit(search, async (page) => {
+          await openWater(page);
+          await page.locator(TITLE).focus();
+          await press(page, "Home");
+          await page.keyboard.type("Not ");
+          await rewrite(page, { notes: NEWER_NOTES, title: NEWER });
+          await isCalled(page, NEWER);
+          await saysNow(page, "Not To do: water", NEWER_NOTES);
+          await expect(caret(page)).resolves.toStrictEqual([4, 4]);
+          await page.keyboard.type("now: ");
+          await press(page, "Escape");
+          await isSaved(page, "Not now: To do: water", NEWER_NOTES);
+        });
+      });
+    });
+
+    describe.each([
+      { field: "title", place: TITLE, to: NEWER },
+      {
+        field: "details",
+        place: NOTES,
+        to: NEWER_NOTES,
+      },
+    ])("under the caret, in its $field", ({ place, to }) => {
+      it.each([
+        {
+          after: [3, 3],
+          keys: ["Home", "ArrowRight", "ArrowRight", "ArrowRight"],
+          where: "in the middle",
+        },
+        { after: [to.length, to.length], keys: ["End"], where: "at the end" },
+        {
+          after: [0, to.length],
+          keys: ["ControlOrMeta+a"],
+          where: "with all of it selected",
+        },
+      ])("changes and leaves it $where", async ({ after, keys }) => {
+        await visit("pg", async (page) => {
+          await openWater(page);
+          await page.locator(place).focus();
+          await press(page, ...keys);
+          await rewrite(page, { notes: NEWER_NOTES, title: NEWER });
+          await saysNow(page, NEWER, NEWER_NOTES);
+          await expect(caret(page)).resolves.toStrictEqual(after);
+        });
+      });
+    });
+
+    it("goes on following it where the keyboard stays once the words are saved", async () => {
+      await visit("pg", async (page) => {
+        await openWater(page);
+        await page.locator(TITLE).fill("Water it all");
+        // As the browser says when the person goes to another window: the field still is the one with the keyboard.
+        await page.locator(TITLE).evaluate((field) => {
+          field.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+        });
+        await isSaved(page, "Water it all", "Only the front.");
+        await settle(page);
+        await rewrite(page, { title: NEWER });
+        await saysNow(page, NEWER, "Only the front.");
+        await page.keyboard.type(", later");
+        await page.locator(NOTES).focus();
+        await isSaved(page, `${NEWER}, later`, "Only the front.");
+        await expect(told(page)).resolves.toStrictEqual([
+          "save Water it all",
+          `save ${NEWER}, later`,
+        ]);
+      });
+    });
+
+    it("goes on following it where the keyboard stays with a new line after the saved words", async () => {
+      await visit("pg", async (page) => {
+        await openWater(page);
+        await page.locator(NOTES).fill("Only the garden.\n");
+        // To another window and back, as above.
+        await page.locator(NOTES).evaluate((field) => {
+          field.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+        });
+        await isSaved(page, "To do: water", "Only the garden.");
+        await settle(page);
+        await rewrite(page, { notes: NEWER_NOTES });
+        await saysNow(page, "To do: water", NEWER_NOTES);
+        await page.keyboard.type(" And the gate.");
+        await page.locator(TITLE).focus();
+        await isSaved(page, "To do: water", `${NEWER_NOTES} And the gate.`);
+        await expect(told(page)).resolves.toStrictEqual([
+          "save To do: water",
+          "save To do: water",
+        ]);
+      });
+    });
+
+    it("leaves the space after a word that is saved while the person writes the next one", async () => {
+      await visit("pg", async (page) => {
+        await openWater(page);
+        await page.locator(TITLE).fill("Water it ");
+        // The answer to a start of another one saves what is open, with the keyboard still there.
+        await hold(page, "startTask");
+        await page.evaluate(() => {
+          document
+            .querySelector('[data-card="t:buy"] .bd-go')
+            ?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+        });
+        await isSaved(page, "Water it", "Only the front.");
+        // The start goes only after the answer to that save: from here on the space stays by itself.
+        await isWaiting(page, 1);
+        await page.keyboard.type("all");
+        await expect(page.locator(TITLE).inputValue()).resolves.toBe(
+          "Water it all"
+        );
+        await page.locator(NOTES).focus();
+        await isSaved(page, "Water it all", "Only the front.");
+        await rewrite(page, { title: NEWER });
+        await saysNow(page, NEWER, "Only the front.");
+      });
+    });
+
+    it("does not go back with a list asked for before its words were saved, which comes after", async () => {
+      await visit("pg", async (page) => {
+        await openWater(page);
+        await hold(page, "tasks");
+        await rewrite(page, { notes: NEWER_NOTES });
+        await isWaiting(page, 1);
+        await page.locator(TITLE).fill("Water it all");
+        await page.locator(NOTES).focus();
+        await isSaved(page, "Water it all", NEWER_NOTES);
+        await isWaiting(page, 2);
+        // This one still has the title of before.
+        await letOneGo(page);
+        await saysNow(page, "Water it all", NEWER_NOTES);
+        await letGo(page);
+        await saysNow(page, "Water it all", NEWER_NOTES);
+        await expect(told(page)).resolves.toStrictEqual(["save Water it all"]);
+      });
+    });
+  });
+
+  describe("a to-do just saved, before the board hears of it", () => {
+    const WORDS = "Water it all";
+    const saveAndClose = async (page: Page): Promise<void> => {
+      await noOneOn(page);
+      await write(page, "water", WORDS);
+      await page.evaluate(() => {
+        window.board?.hold("tasks");
+      });
+      await page.keyboard.press("Escape");
+      await expect.poll(async () => await panel(page)).toBeNull();
+    };
+
+    it("opens again with its new title", async () => {
+      await visit("pg", async (page) => {
+        await saveAndClose(page);
+        await page.locator(`${WATER} .bd-c-title`).click();
+        await expect.poll(async () => await panel(page)).toBe(WORDS);
+        await expect(page.locator(TITLE).inputValue()).resolves.toBe(WORDS);
+      });
+    });
+
+    it("goes with its new title to who is picked for it", async () => {
+      await visit("pg", async (page) => {
+        await saveAndClose(page);
+        await page.locator(`${WATER} .bd-go`).click();
+        await page.locator(".bd-pop").getByText("Who does it?").waitFor();
+        await page.locator(".bd-pop button").click();
+        await isInConversation(page);
+        await expect(told(page)).resolves.toStrictEqual([
+          `save ${WORDS}`,
+          `save ${WORDS}`,
           "start water",
         ]);
       });

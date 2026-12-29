@@ -200,7 +200,7 @@ const WIRED: Record<string, RegExp> = {
   'an invite whose code can not go says what to do, by what this person may, before anything of its email':
     /ForEach\(i\.marks, id: \\\.self\) \{ Pill\(text: mark\(\$0\), color: Theme\.warn\) \}[\s\S]*if renews\(i\) \{\s+Button\("Gerar outro link"\)[\s\S]*func renews\([^\n]*\{ rights\.renews\(i\) && store\.serves\("renewInvite"\) \}[\s\S]*case \.expired: String\(localized: "Vencido"\)\s+case \.needsAnother: String\(localized: "Precisa de outro link"\)\s+case \.mailFailed: String\(localized: "Envio não confirmado"\)[\s\S]*switch i\.note\(renews: renews\(i\)\) \{\s+case \.makeAnother: [^\n]*não está enviando e-mail\. Gere outro link"[^\n]*\s+case \.needsAnother: [^\n]*não está enviando e-mail"[^\n]*\s+case \.mail\(\.sent\): [^\n]*"E-mail enviado"/,
   'the marks of an invite go below a title that leaves no room for them, read after it wherever they are':
-    /ViewThatFits\(in: \.horizontal\) \{\s+HStack\(spacing: 8\) \{ name; Spacer\(minLength: 4\); marks \}\s+VStack\(alignment: \.leading, spacing: 8\) \{\s+name\s+if !i\.marks\.isEmpty \{\s+ViewThatFits\(in: \.horizontal\) \{\s+HStack\(spacing: 8\) \{ marks \}\s+VStack\(alignment: \.leading, spacing: 8\) \{ marks \}[\s\S]*heading\(i\)\s+Text\(line\(i\)\)/,
+    /ViewThatFits\(in: \.horizontal\) \{\s+HStack\(spacing: 8\) \{ name; Spacer\(minLength: 4\); marks \}\s+VStack\(alignment: \.leading, spacing: 8\) \{\s+name\s+if !i\.marks\.isEmpty \{\s+ViewThatFits\(in: \.horizontal\) \{\s+HStack\(spacing: 8\) \{ marks \}\s+VStack\(alignment: \.leading, spacing: 8\) \{ marks \}[\s\S]*heading\(i\)\s+AddressText\(line\(i\)\)/,
   'the link says what it gives': /said\(ready\.summary\)/,
   'the link for several people is read at the news, by whoever may, and goes when they sign out':
     /let asks = rights\?\.shares == true && store\.serves\("sharedInvite"\)[\s\S]*\.onChange\(of: rights, initial: true\) \{ shared\.follow\(\$1\) \}\s+\.task\(id: Moment\(people: store\.peopleRevision, invites: store\.invitesRevision, asks: asks\)\) \{ if asks \{ await shared\.read\(\) \} \}\s+\.closedOut\(store\) \{ shared\.close\(\) \}/,
@@ -210,7 +210,7 @@ const WIRED: Record<string, RegExp> = {
     /let draft = many \? self\.draft\.forSeveral : self\.draft\n[\s\S]*if many \{ notes\(link, several\) \}[\s\S]*func notes\([^\n]*\n\s+Section \{\s+Text\("Quem tiver este link entra no servidor\. Mande só para quem deve estar aqui\."\)/,
   'it takes the place of the one on screen, and of no other':
     /let link = shared\.state\?\.link\n[\s\S]*if many \{\s+SavingButton\("Criar link", busy: busy, disabled: several != nil\) \{ makeShared\(replacing: link\) \}[\s\S]*if let link \{\s+Text\("O link que está valendo para[^\n]*\s+Text\(sharedLine\(link, store\)\)[\s\S]*shared\.make\(draft, opened: opened, now: now, here: here, seen: link\)/,
-  'a lost answer is said, and heard, as no refusal': /if shared\.unsure \{ Text\(verbatim: Self\.sharedDoubt\)[\s\S]*else if shared\.unsure \{\s+AccessibilityNotification\.Announcement\(Self\.sharedDoubt\)\.post\(\)\s+\}\s+\} catch \{ store\.problem = words\(error\) \}/,
+  'a lost answer is said, and heard, as no refusal': /\n {8}\.announces\(shared\.unsure && !shared\.sending \? Self\.sharedDoubt : nil\)\n[\s\S]*if shared\.unsure \{ Text\(verbatim: Self\.sharedDoubt\)[\s\S]*try await shared\.make\([\s\S]*\} catch \{ store\.problem = words\(error\) \}/,
   'without email, one is told why there is no such link': /if shared\.state\?\.available == false \{ Text\(verbatim: needsMail\)/,
   'why it stopped is said': /if let ended = shared\.state\?\.ended \{ Text\(stopped\(ended\)\)/,
   'turning it off asks first, about the one there is now':
@@ -319,6 +319,21 @@ it('on the iPhone, a link the app may not read goes in a field', () => {
   expect(home).toMatch(/\.alert\("Colar um link", isPresented: \$typing\) \{\s+TextField\("Colar um link", text: \$typed\)\n[^\n]*\n\s+Button\("Conectar"\) \{ connect\(typed\) \}[\s\S]*?message: \{ Text\("Não consegui ler o que você copiou\. Cole o link neste campo\."\) \}/)
   // A link from outside takes its place.
   expect(home).toMatch(/\n {8}problem = nil\n {8}typing = false\n {8}guard let p = Pairing\.parse\(url\.absoluteString\)/)
+})
+
+// What comes after the first yes, and when, is the Core's to say (LinkDeskTests.swift). Android's screen is run (Home.test.ts).
+it('on the iPhone, a link from outside is used after the yes to its address, and to the name its server says', () => {
+  const home = readFileSync(join(mobile, 'ios/Tucano/Home.swift'), 'utf8')
+  expect(home).toMatch(/\.alert\(item: \$pending\) \{ p in\s+Alert\(\s+title: Text\("Conectar ao servidor em \\\(p\.name\)\?"\),\n[^\n]*\n\s+primaryButton: \.default\(Text\("Conectar"\)\) \{ desk\.agreed\(to: p, use: pair\) \}/)
+  expect(home).toMatch(
+    /\n {8}\.alert\(\n {12}desk\.asking\.map \{ String\(localized: "Conectar ao servidor em \\\(\$0\.link\.name\)\?"\) \} \?\? "",\n {12}isPresented: Binding\(get: \{ desk\.asking != nil \}, set: \{ if !\$0 \{ desk\.asking = nil \} \}\), presenting: desk\.asking\n {8}\) \{ named in\n {12}Button\("Conectar"\) \{ pair\(named\.link\) \}\n {12}Button\("Cancelar", role: \.cancel\) \{\}\n {8}\} message: \{ named in\n {12}Text\(String\(localized: "O servidor diz que se chama “\\\(named\.name\)”\. Quem cuida dele escolhe esse nome, então confira o endereço\."\)\)\n/,
+  )
+  // Of the alerts made with an `Alert`, a view may show only the last.
+  expect(home.match(/\bAlert\(/g)).toHaveLength(1)
+  // Meanwhile there is a wait on the screen, no other link takes its place, and what came waits for the end of it.
+  expect(home).toMatch(/\.overlay \{ if busy \|\| desk\.reading \{ connecting/)
+  expect(home).toMatch(/LinkTurn\(url\.absoluteString, pairing: busy \|\| desk\.busy, covered: /)
+  expect(home).toMatch(/\.onChange\(of: busy \|\| desk\.busy\) \{ if !\$1 \{ openArrived\(\) \} \}/)
 })
 
 /** What the iPhone's sheet of an invite asks of the core (JoinDesk). Android's is run (Join.test.ts). */
@@ -445,7 +460,7 @@ const FILED: Record<string, Record<string, RegExp>> = {
     'the file shared is taken out when that ends': /onDismiss: \{ if let out \{ Task \{ await ExportFile\.erase\(out, after: ExportFile\.grace\) \} \} \}\) \{ ShareSheet/,
     'nothing is saved but by a button, and in doubt only where asking again is safe': /^(?:(?!desk\.confirm\(\))[\s\S])*if desk\.repeats \{\s+Button\("Tentar de novo"\) \{ run \{ try await desk\.confirm\(\) \} \}(?:(?!desk\.confirm\(\))[\s\S])*Button \{ run \{ try await desk\.confirm\(\) \} \}(?:(?!desk\.confirm\(\))[\s\S])*$/,
     'a screen reader says the file ready, the limit, the doubt and every error':
-      /^(?![\s\S]*error = words\()[\s\S]*if let file = desk\.file \{ announce\(brings\(file\)\)[\s\S]*== \.many \{ announce\(tooMany\)[\s\S]*error = why\s+announce\(why, failed: true\)[\s\S]*onChange\(of: desk\.unsure && !desk\.sending\) \{ if \$1 \{ announce\(\[inDoubt[\s\S]*error = why\s+announce\(why, failed: true\)/,
+      /struct AgentExport: View \{(?:(?!\n\}\n)[\s\S])*if let file = desk\.file \{ announce\(brings\(file\)\)[^\n]*\n[^\n]*== \.many \{ announce\(tooMany\)[^\n]*\n {8}\.announces\(error, first: true\)\n[\s\S]*struct AgentImport: View \{(?:(?!\n\}\n)[\s\S])*onChange\(of: desk\.unsure && !desk\.sending\) \{ if \$1 \{ announce\(\[inDoubt[^\n]*\n {8}\.announces\(error, first: true\)\n/,
     'the news of the team settles a doubt': /onChange\(of: store\.agents\) \{ desk\.look\(\) \}/,
     'a cut text says so, and opens whole': /if start\.more \{ Button\("Continua: abrir o texto inteiro"\) \{ open = true \}[\s\S]*Whole\(text: text/,
     'the words of the file are plain text': /^(?![\s\S]*(?:MarkdownView|AttributedString|\bLink\())[\s\S]*Text\(verbatim: oneLine\(text\)\)/,
@@ -766,6 +781,13 @@ const KEPT: Record<string, [string, RegExp][]> = {
     ['Chat.swift', /@Entry var tabShown = true/],
     ['Chat.swift', /^(?![\s\S]*(?:UIAccessibility\.post|AccessibilityNotification))[\s\S]*\.announces\(draft\.leaveCleared \? Self\.leaveCleared : nil\)/],
   ],
+  // When its card tells is the Core's (ProposalsTests.swift). The answer can come once the person is in another tab.
+  'how a proposal ended is heard from its card on screen, or else from the notice over every tab': [
+    ['Proposals.swift', /staysToTell: \{ store\.staysToTell\(reply\.id, conversationId, thread: thread\) \}/],
+    ['Proposals.swift', /if staysToTell\(\) \{ say\(ending\.words\) \} else \{ store\.tell\(ending\.words, well: ending\.well\) \}/],
+    ['Store.swift', /func staysToTell\([^\n]*\{\n\s+showsProposals && replyBook\.staysToTell\(replyId, conversationId, thread: thread, onScreen: onScreen\)\n/],
+    ['Chat.swift', /\.onChange\(of: tabShown\) \{ if tabShown \{ store\.opened\(conversationId\) \} else \{ ReplyReader\.shared\.stop\(\); store\.closed\(conversationId\) \} \}/],
+  ],
   'a routine runs now only while an agent would do it, and a tap that comes too late says why it did not': [
     ['Store.swift', /func runs\(_ r: Routine\) -> Bool \{ canEdit\(r\) && agentsOff == nil \}/],
     ['Store.swift', /func run\(_ r: Routine\) async \{\s+await asking\.run\(r\.id\) \{ await perform\(\.runRoutine\(r\.id\), failed: String\(localized: "Não consegui rodar a rotina\."\)\) \}\s+\}/],
@@ -919,6 +941,30 @@ it.each(Object.entries(KEPT))('on the iPhone, %s', (_, asks) => {
   for (const [file, how] of asks) expect(readFileSync(join(mobile, 'ios/Tucano', file), 'utf8')).toMatch(how)
 })
 
+// `announces` asks whether its tab is the one shown. These speak without asking, and none can be under another tab.
+const SPEAKS: Record<string, [number, string]> = {
+  'AgentMemories.swift': [1, 'a change to what a sheet shows'],
+  'AgentTransfer.swift': [3, 'a change to what a sheet shows'],
+  'AiAccountScreens.swift': [1, 'words that come up in a sheet'],
+  'Invites.swift': [1, 'a tap in a sheet'],
+  'Overlay.swift': [1, 'the banner over every tab'],
+  'Paused.swift': [1, '`announces` itself'],
+  'Proposals.swift': [1, 'the card of a conversation on screen'],
+  'Replies.swift': [1, 'a change to what a sheet shows'],
+  'RoutineSources.swift': [2, 'a change to what a sheet shows, and `announce` itself'],
+  'Store.swift': [1, 'the notice over every tab'],
+  'WebView.swift': [1, 'words that come up in a sheet or a cover'],
+}
+
+it('on the iPhone, nothing else speaks without asking whether its tab is shown', () => {
+  const dir = join(mobile, 'ios/Tucano')
+  const posts = readdirSync(dir).filter((file) => file.endsWith('.swift')).map((file) => {
+    const code = readFileSync(join(dir, file), 'utf8')
+    return [file, code.match(/UIAccessibility\.post\(|AccessibilityNotification\.|(?<!func )\bannounce\(/g)?.length ?? 0] as const
+  })
+  expect(Object.fromEntries(posts.filter(([, n]) => n > 0))).toEqual(Object.fromEntries(Object.entries(SPEAKS).map(([file, [n]]) => [file, n])))
+})
+
 // What goes with a conversation this person lost is the Core's to say (HistoryTests, NoticeTests). That the iPhone asks it, and with what,
 // is read here: its Store has no tests of its own. Android's are run (Leaving.test.ts).
 const LOST: Record<string, [string, RegExp][]> = {
@@ -1036,11 +1082,38 @@ it.each([
   expect(readFileSync(join(mobile, 'ios/Tucano', file), 'utf8')).toMatch(code)
 })
 
+// The same, for the notice over it that its agent is in test.
+it.each([
+  ['the conversation has the one that asks', 'Chat.swift', /\n {16}if let c = store\.conversation\(conversationId\), !c\.isChannel, let a = store\.agent\(c\.name\), a\.shownInTest \{ AgentInTestOver\(agent: a\) \}\n/],
+  ['which asks of a tap where it is and since when it is there', 'AgentTest.swift', /struct AgentInTestOver: View \{(?:(?!\n\}\n)[^])*\n {8}AgentInTest\(agent: agent\) \{ standing\.takes\(store, place: place\) \}\n {12}\.ends\(\$place\)\n {12}\.stands\(\$standing, among: agent\.id\)\n/],
+  ['before it releases the agent', 'AgentTest.swift', /Button\("Liberar para a equipe"\) \{ if takes\(\) \{ Task \{ await release\(\) \} \} \}/],
+  ['and no screen has one that does not ask', 'AgentTest.swift', /\nprivate struct AgentInTest: View \{(?:(?!\n\}\n)[^])*\n {4}let takes: \(\) -> Bool\n/],
+])('an agent in test over the field, on the iPhone: %s', (_, file, code) => {
+  expect(readFileSync(join(mobile, 'ios/Tucano', file), 'utf8')).toMatch(code)
+})
+
+// And on its page, where only since when it is there counts. Android's is run (AgentPage.test.ts).
+it.each([
+  ['the page has the one that asks, made anew when the notice comes back', 'Screens.swift', /struct AgentScreen: View \{(?:(?!\n\}\n)[^])*\n {24}if a\.shownInTest \{ AgentInTestOnPage\(agent: a\) \}\n/],
+  ['which asks of a tap since when the button is on screen, and not where', 'AgentTest.swift', /struct AgentInTestOnPage: View \{(?:(?!\n\}\n)[^])*\n {8}AgentInTest\(agent: agent\) \{ standing\.takes\(store\) \}\n {12}\.stands\(\$standing, among: "\\\(shows\) \\\(tabShown\) \\\(store\.releases\(agent\)\)"\)\n {12}\.onAppear \{ shows \+= 1 \}\n {4}\}\n/],
+])('an agent in test on its page, on the iPhone: %s', (_, file, code) => {
+  expect(readFileSync(join(mobile, 'ios/Tucano', file), 'utf8')).toMatch(code)
+})
+
 // What a tap on ✕ does is the Core's (PutAwayTests.swift). Android's is run (Replies.test.ts).
 it.each([
   ['the lines over the field are the ones it says are left', /let lines = away\.left\(of: store\.replyAttempts\([^\n]*\) \+ \[over\]\.compactMap \{ \$0 \}\)\n[^]*?ForEach\(lines\) \{ reply in\n/],
   ['it hears which ones are on screen', /\.onChange\(of: lines\.map\(\\\.id\), initial: true\) \{ _, ids in away\.seen\(ids, at: ProcessInfo\.processInfo\.systemUptime\) \}/],
   ['only it puts one away, and a tap that did nothing is said', /Button \{ dismiss\(reply\) \} label: \{\s+Image\(systemName: "xmark"\)[^]*func dismiss\(_ reply: AgentReply\) \{\s+if !away\.put\(reply\.id, at: ProcessInfo\.processInfo\.systemUptime\) \{ store\.tellIgnoredTap\(\) \}\s+\}/],
 ])('a reply that failed, on the iPhone: %s', (_, code) => {
+  expect(readFileSync(join(mobile, 'ios/Tucano/Replies.swift'), 'utf8')).toMatch(code)
+})
+
+// Whether a tap on Stop was meant for the reply is the Core's (StandingTests.swift). Android's is run (Replies.test.ts).
+it.each([
+  ['its Stop says which ones are on screen', /let going = store\.goingReplies\(conversationId, thread: thread\)\n {8}ForEach\(going\) \{ reply in\n[^]*ReplyPill\(title: "Parar"[^\n]*\{ stop\(reply, of: going\) \}\n/],
+  ['a tap meant for another stops nothing, and is said', /func stop\(_ reply: AgentReply, of going: \[AgentReply\]\) \{\n {8}guard stops\.takes\(reply\.id, among: going\.map\(\\\.id\), at: ProcessInfo\.processInfo\.systemUptime\) else \{ return store\.tellIgnoredTap\(\) \}\n/],
+  ['and nowhere else is one stopped', /^(?:(?!store\.stop\()[^])*stopping\.insert\(reply\.id\)\n {8}Task \{\n {12}await store\.stop\(reply\)\n(?:(?!store\.stop\()[^])*$/],
+])('a reply on its way, on the iPhone: %s', (_, code) => {
   expect(readFileSync(join(mobile, 'ios/Tucano/Replies.swift'), 'utf8')).toMatch(code)
 })

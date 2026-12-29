@@ -76,6 +76,14 @@ private func said(_ s: InviteSummary) -> String {
 /// Cancelled or turned off, with no way to know if it went.
 private var doubt: String { String(localized: "Não deu para saber se deu certo. Confira a lista antes de tentar de novo.") }
 
+/// A text that may have an e-mail address, which goes to another line before its @ or a dot. The places to break are
+/// only drawn: VoiceOver reads the text as it is, and nothing here lets it be selected and copied.
+private struct AddressText: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+    var body: some View { Text(verbatim: AddressBreaks.drawn(text)).accessibilityLabel(Text(verbatim: text)) }
+}
+
 private func title(_ i: OpenInvite) -> String {
     (i.name ?? "").trimmed.ifEmpty(i.role == .admin ? String(localized: "Convite de admin") : String(localized: "Convite de membro"))
 }
@@ -168,6 +176,7 @@ private struct InviteForm: View {
         .onChange(of: now, initial: true) { _, rights in desk.follow(rights) }
         .closedOut(store) { desk.close() }
         .sharedInvite(shared, store, now)
+        .announces(shared.unsure && !shared.sending ? Self.sharedDoubt : nil)
         .task(id: tries) {
             guard store.serves("teams") else { return }
             teamsLost = false
@@ -296,7 +305,7 @@ private struct InviteForm: View {
             Text("A resposta não chegou, e o convite pode ter sido criado.").textStyle(.body, .semibold)
             Text("Confira os convites abertos. Se ele já estiver aqui, feche e gere outro link em Pessoas.").font(.footnote).foregroundStyle(Theme.text2)
             ForEach((desk.list ?? []).prefix(5)) { i in
-                Text([title(i), i.about.trimmed, String(localized: "criado em \(moment(i.createdAt))")].filter { !$0.isEmpty }.joined(separator: " · ")).textStyle(.detail)
+                AddressText([title(i), i.about.trimmed, String(localized: "criado em \(moment(i.createdAt))")].filter { !$0.isEmpty }.joined(separator: " · ")).textStyle(.detail)
             }
             if desk.list?.isEmpty == true { Text("Nenhum convite pendente.").textStyle(.detail).foregroundStyle(Theme.text3) }
             if desk.lost { LoadFailed { Task { await desk.read() } } } else { Button("Não está aqui, tentar de novo") { desk.checked() } }
@@ -372,8 +381,6 @@ private struct InviteForm: View {
             do {
                 if try await shared.make(draft, opened: opened, now: now, here: here, seen: link) != nil {
                     UINotificationFeedbackGenerator().notificationOccurred(.success)
-                } else if shared.unsure {
-                    AccessibilityNotification.Announcement(Self.sharedDoubt).post()
                 }
             } catch { store.problem = words(error) }
         }
@@ -662,7 +669,7 @@ struct InvitesCard: View {
 
     /// The marks go together below a title that leaves no room for them.
     private func heading(_ i: OpenInvite) -> some View {
-        let name = Text([title(i), i.about.trimmed].filter { !$0.isEmpty }.joined(separator: " · ")).textStyle(.body, .semibold).foregroundStyle(Theme.text)
+        let name = AddressText([title(i), i.about.trimmed].filter { !$0.isEmpty }.joined(separator: " · ")).textStyle(.body, .semibold).foregroundStyle(Theme.text)
         let marks = ForEach(i.marks, id: \.self) { Pill(text: mark($0), color: Theme.warn) }
         return ViewThatFits(in: .horizontal) {
             HStack(spacing: 8) { name; Spacer(minLength: 4); marks }
@@ -681,7 +688,7 @@ struct InvitesCard: View {
     private func row(_ i: OpenInvite) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             heading(i)
-            Text(line(i)).textStyle(.note).foregroundStyle(Theme.text3)
+            AddressText(line(i)).textStyle(.note).foregroundStyle(Theme.text3)
             if rights.handles(i) {
                 Group {
                     if renews(i) {

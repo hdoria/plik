@@ -38,6 +38,7 @@ import { WorkDrawer } from './WorkDrawer'
 import { HowItWasDone, WorkCard } from './WorkCard'
 import { carriesWork, isLive, useFollowed } from '../work'
 import { useDesktopLayout } from './DesktopBar'
+import { pressOnce } from '../held-key'
 import { useWho, WhoButton, WhoColumn } from './Who'
 import { FeedbackDraftCard } from './Feedback'
 import { lentComputersOf, missingComputers, worksOnMine } from '../lent'
@@ -142,7 +143,7 @@ import { LeveAnswered, LeveApproval, LeveArranged, LeveHanded, LeveThinking, Lev
 import { LeveReplyLink } from './leve/team/ReplyLink'
 import { PersonAvatar } from './PersonPicture'
 import { PersonFace } from './leve/team/bits'
-import { AttachButton, AttachedList, DropOverlay, isFile, pastedFiles, touchScreen, useAttachments, useFileDrop } from './Attachments'
+import { AttachButton, AttachedList, DropOverlay, isFile, LostAttachments, pastedFiles, touchScreen, useAttachments, useFileDrop } from './Attachments'
 import { composerDraft, draftFor, setComposerDraft } from '../composer-drafts'
 import { changeable, MessageWords, OwnMessageTools } from './OwnMessage'
 import { openEdit, useIsEditing } from '../own-messages'
@@ -374,6 +375,7 @@ export function ConversationView({ id }: { id: string }): ReactNode {
                 aria-label={layout.peek ? L('ui.desktop.collapse') : L('ui.desktop.expand')}
                 title={`${layout.peek ? L('ui.desktop.collapse') : L('ui.desktop.expand')} · ${shortcut(platform, 'Shift+B')}`}
                 onClick={layout.toggle}
+                onKeyDown={pressOnce}
               >
                 <Icon name="panel" size={16} />
               </button>
@@ -456,6 +458,7 @@ export function ConversationView({ id }: { id: string }): ReactNode {
                   aria-pressed={layout.focus}
                   title={`${layout.focus ? L('ui.desktop.leaveFocus') : L('ui.desktop.focus')} · ${shortcut(platform, 'Shift+F')}`}
                   onClick={layout.concentrate}
+                  onKeyDown={pressOnce}
                 >
                   <Icon name={layout.focus ? 'shrink' : 'expand'} size={15} />
                 </button>
@@ -4759,7 +4762,7 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   const [active, setActive] = useState(0)
   const ref = useRef<HTMLTextAreaElement>(null)
   const focusField = useCallback((): void => void (touchScreen() || ref.current?.focus()), [])
-  const { text, setText, items: images, setItems: setImages, note, setNote, refusal, add: attach, uploading } = useAttachments(focusField, draft)
+  const { text, setText, items: images, setItems: setImages, note, setNote, refusal, lost, setLost, add: attach, uploading } = useAttachments(focusField, draft)
   // Dropped, pasted or picked. While a conversation is being made from this view (openMade, PostgreSQL), nothing is
   // typed, sent or taken here.
   const leaving = useStore(leavingView)
@@ -5111,6 +5114,7 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
       {strip && onJump && !calling && !cardInView && !askInSight && <AskStrip asked={strip.q} who={strip.who} inThread={!asked && !isDm} more={strip.n - 1} onOpen={() => onJump(strip.q.id, strip.q.threadId)} />}
       <div className={`composer ${plain ? 'composer--plain' : ''}`}>
         <AttachedList items={images} onRemove={(i) => setImages(images.filter((_, j) => j !== i))} />
+        {lost > 0 && <LostAttachments key={key} count={lost} onClose={() => { setLost(0); focusField() }} />}
         <div className="composer__field">
           <div ref={mirror} className="composer__mirror" aria-hidden>
             {painted}

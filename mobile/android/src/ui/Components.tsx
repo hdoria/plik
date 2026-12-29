@@ -1,5 +1,5 @@
 import { createContext, Fragment, useContext, useMemo, type ReactNode } from 'react';
-import { Platform, ScrollView, Text, View, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
+import { Platform, ScrollView, Text, View, type AccessibilityProps, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
 import { Image } from 'expo-image';
 import type { Agent, Person } from '../core/Models';
 import { Markdown, type Block } from '../core/Markdown';
@@ -36,10 +36,19 @@ export function pictureOf(dataUrl: string | null | undefined): string | null {
 }
 
 /**
+ * What a screen reader makes of a drawing of someone. Their name is written beside almost every one and is said there,
+ * so the drawing says nothing: only one that is alone says whose it is.
+ */
+function drawingOf(name: string, alone: boolean): AccessibilityProps {
+  return alone ? { accessible: true, accessibilityLabel: name } : { importantForAccessibility: 'no-hide-descendants', accessibilityElementsHidden: true };
+}
+
+/**
  * An agent's face: the Tuca's toucan, its picture, its drawn character on a wash of its color, or
  * Tucano's own face (two eyes on its color). While it works, the character thinks and a ring turns.
+ * `alone` where its name isn't written beside it: a screen reader says it.
  */
-export function AgentFace({ agent, size = 36, working = false, style }: { agent: Agent | null | undefined; size?: number; working?: boolean; style?: StyleProp<ViewStyle> }) {
+export function AgentFace({ agent, size = 36, working = false, alone = false, style }: { agent: Agent | null | undefined; size?: number; working?: boolean; alone?: boolean; style?: StyleProp<ViewStyle> }) {
   const tint = Theme.agent(agent?.color ?? 'graphite', agent?.customColor ?? null);
   const corner = size * 0.3;
   const label = agent?.name ?? t('Agente');
@@ -73,20 +82,20 @@ export function AgentFace({ agent, size = 36, working = false, style }: { agent:
     );
   }
   return (
-    <View accessible accessibilityLabel={label} style={[{ width: size, height: size }, style]}>
+    <View {...drawingOf(label, alone)} style={[{ width: size, height: size }, style]}>
       <View style={{ flex: 1, borderRadius: corner, overflow: 'hidden' }}>{inner}</View>
       {working ? <WorkingRing color={tint} corner={size * 0.36} size={size + 8} style={{ position: 'absolute', left: -4, top: -4 }} /> : null}
     </View>
   );
 }
 
-/** Several faces, overlapping, as a group shows: a channel's members. */
+/** Several faces, overlapping, as a group shows: a channel's members. Who they are is written beside them. */
 export function FaceStack({ agents, size = 26, max = 3, ring }: { agents: readonly Agent[]; size?: number; max?: number; ring?: Color }) {
   const T = useTheme();
   const r = ring ?? T.panel;
   const overlap = -size * 0.38;
   return (
-    <View style={{ flexDirection: 'row' }}>
+    <View {...drawingOf('', false)} style={{ flexDirection: 'row' }}>
       {agents.slice(0, max).map((a, i) => (
         // The ring is drawn over the face's edge (Compose's border doesn't take room): the face 1 in, the ring on top.
         <View key={a.id} style={{ width: size + 2, height: size + 2, marginLeft: i === 0 ? 0 : overlap }}>
@@ -105,7 +114,10 @@ export function FaceStack({ agents, size = 26, max = 3, ring }: { agents: readon
   );
 }
 
-/** A channel's face: two of its agents, one over the other's corner; "#" when it has none. */
+/**
+ * A channel's face: two of its agents, one over the other's corner; "#" when it has none. Beside it is the channel's
+ * name and never theirs, so it says them.
+ */
 export function GroupFace({ agents, size = 52, working = false, ring }: { agents: readonly Agent[]; size?: number; working?: boolean; ring?: Color }) {
   const T = useTheme();
   const r = ring ?? T.bg;
@@ -133,25 +145,27 @@ export function GroupFace({ agents, size = 52, working = false, ring }: { agents
     );
   }
   return (
-    <View accessible accessibilityLabel={label} style={{ width: size, height: size }}>
+    <View {...drawingOf(label, agents.length > 0)} style={{ width: size, height: size }}>
       {inner}
       {working ? <WorkingRing corner={size * 0.4} size={size + 8} style={{ position: 'absolute', left: -4, top: -4 }} /> : null}
     </View>
   );
 }
 
-/** A person: their picture, or their initials on their color, the same color on every phone. */
-export function PersonFace({ person, size = 36 }: { person: Person | null | undefined; size?: number }) {
+/**
+ * A person: their picture, or their initials on their color, the same color on every phone.
+ * `alone` where their name isn't written beside it: a screen reader says it.
+ */
+export function PersonFace({ person, size = 36, alone = false }: { person: Person | null | undefined; size?: number; alone?: boolean }) {
   const words = (person?.name ?? '?').split(' ').filter((w) => w.length > 0);
   const initials = words.slice(0, 2).map((w) => w[0] ?? '').join('').toUpperCase() || '?';
   const tint = personTint(person?.id);
-  const label = person?.name ?? t('Alguém');
+  const said = drawingOf(person?.name ?? t('Alguém'), alone);
   const picture = pictureOf(person?.picture);
-  if (picture !== null) return <Image source={{ uri: picture }} contentFit="cover" accessible accessibilityLabel={label} style={{ width: size, height: size, borderRadius: size / 2 }} />;
+  if (picture !== null) return <Image source={{ uri: picture }} contentFit="cover" {...said} style={{ width: size, height: size, borderRadius: size / 2 }} />;
   return (
     <View
-      accessible
-      accessibilityLabel={label}
+      {...said}
       style={{ width: size, height: size, borderRadius: size / 2, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', backgroundImage: gradient(tint, alpha(tint, 0.75)) }}
     >
       <Text style={[display(Math.trunc(size * 0.4), 'bold'), { color: '#ffffff' }]}>{initials}</Text>

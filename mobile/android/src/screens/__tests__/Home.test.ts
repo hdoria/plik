@@ -1,0 +1,336 @@
+import { createElement } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { Servers } from "../../app/Servers";
+import { Http } from "../../core/Http";
+import type { HttpRequest, HttpResponse } from "../../core/Http";
+import type { Pairing } from "../../core/Pairing";
+import { Home } from "../Home";
+import { clearScreen, onScreen } from "./onScreen";
+import type { Piece } from "./onScreen";
+
+const phone = vi.hoisted(() => ({ arrived: null as string | null }));
+const named = vi.hoisted(
+  () =>
+    (...names: string[]): Record<string, string> =>
+      Object.fromEntries(names.map((name) => [name, name]))
+);
+vi.mock("react", async (original) => ({
+  ...(await original<object>()),
+  ...(await import("./onScreen")).hooks,
+}));
+vi.mock("react-native", () => {
+  const moves = () => ({ start: () => {}, stop: () => {} });
+  return {
+    ...named("ActivityIndicator", "Modal", "Pressable", "ScrollView"),
+    ...named("Text", "View"),
+    Animated: {
+      Value: class {
+        interpolate = () => 0;
+      },
+      View: "Animated.View",
+      spring: moves,
+      timing: moves,
+    },
+    AppState: {},
+    BackHandler: {},
+    Easing: { bezier: () => 0 },
+    Keyboard: {},
+    Linking: {},
+    PanResponder: {},
+    Platform: { OS: "android" },
+    useWindowDimensions: () => ({ height: 800, width: 400 }),
+  };
+});
+vi.mock("react-native-safe-area-context", () => ({
+  useSafeAreaInsets: () => ({ bottom: 0, top: 0 }),
+}));
+vi.mock("@react-native-async-storage/async-storage", () => ({
+  default: {
+    getItem: async () => await Promise.resolve(""),
+    setItem: async () => {
+      await Promise.resolve();
+    },
+  },
+}));
+vi.mock("expo-clipboard", () => ({}));
+vi.mock("../../app/Brand", () => ({ brand: {} }));
+vi.mock("../../app/Help", () => ({ Help: { whereToConnect: "" } }));
+vi.mock("../../app/Links", () => ({
+  Links: {
+    set arrived(url: string | null) {
+      phone.arrived = url;
+    },
+    debugPair: null,
+  },
+  useArrived: () => phone.arrived,
+}));
+vi.mock("../../app/Notifications", () => ({ useOpening: () => null }));
+vi.mock("../../app/Root", () => named("RootView"));
+vi.mock("../../app/Servers", () => ({
+  redeemErrorWords: () => "",
+  useServers: ({ list }: Servers) => list,
+}));
+vi.mock("../../ui/Components", () => named("AgentFace"));
+vi.mock("../../ui/Design", () => ({
+  ...named("BigButton", "Headline", "Icon", "IconTile", "QuietButton"),
+  ...named("SoftButton"),
+  Icons: {},
+}));
+vi.mock("../../ui/L10n", () => ({
+  t: (text: string, ...said: unknown[]) => [text, ...said].join("|"),
+}));
+vi.mock("../../ui/Theme", () => ({
+  alpha: () => "",
+  body: () => ({}),
+  display: () => ({}),
+  useTheme: () => ({}),
+}));
+vi.mock("../Join", () => named("InviteSheet"));
+vi.mock("../StartPieces", () => ({
+  ...named("ToucanOnBlob", "ToucanTile"),
+  pullUp: () => {},
+  reduceMotion: () => true,
+}));
+vi.mock("../StartScanner", () => named("StartScanner"));
+
+const CODE = "c".repeat(32);
+const linkTo = (host: string): string =>
+  `tucano://connect?url=${encodeURIComponent(`https://${host}`)}&code=${CODE}`;
+const LINK = linkTo("acme.example");
+const ADDRESS = "Conectar ao servidor em %@?|acme.example";
+const WARNING =
+  "Esse link dá acesso a um servidor: quem tem o link controla os agentes de lá. Conecte só se foi você quem criou esse servidor ou se confia em quem mandou.";
+const CALLS_ITSELF =
+  "O servidor diz que se chama “%@”. Quem cuida dele escolhe esse nome, então confira o endereço.|Acme Works";
+const WAIT = "Conectando ao seu servidor…";
+const BUTTONS = ["Cancelar", "Conectar"];
+
+const isIn = (piece: Piece, type: string): boolean =>
+  piece.within.some((around) => around.type === type);
+
+describe("a connection link from outside", () => {
+  let asked: HttpRequest[];
+  let answers: (response: Partial<HttpResponse>) => void;
+  let used: Pairing[];
+  let connected: () => void;
+  // The clock of a phone never goes back, as a new one for each test would.
+  let clock = 0;
+  const servers = {
+    add: async (link: Pairing) => {
+      used.push(link);
+      await new Promise<void>((resolve) => {
+        connected = resolve;
+      });
+      return { id: "acme" };
+    },
+    // One is open already, and its page is under the question.
+    list: [{ id: "home", originText: "https://home.example" }],
+    token: () => "p_key",
+  } as unknown as Servers;
+
+  const home = (): Piece[] => onScreen(createElement(Home, { servers }));
+  const inQuestion = (): Piece[] =>
+    home().filter((piece) => piece.type === "Text" && isIn(piece, "Modal"));
+  // What the person reads in the question over the screen, or nothing.
+  const question = (): string[] =>
+    inQuestion()
+      .map(({ props }) => String(props.children))
+      .filter((words) => !BUTTONS.includes(words));
+  const button = (title: string): (() => void) => {
+    const press = inQuestion()
+      .find(({ props }) => props.children === title)
+      ?.within.findLast(({ type }) => type === "Pressable")?.props.onPress;
+    if (press === undefined) {
+      throw new Error(`No ${title} on screen`);
+    }
+    return press;
+  };
+  // Whether the wait is over the screen, with nothing to tap under it.
+  const waits = (): boolean =>
+    home().some(
+      ({ props, within }) =>
+        props.children === WAIT &&
+        within.some(
+          (around) =>
+            (around.props as { pointerEvents?: string }).pointerEvents ===
+            "auto"
+        )
+    );
+  const settles = async (ms = 0): Promise<void> => {
+    home();
+    await vi.advanceTimersByTimeAsync(ms);
+    home();
+  };
+  const arrives = async (link: string): Promise<void> => {
+    phone.arrived = link;
+    await settles();
+  };
+  // A question takes no answer before there was time to read it.
+  const READING = 600;
+  const opens = async (link: string): Promise<void> => {
+    await arrives(link);
+    await settles(READING);
+  };
+  const says = (name: string, custom = true): void => {
+    answers({
+      status: 200,
+      text: JSON.stringify({ custom, name }),
+      type: "application/json",
+    });
+  };
+
+  beforeEach(async () => {
+    vi.stubGlobal("__DEV__", false);
+    vi.useFakeTimers();
+    clock += 60_000;
+    vi.advanceTimersByTime(clock);
+    clearScreen();
+    phone.arrived = null;
+    [asked, used] = [[], []];
+    Http.setDefault({
+      request: async (request) => {
+        asked.push(request);
+        return await new Promise<HttpResponse>((resolve) => {
+          answers = (response) => {
+            resolve({
+              bytes: new Uint8Array(),
+              status: 0,
+              text: "",
+              ...response,
+            });
+          };
+        });
+      },
+      stream: async () => await Promise.reject(new Error("No stream here")),
+    });
+    await settles();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    Http.setDefault(null);
+  });
+
+  it("asks nothing of its address before the yes, nor after a no", async () => {
+    await opens(LINK);
+    await settles(5000);
+    expect(question()).toStrictEqual([ADDRESS, WARNING]);
+    button("Cancelar")();
+    await settles(5000);
+    expect([question(), asked, used]).toStrictEqual([[], [], []]);
+  });
+
+  it("is not answered by a tap that comes just as it opens, and says so with no server to say it", async () => {
+    const IGNORED =
+      "Toque ignorado: a pergunta tinha acabado de aparecer. Confira e toque de novo.";
+    await arrives(LINK);
+    button("Conectar")();
+    await settles(150);
+    button("Cancelar")();
+    await settles();
+    expect(question()).toStrictEqual([ADDRESS, WARNING, IGNORED]);
+    expect([asked, used]).toStrictEqual([[], []]);
+    await settles(450);
+    button("Conectar")();
+    await settles();
+    expect([question(), asked.length]).toStrictEqual([[], 1]);
+  });
+
+  it("has the server's name in a second question, before its code is used", async () => {
+    await opens(LINK);
+    button("Conectar")();
+    await settles();
+    expect([question(), waits()]).toStrictEqual([[], true]);
+    says("Acme Works");
+    await settles(600);
+    expect(question()).toStrictEqual([ADDRESS, CALLS_ITSELF]);
+    expect(waits()).toBe(false);
+    expect(asked.map(({ url }) => url)).toStrictEqual([
+      "https://acme.example/brand.json",
+    ]);
+    expect(JSON.stringify(asked)).not.toContain(CODE);
+    expect(used).toStrictEqual([]);
+    await settles(READING);
+    button("Conectar")();
+    await settles();
+    expect([question(), waits()]).toStrictEqual([[], true]);
+    expect(used.map(({ code, origin }) => [origin, code])).toStrictEqual([
+      ["https://acme.example", CODE],
+    ]);
+    connected();
+    await settles();
+    expect(waits()).toBe(false);
+  });
+
+  it("connects after the first yes when there is no name to ask about", async () => {
+    await opens(LINK);
+    button("Conectar")();
+    await settles();
+    says("Plik", false);
+    await settles();
+    expect([question(), waits(), used.length]).toStrictEqual([[], true, 1]);
+  });
+
+  it("uses nothing after a no to the name, and can be opened again", async () => {
+    await opens(LINK);
+    button("Conectar")();
+    says("Acme Works");
+    await settles(600);
+    await settles(READING);
+    button("Cancelar")();
+    await settles(5000);
+    expect([question(), waits(), used]).toStrictEqual([[], false, []]);
+    await opens(LINK);
+    expect(question()).toStrictEqual([ADDRESS, WARNING]);
+    button("Conectar")();
+    await settles();
+    expect(asked).toHaveLength(2);
+  });
+
+  it("is not answered twice by a double tap", async () => {
+    await opens(LINK);
+    const yes = button("Conectar");
+    yes();
+    yes();
+    says("Acme Works");
+    for (let tenths = 0; tenths < 5; tenths += 1) {
+      await settles(100);
+      expect([question(), waits()]).toStrictEqual([[], true]);
+    }
+    await settles(100);
+    // One that the busy phone handles only now is still the first question's.
+    yes();
+    await settles();
+    expect(question()).toStrictEqual([ADDRESS, CALLS_ITSELF]);
+    expect([asked.length, used]).toStrictEqual([1, []]);
+  });
+
+  it("keeps its place when another one arrives", async () => {
+    await opens(LINK);
+    button("Conectar")();
+    await opens(linkTo("other.example"));
+    expect([question(), waits()]).toStrictEqual([[], true]);
+    says("Acme Works");
+    await settles(600);
+    await opens(linkTo("other.example"));
+    expect(question()).toStrictEqual([ADDRESS, CALLS_ITSELF]);
+    button("Conectar")();
+    await settles();
+    expect(used.map(({ origin }) => origin)).toStrictEqual([
+      "https://acme.example",
+    ]);
+  });
+
+  it("lets go of a service's way back after a no to the name", async () => {
+    await opens(LINK);
+    button("Conectar")();
+    says("Acme Works");
+    await settles(600);
+    await opens("popos://sign-in-return?from=nowhere");
+    expect(question()).toStrictEqual([ADDRESS, CALLS_ITSELF]);
+    button("Cancelar")();
+    await settles();
+    expect(question()).toContain("Não deu pra terminar a entrada");
+  });
+});

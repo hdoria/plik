@@ -208,9 +208,10 @@ function Hello() {
 
 // MARK: the team, in one line
 
-function TeamLine({ openConversation }: { openConversation: (id: string) => void }) {
+export function TeamLine({ openConversation }: { openConversation: (id: string) => void }) {
   const store = useStore()
   const T = useTheme()
+  const { fontScale } = useWindowDimensions()
   // Who's working first: they're the news.
   const team = [...store.team].sort((a, b) => Number(store.isWorking(b.id)) - Number(store.isWorking(a.id)))
   const busy = store.team.filter((a) => store.isWorking(a.id))
@@ -234,20 +235,22 @@ function TeamLine({ openConversation }: { openConversation: (id: string) => void
   }
 
   return (
-    <Pressable onPress={open} accessible accessibilityRole="button" accessibilityLabel={spoken} style={{ alignSelf: 'stretch', flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 4 }}>
+    <Pressable onPress={open} accessible accessibilityRole="button" accessibilityLabel={spoken} style={{ alignSelf: 'stretch', flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 14, rowGap: 8, paddingVertical: 4 }}>
       {/* the working ring */}
       <View style={{ paddingLeft: 4, flexDirection: 'row', gap: 8 }}>
         {team.slice(0, 4).map((a) => {
           const working = store.isWorking(a.id)
-          return <AgentFace key={a.id} agent={a} size={44} working={working} style={{ opacity: working ? 1 : 0.55 }} />
+          // The sentence is said in place of what is in the line, and names the first two who work.
+          return <AgentFace key={a.id} agent={a} size={44} working={working} alone={!busy.slice(0, 2).includes(a)} style={{ opacity: working ? 1 : 0.55 }} />
         })}
         {team.length > 4 ? (
-          <View style={{ width: 44, height: 44, backgroundColor: T.chip, borderRadius: 15, alignItems: 'center', justifyContent: 'center' }}>
+          <View style={{ minWidth: 44, minHeight: 44, paddingHorizontal: 4, backgroundColor: T.chip, borderRadius: 15, alignItems: 'center', justifyContent: 'center' }}>
             <Text style={[body(14, 'bold'), { color: T.text2 }]}>+{team.length - 4}</Text>
           </View>
         ) : null}
       </View>
-      <FadeOnChange id={sentence} style={{ flex: 1 }}>
+      {/* Larger letters need the room of a long word: without it beside the faces, the sentence goes under them. */}
+      <FadeOnChange id={sentence} style={{ flex: 1, minWidth: fontScale > 1 ? 80 * fontScale : 0 }}>
         <Text style={[body(14, 'normal', 19), { color: T.text2 }]}>{emphasized(sentence, T.text)}</Text>
       </FadeOnChange>
     </Pressable>
@@ -923,7 +926,7 @@ export function RoutineLine({ routine }: { routine: Routine }) {
   const T = useTheme()
   return (
     <View style={{ alignSelf: 'stretch', padding: 12, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-      <AgentFace agent={store.agent(routine.agentId)} size={32} />
+      <AgentFace agent={store.agent(routine.agentId)} size={32} alone />
       <View style={{ flex: 1, gap: 2 }}>
         <Text numberOfLines={1} ellipsizeMode="tail" style={[body(15, 'semibold'), { color: T.text }]}>
           {routine.name}

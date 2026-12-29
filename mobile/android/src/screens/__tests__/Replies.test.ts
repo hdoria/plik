@@ -3,14 +3,14 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { type JSON as Json, Message } from '../../core/Models'
 import { AgentReply } from '../../core/Replies'
 import { followsFinger } from '../../ui/Standing'
-import { NoNews, ReplyAttempts } from '../Replies'
+import { GoingReplies, NoNews, ReplyAttempts } from '../Replies'
 import { clearScreen, onScreen } from './onScreen'
 
 const { phone } = vi.hoisted(() => ({ phone: { store: {} as Record<string, unknown> } }))
 vi.mock('react', async (original) => ({ ...(await original<object>()), ...(await import('./onScreen')).hooks }))
 vi.mock('react-native', () => ({ Pressable: 'Pressable', ScrollView: 'ScrollView', Text: 'Text', View: 'View' }))
 vi.mock('../../app/Nav', () => ({ Route: {} }))
-vi.mock('../../app/Store', () => ({ Refusal: class {}, useStore: () => phone.store, useStoreRef: () => phone.store }))
+vi.mock('../../app/Store', () => ({ Refusal: class {}, useLive: () => '', useStore: () => phone.store, useStoreRef: () => phone.store }))
 vi.mock('../../ui/Components', () => ({ AgentFace: 'AgentFace' }))
 vi.mock('../../ui/Design', () => ({ Field: 'Field', Icon: 'Icon', Icons: {}, PillButton: 'PillButton', WorkingDots: 'WorkingDots' }))
 vi.mock('../../ui/L10n', () => ({ t: (x: string, ...args: unknown[]) => args.reduce<string>((out, arg) => out.replace('%@', String(arg)), x) }))
@@ -40,8 +40,9 @@ describe('a reply the server cancelled', () => {
   })
 })
 
+const IGNORED = ['Toque ignorado: o cartão tinha acabado de aparecer ou de mudar de lugar. Confira e toque de novo.', false, true]
+
 describe('the line of a reply that failed', () => {
-  const IGNORED = ['Toque ignorado: o cartão tinha acabado de aparecer ou de mudar de lugar. Confira e toque de novo.', false, true]
   let now: number
   let tries: AgentReply[]
   let over: AgentReply | null
@@ -116,6 +117,122 @@ describe('the line of a reply that failed', () => {
     now += 100
     dismiss(1)
     expect([left(), told]).toEqual([['Ana', 'Beto'], [IGNORED]])
+  })
+})
+
+describe('Stop, on each reply on its way', () => {
+  let now: number
+  let going: AgentReply[]
+  let asked: string[]
+  let told: unknown[]
+  /** Whether the server stops what it is asked to. */
+  let stops: boolean
+  const reply = (id: string, more: Record<string, Json> = {}): AgentReply => AgentReply.decode({ id, agentId: id, conversationId: 'c', requestId: 'm', status: 'running', ...more })
+  const buttons = () => onScreen(h(GoingReplies, { conversationId: 'c', threadRootId: null })).filter((p) => p.props.title === 'Parar')
+  /** Taps the Stop at this place, from the top, and the server answers at once. */
+  const stop = async (place: number, held = 0): Promise<void> => {
+    buttons()
+    followsFinger.onTouchStartCapture({ nativeEvent: { timestamp: now } })
+    now += held
+    const button = buttons()[place]!
+    expect(button.props.enabled).toBe(true)
+    button.props.onClick!()
+    followsFinger.onTouchEnd()
+    await vi.waitFor(() => expect(buttons().every((p) => p.props.enabled)).toBe(true))
+  }
+
+  beforeEach(() => {
+    now = 10_000
+    going = [reply('Ana'), reply('Beto')]
+    asked = []
+    told = []
+    stops = true
+    vi.spyOn(performance, 'now').mockImplementation(() => now)
+    phone.store = {
+      agent: (id: string) => ({ name: id }), conversation: () => null, goingReplies: () => going, live: () => null, serves: () => true,
+      launch: (run: () => Promise<void>) => void run(),
+      stopReply: async ({ id }: AgentReply) => {
+        asked.push(id)
+        if (stops) going = going.filter((r) => r.id !== id)
+      },
+      tell: (...said: unknown[]) => void told.push(said),
+    }
+  })
+  afterEach(() => {
+    followsFinger.onTouchEnd()
+    vi.restoreAllMocks()
+  })
+
+  test.each([
+    ['the one below came up', 0, 'Ana', 'Beto'],
+    ['the one above came down', 1, 'Beto', 'Ana'],
+  ])('the second tap of a double one does not stop the reply that took the place of the first: %s', async (_, place, first, next) => {
+    await stop(place)
+    now += 200
+    await stop(0)
+    expect([asked, told]).toEqual([[first], [IGNORED]])
+    now += 400
+    await stop(0)
+    expect([asked, told]).toEqual([[first, next], [IGNORED]])
+  })
+
+  test('nor the one that has just begun and came to that place, with the first still there', async () => {
+    stops = false
+    going = [reply('Ana')]
+    await stop(0)
+    now += 200
+    going = [reply('Ana'), reply('Beto')]
+    await stop(1)
+    expect([asked, told]).toEqual([['Ana'], [IGNORED]])
+  })
+
+  test('nor when the app gets to it much later', async () => {
+    await stop(0)
+    now += 200
+    await stop(0, 900)
+    expect([asked, told]).toEqual([['Ana'], [IGNORED]])
+  })
+
+  test('a quick tap on each stops both while both are on screen', async () => {
+    stops = false
+    await stop(0)
+    now += 200
+    await stop(1)
+    expect([asked, told]).toEqual([['Ana', 'Beto'], []])
+  })
+
+  test('a screen reader, which has no finger, stops each with a tap of its own', () => {
+    for (const _ of ['Ana', 'Beto']) {
+      now += 600
+      followsFinger.onClickCapture()
+      buttons()[0]!.props.onClick!()
+    }
+    expect([asked, told]).toEqual([['Ana', 'Beto'], []])
+  })
+
+  test('one that did not stop is asked again at once', async () => {
+    stops = false
+    await stop(0)
+    now += 100
+    await stop(0)
+    expect([asked, told]).toEqual([['Ana', 'Ana'], []])
+  })
+
+  // The list changes with nobody touching it, and whoever is in a hurry is heard.
+  test.each([
+    ['its agent was picked', () => { going = [reply('Ana', { picked: 'choosing' })] }, () => { going = [reply('Ana', { picked: 'auto' })] }, 0, 'Ana'],
+    ['it began', () => { going = [] }, () => { going = [reply('Ana')] }, 0, 'Ana'],
+    ['another began', () => { going = [reply('Ana')] }, () => { going = [reply('Ana'), reply('Beto')] }, 1, 'Beto'],
+    ['another ended', () => {}, () => { going = [reply('Beto')] }, 0, 'Beto'],
+  ])('it stops right after %s', async (_, before, after, place, id) => {
+    before()
+    buttons()
+    now += 5000
+    after()
+    buttons()
+    now += 50
+    await stop(place)
+    expect([asked, told]).toEqual([[id], []])
   })
 })
 

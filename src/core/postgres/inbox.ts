@@ -18,6 +18,7 @@ import { agentQuestions, agentReplies, agents, conversationPeople, conversations
 import type { Carriers } from './proposal-approval'
 import { foldersOf, heldBack, proposalOfRow } from './tool-approvals'
 import { transaction } from './transaction'
+import { wikiForYou } from './wiki-waiting'
 
 const recentJoin = (issuer: string, now: number) => and(
   eq(invites.createdBy, issuer), between(invites.usedAt, now - NOTICE_MS, now), not(invites.joinedNoticeSeen)
@@ -58,6 +59,7 @@ export async function inboxFor(pool: Pool, docs: Pick<PostgresDocuments, 'waitin
     Object.assign(inbox, await noticesFor(c, me))
     Object.assign(inbox, await limitsForYou(c, { admin, id }, now))
     Object.assign(inbox, await roomForYou(c, { admin, id }))
+    Object.assign(inbox, await wikiForYou(c, { admin }))
     const ids = [...questions, ...proposals].map((q) => q.replyId)
     if (!ids.length) return { inbox, admin }
 

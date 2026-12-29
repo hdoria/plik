@@ -7,6 +7,7 @@ import type { Conversation } from "../../../shared/types";
 import { useAgentsOff } from "../agents-off";
 import { useMine } from "../call-room";
 import { isIn, isRung, offersCalls, useCallIn } from "../calls";
+import { useEnterLetGo } from "../enter-let-go";
 import { initials, openDialog, personName, useStore } from "../store";
 import { useAgentOf } from "./CallAgent";
 import { PersonAvatar } from "./PersonPicture";
@@ -15,6 +16,39 @@ import { Icon } from "./ui";
 import "../calls.css";
 
 const FACES = 4;
+
+// Opens the window before a call, which asks for the camera at once when it was
+// left on (CallPreview.tsx). The desktop app may answer that with a question of
+// its own, the no already chosen (askForCamera, src/main/server-media.ts), so
+// Enter opens it as the key is let go.
+const OpenCall = ({
+  children,
+  className,
+  conversationId,
+  title,
+}: {
+  children: ReactNode;
+  className: string;
+  conversationId: string;
+  title?: string;
+}): ReactNode => {
+  // Here, and not in what draws it, which stays when the button goes: the Enter
+  // that was down is then of no other button.
+  const enter = useEnterLetGo();
+  return (
+    <button
+      {...enter}
+      className={className}
+      onClick={() => {
+        openDialog({ id: conversationId, kind: "call" });
+      }}
+      title={title}
+      type="button"
+    >
+      {children}
+    </button>
+  );
+};
 
 export const CallButton = ({
   conversation,
@@ -35,17 +69,14 @@ export const CallButton = ({
   return call !== undefined ||
     (kind === "dm" && !answers) ||
     !offersCalls(conversation) ? null : (
-    <button
+    <OpenCall
       className="btn btn--ghost topbar__call"
-      onClick={() => {
-        openDialog({ id, kind: "call" });
-      }}
+      conversationId={id}
       title={title}
-      type="button"
     >
       <Icon name={toOne ? "call" : "camera"} size={14} />{" "}
       {toOne ? L("ui.calls.call") : L("ui.calls.meeting")}
-    </button>
+    </OpenCall>
   );
 };
 
@@ -86,15 +117,12 @@ export const CallCard = ({
               )}
         </span>
       </span>
-      <button
+      <OpenCall
         className="btn btn--primary btn--sm"
-        onClick={() => {
-          openDialog({ id: conversationId, kind: "call" });
-        }}
-        type="button"
+        conversationId={conversationId}
       >
         {mineElsewhere ? L("ui.calls.enterHere") : L("ui.calls.enter")}
-      </button>
+      </OpenCall>
     </section>
   );
 };

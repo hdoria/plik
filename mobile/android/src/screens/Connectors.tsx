@@ -31,7 +31,7 @@ import {
 import type { JSON } from '../core/Models';
 import catalogJson from '../generated/connector-catalog.json';
 import { Icon, Icons, Pill } from '../ui/Design';
-import { Confirm, Screen, Sheet } from '../ui/Scaffolds';
+import { Confirm, Screen, Sheet, WholeTitle } from '../ui/Scaffolds';
 import { alpha, body, display, Theme, useTheme, type Color, type Palette } from '../ui/Theme';
 import { L10n, t } from '../ui/L10n';
 import {
@@ -466,6 +466,7 @@ export function ServiceSheet({ again, onDismiss }: { again?: Connection; onDismi
         <Catalog onPick={start} />
       ) : (
         <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 24 }}>
+          <WholeTitle style={{ paddingBottom: 12 }} />
           {waited !== null && wait !== null ? (
             <SignInStep page={waited.page} wait={wait} unopened={form.unopened} onOpen={(page) => void show(page)} onAgain={() => start(target)} />
           ) : (

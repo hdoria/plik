@@ -78,6 +78,7 @@ struct AgentEditor: View {
     var body: some View {
         NavigationStack {
             Form {
+                WholeTitle()
                 Group {
                     look
                     Section {
@@ -140,8 +141,7 @@ struct AgentEditor: View {
                 .disabled(busy) // not the form, which still scrolls
             }
             .scrollContentBackground(.hidden).background(Theme.bg)
-            .navigationTitle(existing.map { String(localized: "Editar \($0.name)") } ?? String(localized: "Novo agente"))
-            .navigationBarTitleDisplayMode(.inline)
+            .formTitle(existing.map { String(localized: "Editar \($0.name)") } ?? String(localized: "Novo agente"))
             .discardGuard(dirty: was != nil && (f != was || asked != job), busy: busy)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { SavingButton(existing == nil ? "Criar" : "Salvar", busy: busy, disabled: !canSave) { Task { await save() } } }

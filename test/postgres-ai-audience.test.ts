@@ -49,6 +49,7 @@ import { PostgresChatPages } from "../src/server/postgres-chat";
 import type { PostgresMethod } from "../src/server/postgres-chat";
 import { servePeople } from "../src/server/postgres-people";
 import { AdministrationRefusal } from "../src/shared/administration";
+import { DRAFT_JOB } from "../src/shared/agent-draft";
 import type {
   AiAccount,
   AiAudience,
@@ -120,6 +121,8 @@ const LIMITS = {
   person: ["core.ai.personLimit", "core.agentNotes.personLimit"],
 } as const;
 const DRAFTED = "Answers about leave";
+const WRITTEN = '{"role":"Helper","instructions":"Help."}';
+const HELPER = { access: [], instructions: "Help.", role: "Helper" };
 
 // In the place of the providers' programs: every sign-in works at once, and while
 // `holding`, an answer waits for `release` or for its end.
@@ -631,24 +634,180 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         refusal(drafts.draft(owner, { job: DRAFTED }))
       ).resolves.toBe(L("core.agentDrafts.failed"));
 
-      // One at a time for each person, through the provider they chose.
-      programs.text = '{"role":"Helper","instructions":"Help."}';
-      programs.holding = true;
-      const first = drafts.draft(owner, { ai: through(picked), job: DRAFTED });
+      // Through the provider they chose.
+      programs.text = WRITTEN;
       await expect(
-        refusal(drafts.draft(owner, { job: DRAFTED }))
-      ).resolves.toBe(L("core.agentDrafts.busy"));
-      await vi.waitFor(() => {
-        expect(programs.asked).toStrictEqual([standing, picked]);
-      });
-      programs.release();
-      await expect(first).resolves.toStrictEqual({
-        access: [],
-        instructions: "Help.",
-        role: "Helper",
-      });
+        drafts.draft(owner, { ai: through(picked), job: DRAFTED })
+      ).resolves.toStrictEqual(HELPER);
+      expect(programs.asked).toStrictEqual([standing, picked]);
       await expect(agentIds()).resolves.toStrictEqual(before);
     }, 60_000);
+
+    const drafting = async () => {
+      const s = await server();
+      await s.connect("everyone", owner, "Claude Pomar");
+      programs.text = WRITTEN;
+      programs.holding = true;
+      const drafts = new AgentDrafts(s.pool, s.ai);
+      return {
+        ai: s.ai,
+        ask: async (person: string, p: { ai?: AiChoice; job?: string } = {}) =>
+          await drafts.draft(person, { job: DRAFTED, ...p }),
+      };
+    };
+    const reached = async (calls: number): Promise<void> => {
+      await vi.waitFor(() => {
+        expect(programs.asked).toHaveLength(calls);
+      });
+    };
+
+    describe("a draft asked for while another is written", () => {
+      const replaced = L("core.agentDrafts.replaced");
+      // Lets in what waits, also after a test that failed halfway.
+      let letIn: (() => void) | undefined;
+      afterEach(() => {
+        letIn?.();
+        programs.release();
+      });
+
+      it("takes the place of the person's own, which ends at once and counts once", async () => {
+        const { ask } = await drafting();
+        await sql.query(
+          "DELETE FROM ai_usage; DELETE FROM ai_months; DELETE FROM ai_person_months"
+        );
+        const first = refusal(ask(owner));
+        await reached(1);
+        const second = refusal(ask(owner));
+        await expect(first).resolves.toBe(replaced);
+        expect(programs.ended).toBe(1);
+        await reached(2);
+        // The first one's end left the second in its place: a third finds it.
+        const third = ask(owner);
+        await expect(second).resolves.toBe(replaced);
+        expect(programs.ended).toBe(2);
+        await reached(3);
+        programs.release();
+        await expect(third).resolves.toStrictEqual(HELPER);
+        // Only the last one's words went to the model.
+        expect(programs.sent).toHaveLength(1);
+
+        await vi.waitFor(async () => {
+          const { rows } = await sql.query(
+            "SELECT person_id, purpose, status FROM ai_usage ORDER BY status"
+          );
+          const use = { person_id: owner, purpose: "agent-draft" };
+          expect(rows).toStrictEqual([
+            { ...use, status: "failed" },
+            { ...use, status: "failed" },
+            { ...use, status: "ok" },
+          ]);
+        });
+        // Nothing stays held for the two that never went: one more call alone
+        // counts for as much as the three did.
+        const months = async () => {
+          const { rows } = await sql.query<{ going: number; tokens: number }>(
+            `SELECT going::int, tokens::int FROM ai_months
+              UNION ALL SELECT going::int, tokens::int FROM ai_person_months`
+          );
+          return rows;
+        };
+        const [all, own] = await months();
+        expect(all?.tokens).toBeGreaterThan(0);
+        expect(own).toStrictEqual(all);
+        await ask(owner);
+        const both = { going: 0, tokens: 2 * (all?.tokens ?? 0) };
+        await expect(months()).resolves.toStrictEqual([both, both]);
+      }, 60_000);
+
+      it("wins over the one asked for before it, whichever is let in first", async () => {
+        const { ai, ask } = await drafting();
+        // The first is still being let in when the second is written.
+        const late = new Promise<void>((resolve) => {
+          letIn = resolve;
+        });
+        const chosen = ai.resolve.bind(ai);
+        const letting = vi
+          .spyOn(ai, "resolve")
+          .mockImplementationOnce(async (...asks) => {
+            await late;
+            return await chosen(...asks);
+          });
+        const first = refusal(ask(owner));
+        // Or the second could get there before it, and be the one that waits.
+        await vi.waitFor(() => {
+          expect(letting).toHaveBeenCalledOnce();
+        });
+        const second = ask(owner);
+        await reached(1);
+        letIn?.();
+        await expect(first).resolves.toBe(replaced);
+        expect(programs.asked).toHaveLength(1);
+        expect(programs.ended).toBe(0);
+        programs.release();
+        await expect(second).resolves.toStrictEqual(HELPER);
+      }, 60_000);
+
+      it("leaves another person's alone", async () => {
+        const { ask } = await drafting();
+        const theirs = ask(ana);
+        await reached(1);
+        const own = ask(owner);
+        await reached(2);
+        programs.release();
+        await expect(Promise.all([theirs, own])).resolves.toStrictEqual([
+          HELPER,
+          HELPER,
+        ]);
+        expect(programs.ended).toBe(0);
+      }, 60_000);
+
+      it("leaves the person's own alone when it is refused itself", async () => {
+        const { ask } = await drafting();
+        const first = ask(ana);
+        await reached(1);
+        await expect(refusal(ask(ana, { job: "HR" }))).resolves.toBe(
+          L("core.agentDrafts.short")
+        );
+        const said = await Promise.all([
+          refusal(ask(ana, { job: "x".repeat(DRAFT_JOB.max + 1) })),
+          refusal(ask(ana, { ai: through("nobody's") })),
+        ]);
+        expect(said).not.toContain("ok");
+        expect(said).not.toContain(replaced);
+        expect(programs.ended).toBe(0);
+        programs.release();
+        await expect(first).resolves.toStrictEqual(HELPER);
+      }, 60_000);
+
+      it("is refused as ever to who lost access, and ends nothing", async () => {
+        const { ask } = await drafting();
+        const never = await refusal(ask(member));
+        const first = refusal(ask(ana));
+        await reached(1);
+        await sql.query("UPDATE people SET role = 'member' WHERE id = $1", [
+          ana,
+        ]);
+        await expect(refusal(ask(ana))).resolves.toBe(never);
+        expect(programs.ended).toBe(0);
+        programs.release();
+        await expect(first).resolves.not.toBe(replaced);
+        expect(programs.sent).toStrictEqual([]);
+      }, 60_000);
+
+      it("says so when the AI fails it, and the next one is written", async () => {
+        const { ask } = await drafting();
+        const first = refusal(ask(owner));
+        await reached(1);
+        programs.text = "No.";
+        const second = refusal(ask(owner));
+        await reached(2);
+        programs.release();
+        await expect(first).resolves.toBe(replaced);
+        await expect(second).resolves.toBe(L("core.agentDrafts.failed"));
+        programs.text = WRITTEN;
+        await expect(ask(owner)).resolves.toStrictEqual(HELPER);
+      }, 60_000);
+    });
 
     it("sends no description of who stopped managing agents meanwhile", async () => {
       const s = await server();

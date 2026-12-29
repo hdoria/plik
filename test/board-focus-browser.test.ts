@@ -1,7 +1,8 @@
-// The title of a board, one's own or a team's, laid out in a real browser and in the app itself
-// (test/fixtures/open-document.ts): in focus it is whole, clear of the buttons in the corner and, on a Mac, of the
-// window's own, and out of focus and on a phone it stays where it was. Playwright's Chromium when this machine has it,
-// otherwise the Chrome installed; with neither, skipped.
+// The top of a board, one's own or a team's, laid out in a real browser and in the app itself
+// (test/fixtures/open-document.ts): in focus its title is whole, clear of the buttons in the corner and, on a Mac, of
+// the window's own, and there the room above it moves the window, without a press of anybody's lost to it. Out of focus
+// and on a phone it stays where it was. Playwright's Chromium when this machine has it, otherwise the Chrome
+// installed; with neither, skipped.
 import { existsSync } from "node:fs";
 
 import { chromium } from "playwright";
@@ -10,6 +11,9 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { L, setLang } from "../src/shared/lang";
 import { FIXTURE_PAGE, fixturePage, untilReady } from "./helpers/fixture-page";
+import { untilStill } from "./helpers/still-page";
+import { lost, moving, onMac, over, settled } from "./helpers/window-strips";
+import type { Point } from "./helpers/window-strips";
 
 const LONG = "Relacionamento com os clientes de atendimento e suporte loja";
 const BOARDS = [
@@ -58,33 +62,18 @@ const visit = async (
       await page.goto(`${FIXTURE_PAGE}?${query.toString()}#/${at}`);
       await page.locator(".bd").getByText("Medir").waitFor();
     });
+    // The page comes up from 4 px below its place.
+    await untilStill(page);
     await check(page);
     expect(errors).toStrictEqual([]);
   } finally {
     await page.close();
   }
 };
-// Focus, with its two buttons already where they stay in the corner.
+// Focus, with its two buttons in the corner.
 const focusOn = async (page: Page): Promise<void> => {
   await page.keyboard.press("ControlOrMeta+Shift+F");
-  const corner = page.locator(".desk-corner");
-  await corner.waitFor();
-  await corner.evaluate(async (held) => {
-    await Promise.all(
-      held.getAnimations().map(async ({ finished }) => await finished)
-    );
-  });
-};
-// A Mac's window, with its own buttons where the app puts them over a page (buttonsInPage, src/main/servers.ts).
-const onMac = async (page: Page): Promise<void> => {
-  await page.evaluate(() => {
-    document.documentElement.dataset.os = "mac";
-    const buttons = document.createElement("div");
-    buttons.className = "window-buttons";
-    buttons.style.cssText =
-      "position: fixed; left: 16px; top: 23px; width: 60px; height: 14px; z-index: 99";
-    document.body.append(buttons);
-  });
+  await settled(page.locator(".desk-corner"));
 };
 // What takes a part of the title away at each width: something over it, looked for all over it, or no room for it.
 const hidden = async (page: Page): Promise<string[]> => {
@@ -129,21 +118,29 @@ const tops = async (page: Page, widths: number[]): Promise<number[]> => {
   }
   return found;
 };
+// The room above the title, from beside the corner's buttons to the other side.
+const above = async (page: Page): Promise<Point[]> => {
+  const { width, x } = (await page.locator(".desk-corner").boundingBox())!;
+  const points: Point[] = [];
+  for (let at = x + width + 8; at < page.viewportSize()!.width; at += 40) {
+    points.push([at, 1], [at, 25], [at, 49]);
+  }
+  return points;
+};
+beforeAll(async () => {
+  setLang("en");
+  serve = await fixturePage(
+    "test/fixtures/open-document.ts",
+    (code) =>
+      `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><div id="root"></div>${code}</body></html>`
+  );
+});
+
+afterAll(async () => {
+  await browser?.close();
+});
 
 describe.skipIf(!browser)("the title of a board in focus", () => {
-  beforeAll(async () => {
-    setLang("en");
-    serve = await fixturePage(
-      "test/fixtures/open-document.ts",
-      (code) =>
-        `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><div id="root"></div>${code}</body></html>`
-    );
-  });
-
-  afterAll(async () => {
-    await browser?.close();
-  });
-
   it.each(BOARDS)("is whole, on %s", async (_, at, team) => {
     await visit(at, team, async (page) => {
       await focusOn(page);
@@ -189,4 +186,139 @@ describe.skipIf(!browser)("the title of a board in focus", () => {
       });
     }
   );
+});
+
+describe.skipIf(!browser)("the window of the Mac app over a board", () => {
+  it.each(BOARDS)(
+    "moves in focus by the room above the title, on %s",
+    async (_, at, team) => {
+      await visit(at, team, async (page) => {
+        await onMac(page);
+        await focusOn(page);
+        for (const width of WIDTHS) {
+          // oxlint-disable-next-line no-await-in-loop -- one width at a time
+          await page.setViewportSize({ height: 800, width });
+          // oxlint-disable-next-line no-await-in-loop -- one width at a time
+          const points = await above(page);
+          // oxlint-disable-next-line no-await-in-loop -- one width at a time
+          await expect(moving(page, points)).resolves.toStrictEqual(
+            points.map(String)
+          );
+          // oxlint-disable-next-line no-await-in-loop -- one width at a time
+          await expect(lost(page, ".main")).resolves.toStrictEqual([]);
+        }
+      });
+    }
+  );
+
+  it.each(BOARDS)(
+    "moves by nothing in it in a browser, on a phone or out of focus, on %s",
+    async (_, at, team) => {
+      await visit(at, team, async (page) => {
+        const strips = async (): Promise<number> =>
+          await page.locator(".main *").evaluateAll(
+            (parts) =>
+              parts.filter((part) => {
+                const { height, width } = part.getBoundingClientRect();
+                const style = getComputedStyle(part);
+                return (
+                  height * width > 0 &&
+                  style.getPropertyValue("-webkit-app-region") === "drag"
+                );
+              }).length
+          );
+        await focusOn(page);
+        await expect(strips()).resolves.toBe(0);
+        await onMac(page);
+        await expect(strips()).resolves.toBe(1);
+        await page.setViewportSize({ height: 800, width: 760 });
+        await expect(strips()).resolves.toBe(0);
+        await page.setViewportSize({ height: 800, width: 1280 });
+        await page.keyboard.press("ControlOrMeta+Shift+F");
+        await page.locator(".desk-corner").waitFor({ state: "detached" });
+        await expect(strips()).resolves.toBe(0);
+      });
+    }
+  );
+
+  it.each(BOARDS.slice(0, 2))(
+    "leaves an open card its presses, on %s",
+    async (_, at, team) => {
+      await visit(at, team, async (page) => {
+        await onMac(page);
+        await focusOn(page);
+        const points = await above(page);
+        await page.locator(".bd").getByText("Medir").click();
+        const card = page.locator(".bd-side");
+        await settled(card);
+        await expect(moving(page, await over(card))).resolves.toStrictEqual([]);
+        // Around one's own card the window still moves. Around a team's, a press anywhere closes the card.
+        const { width, x, y } = (await card.boundingBox())!;
+        const around = points.filter(
+          ([along, down]) => along < x || along >= x + width || down < y
+        );
+        expect(around).not.toStrictEqual(points);
+        await expect(moving(page, points)).resolves.toStrictEqual(
+          team === "" ? around.map(String) : []
+        );
+        await card.getByRole("button", { name: L("ui.board.close") }).click();
+        await card.waitFor({ state: "detached" });
+        await expect(moving(page, points)).resolves.toStrictEqual(
+          points.map(String)
+        );
+      });
+    }
+  );
+
+  it("leaves its presses to the sidebar, at a look at it, and to what closes it", async () => {
+    await visit("board", "", async (page) => {
+      await onMac(page);
+      await focusOn(page);
+      const points = await above(page);
+      await page
+        .locator(".desk-corner")
+        .getByRole("button", { name: L("ui.desktop.expand") })
+        .click();
+      await page.locator(".app.is-peeking").waitFor();
+      await expect(lost(page, ".sidebar")).resolves.toStrictEqual([]);
+      const { width, x } = (await page.locator(".sidebar").boundingBox())!;
+      const beside = points.filter(([along]) => along > x + width);
+      expect(beside).not.toStrictEqual([]);
+      await expect(moving(page, beside)).resolves.toStrictEqual([]);
+    });
+  });
+
+  it("leaves its presses to a dialog that opens over it, and still moves around it", async () => {
+    await visit("board", "", async (page) => {
+      await onMac(page);
+      await focusOn(page);
+      // Zoomed in: here the dialog comes up over the strip.
+      await page.setViewportSize({ height: 300, width: 800 });
+      const points = await above(page);
+      await page.keyboard.press("ControlOrMeta+K");
+      const card = page.locator(".modal > *");
+      await settled(card);
+      await expect(moving(page, await over(card))).resolves.toStrictEqual([]);
+      const { width, x, y } = (await card.boundingBox())!;
+      const around = points.filter(
+        ([along, down]) => along < x || along >= x + width || down < y
+      );
+      expect(around).not.toStrictEqual(points);
+      await expect(moving(page, points)).resolves.toStrictEqual(
+        around.map(String)
+      );
+    });
+  });
+
+  it("moves by nothing in it under the page of a server", async () => {
+    await visit("board", "", async (page) => {
+      await onMac(page);
+      await focusOn(page);
+      const points = await above(page);
+      await page.evaluate(() => {
+        document.documentElement.dataset.server = "";
+      });
+      await expect(moving(page, points)).resolves.toStrictEqual([]);
+    });
+  });
 });

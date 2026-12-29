@@ -509,6 +509,8 @@ export const NEEDS: Record<Method, Need> = {
   agentDesk: 'anyone',
   openDesk: 'anyone',
   changeDesk: 'anyone',
+  eraseDesk: 'anyone',
+  desksTaken: 'anyone',
   addRunner: 'anyone',
   checkRunner: 'anyone',
   removeRunner: 'anyone',

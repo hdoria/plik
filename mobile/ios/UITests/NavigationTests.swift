@@ -30,9 +30,11 @@ final class NavigationTests: XCTestCase {
     private func button(_ label: String) -> XCUIElement { shown(app.buttons.matching(identifier: label)) }
     private var field: XCUIElement { shown(app.descendants(matching: .any).matching(identifier: "composer")) }
 
-    /// A conversation in the list, by its title ("<faces>, <title>, <when>, <last line>").
+    /// A conversation in the list, by its title: an agent's starts with it ("<title>, <when>, <last line>"), and a channel's
+    /// has who is in it before ("<faces>, # <title>, <when>, <last line>").
     private func row(_ title: String) -> XCUIElement {
-        shown(app.buttons.matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS ' de '", ", \(title), ")), timeout: 3)
+        let titled = title.hasPrefix("#") ? "label CONTAINS %@" : "label BEGINSWITH %@ AND NOT label CONTAINS ', # '"
+        return shown(app.buttons.matching(NSPredicate(format: titled + " AND label CONTAINS ' de '", "\(title), ")), timeout: 3)
     }
 
     private func clear(_ e: XCUIElement) {
@@ -117,7 +119,7 @@ final class NavigationTests: XCTestCase {
 
     func testTabBarOnPushedScreensAndBackToTop() {
         tab("Time").tap()
-        let vera = shown(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Vera, Vera,'")))
+        let vera = shown(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Vera, '")))
         XCTAssertTrue(vera.waitForExistence(timeout: 10))
         vera.tap()
         let talk = shown(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Conversar'")), timeout: 5)
@@ -130,7 +132,7 @@ final class NavigationTests: XCTestCase {
 
     func testAgentAndConversationDontStackUp() {
         tab("Time").tap()
-        let vera = shown(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Vera, Vera,'")))
+        let vera = shown(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Vera, '")))
         XCTAssertTrue(vera.waitForExistence(timeout: 10))
         vera.tap()
         // Agent → Conversar → the header (agent) → Conversar → header: still two deep.

@@ -5,7 +5,6 @@
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { readFileSync } from "node:fs";
-import { createServer } from "node:http";
 import path from "node:path";
 import type { Duplex } from "node:stream";
 import { text as allOf } from "node:stream/consumers";
@@ -13,13 +12,11 @@ import { text as allOf } from "node:stream/consumers";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import type { Reach, RunnerLine } from "../src/core/runners/line.ts";
-import { Runners } from "../src/core/runners/runners.ts";
 import { LIVE } from "../src/runner/live.ts";
 import { BOX_LIMITS } from "../src/runner/protocol.ts";
 import { UNNAMED } from "../src/runner/serve.ts";
-import { answerRunner } from "../src/server/runner-door.ts";
-import { RunnerLive } from "../src/server/runner-live.ts";
 import { pathsFor, RUN_LIMITS } from "../src/shared/agent-computer-tools";
+import { runnerServer } from "./helpers/runner-server.ts";
 
 const REPO = path.join(import.meta.dirname, "..");
 const PROJECT = `popos-runner-proof-${process.pid}`;
@@ -455,32 +452,9 @@ const served = async (
   refused = NAMED,
   files: readonly string[] = []
 ): Promise<void> => {
-  const key = `popos-runner-${"a".repeat(43)}`;
-  const runners = new Runners();
-  const runnerOf = async (tried: string): Promise<string | undefined> =>
-    await Promise.resolve(tried === key ? "runner" : undefined);
-  const server = createServer((req, res) => {
-    const at = new URL(req.url ?? "/", "http://x");
-    void answerRunner({ runnerOf, runners }, req, res, at);
-  });
-  const live = new RunnerLive({ runnerOf, runners });
-  server.on("upgrade", (req, socket, head) => {
-    live.upgrade(req, socket, head);
-  });
-  server.listen(0, "0.0.0.0");
-  await once(server, "listening");
-  const at = server.address();
-  const port = typeof at === "object" ? at?.port : undefined;
-  const env = {
-    POPOS_REFUSED_ADDRESSES: refused,
-    POPOS_RUNNER_KEY: key,
-    POPOS_SERVER_URL: `http://host.docker.internal:${port}`,
-  };
-  // Docker on Linux has no such name until it is given one.
-  const named =
-    process.platform === "linux"
-      ? ["--file", "test/fixtures/runner-host.yaml"]
-      : [];
+  const server = await runnerServer();
+  const { line } = server;
+  const env = { ...server.env, POPOS_REFUSED_ADDRESSES: refused };
   try {
     if (network) {
       must(compose(["up", "--no-start", ...OUTS]));
@@ -490,8 +464,9 @@ const served = async (
     }
     // All of them at once, as the docs say.
     const all = network ? ["link", ...OUTS] : ["link"];
-    must(compose([...named, ...files, "up", "--detach", ...all], { env }));
-    const line = runners.line("runner");
+    must(
+      compose([...server.files, ...files, "up", "--detach", ...all], { env })
+    );
     await vi.waitFor(
       () => {
         expect(line.boxes.map((box) => box.standing)).toStrictEqual([
@@ -505,8 +480,6 @@ const served = async (
     await work(line);
   } finally {
     compose(["rm", "--force", "--stop", "link", ...OUTS, ...ENDERS]);
-    runners.stop();
-    server.closeAllConnections();
     server.close();
   }
 };

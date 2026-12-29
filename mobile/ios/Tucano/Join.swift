@@ -272,7 +272,7 @@ struct InviteSheet: View {
                     PersonFace(person: Person(id: by, name: by), size: 34)
                     Text("\(by) te chamou pro time").textStyle(.body).foregroundStyle(Theme.onInk.opacity(0.78))
                 } else {
-                    Image("Toucan").resizable().scaledToFill().frame(width: 34, height: 34).clipShape(Circle()).accessibilityHidden(true)
+                    Image("ProductMark").resizable().scaledToFill().frame(width: 34, height: 34).clipShape(Circle()).accessibilityHidden(true)
                     Text(by == nil ? String(localized: "Convite pro time") : String(localized: "Você foi convidado pro time"))
                         .textStyle(.body).foregroundStyle(Theme.onInk.opacity(0.78))
                         .redacted(reason: owner == nil && desk.problem == nil ? .placeholder : [])
@@ -319,7 +319,7 @@ struct NameSheet: View {
                 if known {
                     Section {
                         HStack(spacing: 16) {
-                            PersonFace(person: store.me, size: 72)
+                            PersonFace(person: store.me, size: 72, alone: true)
                             VStack(alignment: .leading, spacing: 10) {
                                 let choose = store.me?.picture == nil ? String(localized: "Escolher foto") : String(localized: "Trocar foto")
                                 PhotosPicker(selection: $photo, matching: .images) { Text(choose) }

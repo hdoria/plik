@@ -55,9 +55,9 @@ function backFrom(before: Element | null, below: OpenWindow | undefined): HTMLEl
   return from?.isConnected && from !== document.body ? from : below?.back
 }
 
-// For what is over the page as a window is, and isn't one: the search ("Go to"). It has the keyboard, in `field`, and gives
-// it back. Wherever the keyboard is, Esc closes it and goes no further. A window that opened over it since is on top, and
-// has its own. Returns what to call as it closes.
+// For what is over the page as a window is, and isn't one: the search ("Go to") and the wiki's. It has the keyboard, in
+// `field`, and gives it back. Wherever the keyboard is, Esc closes it and goes no further. A window that opened over it
+// since is on top, and has its own. Returns what to call as it closes.
 export function takeKeyboard(field: HTMLElement | null, close: () => void): () => void {
   const me: OpenWindow = {}
   const below = openModals.at(-1)
@@ -75,6 +75,26 @@ export function takeKeyboard(field: HTMLElement | null, close: () => void): () =
     openModals.splice(openModals.indexOf(me), 1)
     me.back = backFrom(before, below)
     me.back?.focus({ preventScroll: true })
+  }
+}
+
+// What has Esc for itself where it opens over a menu: a window, the bell's list, an agent's card.
+const layersOpen = (): Element[] => [...document.querySelectorAll('.modal, [aria-modal="true"], .notices, .agent-card')]
+
+// For an open menu: Esc closes just the menu, wherever the keyboard is, and what is behind it doesn't hear the key.
+// Captured, as the page's own keys are heard in the order they were set, and they are set again each time it is drawn.
+// Not with one of the above that opened over the menu since: Esc is that one's. Nor the Esc that only gives up on a character being
+// composed: a menu may leave the keyboard in a field, and it is the field's. Returns what to call as the menu closes.
+export function takeEsc(close: () => void): () => void {
+  const before = new Set(layersOpen())
+  const onKey = (e: KeyboardEvent): void => {
+    if (e.key === 'Escape' && !e.isComposing && layersOpen().every((one) => before.has(one))) {
+      hearEsc(e, close)
+    }
+  }
+  window.addEventListener('keydown', onKey, true)
+  return () => {
+    window.removeEventListener('keydown', onKey, true)
   }
 }
 

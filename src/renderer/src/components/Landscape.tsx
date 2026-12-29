@@ -3,6 +3,7 @@
 // bar: the ground is the bar's color. 'papel' has none.
 import { useId, type ReactNode } from 'react'
 import type { Skin } from '../../../shared/skins'
+import { KeyboardHorizon } from './KeyboardHorizon'
 import { Boipeba, Formation } from './BrandLandscapes'
 
 const W = 252
@@ -101,7 +102,7 @@ const House = ({ x, w, top, c, two }: { x: number; w: number; top: number; c: st
 }
 
 // ---------- the places ----------
-const PLACES: Record<Exclude<Skin, 'papel' | 'delta' | 'popcode'>, () => ReactNode> = {
+const PLACES: Record<Exclude<Skin, 'plik' | 'papel' | 'delta' | 'popcode'>, () => ReactNode> = {
   mata: () => (
     <>
       <Sun x={183} y={85} r={26} />
@@ -225,6 +226,7 @@ const PLACES: Record<Exclude<Skin, 'papel' | 'delta' | 'popcode'>, () => ReactNo
 export function Landscape({ skin }: { skin: Skin | null }): ReactNode {
   const id = useId().replace(/[^a-zA-Z0-9]/g, '')
   if (!skin || skin === 'papel') return null
+  if (skin === 'plik') { return <KeyboardHorizon id={id} /> }
   if (skin === 'delta' || skin === 'popcode') {
     return (
       <svg className="landscape landscape--brand" viewBox="0 0 320 136" preserveAspectRatio="xMidYMax meet" aria-hidden>
@@ -258,7 +260,7 @@ export function Landscape({ skin }: { skin: Skin | null }): ReactNode {
 // one of the hour it ended: the sun high or low, or the moon.
 export function WorkScene({ skin, at }: { skin: Skin | null; at: number }): ReactNode {
   const id = useId().replace(/[^a-zA-Z0-9]/g, '')
-  if (!skin || skin === 'papel' || skin === 'delta' || skin === 'popcode') return null
+  if (!skin || skin === 'papel' || skin === 'plik' || skin === 'delta' || skin === 'popcode') return null
   const Place = PLACES[skin]
   const hour = new Date(at).getHours() + new Date(at).getMinutes() / 60
   const night = hour >= 18.5 || hour < 5.5

@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-	<string>Tucano</string>
+	<string>Plik</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -40,9 +40,9 @@
 		<true/>
 	</dict>
 	<key>NSCameraUsageDescription</key>
-	<string>Para ler o QR code de conexão que o seu Tucano mostra.</string>
+	<string>Para ler o QR code de conexão que o seu Plik mostra.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Pra conectar ao Tucano do seu computador pelo Wi-Fi de casa.</string>
+	<string>Pra conectar ao Plik do seu computador pelo Wi-Fi de casa.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Para você ditar mensagens aos seus agentes.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
