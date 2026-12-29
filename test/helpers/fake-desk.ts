@@ -5,7 +5,9 @@ import type { Socket } from "node:net";
 import { setTimeout } from "node:timers/promises";
 
 import { BoxError } from "../../src/runner/box-error.ts";
+import type { AgentAsk, Answer } from "../../src/runner/desk/agent.ts";
 import { linesOf } from "../../src/runner/desk/lines.ts";
+import type { Look } from "../../src/runner/desk/look.ts";
 import { Pictures, SIZE } from "../../src/runner/desk/picture.ts";
 import { FakeBox } from "./fake-box";
 
@@ -36,6 +38,13 @@ export const wordsIn = (jpeg: Buffer | undefined): string =>
     ? ""
     : jpeg.subarray(6, 4 + jpeg.readUInt16BE(4)).toString();
 
+const NOTHING: Look = {
+  front: undefined,
+  items: [],
+  whole: true,
+  windows: [],
+};
+
 export class FakeDesk extends FakeBox {
   // What its screen shows, and how it makes a picture of that.
   shows = "at first";
@@ -48,6 +57,9 @@ export class FakeDesk extends FakeBox {
   typing: Promise<void> | undefined;
   // Set, it is on its way back from the one before, and answers nobody.
   away = false;
+  // What an agent asked of it, and what it hears.
+  readonly asked: AgentAsk[] = [];
+  answer: Answer = { did: "yes", look: NOTHING };
   // Requests for a picture that wait for it to change.
   waiting = 0;
   private turn = 0;
@@ -87,6 +99,13 @@ export class FakeDesk extends FakeBox {
     const here = this.attached.get(to);
     const lines = linesOf(
       {
+        agent: async (ask, goes) => {
+          await (this.typing ?? setTimeout(1));
+          if (goes()) {
+            this.asked.push(ask);
+          }
+          return goes() ? this.answer : undefined;
+        },
         do: async (steps, goes) => {
           await (this.typing ?? setTimeout(1));
           if (goes()) {

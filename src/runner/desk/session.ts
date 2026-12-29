@@ -6,9 +6,16 @@ import { readdirSync, readFileSync } from "node:fs";
 import { setTimeout } from "node:timers/promises";
 
 import { endAll } from "../holder.ts";
+import { firstLine } from "../protocol.ts";
 import { END_LINE, LET_GO, rareWord } from "./acts.ts";
 import type { Step } from "./acts.ts";
+import { Agent } from "./agent.ts";
+import type { AgentAsk, Answer, Body } from "./agent.ts";
+import { BUS_ADDRESS } from "./bus.ts";
 import { did } from "./did.ts";
+import { Eyes } from "./eyes.ts";
+import { folderOf } from "./files-said.ts";
+import type { FolderSaid } from "./files-said.ts";
 import { Hands } from "./hands.ts";
 import { ranBy, statOf } from "./kernel.ts";
 import { LineEnds } from "./line-ends.ts";
@@ -30,16 +37,23 @@ const XVFB =
 const BEHIND = "#3d4a5c";
 const LOOK_MS = 150;
 const HALT_MS = 10;
+const CALM = { looks: 4, ms: 40 } as const;
 
 const SCREEN_ENV = { DISPLAY: ":0", LANG: "C.UTF-8", PATH: "/usr/bin" };
+// Where the programs say what their windows have, for whoever can't see them.
+const BUS_ENV = { AT_SPI_BUS_ADDRESS: BUS_ADDRESS };
 // Everything the programs get from here.
 const ENV = {
   ...SCREEN_ENV,
+  ...BUS_ENV,
   // Kept for as long as the program is open. Nothing of it stays anyway.
   GSETTINGS_BACKEND: "memory",
   HOME: FILES,
   // Its settings are these, and nobody's own are looked for.
   ICEWM_PRIVCFG: "/opt/desk/icewm",
+  // The PDF reader says nothing of its windows until it is told that somebody
+  // asks.
+  QT_LINUX_ACCESSIBILITY_ALWAYS_ON: "1",
   // LibreOffice, with the buttons of the others.
   SAL_USE_VCLPLUGIN: "gtk3",
   TMPDIR: "/tmp",
@@ -231,14 +245,66 @@ const tidy = async (): Promise<void> => {
 };
 
 // Started as the desktop's user.
-const begin = (name: string): ChildProcess =>
-  spawn(
-    process.execPath,
-    [`${HERE}/begin.ts`, String(USER), `/usr/bin/${name}`],
-    { detached: true, env: ENV, stdio: "ignore" }
-  ).on("error", () => {
+const begin = (words: readonly string[]): ChildProcess =>
+  spawn(process.execPath, [`${HERE}/begin.ts`, String(USER), ...words], {
+    detached: true,
+    env: ENV,
+    stdio: "ignore",
+  }).on("error", () => {
     // It isn't up, which is what is looked at.
   });
+
+// What is in the person's folder, by a program that may enter it.
+const files = async (): Promise<FolderSaid> => {
+  const said = await did(process.execPath, [`${HERE}/folder.ts`], {
+    env: {},
+    timeout: PASSING.toolMs,
+  });
+  const folder = folderOf(JSON.parse(said));
+  if (folder === undefined) {
+    throw new Error("Not a folder");
+  }
+  return folder;
+};
+
+// Until each of them did what it had to, as after the end of a line, but for
+// longer: one that opens a window stops more than once on its way.
+const calm = async (
+  pids: () => readonly string[],
+  ms: number,
+  goes: () => boolean
+): Promise<void> => {
+  const end = now() + ms;
+  let before: string | undefined;
+  for (let looks = 0; looks < CALM.looks && now() < end && goes();) {
+    // oxlint-disable-next-line no-await-in-loop -- one look after the other
+    await wait(CALM.ms);
+    const ran = ranBy(pids());
+    looks = ran !== undefined && ran === before ? looks + 1 : 0;
+    before = ran;
+  }
+};
+
+// There before any program, which looks for it only once, when it starts. It
+// says where it is once it listens, and starts the list of who is there when
+// the first one asks for it.
+const startBus = async (end: number): Promise<void> => {
+  const words = ["--config-file=/opt/desk/bus.conf", "--nofork"];
+  const bus = spawn("/usr/bin/dbus-daemon", [...words, "--print-address"], {
+    env: { ...SCREEN_ENV, ...BUS_ENV },
+    gid: SCREEN,
+    stdio: ["ignore", "pipe", "ignore"],
+    uid: SCREEN,
+  });
+  bus.on("error", () => {
+    // It says nothing then.
+  });
+  const late = global.setTimeout(() => {
+    bus.kill("SIGKILL");
+  }, end - now());
+  await firstLine(bus.stdout);
+  clearTimeout(late);
+};
 
 export class Session implements Steps {
   readonly pictures = new Pictures();
@@ -249,6 +315,7 @@ export class Session implements Steps {
   readonly wait = wait;
   // Of the screen that is there now.
   private hands: Hands | undefined;
+  private readonly eyes = new Eyes();
   private spare = new SpareKeys(lend);
   // What is always there: the screen, and the windows' frames with the bar.
   private always: ChildProcess[] = [];
@@ -256,48 +323,77 @@ export class Session implements Steps {
 
   // The acts of whoever has the turn, one after the other.
   async do(steps: readonly Step[], goes: () => boolean): Promise<boolean> {
-    const before = this.act;
-    const own = (async (): Promise<boolean> => {
-      await before;
-      const ends = new LineEnds({
-        inFront,
-        now,
-        // With the screen, which may owe the program an answer.
-        ranBy: (pid) => ranBy([pid, String(this.always[0]?.pid)]),
-        wait,
-      });
-      for (const step of steps) {
-        if (!goes() || this.hands === undefined) {
-          return false;
-        }
-        // oxlint-disable-next-line no-await-in-loop -- one part after the other
-        await this.byHand(this.hands, step);
-        if (typeof step !== "string" && "ends" in step) {
-          // oxlint-disable-next-line no-await-in-loop -- as above
-          await ends.rest();
-        }
-      }
-      return true;
-    })();
-    this.act = over(own);
-    return await own;
+    return await this.next(async () => await this.each(steps, goes));
+  }
+
+  // What an agent does with it, among those acts.
+  async agent(
+    asked: AgentAsk,
+    goes: () => boolean
+  ): Promise<Answer | undefined> {
+    const body: Body = {
+      does: async (steps) => await this.each(steps, goes),
+      files,
+      rest: async (ms) => {
+        await calm(this.opened, ms, goes);
+      },
+      see: async () => await this.eyes.look(),
+      starts: (words) => {
+        begin(words);
+      },
+      under: async (x, y) => await this.eyes.under(x, y),
+      wait,
+      windows: async () => await this.eyes.windows(),
+    };
+    return await this.next(async () => await new Agent(body, goes).do(asked));
   }
 
   // With every program of the desktop's user standing still, so that its files
   // are of one moment. The hands wait.
   async still(act: () => Promise<void>): Promise<void> {
-    const before = this.act;
-    const own = (async (): Promise<void> => {
-      await before;
+    await this.next(async () => {
       try {
         await halt();
         await act();
       } finally {
         tellAll(programs(), "SIGCONT");
       }
+    });
+  }
+
+  private async next<T>(act: () => Promise<T>): Promise<T> {
+    const before = this.act;
+    const own = (async (): Promise<T> => {
+      await before;
+      return await act();
     })();
     this.act = over(own);
-    await own;
+    return await own;
+  }
+
+  private async each(
+    steps: readonly Step[],
+    goes: () => boolean
+  ): Promise<boolean> {
+    const ends = new LineEnds({
+      inFront,
+      now,
+      // With the screen, which may owe the program an answer.
+      ranBy: (pid) => ranBy([pid, String(this.always[0]?.pid)]),
+      wait,
+    });
+    for (const step of steps) {
+      if (!goes() || this.hands === undefined) {
+        return false;
+      }
+      // oxlint-disable-next-line no-await-in-loop -- one part after the other
+      await this.byHand(this.hands, step);
+      if (typeof step !== "string" && "ends" in step) {
+        // oxlint-disable-next-line no-await-in-loop -- as above
+        await ends.rest();
+      }
+    }
+    return true;
   }
 
   // One that didn't answer may still do so, and that would pass for the answer
@@ -325,11 +421,18 @@ export class Session implements Steps {
   readonly stands = (): boolean =>
     this.always.length > 0 && this.always.every(isUp);
 
+  private readonly isKept = (pid: string): boolean =>
+    this.always.some((one) => String(one.pid) === pid);
+
+  // Without the windows' frames, which wake many times a second with nothing to
+  // do and so are never found at rest.
+  private readonly opened = (): string[] =>
+    programs().filter((pid) => !this.isKept(pid));
+
   readonly left = (): ReturnType<Steps["left"]> => {
-    const always = new Set(this.always.map(({ pid }) => String(pid)));
     const uids = all().map((pid) => [pid, uidOf(pid)] as const);
     const opened = uids
-      .filter(([pid, uid]) => uid === USER && !always.has(pid))
+      .filter(([pid, uid]) => uid === USER && !this.isKept(pid))
       .map(([pid]) => workOf(pid));
     return {
       all: uids.filter(([, uid]) => uid === USER || uid === SCREEN).length,
@@ -351,6 +454,7 @@ export class Session implements Steps {
   readonly force = (): void => {
     this.always = [];
     this.hands = undefined;
+    this.eyes.end();
     endAll();
   };
 
@@ -371,7 +475,8 @@ export class Session implements Steps {
     // A key pressed once is one letter, however long it takes to let it go.
     await inScreen("xset", ["r", "off"], end);
     await inScreen("xsetroot", ["-solid", BEHIND], end);
-    this.always.push(begin("icewm"));
+    await startBus(end);
+    this.always.push(begin(["/usr/bin/icewm"]));
     const bar = ["search", "--onlyvisible", "--name", "TaskBar"];
     await until(bar, end);
     if (!this.stands()) {

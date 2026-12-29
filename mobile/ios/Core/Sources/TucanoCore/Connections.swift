@@ -533,11 +533,14 @@ public struct SignInsUnderWay: Equatable, Sendable {
 
 /// When Home reads a link from outside. `after`: once what is on the screen closes, or the pairing under way ends.
 /// During a pairing, one more code is let go, because it would be refused as used; a service's way back is kept.
+/// `asking`: whether to connect by an earlier link. That question stays as it is, and this one is its `next` (LinkDesk). A
+/// service's way back has nothing to do with it, and is read as always.
 public enum LinkTurn: Sendable {
-    case now, after, never
+    case now, after, next, never
 
-    public init(_ link: String, pairing: Bool, covered: Bool) {
-        if pairing { self = SignInReturn.claims(link) ? .after : .never } else { self = covered ? .after : .now }
+    public init(_ link: String, pairing: Bool, asking: Bool, covered: Bool) {
+        let back = SignInReturn.claims(link)
+        if pairing { self = back ? .after : .never } else if asking, !back { self = .next } else { self = covered ? .after : .now }
     }
 }
 

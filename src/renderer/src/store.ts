@@ -5,6 +5,7 @@ import type { EnvPair, KeyRequestAnswer, VaultKey, VaultKeyInput, VaultLogin, Va
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { ThoughtCache, type RetainedThought } from './thoughts'
 import { archiveSelectedSkills } from './skill-archive'
+import type { PendingSkillImports } from './skill-batch'
 import type { Connectable, HarnessConnect, HarnessKey, HarnessLevel, McpInfo } from '../../shared/harness-keys'
 import { L, lang, langName, setLang } from '../../shared/lang'
 import type { Lang } from '../../shared/lang'
@@ -207,6 +208,7 @@ export interface State {
   channelSummaryRev: number // access changes invalidate every open summary
   channelSummaryChanges: Record<string, number> // an edit invalidates only its own channel
   reportsRev: number // discard aggregates, pages and in-flight reads when the viewer's access changes
+  skillImports: { revision: number; pending: PendingSkillImports }
   selectedSkills: ReadonlySet<string>
   skillArchive: { ids: ReadonlySet<string>; phase: 'confirming' | 'archiving' } | null
   wikiRev: number // goes up when a wiki page changes: the wiki screens read again
@@ -288,6 +290,11 @@ const loadSeen = (): Record<string, number> => {
   }
 }
 
+// A new opening or revoked access drops pending receipts and remounts the file picker.
+const freshImports = (s?: State): State['skillImports'] => ({
+  revision: (s?.skillImports.revision ?? -1) + 1, pending: new Map()
+})
+
 let state: State = {
   webhookPort: 47717,
   defaultWorkspace: true,
@@ -357,6 +364,7 @@ let state: State = {
   browsers: [],
   routines: [],
   skills: [],
+  skillImports: freshImports(),
   selectedSkills: new Set(),
   skillArchive: null,
   platform: 'mac',
@@ -1168,6 +1176,13 @@ function deselectSkill(s: State, id: string): ReadonlySet<string> {
   return selected
 }
 
+// The desktop can open without a roster. On PostgreSQL only a current owner or admin may read reports.
+export function reportAdmin(s: Pick<State, 'people' | 'you'>): boolean {
+  if (!onPostgres()) return amAdmin(s)
+  const role = youPerson(s)?.role
+  return role === 'owner' || role === 'admin'
+}
+
 function apply(e: CoreEvent): void {
   // Streamed words and the browser's screen come many times a second: they wake only what shows them.
   if (e.type === 'delta') return stream(e.id, e.text)
@@ -1523,7 +1538,7 @@ function apply(e: CoreEvent): void {
       case 'people': {
         // A demotion can revoke access to team folders without editing a folder.
         const next = recheckReports(withMe({ ...s, docsRev: s.docsRev + 1, people: e.people, ...(e.former ? { former: e.former } : {}) }))
-        return amAdmin(next) ? next : { ...next, selectedSkills: new Set<string>() }
+        return reportAdmin(next) ? next : { ...next, selectedSkills: new Set<string>(), skillImports: freshImports(s) }
       }
       case 'inbox':
         return { ...s, inbox: e.inbox ?? s.inbox }
@@ -1536,13 +1551,6 @@ function apply(e: CoreEvent): void {
   // A full message carries all its text so far: what streamed before it is in there.
   if (e.type === 'message' && live.delete(e.message.id)) wake(liveListeners, e.message.id)
   if (e.type === 'browser') showFrame(e.view.lane, e.view.frame)
-}
-
-// The desktop can open without a roster. On PostgreSQL only a current owner or admin may read reports.
-export function reportAdmin(s: Pick<State, 'people' | 'you'>): boolean {
-  if (!onPostgres()) return amAdmin(s)
-  const role = youPerson(s)?.role
-  return role === 'owner' || role === 'admin'
 }
 
 // Key report components by this revision so a revoked conversation leaves no cached page or pending read.
@@ -1621,10 +1629,14 @@ export async function start(): Promise<void> {
   })
   window.tucano.onCoreDown?.(() => {
     disconnect()
-    set((s) => ({ ...s, coreDown: true }))
+    set((s) => ({ ...s, coreDown: true, skillImports: freshImports(s) }))
+  })
+  window.addEventListener('tucano:signed-out', () => {
+    set(s => ({ ...s, skillImports: freshImports(s) }))
   })
   // A server that answers right away reloads the page before this shows.
   window.addEventListener('tucano:reloading', () => {
+    set(s => ({ ...s, skillImports: freshImports(s) }))
     setTimeout(() => { set((s) => ({ ...s, serverWait: true })) }, 1000)
   })
   let viewing: string | null = null
@@ -1731,6 +1743,7 @@ export async function start(): Promise<void> {
       browsers: snap.browsers,
       routines: snap.routines,
       skills: snap.skills,
+      skillImports: freshImports(s),
       selectedSkills: new Set(),
       skillArchive: null,
       // The PostgreSQL host reports Linux even when the browser uses Mac shortcuts.
