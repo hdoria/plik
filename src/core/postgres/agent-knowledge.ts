@@ -53,6 +53,8 @@ export interface KnowledgeRead {
   folders?: Folder[]
   // Server only. A path must keep identifying the same readable folder.
   selectedFolder?: string
+  // Server only. A later read by id can settle an ambiguous name, even one typed without accents.
+  ambiguousIds?: Set<string>
 }
 
 // Whether the wiki is all these read: words everyone on the team has.
@@ -169,8 +171,9 @@ async function readableDocuments(db: Tx, allowed: Set<string>) {
 async function documentResult(db: Tx, folders: DocFolder[], call: Extract<ReadCall, { name: 'docs_list' | 'docs_search' | 'docs_read' }>): Promise<KnowledgeRead> {
   const ref = call.name === 'docs_read' ? null : call.folder
   const allowed = new Set(folders.map(f => f.id))
-  const found = ref ? resolveDocFolder(ref, allowed, folders) : undefined
-  if (found === 'ambiguous') return { call, output: ambiguousFolder }
+  const ambiguousIds = new Set<string>()
+  const found = ref ? resolveDocFolder(ref, allowed, folders, allowed, ambiguousIds) : undefined
+  if (found === 'ambiguous') return { call, ambiguousIds, output: ambiguousFolder }
   if (ref && !found) return { call, output: missingFolder }
   const selectedFolder = found?.id
   const pathOf = documentDisplayPaths(folders, allowed)

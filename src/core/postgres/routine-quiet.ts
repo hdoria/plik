@@ -6,6 +6,7 @@ import { displayKey } from "../../shared/docs";
 import { L } from "../../shared/lang";
 import { isNoNews, noNewsPhrase } from "../../shared/routine-news";
 import { isRecord } from "../ai/service";
+import type { KnowledgeRead } from "./agent-knowledge";
 import { asksService } from "./reply-lookups";
 import type { Ask, Lookup, Round } from "./reply-lookups";
 import type { OutOfReach } from "./routine-reach";
@@ -32,7 +33,11 @@ export const reachRule = (out: OutOfReach): string =>
 
 // The lookups that a run asked for and never got. Each says how far it got:
 // the kind, the service, its tool, what it asked that one.
-export type Missed = Map<string, readonly string[]>;
+interface AmbiguousFolder {
+  ids: ReadonlySet<string>;
+  query: string | null;
+}
+export type Missed = Map<string, readonly string[] | AmbiguousFolder>;
 
 // What it was given and never offered counts as one that nothing makes up for,
 // also when it comes back before the run ends.
@@ -111,6 +116,17 @@ function gotBy(sought: Sought, told: unknown): string[][] {
   return paths;
 }
 
+// A name can look like another folder's id. Only accept the id actually read.
+function folderRead(ask: Ask | undefined, reads: readonly KnowledgeRead[]) {
+  if (ask?.name !== "docs_list" && ask?.name !== "docs_search") {
+    return null;
+  }
+  const read = reads.find((r) => r.call === ask);
+  const query = ask.name === "docs_search" ? ask.query : null;
+  const id = read?.selectedFolder === ask.folder ? ask.folder : undefined;
+  return { id, ids: read?.ambiguousIds, query };
+}
+
 // What the agent hears of a round, before it goes on. One that worked makes up
 // for the same lookup that didn't, and for a slip on the way to it. It makes up
 // for nothing else, whichever of a round came back first. A list of tools reads
@@ -118,15 +134,26 @@ function gotBy(sought: Sought, told: unknown): string[][] {
 export function noteRound(
   missed: Missed,
   { lookups }: Round,
-  outputs: readonly string[]
+  outputs: readonly string[],
+  reads: readonly KnowledgeRead[] = []
 ): void {
-  const short = new Map<string, string[]>();
+  const short: Missed = new Map();
+  const folders: { id: string; query: string | null }[] = [];
   const got: string[][] = [];
   for (const [i, lookup] of lookups.entries()) {
     if (lookup.same === undefined) {
       const output = outputs[i] ?? "";
       const told: unknown = output === "" ? null : JSON.parse(output);
       const path = shortOf(lookup, told);
+      const folder = folderRead(lookup.ask, reads);
+      if (folder?.ids) {
+        const { ids, query } = folder;
+        short.set(JSON.stringify(["folder", query, ...ids]), { ids, query });
+        continue;
+      }
+      if (path === undefined && folder?.id !== undefined) {
+        folders.push({ id: folder.id, query: folder.query });
+      }
       if (path !== undefined) {
         short.set(JSON.stringify(path), path);
       } else if (lookup.ask?.name !== "service_tools") {
@@ -135,7 +162,13 @@ export function noteRound(
     }
   }
   for (const [key, path] of missed) {
-    if (got.some((g) => path.every((part, i) => g[i] === part))) {
+    const resolved =
+      "ids" in path
+        ? folders.some(
+            ({ id, query }) => path.query === query && path.ids.has(id)
+          )
+        : got.some((g) => path.every((part, i) => g[i] === part));
+    if (resolved) {
       missed.delete(key);
     }
   }

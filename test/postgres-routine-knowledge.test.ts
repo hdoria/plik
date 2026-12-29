@@ -73,6 +73,9 @@ const lookup =
     text,
     tokens: 10,
   });
+const listFolder = (folder: string) => lookup("docs_list", { folder });
+const searchFolder = (folder: string, query = "calls") =>
+  lookup("docs_search", { folder, query });
 const open = lookup("wiki_read", { page: PAGE });
 const files = (query: string): Step =>
   lookup("docs_search", { folder: null, query });
@@ -413,6 +416,50 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(reply?.text).toContain("Harbour in their-thread");
       expect(JSON.stringify(d.sent)).not.toContain("another-dm");
     }, 60_000);
+
+    it("clears an ambiguous folder only for the same lookup by a matching id", async () => {
+      const actor = await join("member");
+      const d = await setup();
+      const dm = await d.agents.openDm(actor, d.agent.id);
+      const twin = async (name: string) => {
+        const parent = await docs.saveFolder(owner, {
+          name,
+          parentId: null,
+          rule: "",
+        });
+        const { value } = await docs.saveFolder(owner, {
+          access: {
+            ...noAccess(),
+            agents: { [d.agent.id]: "read" },
+            people: { [actor]: "view" },
+          },
+          name: "Público",
+          parentId: parent.value.id,
+          rule: "",
+        });
+        return value.id;
+      };
+      const first = await twin("North");
+      const second = await twin("South");
+      const other = await d.folder("elsewhere", actor);
+      const routine = await d.save(actor, dm.id);
+      const check = async (ask: Step, retry: Step, text: string | null) => {
+        d.next(ask, retry, nothingNew);
+        await expect(d.run(actor, routine.id)).resolves.toMatchObject({
+          status: "done",
+          text,
+        });
+      };
+      await check(listFolder("Público"), listFolder(other.id), "Nothing new.");
+      await check(
+        searchFolder("Público"),
+        searchFolder(first, "other"),
+        "Nothing new."
+      );
+      await check(listFolder("Público"), searchFolder(first), "Nothing new.");
+      await check(listFolder("Público"), listFolder(first), null);
+      await check(searchFolder("publico"), searchFolder(second), null);
+    }, 120_000);
 
     it("ends with nothing new only when the documents or the threads it looked through came whole", async () => {
       const actor = await join("member");
