@@ -576,12 +576,12 @@ const bare = (command: string[]): string[] => {
 const sends = (command: string): { left: string; to: string[] } => {
   const to: string[] = []
   // What is quoted stays, `2>&1` goes, and what is left is a file with the sign that sends there.
-  const left = command.replaceAll(/'[^']*'|"(?:[^"\\]|\\.)*"|\d?>&\d|[\d&]?>[>|]?\s*(?:'[^']*'|"[^"]*"|[^\s'"`;|&()<>]+)/gu, (all) => {
+  const left = command.replaceAll(/'[^']*'|"(?:[^"\\]|\\.)*"|\d?>&\d|(?<![=-])[\d&]?>[>|]?\s*(?:'[^']*'|"[^"]*"|[^\s'"`;|&()<>])+/gu, (all) => {
     if (/^['"]/u.test(all)) {
       return all
     }
     if (!/^\d?>&\d$/u.test(all)) {
-      to.push(all.replace(/^[\d&]?>[>|]?\s*/u, '').replaceAll(/^['"]|['"]$/gu, ''))
+      to.push(all.replace(/^[\d&]?>[>|]?\s*/u, '').replaceAll(/['"]/gu, ''))
     }
     return ' '
   })
@@ -596,7 +596,7 @@ const RUNNERS = new Set(['bun', 'bunx', 'npm', 'npx', 'pnpm', 'uv', 'uvx', 'yarn
 const BESIDE = new Set(['.', 'export', 'source', 'tee'])
 const checks = (command: string[]): boolean => {
   const [head = '', ...rest] = bare(command)
-  if (command.some((x) => /^(?:-u|--(?:fix|init|update|write).*)$|:(?:fix|update|write)$/u.test(x))) {
+  if (command.some((x) => /^(?:-[uw]|--(?:apply|fix|init|snapshot-update|update|write).*)$|:(?:fix|update|write)$/u.test(x))) {
     return false
   }
   if (BESIDE.has(head)) {
@@ -641,4 +641,18 @@ export function writesTo(command: string): string[] {
     }
   }
   return out
+}
+
+// What a command may write without `writesTo` telling it: the words of what in it neither looks, nor checks, nor is one
+// of the commands told there. `python3 fix.py a.ts` may write a.ts, and `cp a.ts b.ts` leaves it as it was.
+const TOLD = new Set(['cp', 'git', 'install', 'mv', 'rm', 'tee', 'touch'])
+export const handedTo = (command: string): string[] =>
+  simpleCommands(sends(command).left)
+    .filter((one) => !looks(one) && !checks(one) && !TOLD.has(bare(one)[0] ?? ''))
+    .flat()
+
+// A command that leaves something at work after it is over: `npm run dev &`, `docker compose up --detach`, `tmux new -d`.
+export const leavesAtWork = (command: string): boolean => {
+  const { left } = sends(command)
+  return /(?<!&)&(?!&)/u.test(left.replaceAll(/'[^']*'|"(?:[^"\\]|\\.)*"/gu, '')) || simpleCommands(left).some((one) => one.includes('--detach') || ['screen', 'tmux'].includes(bare(one)[0] ?? ''))
 }

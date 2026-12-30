@@ -184,6 +184,46 @@ describe('whose a file is when the place is slow to tell', () => {
     expect(toldLate(after)).toStrictEqual([])
   })
 
+  // One that read it and then ran something that may have written it, beside somebody else.
+  const readThenFixed: Worked = { run: { status: 'done', steps: [...ranStep('bash', 'cat src/b.txt', 50_000).run!.steps, ...ranStep('bash', 'python3 fix.py', 99_900).run!.steps] } }
+
+  it.each([
+    { beside: ranStep('edit_file', 'src/b.txt', 101_000, { status: 'error' }), what: 'whose edit was refused' },
+    { beside: ranStep('bash', 'cd lib && echo x > b.txt', 101_000), what: 'who wrote a file of the same name, maybe in another folder' },
+    { beside: { run: { status: 'done' as const, steps: [...ranStep('write_file', 'src/b.txt', 20_000).run!.steps, ...ranStep('bash', 'npm test', 99_900).run!.steps] } }, what: 'who wrote it long before' }
+  ])('stays of who may have written it, beside one $what', ({ beside }) => {
+    expect(toldLate(readThenFixed, [beside])).toStrictEqual(FILE)
+  })
+
+  it('of one that never named it, though somebody else only looked at it then', () => {
+    const tested: Worked = { run: { status: 'done', steps: [...ranStep('bash', 'npm test', 50_000).run!.steps, ...ranStep('bash', 'cat src/b.txt', 99_900).run!.steps] } }
+    const generated = ranStep('bash', 'npm run codegen', 99_900)
+    expect(toldLate(generated, [tested])).toStrictEqual(FILE)
+    expect(toldLate(tested, [generated])).toStrictEqual([])
+  })
+
+  it.each(['cat t.txt > "$ROOT"/src/b.txt', 'npx biome check --apply src/b.txt', 'npx prettier -w src/b.txt', 'pytest --snapshot-update src/b.txt'])('of one that ran %s, though somebody else wrote it then', (command) => {
+    expect(toldLate(ranStep('bash', command, 99_900), [ranStep('write_file', 'src/b.txt', 101_000)])).toStrictEqual(FILE)
+  })
+
+  it('a file in no folder is not taken by who wrote another one of that name', () => {
+    const both = { files: ['package.json', 'packages/web/package.json'].map((path) => ({ adds: 1, dels: 0, path, state: 'changed' as const })), ages: { 'package.json': [2], 'packages/web/package.json': [2] }, more: 0, patches: {} }
+    const root: Worked = { run: { status: 'done', steps: [...ranStep('bash', 'cat package.json', 50_000).run!.steps, ...ranStep('bash', 'npm install zod', 99_900).run!.steps] } }
+    const web = ranStep('edit_file', 'packages/web/package.json', 99_900)
+    expect(touchedBy(root, both, 103_000, 100_000, [web])).toStrictEqual(['package.json'])
+    expect(touchedBy(web, both, 103_000, 100_000, [root])).toContain('packages/web/package.json')
+  })
+
+  it.each([
+    { changed: ['package.json'], wrote: 'packages/web/package.json' },
+    { changed: ['src/b.txt', 'web/src/b.txt'], wrote: 'web/src/b.txt' }
+  ])('$changed.0 stays of who may have written it, beside one that wrote $wrote', ({ changed, wrote }) => {
+    const [file = ''] = changed
+    const seen = { files: changed.map((path) => ({ adds: 1, dels: 0, path, state: 'changed' as const })), ages: Object.fromEntries(changed.map((path) => [path, [2]])), more: 0, patches: {} }
+    const fixed: Worked = { run: { status: 'done', steps: [...ranStep('bash', `cat ${file}`, 50_000).run!.steps, ...ranStep('bash', 'python3 fix.py', 99_900).run!.steps] } }
+    expect(touchedBy(fixed, seen, 103_000, 100_000, [ranStep('edit_file', wrote, 99_900)])).toContain(file)
+  })
+
   it.each(['npx prettier --write src', 'python3 fix.py', "sed -i '' s/a/b/ src/*.ts"])('of one that read it and then ran %s, not of who never named it', (command) => {
     const steps = [...ranStep('bash', 'cat src/b.txt', 50_000).run!.steps, ...ranStep('bash', command, 99_900).run!.steps]
     const fixed: Worked = { run: { status: 'done', steps } }
@@ -225,7 +265,7 @@ describe('whose a file is when the place is slow to tell', () => {
     expect(toldLate(ranStep('bash', command, 93_000), [], [], 95_000)).toStrictEqual([])
   })
 
-  it.each(["sed -i '' s/x/y/ src/b.txt", 'cp src/a.txt src/b.txt', 'make | tee src/b.txt', 'git checkout main -- src/b.txt', 'mv src/a.txt src/b.txt', "sed -i -e 's|a;b|c|' src/b.txt", 'cp src/a.txt src/b.txt 2>/dev/null', 'cp lib/b.txt src/', 'do=1; for f in a; do perl -pi -e s/a/b/ src/b.txt; done', 'npx prettier --write src/b.txt', 'echo x >| "src/b.txt"', 'cp a ~/dev/loja/src/b.txt'])('when it says it writes it: %s', (command) => {
+  it.each(["sed -i '' s/x/y/ src/b.txt", 'cp src/a.txt src/b.txt', 'make | tee src/b.txt', 'git checkout main -- src/b.txt', 'mv src/a.txt src/b.txt', "sed -i -e 's|a;b|c|' src/b.txt", 'cp src/a.txt src/b.txt 2>/dev/null', 'cp lib/b.txt src/', 'do=1; for f in a; do perl -pi -e s/a/b/ src/b.txt; done', 'npx prettier --write src/b.txt', 'npx prettier -w src/b.txt', 'gofmt -w src/b.txt', 'python3 fix.py src/b.txt', "python3 - <<'E'\nopen('src/b.txt', 'w').write('x')\nE", 'echo x >| "src/b.txt"', 'cp a ~/dev/loja/src/b.txt'])('when it says it writes it, or hands it to what may: %s', (command) => {
     expect(toldLate(ranStep('bash', command, 93_000), [], [], 95_000)).toStrictEqual(FILE)
   })
 

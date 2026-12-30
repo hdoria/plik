@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { foldersRemoved, madeSinceScript, mayBring, saidMadeSince } from '../src/core/own-folders'
-import { onlyChecks, onlyLooks, takenAway, writesTo } from '../src/shared/actions'
+import { leavesAtWork, onlyChecks, onlyLooks, takenAway, writesTo } from '../src/shared/actions'
 import { isWin, shellCommand } from '../src/core/platform'
 
 describe('which folders a command takes away', () => {
@@ -55,6 +55,15 @@ describe('a command that only looks', () => {
     expect(writesTo('git -C repo mv a.ts b.ts && rm -f c.ts')).toStrictEqual(['a.ts', 'b.ts', 'c.ts'])
     expect(writesTo('cp x/a.ts b.ts lib/; mv c.ts d.ts')).toStrictEqual(['lib/a.ts', 'lib/b.ts', 'd.ts', 'c.ts'])
     expect(writesTo('sed -n 1p a.ts; grep x b.ts')).toStrictEqual([])
+    expect(writesTo("node - <<'E'\nconst f = () => b.ts\nE")).toStrictEqual([])
+  })
+
+  it.each(['npm run dev &', 'nohup ./gen.sh > /tmp/log 2>&1 &', 'docker compose up --detach', "tmux new -d 'npm run dev'"])('that leaves something at work: %s', (c) => {
+    expect(leavesAtWork(c)).toBeTruthy()
+  })
+
+  it.each(['make && make test', 'make > out.log 2>&1', "grep 'a & b' x.ts", 'npm test &> out.log'])('that leaves nothing at work: %s', (c) => {
+    expect(leavesAtWork(c)).toBeFalsy()
   })
 })
 
