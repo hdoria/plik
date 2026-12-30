@@ -21,6 +21,7 @@ import { Gate } from "./helpers/gate";
 import { pageErrors } from "./helpers/page-errors";
 import { pastTheEdge } from "./helpers/past-the-edge";
 import type { Measure } from "./helpers/past-the-edge";
+import { pickLanguage } from "./helpers/pick-language";
 
 const LATE = 60_000;
 const SHOTS = process.env.LANGUAGE_SHOTS ?? "";
@@ -294,8 +295,9 @@ describe.skipIf(!builtServerReady)("the page in each one's language", () => {
           });
         })
       );
-      await picker(one.page, "Türkçe").click();
-      await opened(one.page, "tr");
+      await pickLanguage(one.page, "Türkçe", async () => {
+        await opened(one.page, "tr");
+      });
       await opened(two.page, "tr");
       expect(one.came()).toStrictEqual(["pt", "tr"]);
       expect(two.came()).toStrictEqual(["pt", "tr"]);
@@ -317,11 +319,19 @@ describe.skipIf(!builtServerReady)("the page in each one's language", () => {
   it.each([1280, 390])(
     "stays in the language it has when the other doesn't come, at %i",
     async (width) => {
-      const { page } = await device(width);
+      const { asked, page } = await device(width);
+      const english = async (): Promise<void> => {
+        await opened(page, "en");
+      };
       await firstNavigation(page, `${server.url}/#/people`);
       await opened(page, "pt");
       const network = await lose(page, /\/assets\/en-[\w-]+\.js$/u);
-      await picker(page, "English").click();
+      // Lost by the test, and not cut by the machine's network: never picked
+      // again for it.
+      await expect(pickLanguage(page, "English", english)).rejects.toThrow(
+        "it was not the network that cut it: net::ERR_INTERNET_DISCONNECTED"
+      );
+      expect(asked.filter((code) => code === "en")).toStrictEqual(["en"]);
       await page
         .getByText(
           words("pt", "ui.store.iCouldntBringTheLanguage").replace(
@@ -336,9 +346,44 @@ describe.skipIf(!builtServerReady)("the page in each one's language", () => {
       await expect(saved()).resolves.toBe("pt");
       await shot(page, `lost-${width}`);
       network.stop();
-      await picker(page, "English").click();
-      await opened(page, "en");
+      await pickLanguage(page, "English", english);
       await expect(saved()).resolves.toBe("en");
+      await page.context().close();
+    },
+    LATE
+  );
+
+  it(
+    "stays in the language it has when the choice doesn't get to the server",
+    async () => {
+      const { page } = await device();
+      await firstNavigation(page, `${server.url}/#/people`);
+      await opened(page, "pt");
+      let sent = 0;
+      await page.route("**/rpc?*", async (route) => {
+        const body = route.request().postData() ?? "";
+        if (!body.includes('"setMyLanguage"')) {
+          await route.fallback();
+          return;
+        }
+        sent += 1;
+        await route.abort("internetdisconnected");
+      });
+      await expect(
+        pickLanguage(page, "English", async () => {
+          await opened(page, "en");
+        })
+      ).rejects.toThrow(
+        "it was not the network that cut it: net::ERR_INTERNET_DISCONNECTED"
+      );
+      expect(sent).toBe(1);
+      await expect
+        .poll(
+          async () =>
+            await picker(page, "Português").getAttribute("aria-checked")
+        )
+        .toBe("true");
+      await expect(saved()).resolves.toBe("pt");
       await page.context().close();
     },
     LATE
