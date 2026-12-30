@@ -27,6 +27,7 @@ import { serviceFor } from "../src/core/ai/providers";
 import type { AgentService, Transport } from "../src/core/ai/service";
 import { PostgresAdministration } from "../src/core/postgres/administration";
 import { agentChat } from "../src/core/postgres/agent-chat";
+import { PostgresAttachmentRoom } from "../src/core/postgres/attachment-release";
 import type { AttachmentRoom } from "../src/core/postgres/attachment-room";
 import { PostgresChannels } from "../src/core/postgres/channels";
 import { ComputerUse } from "../src/core/postgres/computer-use";
@@ -1753,6 +1754,55 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       },
       60_000
     );
+
+    it("keeps matching pictures together after releasing the marked original", async () => {
+      const [box] = await connected();
+      const s = await server();
+      const d = await desk(s);
+      const room = new PostgresAttachmentRoom(pool, s.chat);
+      const personId = d.person.id;
+      const name = "map.png";
+      const deliver = async (request: Record<string, unknown> = {}) => {
+        box?.makes.set(`/work/${name}`, PNG);
+        await d.ask([runs("make", name), say("Attached")], request);
+        const { rows } = await sql.query<{ id: string }>(
+          `SELECT f.id FROM message_attachments f JOIN messages m ON m.id = f.message_id
+           WHERE m.conversation_id = $1 AND m.author_kind = 'agent' AND f.name = $2
+           ORDER BY m.seq DESC LIMIT 1`,
+          [d.dm.id, name]
+        );
+        return rows[0]?.id ?? "";
+      };
+      const original = await deliver();
+      const { people, until } = await room.report(owner);
+      const mark = people.find((p) => p.id === personId)?.part?.mark;
+      const middle = await deliver();
+      const latest = await deliver({
+        chosenComputer: true,
+        pauseRevision: 0,
+        chosenFiles: [original],
+        shareFiles: true,
+        shareFilesWith: [d.agent.id],
+        images: [{ ...plan, marks: original }],
+        clientId: "revised-map",
+      });
+      const offer = async (id: string) =>
+        await answerRpc(s.chat, { id: personId }, "fileChange", {
+          id,
+          open: true,
+        });
+      const ids = [original, middle, latest];
+      expect(new Set(ids).size).toBe(3);
+      const versions = ids.map((id) => ({ id, name }));
+      await expect(offer(original)).resolves.toMatchObject({ versions });
+      await expect(
+        room.release(owner, { mark, personId, until })
+      ).resolves.toMatchObject({ files: 1 });
+      await expect(offer(original)).resolves.toBeNull();
+      const remaining = { versions: versions.slice(1) };
+      await expect(offer(middle)).resolves.toMatchObject(remaining);
+      await expect(offer(latest)).resolves.toMatchObject(remaining);
+    }, 60_000);
 
     it("links a renamed picture only to an explicit marked request", async () => {
       const [box] = await connected();

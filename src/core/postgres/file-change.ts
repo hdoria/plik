@@ -31,14 +31,15 @@ interface Version {
 // name. Never infer a link to an unrelated agent, channel or hidden file.
 export function relatedPictures(id: string, pictures: Version[]): string[] {
   const groups = new Map<string, string[]>();
-  const previous = new Map<string, string>();
+  const previous = new Map<string, string[]>();
   for (const picture of pictures) {
     const key = JSON.stringify([picture.thread, picture.name]);
-    const parent = picture.parent ?? previous.get(key);
-    const group = groups.get(parent ?? "") ?? [];
+    const marked =
+      picture.parent === null ? undefined : groups.get(picture.parent);
+    const group = marked ?? previous.get(key) ?? [];
     group.push(picture.id);
     groups.set(picture.id, group);
-    previous.set(key, picture.id);
+    previous.set(key, group);
   }
   return groups.get(id) ?? [id];
 }

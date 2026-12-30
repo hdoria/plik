@@ -85,3 +85,7 @@ Decision after review of 690f133af. Keep the outcome of an attempted send separa
 ## A receipt can confirm a send during a pause
 
 Decision after review of c9af1e633. Confirmation settles the previous request. Availability governs the next one. Recheck the file in the same open editor after each attempt, including a confirmed receipt on the initial read or after a lost answer. The extra read uses the existing session and pause ordering guards. It cannot repeat the write, restore consent or change the outcome of the previous request.
+
+## Comparing versions after the original disappears
+
+Decision after review of 51dde9d8f. Give a marked original priority while it is visible. If it was removed or falls outside the reader’s history, compare remaining pictures by name within the same thread. A missing ID cannot link different names or threads. The query still considers only readable pictures from the same agent and conversation.

@@ -142,6 +142,20 @@ describe("an explicit change request", () => {
     expect(relatedPictures("b", pictures)).toStrictEqual(["b"]);
   });
 
+  it("falls back to the same name and thread only when the marked picture is missing", () => {
+    const first = { id: "b", name: "map.png", parent: null, thread: "first" };
+    const pictures = [
+      first,
+      { ...first, id: "c", parent: "removed" },
+      { ...first, id: "d", name: "chart.png", parent: "removed" },
+      { ...first, id: "e", thread: "second", parent: "removed" },
+      { ...first, id: "f", parent: "d" },
+    ];
+    expect(relatedPictures("c", pictures)).toStrictEqual(["b", "c"]);
+    expect(relatedPictures("d", pictures)).toStrictEqual(["d", "f"]);
+    expect(relatedPictures("e", pictures)).toStrictEqual(["e"]);
+  });
+
   it("looks up a lost answer and does not repeat a committed send", async () => {
     rpc
       .mockResolvedValueOnce(offer)
