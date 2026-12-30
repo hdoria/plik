@@ -40,14 +40,7 @@ export const askedBy = (
     ? undefined
     : { content, request: { clientId, method, personId } };
 
-const receiptOf = ({ clientId, method, personId }: MadeRequest) =>
-  and(
-    eq(madeReceipts.personId, personId),
-    eq(madeReceipts.method, method),
-    eq(madeReceipts.clientId, clientId)
-  );
-
-const checkId = ({ clientId }: MadeRequest): void => {
+const checkId = (clientId: string): void => {
   if (!isClientId(clientId)) {
     throw new Refusal(
       L("shared.rpcShapes.invalidRequestField", { field: "clientId" })
@@ -55,8 +48,15 @@ const checkId = ({ clientId }: MadeRequest): void => {
   }
 };
 
-const digestOf = (request: MadeRequest, content: string): string => {
-  checkId(request);
+const receiptOf = ({ clientId, method, personId }: MadeRequest) =>
+  and(
+    eq(madeReceipts.personId, personId),
+    eq(madeReceipts.method, method),
+    eq(madeReceipts.clientId, clientId)
+  );
+
+const digestOf = ({ clientId }: MadeRequest, content: string): string => {
+  checkId(clientId);
   return createHash("sha256").update(content).digest("hex");
 };
 
@@ -86,7 +86,7 @@ export async function madeBy(
   c: PoolClient,
   request: MadeRequest
 ): Promise<string[]> {
-  checkId(request);
+  checkId(request.clientId);
   const [receipt] = await drizzleOn(c)
     .select({ made: madeReceipts.made })
     .from(madeReceipts)
