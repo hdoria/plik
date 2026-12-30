@@ -187,6 +187,20 @@ ipcMain.on('connect:update-install', (e) => {
   }
 })
 
+// The pages hear which one is in use, and what that server tells next is news again.
+function tellInUse(): void {
+  servers.tellFront()
+  for (const { id } of servers.list()) {
+    if (servers.front(id)) {
+      notices.seen(id)
+    }
+  }
+}
+// Once the window has settled on it.
+function tellInUseSoon(): void {
+  setImmediate(tellInUse)
+}
+
 function createWindow(): BrowserWindow {
   servers.windowOpening()
   const path = join(dataDir(), 'window.json')
@@ -222,28 +236,17 @@ function createWindow(): BrowserWindow {
   mainWindow = win
   // A server on screen keeps the window's size (servers.ts), and comes back in a window made again.
   win.on('resize', () => servers.place())
-  // The pages hear whether they are the one in use, once the window has settled on it.
-  const front = (): void => {
-    setImmediate(() => {
-      servers.tellFront()
-      for (const { id } of servers.list()) {
-        if (servers.front(id)) {
-          notices.seen(id)
-        }
-      }
-    })
-  }
-  win.on('focus', front)
-  win.on('blur', front)
-  win.on('show', front)
-  win.on('hide', front)
-  win.on('minimize', front)
-  win.on('restore', front)
+  win.on('focus', tellInUseSoon)
+  win.on('blur', tellInUseSoon)
+  win.on('show', tellInUseSoon)
+  win.on('hide', tellInUseSoon)
+  win.on('minimize', tellInUseSoon)
+  win.on('restore', tellInUseSoon)
   win.webContents.once('did-finish-load', () => servers.place())
   win.on('closed', () => {
     if (mainWindow === win) mainWindow = null
     servers.windowClosed()
-    servers.tellFront()
+    tellInUse()
     stillOpen()
   })
   // The window only ever shows the connection page: web and mail links go to the system, anything else nowhere.
@@ -290,7 +293,7 @@ const servers = new Servers({
     setMenu()
     tellPage()
     tellPlaces()
-    servers.tellFront()
+    tellInUse()
   },
   window: () => (mainWindow && !mainWindow.isDestroyed() ? mainWindow : null),
   showLocal: () => showWindow(),
@@ -393,10 +396,11 @@ const notices = new ServerNotices({
     await servers.openNote(id, note)
   },
   // Two servers may go by the same name: with more than one here, its address, which the app knows, says which.
+  // First, where a long name can't push it out of sight.
   title: (id, title) => {
     const all = servers.summary()
     const name = all.find((s) => s.id === id)?.name
-    return all.length > 1 && name !== undefined ? `${title} · ${name}` : title
+    return all.length > 1 && name !== undefined ? `${name} · ${title}` : title
   }
 })
 // The server whose page asks, from its main frame, with what it asked to be shown.

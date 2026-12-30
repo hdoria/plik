@@ -82,10 +82,11 @@ Nenhum serviço de avisos chega ao app de mesa. Quem entrega é o próprio servi
 
 - A escolha é daquele app, naquele computador e naquele servidor. Quem também liga os avisos no navegador do mesmo computador recebe dois, um de cada, porque são dois aparelhos.
 - O aviso, quem o recebe e quando ele para são os mesmos do navegador. Ele só desce pela ligação do aparelho que o escolheu, e a frase nunca passa por um serviço de fora.
-- O toque traz a janela de volta, no servidor que avisou e na conversa, no documento, na proposta ou na página. Com mais de um servidor no app, o título leva também o endereço de cada um.
+- O toque traz a janela de volta, no servidor que avisou e na conversa, no documento, na proposta ou na página. Com mais de um servidor no app, o título começa pelo endereço de cada um.
 - Se o computador não deixa o app avisar, a escolha não é aceita, e o cartão diz onde liberar. O Mac e o Windows contam a recusa; o Linux não conta.
 - A página confirma cada aviso que recebeu. O que não foi confirmado em 10 segundos, ou chegou com o app sem ligação, como num computador dormindo, espera até 24 horas. Na volta, cada um é conferido de novo, e saem no máximo 3: primeiro os que pedem algo da pessoa, depois os mais novos. O resto continua por ler no app.
-- São no máximo 20 avisos por minuto de cada servidor.
+- São no máximo 20 avisos por minuto de cada servidor. O som é o do sistema, e segue o que a pessoa escolheu nele.
+- Se o servidor voltar a uma versão de antes desta, o primeiro aviso apaga a escolha daquele app, e a pessoa escolhe de novo depois.
 - Um app de antes desta versão não sabe mostrar estes avisos, e o cartão pede para atualizá-lo.
 
 ## Quando para

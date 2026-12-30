@@ -150,6 +150,9 @@ vi.mock(import("../src/renderer/src/rpc"), async (original) => ({
     }
     if (method === "noticeTaken") {
       taken(Reflect.get(params, "id"));
+      if (away) {
+        throw new Error("offline");
+      }
       return null;
     }
     await set(params);
@@ -471,6 +474,26 @@ describe("in the desktop app", () => {
     await noticeArrived({ id: "n4", note }, "c1");
     expect(tell).toHaveBeenCalledTimes(3);
     expect(taken.mock.calls).toStrictEqual([["n1"], ["n2"], ["n3"], ["n4"]]);
+  });
+
+  it("says again that it took one when that was lost on the way", async () => {
+    vi.useFakeTimers();
+    try {
+      away = true;
+      await noticeArrived({ id: "n1", note }, undefined);
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(taken).toHaveBeenCalledTimes(2);
+      away = false;
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(taken.mock.calls).toStrictEqual([["n1"], ["n1"], ["n1"]]);
+      await vi.advanceTimersByTimeAsync(600_000);
+      expect(taken).toHaveBeenCalledTimes(3);
+      // It was shown once.
+      expect(tell).toHaveBeenCalledOnce();
+    } finally {
+      away = false;
+      vi.useRealTimers();
+    }
   });
 });
 

@@ -107,6 +107,8 @@ describe("a server's notice in the desktop app", () => {
     notices.seen("ana");
     await notices.show("ana", note());
     expect(silent()).toStrictEqual([false, true, false, true, false]);
+    // The system's sound alone: the app's own would come with every one.
+    expect(chirp).not.toHaveBeenCalled();
   });
 
   it("leaves the sound of one with no name to the app, as before", async () => {

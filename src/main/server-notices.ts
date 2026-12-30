@@ -55,7 +55,11 @@ export class ServerNotices {
       return "unknown";
     }
     this.#recent.set(server, [...recent, now]);
-    this.#options.chirp(note);
+    // The app's own sound, for one its page would have it make. The others have
+    // the system's, which keeps to what the person set there.
+    if (note.tag === undefined) {
+      this.#options.chirp(note);
+    }
     const key = note.tag === undefined ? undefined : `${server} ${note.tag}`;
     const before = key === undefined ? undefined : this.#shown.get(key);
     // One that takes the place of another nobody saw yet is quiet, unless it asks.

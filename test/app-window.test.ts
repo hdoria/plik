@@ -31,6 +31,8 @@ const fake = vi.hoisted(() => ({
   // What the app does with what a page only tells it.
   heard: new Map<string, (event: object) => unknown>(),
   installed: vi.fn<() => void>(),
+  // What a server's page asked the app.
+  invoked: [] as unknown[][],
   // The links it was asked to connect with, and how.
   paired: [] as unknown[][],
   // What the app's own page was sent, and what the servers' pages were.
@@ -44,7 +46,7 @@ const fake = vi.hoisted(() => ({
   front: undefined as string | undefined,
   fronts: [] as string[],
   // The system's notifications, and where a click on one led.
-  notified: [] as { click: () => void; title: string }[],
+  notified: [] as { click: () => void; silent: boolean; title: string }[],
   opened: [] as unknown[][],
   servers: ["ana"],
   // Whether a question is over the window.
@@ -83,10 +85,10 @@ const { anything, telling } = vi.hoisted(() => ({
           1
         );
       },
-      say: (event: string): void => {
+      say: (event: string, said: unknown = null): void => {
         for (const [name, listener] of heard) {
           if (name === event) {
-            listener({}, null);
+            listener({}, said);
           }
         }
       },
@@ -149,9 +151,10 @@ vi.mock(import("electron"), () => {
     Notification: class {
       static readonly isSupported = (): boolean => true;
       readonly #heard = new Map<string, (said: object) => void>();
-      constructor({ title }: { title: string }) {
+      constructor({ silent, title }: { silent: boolean; title: string }) {
         fake.notified.push({
           click: () => this.#heard.get("click")?.({}),
+          silent,
           title,
         });
       }
@@ -193,10 +196,12 @@ vi.mock(import("electron"), () => {
     },
     ipcRenderer: {
       ...page,
-      invoke: async (channel: string) =>
-        await Promise.resolve(
+      invoke: async (channel: string, ...said: unknown[]) => {
+        fake.invoked.push([channel, ...said]);
+        return await Promise.resolve(
           channel === "server:closed-since-camera" && fake.closedSince
-        ),
+        );
+      },
     },
     nativeImage: rest,
     powerMonitor: rest,
@@ -412,7 +417,7 @@ describe("the app's window", () => {
     fake.servers = ["ana"];
     expect(fake.notified.map(({ title }) => title)).toStrictEqual([
       "Pomar",
-      "Pomar · ana.example",
+      "ana.example · Pomar",
     ]);
     fake.notified[0]?.click();
     await vi.waitFor(() => {
@@ -429,6 +434,44 @@ describe("the app's window", () => {
     ).resolves.toBe("unknown");
     await expect(tell("https://ana.example.com/", {})).resolves.toBe("unknown");
     expect(fake.notified).toHaveLength(2);
+  });
+
+  it("sounds again for a server the person was on since, also when they only changed servers", async () => {
+    fake.notified.length = 0;
+    const mainFrame = { url: "https://ana.example.com/" };
+    const tell = async (): Promise<unknown> =>
+      await fake.handled.get("server:tell")?.(
+        { sender: { mainFrame }, senderFrame: mainFrame },
+        { again: false, body: "b", tag: "message:c9", title: "Pomar" }
+      );
+    await tell();
+    await tell();
+    fake.front = "ana";
+    fake.changed();
+    fake.front = undefined;
+    await tell();
+    expect(fake.notified.map(({ silent }) => silent)).toStrictEqual([
+      false,
+      true,
+      false,
+    ]);
+  });
+
+  it("gives a server's page what it shows a notice with", async () => {
+    fake.invoked.length = 0;
+    const note = { body: "b", tag: "message:c1", title: "Pomar" };
+    await inPage("tell", note);
+    await inPage("front");
+    expect(fake.invoked).toStrictEqual([
+      ["server:tell", note],
+      ["server:front"],
+    ]);
+    const hear = vi.fn<(front: unknown) => void>();
+    await inPage("onFront", hear);
+    expect(hear).not.toHaveBeenCalled();
+    page.say("server:front", true);
+    page.say("server:front", false);
+    expect(hear.mock.calls).toStrictEqual([[true], [false]]);
   });
 
   it("lets a server's page ask that, and says nothing of it unasked", async () => {

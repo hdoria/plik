@@ -1715,6 +1715,16 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         ).toHaveLength(1);
       });
 
+      it("goes down its newest page alone, as one from before a sleep may still be open", async () => {
+        const bia = await newcomer();
+        const app = await inApp(bia);
+        const channel = await room(bia);
+        const page = await app.reopen();
+        await say(boss, channel, "one");
+        await expect(handed(page)).resolves.toHaveLength(1);
+        await expect(handed(app.page)).resolves.toStrictEqual([]);
+      });
+
       it("is told of nothing for whoever signs in there next, until they choose", async () => {
         const [bia, caio] = [await newcomer(), await newcomer()];
         const first = await inApp(bia);

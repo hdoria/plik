@@ -61,7 +61,12 @@ interface Device {
   kept: Map<string, One>;
   // One went down its line and nobody took it: no more go until it answers.
   silent: boolean;
+  // Which return this is: the newest is the one that goes on.
+  turn: number;
 }
+
+// A change of the server's clock changes no wait.
+const elapsed = (): number => performance.now();
 
 export class DesktopNotices {
   readonly #devices = new Map<string, Device>();
@@ -80,11 +85,16 @@ export class DesktopNotices {
       return;
     }
     const known = this.#devices.get(device);
-    const its = known ?? { given: new Map(), kept: new Map(), silent: false };
+    const its = known ?? {
+      given: new Map(),
+      kept: new Map(),
+      silent: false,
+      turn: 0,
+    };
     this.#devices.set(device, its);
     const one: One = {
       again,
-      at: Date.now(),
+      at: elapsed(),
       id: randomUUID(),
       tag: note.tag,
       why,
@@ -105,17 +115,15 @@ export class DesktopNotices {
   }
 
   // Its page took that one, late or not. Another device's says nothing here.
+  // Whatever it took, its page listens again, also when that one had already
+  // given its place to a newer.
   taken(device: string, id: string): void {
     const its = this.#devices.get(device);
     if (its === undefined) {
       return;
     }
-    const given = its.given.get(id);
     const late = [...its.kept.values()].find((one) => one.id === id);
-    if (given === undefined && late === undefined) {
-      return;
-    }
-    clearTimeout(given?.timer);
+    clearTimeout(its.given.get(id)?.timer);
     its.given.delete(id);
     if (late !== undefined) {
       its.kept.delete(late.tag);
@@ -176,7 +184,7 @@ export class DesktopNotices {
 
   // A device that never comes back leaves nothing here for good.
   #sweep(): void {
-    const now = Date.now();
+    const now = elapsed();
     if (now - this.#swept < HOUR_MS) {
       return;
     }
@@ -192,41 +200,53 @@ export class DesktopNotices {
   }
 
   #forgetIdle(device: string, its: Device): void {
-    if (its.given.size === 0 && its.kept.size === 0 && !its.silent) {
+    if (
+      this.#devices.get(device) === its &&
+      its.given.size === 0 &&
+      its.kept.size === 0 &&
+      !its.silent
+    ) {
       this.#devices.delete(device);
     }
   }
 
-  // One return at a time for each device.
+  // One return at a time for each device. Another that begins meanwhile (its
+  // page loaded again) takes over what the one before didn't get to.
   #comesBack(device: string, its: Device): void {
-    if (this.#returning.has(device) || its.kept.size === 0) {
+    if (its.kept.size === 0) {
       return;
     }
+    its.turn += 1;
+    const { turn } = its;
+    const before = this.#returning.get(device);
     const work = async (): Promise<void> => {
-      await this.#return(device, its);
-      this.#returning.delete(device);
-      this.#forgetIdle(device, its);
+      await before;
+      await this.#return(device, its, turn);
+      if (its.turn === turn) {
+        this.#returning.delete(device);
+        this.#forgetIdle(device, its);
+      }
     };
     this.#returning.set(device, work());
   }
 
-  async #return(device: string, its: Device): Promise<void> {
+  async #return(device: string, its: Device, turn: number): Promise<void> {
     const waited = [...its.kept.values()].toSorted(
       (a, b) => PRESSING[a.why] - PRESSING[b.why] || b.at - a.at
     );
     let told = 0;
     for (const one of waited) {
-      // Newer news took its place, or the line went quiet again.
-      if (its.kept.get(one.tag) !== one) {
-        continue;
-      }
-      if (this.#stopped || its.silent) {
+      const late = told === MOST_ON_RETURN || elapsed() - one.at > KEPT_MS;
+      const now = late
+        ? undefined
+        : // oxlint-disable-next-line no-await-in-loop -- one at a time, so that a return never takes the database from the chat
+          await DesktopNotices.#asked(one);
+      if (this.#stopped || its.silent || its.turn !== turn) {
         return;
       }
-      its.kept.delete(one.tag);
-      if (told < MOST_ON_RETURN && Date.now() - one.at <= KEPT_MS) {
-        // oxlint-disable-next-line no-await-in-loop -- one at a time, so that a return never takes the database from the chat
-        const now = await DesktopNotices.#asked(one);
+      // Unless newer news took its place meanwhile.
+      if (its.kept.get(one.tag) === one) {
+        its.kept.delete(one.tag);
         if (now !== undefined) {
           told += 1;
           this.tell(device, now, one.again);

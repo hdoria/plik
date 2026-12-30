@@ -299,8 +299,6 @@ export class PostgresChatPages {
   private readonly watching = new Set<() => void>()
   // Told of each conversation where a reply was queued, began or ended (onReplies).
   private readonly followingReplies = new Set<(conversationId: string) => void>()
-  // Told of each device that opened a line (onLine).
-  private readonly opening = new Set<(device: string) => void>()
   private agentVoice = false
   private accessRevision = 0
   // The latest news of access and of teams on their way out, so the older of the two never arrives last.
@@ -309,6 +307,8 @@ export class PostgresChatPages {
   private readonly pictureReads = new Map<string, object>()
   private picturesDuringRoster?: Map<string, string | null>
   private staleAgentsThrough = 0
+  // Told of each device that opened a line (onLine).
+  private readonly opening = new Set<(device: string) => void>()
 
   constructor(
     private readonly pool: Pool,
@@ -824,11 +824,6 @@ export class PostgresChatPages {
     }
     const line: Line = { person: person.id, ...(device !== undefined ? { device } : {}), muted: false, session, send, reopen, end: close, access: 0, waiting: true, word: 0, holding: 1, held: [], reading: false, ended: false, unsent: stream.unsent, running: 0, overdue: 0, less: [], lessBytes: 0, more: 0, gone: new AbortController(), open: () => !res.destroyed && res.socket?.destroyed === false, phone: !isPage(req.headers['user-agent']), former: '', manages: false }
     this.lines.set(id, line)
-    if (device !== undefined) {
-      for (const fn of this.opening) {
-        fn(device)
-      }
-    }
     stream.write(`event: hello\ndata: ${id}\n\n`)
     // A page that never asks for its opening (not the bridge): the events go out without it after a while.
     const letGo = setTimeout(() => {
@@ -839,6 +834,11 @@ export class PostgresChatPages {
     // A beat the page can hear: it tells a dead line from a quiet one. While its opening waits for a turn the beat
     // says so: a page counts the beats after it asked, and starts over at the third without its opening.
     const beat = setInterval(() => stream.write(line.asking ? 'event: wait\ndata: \n\n' : 'event: ping\ndata: \n\n'), this.o.openings?.beatMs ?? BEAT_MS)
+    if (device !== undefined) {
+      for (const fn of this.opening) {
+        fn(device)
+      }
+    }
     req.on('close', close)
   }
 

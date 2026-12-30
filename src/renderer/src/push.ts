@@ -230,20 +230,29 @@ export async function refreshPush(): Promise<void> {
   }
 }
 
+// The server tells this device nothing more until it hears that one was taken,
+// or this page has another line: an answer lost on the way is given again.
+const AGAIN_MS = [2000, 10_000, 30_000, 60_000, 120_000];
+async function took(id: string, tries = 0): Promise<void> {
+  try {
+    await call("noticeTaken", { id });
+  } catch {
+    const wait = AGAIN_MS[tries];
+    if (wait !== undefined) {
+      setTimeout(() => {
+        void took(id, tries + 1);
+      }, wait);
+    }
+  }
+}
+
 // One came for this page, in the desktop app. `open`: the conversation on
 // screen, which is read as it comes while the window is the one in use.
 export async function noticeArrived(
   { id, note }: { id: string; note: PushNote },
   open: string | undefined
 ): Promise<void> {
-  const took = async (): Promise<void> => {
-    try {
-      await call("noticeTaken", { id });
-    } catch {
-      // The server asks about that one again once this page has another line.
-    }
-  };
-  void took();
+  void took(id);
   const reading =
     open !== undefined &&
     "conversationId" in note &&

@@ -121,6 +121,41 @@ describe("a notice for the desktop app", () => {
     expect(tags()).toStrictEqual(["message:a", "message:b"]);
   });
 
+  it("goes on to a page that took it only once a newer had its place", async () => {
+    tell("a");
+    await vi.advanceTimersByTimeAsync(10_000);
+    tell("a");
+    expect(tags()).toStrictEqual(["message:a"]);
+    // The first, by now of no use here. That page listens all the same.
+    takeAll();
+    await notices.idle();
+    expect(tags()).toStrictEqual(["message:a", "message:a"]);
+    takeAll();
+    tell("b");
+    expect(tags()).toHaveLength(3);
+  });
+
+  it("isn't lost to a page that loads again while what waited is asked about", async () => {
+    lines.clear();
+    const gate: { open?: () => void } = {};
+    const asked = new Promise<DesktopNotice | undefined>((resolve) => {
+      gate.open = () => {
+        resolve(undefined);
+      };
+    });
+    tell("gone", "approval", async () => await asked);
+    tell("a", "mention");
+    tell("b");
+    lines.add("bia");
+    notices.back("bia");
+    notices.back("bia");
+    gate.open?.();
+    await notices.idle();
+    expect(tags()).toStrictEqual(["mention:a", "message:b"]);
+    takeAll();
+    expect(notices.waiting("bia")).toBe(0);
+  });
+
   it("isn't taken by another device", async () => {
     tell("a");
     const [first] = went;

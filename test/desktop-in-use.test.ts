@@ -163,7 +163,15 @@ describe("a click on a notice of the desktop app", () => {
   });
 });
 
-const views = vi.hoisted(() => [] as { webContents: { sent: unknown[][] } }[]);
+interface Page {
+  emit: (event: string) => boolean;
+  sent: unknown[][];
+}
+const { state, views } = vi.hoisted(() => ({
+  // The window, and whether its page is still loading.
+  state: { focused: true, loading: false, minimized: false, visible: true },
+  views: [] as { webContents: Page }[],
+}));
 vi.mock(import("electron"), async () => {
   const { EventEmitter } = await import("node:events");
   const nothing = vi.fn<() => void>();
@@ -174,7 +182,7 @@ vi.mock(import("electron"), async () => {
       close: nothing,
       focus: nothing,
       isDestroyed: () => false,
-      isLoading: () => false,
+      isLoading: () => state.loading,
       loadURL: async () => {
         await Promise.resolve();
       },
@@ -216,6 +224,14 @@ const saved = (id: string) => ({
   origin: `https://${id}.example.com`,
   token: "sealed",
 });
+const IN_USE = {
+  focused: true,
+  loading: false,
+  minimized: false,
+  visible: true,
+};
+// The app's window, in front.
+const brought = vi.fn<() => void>();
 // What the app said to the page of that server, in the order they were opened.
 const sentTo = (n: number, on: string): unknown[] =>
   (views[n]?.webContents.sent ?? [])
@@ -224,11 +240,11 @@ const sentTo = (n: number, on: string): unknown[] =>
 const told = (n: number): unknown[] => sentTo(n, "server:front");
 
 describe("the server's page in use", () => {
-  const state = { focused: true, minimized: false, visible: true };
   let dir = "";
   beforeEach(() => {
     views.length = 0;
-    Object.assign(state, { focused: true, minimized: false, visible: true });
+    brought.mockClear();
+    Object.assign(state, IN_USE);
     dir = mkdtempSync(path.join(tmpdir(), "popos-in-use-"));
     writeFileSync(
       path.join(dir, "servers.json"),
@@ -257,7 +273,7 @@ describe("the server's page in use", () => {
       },
       dataDir: () => dir,
       seal: (token) => token,
-      showLocal() {},
+      showLocal: brought,
       unseal: () => "token",
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion, typescript/no-unsafe-class-instance-assignment -- a stand-in for what it uses
       window: () => win as Electron.BrowserWindow,
@@ -277,7 +293,7 @@ describe("the server's page in use", () => {
       { minimized: true },
       { visible: false },
     ]) {
-      Object.assign(state, { focused: true, minimized: false, visible: true });
+      Object.assign(state, IN_USE);
       expect(servers.front("ana")).toBeTruthy();
       Object.assign(state, away);
       expect(servers.front("ana")).toBeFalsy();
@@ -316,5 +332,18 @@ describe("the server's page in use", () => {
       expect.objectContaining({ documentId: "d1", folderId: "f1" }),
     ]);
     expect(sentTo(0, "server:open")).toStrictEqual([]);
+  });
+
+  it("waits for a page that is loading to say where a click goes, with the window brought back", async () => {
+    const servers = make();
+    state.loading = true;
+    state.visible = false;
+    await servers.openNote("ana", { body: "", changeId: "w1", title: "Pomar" });
+    expect(brought).toHaveBeenCalledOnce();
+    expect(sentTo(0, "server:open")).toStrictEqual([]);
+    views[0]?.webContents.emit("did-finish-load");
+    expect(sentTo(0, "server:open")).toStrictEqual([
+      expect.objectContaining({ changeId: "w1" }),
+    ]);
   });
 });
