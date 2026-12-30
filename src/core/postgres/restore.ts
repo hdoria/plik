@@ -87,6 +87,7 @@ export async function reconcile(admin: Pool, log: RevocationLog, now: number): P
       reapplied.push(r.id)
     }
     const db = drizzleOn(c)
+    await c.query('DELETE FROM wiki_captures')
     // The registry omits changes to read grants. Any agent's access may have been revoked
     // since the copy, including grants held by archived agents or on nested folders.
     await db.update(agents).set({ wiki: 'none' }).where(eq(agents.wiki, 'read'))

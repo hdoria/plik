@@ -231,6 +231,7 @@ export class PostgresChannels {
       if (plan.kind === 'nothing') return []
       const id = conv!.id
       if (plan.kind === 'set-aside') {
+        await c.query('DELETE FROM wiki_captures WHERE conversation_id = $1', [id])
         await c.query('UPDATE conversations SET archived = true WHERE id = $1', [id])
         return madeFor(c, at, id)
       }
