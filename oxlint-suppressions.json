@@ -16320,13 +16320,13 @@
   },
   "src/main/index.ts": {
     "curly": {
-      "count": 44
+      "count": 41
     },
     "import/consistent-type-specifier-style": {
       "count": 4
     },
     "no-console": {
-      "count": 3
+      "count": 2
     },
     "no-empty-function": {
       "count": 1
@@ -16338,7 +16338,7 @@
       "count": 8
     },
     "no-void": {
-      "count": 2
+      "count": 1
     },
     "promise/always-return": {
       "count": 1
@@ -16371,7 +16371,7 @@
       "count": 2
     },
     "typescript/strict-boolean-expressions": {
-      "count": 8
+      "count": 6
     },
     "typescript/strict-void-return": {
       "count": 4
@@ -17568,7 +17568,7 @@
       "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 72
+      "count": 71
     },
     "typescript/no-floating-promises": {
       "count": 1
@@ -17589,7 +17589,7 @@
       "count": 2
     },
     "typescript/strict-boolean-expressions": {
-      "count": 71
+      "count": 66
     },
     "typescript/strict-void-return": {
       "count": 5
@@ -29144,7 +29144,7 @@
   },
   "src/server/postgres-chat.ts": {
     "curly": {
-      "count": 65
+      "count": 63
     },
     "import/consistent-type-specifier-style": {
       "count": 8
@@ -31451,7 +31451,7 @@
       "count": 8
     },
     "unicorn/consistent-function-scoping": {
-      "count": 2
+      "count": 1
     },
     "unicorn/prefer-string-replace-all": {
       "count": 2
