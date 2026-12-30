@@ -35,6 +35,8 @@ import { languageOf, pageIn } from './page-language'
 import { PostgresWhatsApp } from './postgres-whatsapp'
 import { whatsappConfig } from './whatsapp-config'
 import { mailConfig } from './mail-config'
+import { memberConfig } from './cloud-config'
+import { makeCloudMember } from './cloud-member'
 import { answerVoice, isBridgePath } from './voice-bridge'
 import { voiceConfig } from './voice-config'
 import { startCalls } from './calls'
@@ -218,6 +220,9 @@ function kept(name: string, make: () => string): string {
 }
 // The address people open: TUCANO_URL behind a proxy (https://ana.example.com), else where it listens.
 const site = process.env.TUCANO_URL?.replace(/\/+$/u, '') ?? ''
+const cloudSettings = memberConfig(process.env, site)
+const changeSpaceUrl = cloudSettings ? new URL('/spaces', cloudSettings.cloud).href : ''
+let cloudMember: ReturnType<typeof makeCloudMember> | undefined
 const publicUrl = site === '' ? `http://${host === '0.0.0.0' || host === '::' ? 'localhost' : host}:${port}` : site
 
 // One-time codes that sign a device in as a person (pair-codes.ts).
@@ -495,6 +500,14 @@ const earlyAnswers = new EarlyAnswers(server)
 // Signing in by email or with the company's account answers there too, and so does the worker a browser wakes for a
 // notice (push-worker.ts).
 function forAnyone(req: IncomingMessage, res: ServerResponse, url: URL, ip: string): boolean {
+  if (cloudMember && cloudSettings && (url.pathname === '/cloud/member' || url.pathname === '/cloud/enter')) {
+    if (req.headers.host !== new URL(cloudSettings.origin).host || url.search) {
+      res.writeHead(404, BASE_HEADERS).end()
+    } else {
+      cloudMember.handle(req, res, url.pathname).catch(unavailable(req, res))
+    }
+    return true
+  }
   return serveBrand(brand, req, res, url) || servePushWorker(req, res, url.pathname) || (calls?.answer(req, res) ?? false) || atSignIn({ ip, req, res, url })
 }
 
@@ -1137,6 +1150,7 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
     openLending: desktop && desktop.openLending ? () => desktop.openLending() : undefined,
     // In the desktop app: its workspaces and servers, in this page's own workspace menu (the app's bar
     // over the page goes away while the menu draws them). An older app has none of it: the bar stays.
+    changeSpace: desktop || !${JSON.stringify(changeSpaceUrl)} ? undefined : () => window.location.assign(${JSON.stringify(changeSpaceUrl)}),
     places: desktop && desktop.places
       ? { list: () => desktop.places(), onChanged: (cb) => desktop.onPlaces(cb), go: (p) => desktop.go(p), own: (on) => desktop.own(on), os: desktop.os, face: desktop.face ? (face) => desktop.face(face) : undefined }
       : undefined
@@ -1160,6 +1174,9 @@ try {
   })
   const pool = await startPostgres(database, { dataDir, key, migrations })
   checkDatabase = () => pool.query('SELECT 1')
+  if (cloudSettings) {
+    cloudMember = makeCloudMember(pool, cloudSettings)
+  }
   // Before anyone can be taken out of a channel: no registry, no chat.
   const registry = await claimRevocations(database, key, revocations)
   // Before anyone can come in by one.
