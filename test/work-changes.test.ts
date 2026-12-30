@@ -136,8 +136,9 @@ type Worked = Pick<Message, 'run'>
 type Told = NonNullable<Parameters<typeof touchedBy>[5]>
 const ranStep = (tool: string, input: string, at: number, more: Partial<Step> = {}): Worked => ({ run: { status: 'done', steps: [{ id: `${tool}-${at}`, label: 'Ran', tool, input, status: 'done', at, ms: 50, ...more }] } })
 // Asked at 100 s and answered at 103, with src/b.txt written 2 s before: from 97 to 102, by the server's clock.
+const LATE: Parameters<typeof touchedBy>[1] = { files: [{ path: 'src/b.txt', adds: 1, dels: 0, state: 'changed' }], ages: { 'src/b.txt': [2] }, more: 0, patches: {} }
 const toldLate = (m: Worked, others: Worked[] = [], shown: Told = [], began?: number): string[] =>
-  touchedBy(m, { files: [{ path: 'src/b.txt', adds: 1, dels: 0, state: 'changed' }], ages: { 'src/b.txt': [2] }, more: 0, patches: {} }, 103_000, 100_000, others, shown, began)
+  touchedBy(m, LATE, 103_000, 100_000, others, shown, began)
 const shownAt = (at: number, by = ranStep('bash', 'echo y > src/b.txt', 97_000)): Told => [{ by, at: new Map([['src/b.txt', at]]) }]
 
 describe('whose a file is when the place is slow to tell', () => {
@@ -193,6 +194,37 @@ describe('whose a file is when the place is slow to tell', () => {
     { beside: { run: { status: 'done' as const, steps: [...ranStep('write_file', 'src/b.txt', 20_000).run!.steps, ...ranStep('bash', 'npm test', 99_900).run!.steps] } }, what: 'who wrote it long before' }
   ])('stays of who may have written it, beside one $what', ({ beside }) => {
     expect(toldLate(readThenFixed, [beside])).toStrictEqual(FILE)
+  })
+
+  it.each([
+    { gets: FILE, wrote: ranStep('edit_file', '/w/copy-b/src/b.txt', 101_000) },
+    { gets: FILE, wrote: ranStep('bash', 'cp src/b.txt /tmp/bak/src/b.txt', 101_000) },
+    { gets: FILE, wrote: ranStep('edit_file', 'copies/copy-b/src/b.txt', 101_000) },
+    { gets: FILE, wrote: ranStep('bash', 'cd /w/copy-b && echo x > src/b.txt', 101_000) },
+    { gets: FILE, wrote: ranStep('edit_file', '/w/copy-b/src/b.txt', 101_000, { detail: 'as in /w/copy-a' }) },
+    { gets: [], wrote: ranStep('edit_file', '/w/copy-a/src/b.txt', 101_000) },
+    { gets: [], wrote: ranStep('bash', 'cd /w/copy-a && echo x > src/b.txt', 101_000) }
+  ])('beside one that ran $wrote.run.steps.0.input, tells $gets', ({ gets, wrote }) => {
+    expect(touchedBy(readThenFixed, LATE, 103_000, 100_000, [wrote], [], 100_000, '/w/copy-a')).toStrictEqual(gets)
+  })
+
+  it.each([
+    { gets: [], tool: 'read_file', what: 'src/a.txt' },
+    { gets: [], tool: 'bash', what: 'tail out.log' },
+    { gets: FILE, tool: 'bash', what: 'sleep 5; tail out.log' }
+  ])('what changes while one with a server at work runs $what is $gets', ({ gets, tool, what }) => {
+    const steps = [...ranStep('bash', 'npm run dev &', 50_000).run!.steps, ...ranStep(tool, what, 99_900, tool === 'bash' ? {} : { work: 'look' }).run!.steps]
+    expect(toldLate({ run: { status: 'done', steps } })).toStrictEqual(gets)
+  })
+
+  it('soon, with many files and long commands', () => {
+    const many = Array.from({ length: 150 }, (_, i) => `src/part/file-${i}.ts`)
+    const long = `npm run build -- ${'--define NAME=value "some words" '.repeat(28)}`
+    const busy = (): Worked => ({ run: { status: 'done', steps: Array.from({ length: 60 }, (_, i) => ranStep('bash', `${long} ${i}`, 99_000 + i).run!.steps[0]!) } })
+    const seen = { files: many.map((path) => ({ adds: 1, dels: 0, path, state: 'changed' as const })), ages: Object.fromEntries(many.map((path) => [path, [2]])), more: 0, patches: {} }
+    const from = performance.now()
+    expect(touchedBy(busy(), seen, 103_000, 100_000, [busy(), busy()])).toHaveLength(150)
+    expect(performance.now() - from).toBeLessThan(1500)
   })
 
   it('of one that never named it, though somebody else only looked at it then', () => {
@@ -265,7 +297,7 @@ describe('whose a file is when the place is slow to tell', () => {
     expect(toldLate(ranStep('bash', command, 93_000), [], [], 95_000)).toStrictEqual([])
   })
 
-  it.each(["sed -i '' s/x/y/ src/b.txt", 'cp src/a.txt src/b.txt', 'make | tee src/b.txt', 'git checkout main -- src/b.txt', 'mv src/a.txt src/b.txt', "sed -i -e 's|a;b|c|' src/b.txt", 'cp src/a.txt src/b.txt 2>/dev/null', 'cp lib/b.txt src/', 'do=1; for f in a; do perl -pi -e s/a/b/ src/b.txt; done', 'npx prettier --write src/b.txt', 'npx prettier -w src/b.txt', 'gofmt -w src/b.txt', 'python3 fix.py src/b.txt', "python3 - <<'E'\nopen('src/b.txt', 'w').write('x')\nE", 'echo x >| "src/b.txt"', 'cp a ~/dev/loja/src/b.txt'])('when it says it writes it, or hands it to what may: %s', (command) => {
+  it.each(["sed -i '' s/x/y/ src/b.txt", 'cp src/a.txt src/b.txt', 'make | tee src/b.txt', 'git checkout main -- src/b.txt', 'mv src/a.txt src/b.txt', "sed -i -e 's|a;b|c|' src/b.txt", 'cp src/a.txt src/b.txt 2>/dev/null', 'cp lib/b.txt src/', 'do=1; for f in a; do perl -pi -e s/a/b/ src/b.txt; done', 'npx prettier --write src/b.txt', 'npx prettier -w src/b.txt', 'gofmt -w src/b.txt', 'python3 fix.py src/b.txt', 'for f in src/a.txt src/b.txt; do perl -pi -e s/a/b/ "$f"; done', 'F=src/b.txt; perl -pi -e s/a/b/ "$F"', 'F=src/b.txt; cp src/a.txt "$F"', "python3 - <<'E'\nopen('src/b.txt', 'w').write('x')\nE", 'echo x >| "src/b.txt"', 'cp a ~/dev/loja/src/b.txt'])('when it says it writes it, or hands it to what may: %s', (command) => {
     expect(toldLate(ranStep('bash', command, 93_000), [], [], 95_000)).toStrictEqual(FILE)
   })
 

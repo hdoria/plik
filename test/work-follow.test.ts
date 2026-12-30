@@ -342,6 +342,46 @@ describe('the files', () => {
     expect(replies()[1]!.run!.changes![0]).toMatchObject({ mine: ['lia.txt'], files: [{ path: 'lia.txt' }, { path: 'rui.txt' }] })
     expect(replies('rui')[0]!.run!.changes![0]).toMatchObject({ mine: ['rui.txt'] })
   })
+
+  it('one agent in the copy, another on a file of the same path elsewhere: the copy’s is of the one there', async () => {
+    git(dir, 'clone', '-q', '--bare', seeded(), 'loja.git')
+    git(dir, 'clone', '-q', 'loja.git', 'loja')
+    // It writes without saying what, once the other one did.
+    const near = dir.replaceAll('\\', '/')
+    const [fix, go, other] = [`${near}/fix.sh`, `${near}/go`, `${near}/outra`]
+    writeFileSync(fix, `while [ ! -f '${go}' ]; do sleep 0.05; done\nmkdir -p src && echo lia > src/c.txt\n`)
+    const [started, looked] = [gate(), gate()]
+    plays.lia!.push(
+      async (call) => {
+        await call('work_copy', { _stage: 'Abrir', project: join(dir, 'loja'), topic: 'dois' })
+        return await call('delegate', { request: 'escreva a sua', to: 'rui' })
+      },
+      async (call) => {
+        const at = db.workCopies()[0]!.path
+        await call('bash', { _stage: 'Olhar', command: `cd '${at}' && ls src/c.txt` })
+        started.open()
+        return await call('bash', { _stage: 'Escrever', command: `cd '${at}' && sh '${fix}'` })
+      },
+      async () => 'Pronto.'
+    )
+    plays.rui!.push(async (call) => {
+      await started.wait
+      await call('bash', { _stage: 'Escrever', command: `mkdir -p '${other}/src' && echo rui > '${other}/src/c.txt' && touch '${go}'` })
+      // Still at work while the place of the other one is looked at.
+      await looked.wait
+      return 'Fiz a minha.'
+    })
+    await runner.send('dm', 'dividam')
+    await until(() => replies('rui').length)
+    await runner.send('dm', 'e você faz a sua')
+    try {
+      await until(() => replies()[1]?.run?.changes)
+    } finally {
+      looked.open()
+      await runner.idle()
+    }
+    expect(replies()[1]!.run!.changes![0]!.files).toMatchObject([{ path: 'src/c.txt' }])
+  })
 })
 
 describe.each([BEFORE_IT_ENDS, DURING_ITS_LOOK, AFTER_ITS_LOOK])('the files of a reply looked at late, %s', (when) => {

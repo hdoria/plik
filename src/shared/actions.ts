@@ -646,10 +646,13 @@ export function writesTo(command: string): string[] {
 // What a command may write without `writesTo` telling it: the words of what in it neither looks, nor checks, nor is one
 // of the commands told there. `python3 fix.py a.ts` may write a.ts, and `cp a.ts b.ts` leaves it as it was.
 const TOLD = new Set(['cp', 'git', 'install', 'mv', 'rm', 'tee', 'touch'])
-export const handedTo = (command: string): string[] =>
-  simpleCommands(sends(command).left)
-    .filter((one) => !looks(one) && !checks(one) && !TOLD.has(bare(one)[0] ?? ''))
-    .flat()
+// Given as `$f`, it is a word of the loop or of the variable that `f` comes from.
+export const handedTo = (command: string): string[] => {
+  const all = simpleCommands(sends(command).left)
+  const may = all.filter((one) => !looks(one) && !checks(one))
+  const from = may.flat().some((x) => x.includes('$')) ? all.filter(([head = '']) => head === 'for' || /^[A-Za-z_]\w*=/u.test(head)) : []
+  return [...may.filter((one) => !TOLD.has(bare(one)[0] ?? '')), ...from].flat()
+}
 
 // A command that leaves something at work after it is over: `npm run dev &`, `docker compose up --detach`, `tmux new -d`.
 export const leavesAtWork = (command: string): boolean => {

@@ -273,6 +273,7 @@ export function repoSet(r: RepoFound & { id: string }, read: Read, mine: string[
 // `began`: when the look was due. Finding the place comes first and may take long, and what is written over meanwhile
 // bears the later date: a file that a step of its own may have written goes by this one. Any other doesn't, or what the
 // person saved right after would be taken for the reply's.
+// `place`: the folder these files are in.
 const SLACK_MS = 1_000
 type Worked = Pick<Message, 'run'>
 type Ran = Step & { tool: string; at: number }
@@ -293,27 +294,41 @@ const mayWrite = (s: Ran): boolean => {
 const onlyTried = (s: Ran): boolean => COMMANDS.has(s.tool) && s.input !== undefined && !s.input.endsWith('…') && onlyChecks(s.input)
 // The paths a step says it writes: a file tool's, or those a command sends something to.
 const writtenBy = (s: Ran): string[] => (COMMANDS.has(s.tool) ? writesTo(s.input ?? '') : [s.input ?? '', ...textOf(s).split(/[\s"',]+/u)]).map((said) => slashed(said).replace(/^(?:\.{1,2}\/)+/u, ''))
+// What it handed to something that may write it.
+const handedBy = (s: Ran): string[] => (COMMANDS.has(s.tool) ? handedTo(s.input ?? '').flatMap((word) => slashed(word).split(/[\s"'(),:=]+/u)).map((word) => word.replace(/^(?:\.{1,2}\/)+/u, '')) : [])
 // The same file, as far as that can be told: a path may be from another folder than the repository's, and in a folder
 // that isn't this file's it is another one, such as a copy in /tmp.
 const mayBe = (to: string, path: string): boolean => {
   const file = `/${slashed(path)}`
   return `/${to}`.endsWith(file) || (to !== '' && !/^(?:[/~$]|[a-z]:)/u.test(to) && file.endsWith(`/${to}`))
 }
-// A step that may have written this file: it says so, or it handed the file to something that may.
-const mayHaveWritten = (s: Ran, path: string): boolean => {
-  const handed = COMMANDS.has(s.tool) ? handedTo(s.input ?? '').flatMap((word) => slashed(word).split(/[\s"'(),:=]+/u)) : []
-  return mayWrite(s) && [...writtenBy(s), ...handed.map((word) => word.replace(/^(?:\.{1,2}\/)+/u, ''))].some((to) => mayBe(to, path))
-}
-// A step sure to have written this very file, enough to take it from somebody else: it didn't fail, and what it says is
-// the whole path, which fits no other file changed there better. One in no folder has its name in many.
+// This very file, enough to take it from somebody else: the whole path. One in no folder has its name in many.
 const fits = (to: string, path: string): boolean => (path.includes('/') ? `/${to}`.endsWith(`/${slashed(path)}`) : to === slashed(path))
-const surelyWrote = (s: Ran, path: string, all: readonly FileChange[]): boolean =>
-  mayWrite(s) && s.status !== 'error' && writtenBy(s).some((to) => fits(to, path) && !all.some((f) => f.path.length > path.length && fits(to, f.path)))
+// One that waits: what was left at work may write meanwhile.
+const waits = (s: Ran): boolean => COMMANDS.has(s.tool) && /(?:^|[\s;&|(])sleep\s/u.test(s.input ?? '')
+// A command is read once, however many files there are to tell.
+const once = <T extends object | boolean | string>(of: (s: Ran) => T): ((s: Ran) => T) => {
+  const had = new Map<Ran, T>()
+  return (s) => {
+    const before = had.get(s)
+    if (before !== undefined) {
+      return before
+    }
+    const got = of(s)
+    had.set(s, got)
+    return got
+  }
+}
 export interface Told {
   by: Worked
   at: ReadonlyMap<string, number>
 }
-export function touchedBy(m: Worked, read: Read, now: number, asked = now, others: readonly Worked[] = [], told: readonly Told[] = [], began = asked): string[] {
+export function touchedBy(m: Worked, read: Read, now: number, asked = now, others: readonly Worked[] = [], told: readonly Told[] = [], began = asked, place = ''): string[] {
+  const [may, text, kept, written, handed] = [once(mayWrite), once(textOf), once(unsaved), once(writtenBy), once(handedBy)]
+  const files = [...new Set(read.files.map((f) => nameOf(f.path)))]
+  const namesAny = (said: string): boolean => files.some((name) => said.includes(name))
+  // A step that may have written this file: it says so, or it handed the file to something that may.
+  const mayHaveWritten = (s: Ran, path: string): boolean => text(s).includes(nameOf(path)) && may(s) && [...written(s), ...handed(s)].some((to) => mayBe(to, path))
   // One cut off halfway keeps no time of its own: it was over when its reply was.
   const endOf = (s: Ran, w: Worked): number => {
     if (s.status === 'running' || (s.ms === undefined && w.run?.status === 'working')) {
@@ -323,16 +338,22 @@ export function touchedBy(m: Worked, read: Read, now: number, asked = now, other
   }
   const teller = (w: Worked): { names: (f: FileChange) => boolean; worksOn: (f: FileChange) => boolean; nearerThan: (named: boolean, f: FileChange) => boolean; during: (f: FileChange, first?: number) => Ran[]; took: (f: FileChange) => boolean } => {
     const ran = ranIn(w)
-    const wrote = ran.filter(mayWrite)
-    // What it left at work may write while it only waits and looks.
-    const left = Math.min(...wrote.filter((s) => s.tool === 'start_service' || leavesAtWork(s.input ?? '')).map((s) => s.at))
-    const all = ran.map(textOf).join('\n')
-    const said = wrote.filter((s) => !onlyTried(s)).map(unsaved).join('\n')
+    const wrote = ran.filter(may)
+    // What it left at work may write while it only waits.
+    const left = ran.some(waits) ? Math.min(...wrote.filter((s) => s.tool === 'start_service' || leavesAtWork(s.input ?? '')).map((s) => s.at)) : Infinity
+    const all = ran.map(text).join('\n')
+    const said = wrote.filter((s) => namesAny(text(s)) && !onlyTried(s)).map(kept).join('\n')
     const names = (f: FileChange): boolean => all.includes(nameOf(f.path))
+    // It may be at work in another copy, on a file of the same path.
+    const wentThere = place === '' || wentInto(w, place)
+    const there = (to: string): boolean => (place !== '' && /^(?:[/~]|[a-z]:|copies\/)/u.test(to) ? inside(to, place) : wentThere)
+    // A step sure to have written the file: it didn't fail, and what it says fits no other file changed there better.
+    const surelyWrote = (s: Ran, { path }: FileChange): boolean =>
+      text(s).includes(nameOf(path)) && may(s) && s.status !== 'error' && written(s).some((to) => fits(to, path) && there(to) && !read.files.some((f) => f.path.length > path.length && fits(to, f.path)))
     const during = (f: FileChange, since = asked): Ran[] =>
       ran.filter(
         (s) =>
-          (s.at >= left || mayWrite(s)) &&
+          (may(s) || (s.at >= left && waits(s))) &&
           (read.ages?.[f.path] ?? []).some((age) => {
             const [from, to] = [since - age * 1000 - SLACK_MS, now - age * 1000 + SLACK_MS]
             return to >= s.at && from <= endOf(s, w)
@@ -341,7 +362,7 @@ export function touchedBy(m: Worked, read: Read, now: number, asked = now, other
     return {
       names,
       worksOn: (f) => said.includes(nameOf(f.path)) || wrote.some((s) => mayHaveWritten(s, f.path)),
-      nearerThan: (named, f) => during(f).some((s) => (named ? surelyWrote(s, f.path, read.files) : mayWrite(s) && names(f))),
+      nearerThan: (named, f) => (named ? during(f).some((s) => surelyWrote(s, f)) : names(f) && during(f).some(may)),
       during,
       took: (f) => names(f) && /\b(rm|del|unlink|mv)\b/.test(all)
     }
@@ -356,11 +377,11 @@ export function touchedBy(m: Worked, read: Read, now: number, asked = now, other
     }
     const then = [...new Set([...me.during(f), ...me.during(f, began).filter((s) => mayHaveWritten(s, f.path))])]
     // Theirs, when they were at it at the same time: a test run while its file was being written names it too.
-    const atOnce = (s: Ran, w: Worked): boolean => ranIn(w).some((o) => mayWrite(o) && (onlyTried(s) || textOf(o).includes(name)) && o.at <= endOf(s, m) && s.at <= endOf(o, w))
+    const atOnce = (s: Ran, w: Worked): boolean => ranIn(w).some((o) => may(o) && (onlyTried(s) || text(o).includes(name)) && o.at <= endOf(s, m) && s.at <= endOf(o, w))
     return (
       then.length > 0 &&
       (me.worksOn(f) || !rest.some((o) => o.nearerThan(me.names(f), f))) &&
-      (shown.length === 0 || then.some((s) => unsaved(s).includes(name) && shown.every((t) => (t.at.get(f.path) ?? 0) + SLACK_MS >= s.at && !atOnce(s, t.by))))
+      (shown.length === 0 || then.some((s) => kept(s).includes(name) && shown.every((t) => (t.at.get(f.path) ?? 0) + SLACK_MS >= s.at && !atOnce(s, t.by))))
     )
   }
   return read.files.filter(isMine).map((f) => f.path)
