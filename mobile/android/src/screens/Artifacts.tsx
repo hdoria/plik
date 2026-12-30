@@ -4,6 +4,7 @@ import { Image, type ImageContentFit } from 'expo-image';
 import { File } from 'expo-file-system';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { sharedFolder, writeExport } from '../app/ExportFile';
+import { useTabShown } from '../app/Nav';
 import { Secrets } from '../app/Secrets';
 import { useStoreRef, type Picture, type Store } from '../app/Store';
 import type { WatchedPicture } from '../core/LostPictures';
@@ -325,9 +326,11 @@ function NoPicture({ missing, asked, fill, style, again }: { missing: boolean; a
   const T = useTheme();
   // Whoever pressed the button still has it, waiting.
   const button = missing || asked;
+  const shownNow = useTabShown();
   useEffect(() => {
-    // Only to whoever asked: many may be lost at once.
-    if (missing && asked) AccessibilityInfo.announceForAccessibility(t('Não consegui abrir este arquivo.'));
+    // Only to whoever asked, as many may be lost at once, and only as it happens: back on this screen, it is read in its place.
+    if (missing && asked && shownNow) AccessibilityInfo.announceForAccessibility(t('Não consegui abrir este arquivo.'));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [missing, asked]);
   const waiting = (
     <View pointerEvents="none" style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center' }]}>

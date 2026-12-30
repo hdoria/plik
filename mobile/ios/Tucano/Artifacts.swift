@@ -100,8 +100,6 @@ struct RemoteImage: View {
                 missing = false
                 asked = false
             case .missing:
-                // Only to whoever asked: many may be lost at once.
-                if asked, !missing { AccessibilityNotification.Announcement(String(localized: "Não consegui abrir este arquivo.")).post() }
                 missing = true
             }
         }
@@ -151,6 +149,8 @@ private struct NoPicture: View {
         .frame(minWidth: 160, idealWidth: 280, minHeight: 120)
         .background(Theme.panel)
         .overlay { if !button { ProgressView() } }
+        // Only to whoever asked: many may be lost at once.
+        .announces(missing && asked ? String(localized: "Não consegui abrir este arquivo.") : nil)
     }
 }
 

@@ -7,7 +7,7 @@ import { ArtifactStrip } from '../Artifacts'
 import { clearScreen, onScreen, type Piece, spoken } from './onScreen'
 
 // The place of a picture that didn't come: what it says, its button, and that asking again moves nothing around it.
-const phone = vi.hoisted(() => ({ heard: [] as string[], store: {} as Record<string, unknown> }))
+const phone = vi.hoisted(() => ({ heard: [] as string[], shown: true, store: {} as Record<string, unknown> }))
 const named = vi.hoisted(() => (...names: string[]) => Object.fromEntries(names.map((name) => [name, name])))
 vi.mock('react', async (original) => ({ ...(await original<object>()), ...(await import('./onScreen')).hooks }))
 vi.mock('react-native', () => ({ ...named('ActivityIndicator', 'Pressable', 'Text', 'View'), AccessibilityInfo: { announceForAccessibility: (words: string) => phone.heard.push(words) }, Animated: {}, PanResponder: {}, PixelRatio: { get: () => 1 }, StyleSheet: { absoluteFill: {} } }))
@@ -15,6 +15,7 @@ vi.mock('react-native-safe-area-context', () => ({}))
 vi.mock('expo-image', () => named('Image'))
 vi.mock('expo-file-system', () => ({}))
 vi.mock('../../app/ExportFile', () => ({}))
+vi.mock('../../app/Nav', () => ({ useTabShown: () => phone.shown }))
 vi.mock('../../app/Secrets', () => ({}))
 vi.mock('../../app/Store', () => ({ useStoreRef: () => phone.store }))
 vi.mock('../../ui/Design', () => ({ ...named('Icon', 'IconTile'), Icons: { AutoMirrored: { Rounded: {} } } }))
@@ -48,7 +49,7 @@ async function ends(n: number, e: unknown): Promise<void> {
 
 beforeEach(() => {
   clearScreen()
-  ;[asked, spoiled, kept, phone.heard] = [[], [], new Map(), []]
+  ;[asked, spoiled, kept, phone.heard, phone.shown] = [[], [], new Map(), [], true]
   artifacts = [{ id: 'a', kind: 'image', path: 'artifact/a/chart.png', name: 'chart.png' } as unknown as Artifact]
   phone.store = {
     server: { id: 's' },
@@ -97,6 +98,21 @@ test('that didn’t come is said aloud only to who asked for it again', async ()
   await ends(1, new Link.Failure.Refused('HTTP 404'))
   all()
   expect(phone.heard).toEqual([SAYS])
+})
+
+test('that didn’t come with its screen behind another isn’t said there, nor on the way back', async () => {
+  all()
+  await ends(0, new Link.Failure.Refused('HTTP 404'))
+  all()
+  button().props.onPress!()
+  await settled()
+  phone.shown = false
+  all()
+  await ends(1, new Link.Failure.Refused('HTTP 404'))
+  all()
+  phone.shown = true
+  expect(spoken(all())).toEqual([SAYS, AGAIN])
+  expect(phone.heard).toEqual([])
 })
 
 test('opens in full only once it is there', async () => {

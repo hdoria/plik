@@ -38,10 +38,10 @@ final class Store: PreferenceKeeper {
     var phase: Phase = .connecting {
         didSet {
             if phase == .signedOut {
-                lostPictures.pause()
                 Offline.erase(server.id)
                 offline.reset()
                 places.left()
+                lostPictures.pause()
                 chatPins = []
                 favorites = []
                 muted = []
@@ -317,6 +317,7 @@ final class Store: PreferenceKeeper {
     func stop() {
         stopped = true
         copying.now()
+        lostPictures.pause()
         pushTask?.cancel()
         pushTask = nil
         if PushCenter.shared.liveServer == server.id.uuidString { PushCenter.shared.liveServer = nil }
@@ -325,7 +326,6 @@ final class Store: PreferenceKeeper {
         task?.cancel()
         task = nil
         leaveNetwork()
-        lostPictures.pause()
         Task { await link.stop() }
     }
 
@@ -428,8 +428,8 @@ final class Store: PreferenceKeeper {
             replyNews += 1
             revision += 1
             invitesRevision += 1
-            loaded = true
             let back = phase != .live
+            loaded = true
             phase = .live
             if back, pausedAt == nil { lostPictures.back() }
             loadOpenReplies(snap.proposedIn)
