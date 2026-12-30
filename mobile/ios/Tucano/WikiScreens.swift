@@ -48,7 +48,7 @@ struct WikiScreen: View {
                         NavigationLink(value: Route.wikiChanges) {
                             HStack(spacing: 12) {
                                 IconTile(systemImage: "tray.full", size: 36)
-                                Text("\(index.pending) mudanças esperando sua aprovação").textStyle(.body, .semibold).foregroundStyle(Theme.actionText)
+                                Text(waiting(index.pending)).textStyle(.body, .semibold).foregroundStyle(Theme.actionText)
                                     .multilineTextAlignment(.leading)
                                 Spacer(minLength: 0)
                                 Image(systemName: "chevron.right").symbol(13, .bold).foregroundStyle(Theme.actionText)
@@ -98,6 +98,11 @@ struct WikiScreen: View {
         }
         .task(id: store.wikiRevision) { await load() }
         .refreshable { await load() }
+    }
+
+    /// Everyone is told how many wait, and only who administers approves them.
+    private func waiting(_ count: Int) -> LocalizedStringKey {
+        store.isAdmin ? "\(count) mudanças esperando sua aprovação" : "\(count) mudanças esperando aprovação"
     }
 
     private var searchField: some View {
