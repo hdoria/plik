@@ -2251,6 +2251,8 @@
   "ui.attachments.fileSentP": "Dosya gönderildi: `{p}`",
   "ui.attachments.image": "görsel",
   "ui.attachments.lostOnReload": "{count, plural, one {Sayfa yeniden yüklendi ve ekin saklanmadı. Göndermek için yeniden ekle.} other {Sayfa yeniden yüklendi ve # ekin saklanmadı. Göndermek için yeniden ekle.}}",
+  "ui.attachments.choicesLostOnReload": "Sayfa yeniden yüklendi ve bu mesaj için işaretlediklerin saklanmadı: {choices}. Yalnızca yeniden işaretlersen geçerli olur.",
+  "ui.attachments.choicesLostToo": "Bu mesaj için işaretlediklerin de saklanmadı: {choices}. Yalnızca yeniden işaretlersen geçerli olur.",
   "ui.attachments.nameCouldntBeOpened": "{name} açılamadı.",
   "ui.attachments.nameCouldntBeOpenedTrySaving": "{name} açılamadı. Yeniden kaydetmeyi dene ya da başka bir görsel gönder.",
   "ui.attachments.nameIsEmpty": "{name} boş.",
