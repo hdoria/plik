@@ -1318,10 +1318,10 @@ export function WikiSearch({ pages, onClose }: { pages: WikiPageInfo[]; onClose:
     []
   )
   useEffect(() => {
+    setAt(0)
     if (!q.trim()) return setHits(null)
     let active = true
     setHits(null)
-    setAt(0)
     const t = setTimeout(() => void call('wikiSearch', { q }).then(
       (h) => { if (active) setHits(h) },
       () => { if (active) setHits([]) }
@@ -1332,10 +1332,16 @@ export function WikiSearch({ pages, onClose }: { pages: WikiPageInfo[]; onClose:
   const rows: { title: string; kind: string; snippet?: string }[] = q.trim()
     ? [...titleHits.map((p) => ({ title: p.title, kind: p.kind, snippet: p.summary })), ...(hits ?? []).filter((h) => !titleHits.some((p) => p.title === h.title))]
     : [...pages].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 7).map((p) => ({ title: p.title, kind: p.kind, snippet: p.summary }))
-  const open = (t?: string): void => {
+  // The last one the arrows reach: past the pages, writing a new one, which is there once something is typed.
+  const last = q.trim() ? rows.length : Math.max(rows.length - 1, 0)
+  const open = (title = ''): void => {
+    const typed = q.trim()
+    // Nothing to open: the pages may still be on their way, and closing would look as if one had been picked.
+    if (title === '' && typed === '') {
+      return
+    }
     onClose()
-    if (t) navigate({ kind: 'wiki', title: t })
-    else if (q.trim()) navigate({ kind: 'wiki', title: q.trim(), edit: true })
+    navigate(title === '' ? { kind: 'wiki', title: typed, edit: true } : { kind: 'wiki', title })
   }
   return (
     <div className="modal wk-palette-back" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
@@ -1351,7 +1357,7 @@ export function WikiSearch({ pages, onClose }: { pages: WikiPageInfo[]; onClose:
               if (isHeldOrComposing(e.nativeEvent)) {
                 return
               }
-              if (e.key === 'ArrowDown') (e.preventDefault(), setAt((a) => Math.min(a + 1, rows.length)))
+              if (e.key === 'ArrowDown') (e.preventDefault(), setAt((a) => Math.min(a + 1, last)))
               else if (e.key === 'ArrowUp') (e.preventDefault(), setAt((a) => Math.max(a - 1, 0)))
               else if (e.key === 'Enter') {
                 e.preventDefault()
