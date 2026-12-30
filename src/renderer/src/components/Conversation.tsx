@@ -5013,14 +5013,17 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   const { choose: chooseSearch, chosen: searches, sent: searchSent } = useSearchChoice({ draft, files: shareFiles || chosenHere.length > 0, offered: agentsOff === undefined && searchers.length > 0, to: agentIds(searchers) })
   // Apart from that: the person may let the DM's agent read the text of their personal Documents for this one request
   // (only where Documentos is served and the agent answers). The leave belongs to the exact request: this text, these
-  // attachments, this place and this agent. Any change takes it back; a send that went clears the field, and it.
+  // attachments, this place and this agent. Any change takes it back; a send that went clears the field, and it. Given
+  // again to a request that got no answer, it is the same one asked again: only the person unticking it makes another.
   const dmAgent = isDm && members.length === 1 && isTeam(members[0]!) ? members[0] : undefined
   const docsOffered = onPostgres() && serves('docs') && agentsOff === undefined && !!dmAgent
   const [docsFor, setDocsFor] = useState<{ text: string; items: typeof images }>()
   const sharePersonalDocs = docsOffered && docsFor?.text === text && docsFor.items === images
   useEffect(() => setDocsFor(undefined), [draft, text, images, docsOffered, dmAgent?.id])
   const chooseDocs = (on: boolean): void => {
-    draft.forgetAttempt()
+    if (!on) {
+      draft.forgetAttempt()
+    }
     setDocsFor(on ? { text, items: images } : undefined)
   }
   useTicked(draft, chosenHere, searches, sharePersonalDocs)

@@ -142,7 +142,7 @@ async function uploadHash(uploads: ReturnType<typeof uploadsOf>, leave: FilesLea
 export class MessageDraft {
   private state = empty()
   private listeners = new Set<() => void>()
-  // Pressing send again on what didn't go (the same text and the same attachments) is the same send asked again,
+  // Pressing send again on what didn't go (the same text, attachments and choices) is the same send asked again,
   // with the same id: if the first one was written and only its answer was lost, the server writes it once. Anything
   // else, or anything after a send that went, is a new send with a new id, even with the same words. Nothing here
   // sends again by itself.
@@ -152,8 +152,8 @@ export class MessageDraft {
   // The choices for this message alone that are ticked in the field now (message-choices.ts): a reload takes them.
   private ticked = NO_CHOICES
   read = (): DraftState => this.state
-  // The person changed a choice that travels with the send (their personal Documents): whatever follows is a new
-  // request, with an id of its own, even if they change it back.
+  // The person took back a leave that travels with the send (their personal Documents): whatever follows is a new
+  // request, with an id of its own, even if they give it again. Giving it needs none of this: `send` compares choices.
   forgetAttempt = (): void => { this.attempt = undefined }
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener)
