@@ -564,6 +564,18 @@ const pageTo = async (page: Page, id: string): Promise<void> => {
   }, id);
   await page.waitForTimeout(300);
 };
+// Something long above the list, as the list of conversations on a phone, which its styles put out of the way.
+const longBefore = async (page: Page): Promise<void> => {
+  await page.evaluate(() => {
+    const above = document.createElement("div");
+    above.className = "sr-only";
+    above.append(
+      ...Array.from({ length: 80 }, () => document.createElement("hr"))
+    );
+    document.body.prepend(above);
+    window.scrollTo(0, 0);
+  });
+};
 // The first message on the screen of a page that scrolls.
 const firstOfPage = async (page: Page): Promise<string> =>
   await page.evaluate(
@@ -2919,6 +2931,84 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
         },
         180_000
       );
+
+      it.each([
+        [
+          "the place",
+          undefined,
+          async (page: Page): Promise<void> => {
+            await expect
+              .poll(async () => await where(page))
+              .toMatchObject({ offset: -10, row: "long-30" });
+          },
+        ],
+        [
+          "the message",
+          "long-30",
+          async (page: Page): Promise<void> => {
+            await comesTo(page, "long-30");
+          },
+        ],
+      ])(
+        "still goes to %s for whoever scrolled only what is above the list",
+        async (_, message, arrives) => {
+          await visit("web", async (page) => {
+            if (message === undefined) {
+              await readUpTo(page, "long-30");
+            }
+            await openBare(page, message);
+            await longBefore(page);
+            await page.mouse.move(500, 400);
+            await page.mouse.wheel(0, 300);
+            await pageStopped(page);
+            await dress(page, false);
+            await answer(page);
+            await arrives(page);
+            await expect(downTo(page, "long-30")).resolves.toBeLessThan(500);
+          });
+        },
+        180_000
+      );
+
+      it("still goes back for whoever scrolled a thread below the list", async () => {
+        await visit("web&replies=90", async (page) => {
+          await readUpTo(page, "long-235");
+          await openBare(page);
+          await page.evaluate(() => {
+            window.talk?.thread("long-259");
+          });
+          await page.waitForSelector(".side-panel .messages > [data-id]");
+          await page.evaluate(() => {
+            document
+              .querySelector('.side-panel .messages > [data-id="reply-60"]')
+              ?.scrollIntoView({ block: "start" });
+          });
+          await page.mouse.move(500, 400);
+          await page.mouse.wheel(0, 300);
+          await pageStopped(page);
+          await dress(page, false);
+          await expect
+            .poll(async () => Math.round(await downTo(page, "long-235")))
+            .toBe(-10);
+        });
+      }, 180_000);
+
+      it("comes to a message chosen after the page was scrolled", async () => {
+        await visit("web", async (page) => {
+          await openBare(page);
+          await pageTo(page, "long-250");
+          await PAGE_HANDS.wheel(page, true);
+          await pageStopped(page);
+          await page.evaluate(() => {
+            window.talk?.open("long", "long-200");
+          });
+          await page.waitForSelector('.messages > [data-id="long-200"]');
+          await page.waitForTimeout(500);
+          await dress(page, false);
+          await comesTo(page, "long-200");
+          await expect(downTo(page, "long-200")).resolves.toBeGreaterThan(100);
+        });
+      }, 180_000);
 
       it("leaves whoever goes to the end of the page at the end", async () => {
         await visit("web", async (page) => {

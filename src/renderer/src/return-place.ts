@@ -215,16 +215,41 @@ export const onHand = (
 export const isBare = (list: HTMLElement): boolean =>
   window.getComputedStyle?.(list).overflowY === "visible";
 
-// While a list is bare, each scroll of the page that follows a hand on it. The page moves by itself too: to the field that
-// takes the keyboard, or to a message someone came for.
+// Where in a bare list someone is, by what is on the screen: its first row there, and how far below the top of the list
+// that is, or of the window once that is past it. `end`: the end of the list, wherever the rows are.
+export type Seen = { offset: number; row: HTMLElement } | "end";
+
+// Nothing, with the list off the screen, or only the room of its rows on it, or all of it there.
+const seenIn = (list: HTMLElement): Seen | null => {
+  const { bottom, top } = list.getBoundingClientRect();
+  const { innerHeight } = window;
+  if (
+    bottom <= 0 ||
+    top >= innerHeight ||
+    (top >= 0 && bottom <= innerHeight)
+  ) {
+    return null;
+  }
+  if (bottom <= innerHeight) {
+    return "end";
+  }
+  const from = Math.max(0, top);
+  for (const row of list.querySelectorAll<HTMLElement>(":scope > [data-id]")) {
+    const at = row.getBoundingClientRect();
+    if (at.bottom > from) {
+      return at.top < innerHeight ? { offset: at.top - from, row } : null;
+    }
+  }
+  return null;
+};
+
+// While a list is bare, where each scroll of the page that follows a hand on it takes someone in the list. The page moves by
+// itself too: to the field that takes the keyboard, or to a message someone came for. It returns how to forget the hand.
 export const onPageScroll = (
   list: HTMLElement,
   signal: AbortSignal,
-  heard: () => void
-): void => {
-  if (!isBare(list)) {
-    return;
-  }
+  heard: (seen: Seen) => void
+): (() => void) => {
   const page = document.documentElement;
   let hand = false;
   onHand(page, signal, () => {
@@ -241,12 +266,16 @@ export const onPageScroll = (
   document.addEventListener(
     "scroll",
     () => {
-      if (hand && isBare(list)) {
-        heard();
+      const seen = hand && isBare(list) ? seenIn(list) : null;
+      if (seen !== null) {
+        heard(seen);
       }
     },
     { signal }
   );
+  return () => {
+    hand = false;
+  };
 };
 
 // For what is asked for and gets no answer: asked for again when the network comes back.
@@ -336,7 +365,9 @@ export function useGone(
         },
         { signal }
       );
-      onPageScroll(el, signal, gone);
+      if (isBare(el)) {
+        onPageScroll(el, signal, gone);
+      }
     }
     return () => {
       done.abort();
