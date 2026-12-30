@@ -427,7 +427,7 @@ export async function requestVersion(
   if (save && edit) {
     keep(messageId, { ...edit, save });
   }
-  const { failure, result } = await settleSave(
+  const { failure, result } = await settleSave<unknown>(
     "text" in choice
       ? call("editMessage", {
           messageId,
