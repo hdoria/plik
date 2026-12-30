@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
@@ -13,16 +13,43 @@ import { backup, backupIfDue, exportTeam, importTeam } from '../src/core/team'
 import { Skills } from '../src/core/skills'
 import { keptAt, longAt } from './helpers/cuts'
 
+// The copy whose thread is to stop in the middle, and how far that went (HOLD, below).
+const held = vi.hoisted(() => ({ gate: undefined as Int32Array | undefined }))
+vi.mock(import('node:worker_threads'), async (load) => {
+  const threads = await load()
+  class Worker extends threads.Worker {
+    constructor(code: string, options: { workerData: object }) {
+      super(held.gate ? HOLD + code : code, { ...options, workerData: { ...options.workerData, gate: held.gate } })
+    }
+  }
+  return { ...threads, Worker }
+})
+
 const agent = (id: string, handle: string, extra: Partial<Agent> = {}): Agent => ({
   id, name: handle[0]!.toUpperCase() + handle.slice(1), handle, role: 'Engenharia', color: 'sky', instructions: 'Dev do app.', modelId: 'opus', effort: 'high', limit: 10_000_000, used: 0, grants: {}, memory: 'auto', computer: true, archived: false, ...extra
 })
 const fresh = (): Db => new Db(join(mkdtempSync(join(tmpdir(), 'ad-team-')), 'test.db'))
 
-// How much of a copy is there while it is being written: until it ends, its file has another name.
-const writtenIn = (dir: string): number | undefined => {
-  const name = readdirSync(dir).find((f) => f.endsWith('.tmp'))
-  return name === undefined ? undefined : statSync(join(dir, name)).size
-}
+// Runs in the copy's thread, before it. The thread stops once it has chosen what to copy and before it writes the first
+// message, until the core lets it go: what the core does beside a copy then doesn't depend on which of the two is quicker.
+// It goes on by itself after a while, for a copy that has the core wait for it.
+const STOPPED = 1
+const LET_GO = 2
+const HOLD = `{
+  const sqlite = require('node:sqlite')
+  const { gate } = require('node:worker_threads').workerData
+  sqlite.DatabaseSync = class extends sqlite.DatabaseSync {
+    constructor(...given) {
+      super(...given)
+      this.setAuthorizer((action, table) => {
+        if (action === sqlite.constants.SQLITE_INSERT && table === 'messages' && Atomics.compareExchange(gate, 0, 0, ${STOPPED}) === 0) {
+          if (Atomics.wait(gate, 0, ${STOPPED}, 10_000) === 'timed-out') Atomics.store(gate, 0, -1)
+        }
+        return sqlite.constants.SQLITE_OK
+      })
+    }
+  }
+}`
 
 // Takes one step after another beside a copy, until a step says it was the last, the copy ends, well or not, or the test
 // does. A loop that a test left behind when it timed out went on writing during the ones after it.
@@ -233,41 +260,38 @@ describe('the copy made while the core works', () => {
     }
   }
 
-  // How many pairs are saved beside the copy, at most. What is written while a copy reads stays in the write-ahead log,
-  // and the first write after the copy moves all of it: with no limit, the longer a copy took, the more there was to write.
-  const MOST_BESIDE = 200
-
   it('answers and saves meanwhile, and the copy is whole: never half of what was saved together', async ({ signal }) => {
-    const db = team(8_000)
-    const dir = mkdtempSync(join(tmpdir(), 'bk-'))
+    const db = team(4_000)
     const onCore = vi.spyOn(db, 'backupTo')
     let pairs = 0
-    const savePair = (): void => {
-      db.tx(() => (said(db, `a${pairs}`), said(db, `b${pairs}`)))
-      pairs++
+    const savePairs = (upTo: number): void => {
+      for (; pairs < upTo; pairs++) {
+        db.tx(() => (said(db, `a${pairs}`), said(db, `b${pairs}`)))
+      }
     }
     // Some from before, so that a copy that reads bit by bit, and not all at one moment, has pairs to split.
-    for (let i = 0; i < 100; i += 1) {
-      savePair()
-    }
-    const copy = backup(db, dir)
-    // Its file is there just before it reads: what is saved from here on is saved beside it.
-    await beside(copy, signal, () => writtenIn(dir) === undefined)
-    const written: number[] = []
+    savePairs(100)
+    const gate = new Int32Array(new SharedArrayBuffer(4))
+    held.gate = gate
+    const copy = backup(db, mkdtempSync(join(tmpdir(), 'bk-')))
+    await beside(copy, signal, () => Atomics.load(gate, 0) !== STOPPED)
+    held.gate = undefined
+    savePairs(120)
+    // The core went on, and wrote none of the copy itself: the copy is still where it stopped.
+    expect(Atomics.compareExchange(gate, 0, STOPPED, LET_GO)).toBe(STOPPED)
+    Atomics.notify(gate, 0)
+    // And some more while it writes. Few: what is saved while a copy reads stays in the write-ahead log, and nothing here
+    // waits for the disk but the copy. With no limit, a slow disk was given more to write the longer the copy waited for it.
     await beside(copy, signal, () => {
-      savePair()
-      written.push(writtenIn(dir) ?? Infinity)
-      return written.length < MOST_BESIDE
+      savePairs(pairs + 1)
+      return pairs < 300
     })
     const file = await copy
-    // The core went on: it saved pairs with part of the copy still to be written, and wrote none of it itself.
-    const whole = statSync(file).size
-    expect(written.filter((size) => size < whole).length).toBeGreaterThan(0)
     expect(onCore).not.toHaveBeenCalled()
     const a = count(file, "SELECT COUNT(*) FROM messages WHERE id LIKE 'a%'")
     expect(a).toBeGreaterThanOrEqual(100)
     expect(count(file, "SELECT COUNT(*) FROM messages WHERE id LIKE 'b%'")).toBe(a)
-    expect(count(file, "SELECT COUNT(*) FROM messages WHERE id LIKE 'old%'")).toBe(8_000)
+    expect(count(file, "SELECT COUNT(*) FROM messages WHERE id LIKE 'old%'")).toBe(4_000)
     const d = new DatabaseSync(file, { readOnly: true })
     expect(d.prepare('PRAGMA integrity_check').get()).toEqual({ integrity_check: 'ok' })
     d.close()

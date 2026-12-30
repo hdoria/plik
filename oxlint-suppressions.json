@@ -61693,6 +61693,9 @@
     "no-inline-comments": {
       "count": 4
     },
+    "no-loop-func": {
+      "count": 1
+    },
     "no-plusplus": {
       "count": 6
     },
