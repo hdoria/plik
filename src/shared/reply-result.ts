@@ -37,7 +37,7 @@ export const deliveryTool = (): FunctionTool => ({
   name: DELIVERY,
   type: "function",
   strict: true,
-  description: L("core.replyResult.deliver"),
+  description: L("shared.replyResult.deliver"),
   parameters: {
     type: "object",
     additionalProperties: false,

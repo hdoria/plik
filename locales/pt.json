@@ -13139,7 +13139,7 @@
   "ui.skills.batch.description": "Diga quando usar.",
   "ui.skills.batch.body": "Escreva a receita.",
   "ui.skills.batch.duplicate": "Já existe uma skill chamada {name}.",
-  "core.replyResult.deliver": "Entregue um trabalho concreto só com esta chamada. Ponha a resposta em title, o próximo passo da pessoa em needs (obrigatório se parou) e um endereço da web para abrir em link. Para a prova, copie o ID check do último run_code em ran ou os IDs das imagens em image e, se houver, image_before. Se não conferiu, diga por quê em not_checked. Nunca inclua comandos nem saída bruta. Use texto vazio nos demais campos.",
+  "shared.replyResult.deliver": "Entregue um trabalho concreto só com esta chamada. Ponha a resposta em title, o próximo passo da pessoa em needs (obrigatório se parou) e um endereço da web para abrir em link. Para a prova, copie o ID check do último run_code em ran ou os IDs das imagens em image e, se houver, image_before. Se não conferiu, diga por quê em not_checked. Nunca inclua comandos nem saída bruta. Use texto vazio nos demais campos.",
   "ui.replyResult.next": "Próximo passo",
   "ui.replyResult.checked": "Conferido",
   "ui.replyResult.unchecked": "Não conferido",
