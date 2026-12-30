@@ -14,7 +14,7 @@ import { PostgresAdministration } from "../src/core/postgres/administration";
 import { builtServer, builtServerReady } from "./helpers/built-server";
 import type { BuiltServer } from "./helpers/built-server";
 import { FakeOidc } from "./helpers/fake-oidc";
-import { firstNavigation } from "./helpers/first-navigation";
+import { firstNavigation, reloadToPrepare } from "./helpers/first-navigation";
 import { withoutFirstSetup } from "./helpers/first-setup";
 import { pageErrors } from "./helpers/page-errors";
 import { pastTheEdge } from "./helpers/past-the-edge";
@@ -368,7 +368,7 @@ describe.skipIf(!ready)("the company's account on the built server", () => {
       // Someone already in keeps their account, and the invite stays.
       await desk.goto(`${server.url}/sign-in/company?invite=${open}`);
       await desk.locator(APP).waitFor();
-      await other.reload();
+      await reloadToPrepare(other);
       await other.getByRole("link", { name: WAY_IN }).waitFor();
       await Promise.all(
         [desk, other].map(async (page) => {
