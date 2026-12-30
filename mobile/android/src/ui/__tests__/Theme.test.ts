@@ -123,13 +123,14 @@ test.each([
   expect(written).toEqual([])
 })
 
-// In a menu, a question or a swipe the system draws the whole button. On the screen itself its red is pale on the light paper.
+// In a menu, a question or a swipe the system draws the whole button, and one with an icon is of a menu or a swipe. On the
+// screen itself the system's red is pale on the light paper.
 test('on iPhone, a button on the screen that erases is a `DangerButton`', () => {
   const systems = /confirmationDialog|\.alert\(|swipeActions|contextMenu|\bMenu\b/
   const pale = screens('ios/Tucano').flatMap(({ file, text }) => {
     const lines = text.split('\n')
     return lines.flatMap((line, at) => {
-      if (!/\bButton\(".*role: \.destructive/.test(line)) return []
+      if (!/\bButton\("(?:[^"\\]|\\.)*", role: \.destructive/.test(line)) return []
       const around = [line]
       let depth = line.search(/\S/)
       for (let i = at; i >= 0 && depth > 4; i--) {
