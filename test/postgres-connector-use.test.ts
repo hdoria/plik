@@ -490,6 +490,12 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await sql.query(
         "DELETE FROM activity WHERE kind LIKE 'connector.%' OR kind LIKE 'destination.%'"
       );
+      // Each scenario creates its own agents. End their active slots when it
+      // finishes so the next scenario starts below the installation's limit.
+      await sql.query(
+        "UPDATE agents SET archived_at = $1 WHERE handle LIKE 'desk-%' AND archived_at IS NULL",
+        [Date.now()]
+      );
       for (const pool of pools.splice(0)) {
         await pool.end();
       }
