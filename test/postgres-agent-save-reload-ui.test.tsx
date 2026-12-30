@@ -825,11 +825,13 @@ describe("an agent's save as the page starts over", () => {
   });
 
   it.each([
-    ["before the answer", true],
-    ["after it", false],
+    ["before the answer", true, false],
+    ["after it", false, false],
+    ["before the answer, with the page starting over", true, true],
+    ["after it, with the page starting over", false, true],
   ])(
     "does so with one put back %s, when the server stopped halfway",
-    async (_when, isBefore) => {
+    async (_when, isBefore, isGone) => {
       const stopped = { code: FAILED, error: "It went wrong" };
       if (isBefore) {
         verdicts = [stopped];
@@ -838,6 +840,9 @@ describe("an agent's save as the page starts over", () => {
       } else {
         await saveHeard(stopped, { name: "Reception" });
         await edit("desk", { name: "Front desk" });
+      }
+      if (isGone) {
+        await startOver();
       }
       expect(editsOf()).toStrictEqual({});
       await writeLate();
@@ -922,6 +927,21 @@ describe("an agent's save as the page starts over", () => {
     await undone({ name: "Reception" }, { name: "Front desk" });
     await startOver();
     await hear({ agent: { ...DESK, name: "Lobby" }, type: "agent" });
+    expect(tab.size).toBe(0);
+    await writeLate();
+    expect(editsOf()).toStrictEqual({});
+  });
+
+  it("doesn't wait for a save that was refused as going over someone else's change", async () => {
+    elsewhere("desk", { name: "Lobby" });
+    await saveHeard(
+      { code: "changed", error: "Someone changed it" },
+      { name: "Reception" }
+    );
+    await startOver();
+    // As they left it, typed back over what was refused.
+    await edit("desk", { name: "Lobby" });
+    expect(editsOf()).toStrictEqual({});
     expect(tab.size).toBe(0);
     await writeLate();
     expect(editsOf()).toStrictEqual({});

@@ -1069,10 +1069,12 @@ const asksServices = ([, sent]: Saves[number]): boolean =>
   Object.keys(sent).some(isService);
 
 const expireAwaited = (): void => {
+  const from = Date.now();
   clearTimeout(expiry);
   expiry = setTimeout(() => {
-    for (const [id, late] of awaited) {
-      if (!mayCome(late)) {
+    for (const [id, { since }] of awaited) {
+      // Not one lost by this page since then.
+      if (since <= from) {
         awaited.delete(id);
       }
     }
@@ -1087,10 +1089,12 @@ const comeBack = (): void => {
   }
   cameBack = false;
   const saves = [...back];
-  // Before what is connected comes: they may put a field back meanwhile.
+  // Before what is connected comes: they may put a field back meanwhile. One that
+  // went over someone else's change was refused, and isn't written any more.
   for (const [id, sent] of saves) {
     const agent = agentById(getState(), id);
-    if (opensAgent(readAccess(), agent)) {
+    const isRefused = refusals.get(id)?.changed !== undefined;
+    if (!isRefused && opensAgent(readAccess(), agent)) {
       awaitSave(id, sent, agent);
     }
   }
