@@ -714,7 +714,7 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
   const calledOnly = useStore((s) => mentionsOnly(s) && s.conversations.find((x) => x.id === conversationId)?.kind === 'channel')
   const ref = useRef<HTMLDivElement>(null)
   const stick = useRef(!saved)
-  // How far down it was the last time it was known to be at its end.
+  // How far down it was the last time it was at its end, or as near as `stick` takes for it.
   const rest = useRef(-1)
   const restored = useRef(false)
   // It opened at its end because where they stopped is too far back, or the server said no. That is still where they

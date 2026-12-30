@@ -489,6 +489,20 @@ const growAtScroll = async (page: Page): Promise<void> => {
     window.addEventListener("scroll", grow, true);
   });
 };
+// The list has stopped: some browsers glide to where a key or a finger takes it.
+const stopped = async (page: Page): Promise<void> => {
+  let last = Number.NaN;
+  await expect
+    .poll(
+      async () => {
+        const before = last;
+        last = await listTop(page);
+        return last === before;
+      },
+      { interval: 300 }
+    )
+    .toBe(true);
+};
 // The next message comes, and what the page does with it is over.
 const comesNext = async (page: Page): Promise<void> => {
   await arrive(page, 260);
@@ -2514,9 +2528,14 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
             .toMatchObject({ end: 0 });
           await growAtScroll(page);
           await goUp(page, true);
-          await page.waitForTimeout(500);
-          const { end, offset, row } = await where(page);
-          expect(end).toBeGreaterThan(100);
+          await expect
+            .poll(async () => {
+              const { end } = await where(page);
+              return end;
+            })
+            .toBeGreaterThan(100);
+          await stopped(page);
+          const { offset, row } = await where(page);
           await page.evaluate(() => {
             window.talk?.answer();
           });
