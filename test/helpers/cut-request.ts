@@ -23,6 +23,9 @@ interface Change {
   answered: () => Promise<void>;
   // The call of the app that carries it.
   call: Method;
+  // The address of a file that the page brings first, and without which it
+  // makes no call.
+  file?: string;
   send: () => Promise<void>;
   // The page says that it could not confirm it.
   unconfirmed: () => Promise<void>;
@@ -33,12 +36,13 @@ interface Change {
 // once more. Anything else that leaves it without an answer fails the test.
 export const sendAgainIfCut = async (
   page: Pick<Page, "off" | "on">,
-  { answered, call, send, unconfirmed }: Change
+  { answered, call, file, send, unconfirmed }: Change
 ): Promise<void> => {
-  let cut = false;
+  // How the network lost it, in Chromium's words.
+  let lost = "nothing was lost";
   const hear = (request: Sent): void => {
-    if (request.failure()?.errorText === CUT && callOf(request) === call) {
-      cut = true;
+    if (request.url() === file || callOf(request) === call) {
+      lost = request.failure()?.errorText ?? lost;
     }
   };
   page.on("requestfailed", hear);
@@ -57,9 +61,9 @@ export const sendAgainIfCut = async (
     if ((await Promise.race([answer, doubt])) !== "doubt") {
       return;
     }
-    if (!cut) {
+    if (lost !== CUT) {
       throw new Error(
-        `The page could not confirm ${call}, and it was not the network that cut it`
+        `The page could not confirm ${call}, and it was not the network that cut it: ${lost}`
       );
     }
     const again = async (): Promise<void> => {

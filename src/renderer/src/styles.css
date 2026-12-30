@@ -26,7 +26,7 @@
   --bubble: #f1ece4;
   --ok: #1f9d55;
   --ok-soft: rgba(31, 157, 85, 0.12);
-  --warn: #c27c0e;
+  --warn: #88570a;
   --warn-soft: rgba(194, 124, 14, 0.13);
   --danger: #d23b3b;
   --danger-soft: rgba(210, 59, 59, 0.1);
@@ -1771,6 +1771,28 @@ p.group-start__title {
 .group-start p.muted {
   line-height: 1.5;
 }
+/* On a phone, these keep the sides that the message field keeps (.composer-wrap). Of the window, and not of what holds
+   them: a panel with sides of its own doesn't get these too. */
+@media (max-width: 760px) {
+  .empty {
+    max-width: min(380px, 100vw - 56px);
+    overflow-wrap: anywhere;
+  }
+  /* The button back to a channel says its name. */
+  .empty .btn--sm {
+    height: auto;
+    min-height: 28px;
+    padding-block: 3px;
+    white-space: normal;
+  }
+  .group-start {
+    max-width: min(440px, 100vw - 56px);
+  }
+  /* No room for a scrollbar, which would take what is said out of the field's middle. */
+  .conversation .messages.messages--empty {
+    scrollbar-gutter: auto;
+  }
+}
 .empty--card {
   border: 1px dashed var(--border-strong);
   border-radius: var(--radius-lg);
@@ -2577,6 +2599,7 @@ p.group-start__title {
     linear-gradient(var(--shade), transparent) top / 100% 10px no-repeat scroll,
     linear-gradient(transparent, var(--shade)) bottom / 100% 10px no-repeat scroll;
 }
+.approval__sent:focus-visible,
 .approval__notes:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
@@ -3229,6 +3252,17 @@ p.group-start__title {
 .card__head p {
   margin: 2px 0 0;
   font-size: 13px;
+}
+/* The title and its button share a line while the title's longest word leaves the button room. Where it doesn't, as in
+   Turkish on a narrow phone, the button goes under the title instead of over the card's edge. */
+.card__head > .row--between:has(> .btn) {
+  flex-wrap: wrap;
+}
+.card__head > .row--between:has(> .btn) > h2 {
+  flex: 1 1 min-content;
+}
+.card__head > .row--between > .btn {
+  margin-left: auto;
 }
 .agent-layout {
   display: grid;
@@ -11964,6 +11998,8 @@ button.wk-pill.is-on { box-shadow: 0 0 0 1.5px var(--k); background: color-mix(i
 
 /* panes: waiting, sources, care */
 .wk-pane { padding: 30px 32px 40px; display: grid; gap: 14px; align-content: start; }
+/* The name of a file can be one word that no line holds. */
+.wk-panel .field__error { overflow-wrap: anywhere; }
 .wk-pane-head { padding-right: 36px; }
 .wk-pane-head { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start; margin-bottom: 6px; }
 .wk-pane-head__icon { flex: none; width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent); }
@@ -12038,10 +12074,13 @@ button.wk-pill.is-on { box-shadow: 0 0 0 1.5px var(--k); background: color-mix(i
 .wk-add__line input { flex: 1; min-width: 0; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); font: inherit; font-size: 13px; color: var(--text); }
 .wk-add__msg { grid-column: 1 / -1; display: grid; gap: 4px; }
 .wk-sources { display: grid; margin-top: 8px; border-radius: 14px; border: 1px solid var(--border); background: var(--panel); overflow: hidden; }
-.wk-source { display: flex; gap: 12px; align-items: center; padding: 11px 14px; border: 0; border-top: 1px solid var(--border); background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+/* A status goes to a line of its own where it would leave the title less than 52, some six letters, or cover a word under it. Lines
+   start 9 before the title, which is what a status has beside its words, and the badge comes back to its place, 14 from the edge. */
+.wk-source { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; padding: 11px 14px 11px 49px; border: 0; border-top: 1px solid var(--border); background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
 .wk-source:first-child { border-top: 0; }
 .wk-source:hover { background: var(--hover); }
-.wk-source__main { flex: 1; min-width: 0; display: grid; gap: 1px; }
+.wk-source > .wk-badge-file { margin-left: -35px; }
+.wk-source__main { flex: auto; width: min-content; min-width: 52px; display: grid; gap: 1px; }
 .wk-source__main b { font-size: 13.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .wk-source__main small { color: var(--text-3); font-size: 12px; }
 .wk-status { flex: none; font-size: 12px; font-weight: 600; padding: 3px 9px; border-radius: 10px; display: inline-flex; align-items: center; gap: 6px; }
@@ -15691,7 +15730,7 @@ button.agent-card__now:hover {
 .wk-git__dot--bad { background: var(--danger); }
 .wk-git__dot--busy { background: var(--warn); animation: wk-git-pulse 1.2s ease-in-out infinite; }
 @keyframes wk-git-pulse { 50% { opacity: .35; } }
-.wk-ro { display: inline-flex; gap: 4px; align-items: center; padding: 2px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 600; color: var(--warn); background: color-mix(in srgb, var(--warn) 14%, transparent); white-space: nowrap; flex: none; }
+.wk-ro { display: inline-flex; gap: 4px; align-items: center; padding: 2px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 600; color: var(--warn); background: color-mix(in srgb, var(--warn) 12%, transparent); white-space: nowrap; flex: none; }
 @media (max-width: 520px) { .wk-git__choices { grid-template-columns: 1fr; } }
 
 /* Several proposals under one reply: a group to go through, one card at a time, with "apply all" */
@@ -17418,7 +17457,7 @@ button.agent-card__now:hover {
 .bd-stuck-row { display: flex; align-items: center; gap: 12px; padding: 10px 10px 10px 14px; border-radius: 14px; background: var(--danger-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger) 22%, transparent); font-size: 13px; animation: bd-drop var(--duration-slow) var(--ease-smooth-out); }
 .bd-stuck-row.paused { background: var(--warn-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 24%, transparent); }
 .bd-bang { width: 20px; height: 20px; border-radius: 50%; background: var(--danger); color: var(--on-solid); display: grid; place-items: center; font-weight: 700; font-size: 12px; line-height: 1; flex: none; }
-.paused .bd-bang { background: var(--warn); }
+.paused .bd-bang { background: var(--warn); color: var(--panel); }
 .bd-stuck-msg { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bd-stuck-row em { font-style: normal; color: var(--text-2); }
 @keyframes bd-drop { from { opacity: 0; transform: translateY(calc(var(--distance-micro) * -1)) scale(var(--scale-medium)); } } /* a menu: grows from above, no bounce */

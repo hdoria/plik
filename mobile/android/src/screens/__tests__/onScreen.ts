@@ -77,6 +77,8 @@ export interface Props {
   message?: string
   accessible?: boolean
   accessibilityLabel?: string
+  accessibilityRole?: string
+  artifacts?: unknown[]
   accessibilityLiveRegion?: string
   importantForAccessibility?: string
   autoFocus?: boolean

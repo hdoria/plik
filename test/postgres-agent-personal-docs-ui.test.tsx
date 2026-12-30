@@ -182,7 +182,7 @@ describe('letting a DM agent read my personal Documents for one request', () => 
     await click(docsBox()!, true)
     await act(async () => draftFor('dm1').setText('resuma o contrato'))
     expect(docsBox()?.checked).toBe(false)
-    // Back to the same words: still a new request, still off.
+    // Back to the same words: still off.
     await act(async () => draftFor('dm1').setText('resuma'))
     expect(docsBox()?.checked).toBe(false)
 

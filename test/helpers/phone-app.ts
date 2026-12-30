@@ -422,6 +422,10 @@ export interface PhoneStore {
   reload: () => Promise<void>;
   archiveSkill: (skill: PhoneSkill, archived: boolean) => Promise<boolean>;
   removeSkill: (skill: PhoneSkill) => Promise<boolean>;
+  replyWork: (
+    conversationId: string,
+    requestId: string
+  ) => { id: string; status: string; work: { showAt: number } }[];
   /** What shows a button to try again or to go on. */
   replyAttempts: (
     conversationId: string,
