@@ -1165,6 +1165,8 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
           // A finger that leaves while it moves sends the list on, and where that ends is where the person leaves it: so
           // far down, maybe, that the list no longer has the first message of the last page.
           await stopped(page);
+          const { end } = await where(page);
+          expect(end).toBeGreaterThan(0);
           const first = await firstSeen(page);
           expect(first).toBeGreaterThan(160);
           const top = await topOf(page, `long-${first}`);
