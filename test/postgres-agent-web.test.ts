@@ -483,10 +483,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(said?.text).toContain("not_with_lookups");
       expect(said?.text).not.toContain(SECRET);
       expect(said?.pages).toStrictEqual([PLANS]);
-      expect(tools(d.sent.at(-1))).toStrictEqual([
-        "web_read",
-        "deliver_result",
-      ]);
+      // A refused proposal still needs an explanation in the answer.
+      expect(tools(d.sent.at(-1))).toStrictEqual(["web_read"]);
       const { rows } = await pool.query(
         "SELECT 1 FROM tool_approvals WHERE agent_id = $1",
         [d.agent.id]
