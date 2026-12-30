@@ -59,17 +59,19 @@
   // back stays out, and any load that the page then does by itself, here or in
   // the bridge, looks like a reload to the app. So the call goes now, before all
   // of them, and none has to ask how the person came.
+  let returningToCall = false;
   try {
     const [opening] = performance.getEntriesByType("navigation");
-    if (
-      opening instanceof PerformanceNavigationTiming &&
-      opening.type !== "reload"
-    ) {
-      sessionStorage.removeItem("tucano.inCall");
-    }
+    returningToCall = opening?.type === "reload";
   } catch {
-    // This browser keeps nothing for the page, or doesn't say how it was loaded:
-    // the app goes back into no call either.
+    // Only an identified reload can resume the call.
+  }
+  if (!returningToCall) {
+    try {
+      sessionStorage.removeItem("tucano.inCall");
+    } catch {
+      // Some browsers disallow storage; opening the app must still work.
+    }
   }
 
   // The page has all it needs, or lost something: either way, what comes after

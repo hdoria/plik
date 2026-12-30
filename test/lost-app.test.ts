@@ -671,10 +671,13 @@ describe("the call that the tab was in", () => {
     expect(kept.has(CALL)).toBeFalsy();
   });
 
-  it("is left to the app where the browser doesn't say how the page was loaded", () => {
+  it("is not resumed after an automatic reload of an unknown navigation", async () => {
     loadedBy = undefined;
     load();
-    expect(kept.get(CALL)).toBe("c1");
+    await opensAfter(1);
+    expect(loads).toBe(2);
+    expect(kept.has(CALL)).toBeFalsy();
+    expect(kept.get(DRAFTS)).toBe("not sent yet");
   });
 
   it("doesn't keep the page from loading again in a tab that refuses to say", async () => {
