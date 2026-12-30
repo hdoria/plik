@@ -2,6 +2,8 @@
 // (connect-page.ts).
 import { L } from "../shared/lang";
 import { PRODUCT } from "../shared/product";
+import { serverName } from "../shared/servers";
+import type { Selection } from "./cloud-spaces";
 
 export interface DoorField {
   hint?: string;
@@ -12,7 +14,7 @@ export interface DoorField {
 export interface DoorLink {
   // Seconds until it works, and what it says until then.
   after?: { seconds: number; text: string };
-  do: "change" | "elsewhere" | "resend";
+  do: "change" | "elsewhere" | "resend" | "restart";
   label: string;
 }
 export interface DoorView {
@@ -25,6 +27,7 @@ export interface DoorView {
   links: DoorLink[];
   // Something to read before going on, which isn't an error of theirs.
   note?: string;
+  spaces?: { host: string; id: string; name: string; saved?: string }[];
   text: string;
   title: string;
 }
@@ -67,6 +70,7 @@ interface JoinStep {
   typed: { about: string; person: string };
 }
 export type Step =
+  | (Selection & { at: "spaces"; until: number })
   | AddressStep
   | CodeStep
   | EmailStep
@@ -84,7 +88,7 @@ const change = (): DoorLink => ({
   label: L("shared.signIn.changeEmail"),
 });
 
-const addressView = ({ address }: AddressStep): DoorView => ({
+const addressView = ({ address }: AddressStep, cloud: boolean): DoorView => ({
   fields: [
     {
       hint: L("main.door.addressHint"),
@@ -94,7 +98,7 @@ const addressView = ({ address }: AddressStep): DoorView => ({
     },
   ],
   go: { do: "address", label: L("main.door.next") },
-  links: [],
+  links: cloud ? [{ do: "restart", label: L("main.door.findSpaces") }] : [],
   text: L("main.door.addressText"),
   title: L("shared.signIn.title", { product: PRODUCT.displayName }),
 });
@@ -113,7 +117,8 @@ const whereTo = ({ codeTo }: OpenedLink): string =>
 const emailView = (
   { email }: EmailStep,
   product: string,
-  link: OpenedLink | undefined
+  link: OpenedLink | undefined,
+  cloud: boolean
 ): DoorView => ({
   fields:
     link?.codeTo === undefined
@@ -123,13 +128,39 @@ const emailView = (
   links: [elsewhere()],
   text:
     link === undefined
-      ? L("shared.signIn.emailText")
+      ? L(cloud ? "main.door.cloudEmail" : "shared.signIn.emailText")
       : [link.joinsAs ?? "", whereTo(link)].join(" ").trim(),
   title:
     link === undefined
       ? L("shared.signIn.title", { product })
       : invitedBy(link.by, product),
 });
+
+function spacesView(
+  { spaces }: Selection,
+  known: ReadonlyMap<string, string>
+): DoorView {
+  const choices = spaces.map(({ id, name, origin }) => {
+    const saved = known.get(origin);
+    return {
+      host: serverName(origin),
+      id,
+      name,
+      ...(saved === undefined ? {} : { saved }),
+    };
+  });
+  return {
+    fields: [],
+    links: [change(), elsewhere()],
+    spaces: choices,
+    text: L(
+      choices.some(({ saved }) => saved === undefined)
+        ? "main.door.chooseSpaceText"
+        : "main.door.savedSpaces"
+    ),
+    title: L("main.door.chooseSpace"),
+  };
+}
 
 const noEmailView = (product: string): DoorView => ({
   fields: [],
@@ -200,14 +231,19 @@ const joinView = (step: JoinStep, product: string, own: boolean): DoorView => ({
 export function stepView(
   step: Step,
   product: string = PRODUCT.displayName,
-  link?: OpenedLink
+  link?: OpenedLink,
+  cloud = false,
+  known: ReadonlyMap<string, string> = new Map()
 ): DoorView {
   const own = link?.codeTo !== undefined;
   if (step.at === "address") {
-    return addressView(step);
+    return addressView(step, cloud);
   }
   if (step.at === "email") {
-    return emailView(step, product, link);
+    return emailView(step, product, link, cloud);
+  }
+  if (step.at === "spaces") {
+    return spacesView(step, known);
   }
   if (step.at === "code") {
     return codeView(step, own);

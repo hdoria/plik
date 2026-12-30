@@ -7,6 +7,7 @@
 import type { Readable, Writable } from "node:stream";
 import { setTimeout as wait } from "node:timers/promises";
 
+import { cut } from "../../shared/cut.ts";
 import { SCREEN } from "./chrome-flags.ts";
 import { deferred } from "./deferred.ts";
 import { Devtools } from "./devtools.ts";
@@ -557,7 +558,7 @@ export class Browser {
   // Nothing is confirmed for anyone: a question is answered no.
   async #dialog(said: Record<string, unknown>, session: string): Promise<void> {
     const kind = text(said.type);
-    this.#said = text(said.message).slice(0, CUT.words);
+    this.#said = cut(text(said.message), CUT.words).text;
     try {
       await this.#chrome.call(
         "Page.handleJavaScriptDialog",
@@ -976,8 +977,11 @@ export class Browser {
       most: number,
       kept: number = CUT.words
     ): string => {
-      const words = text(v).slice(0, kept);
-      return this.#secrets.mask(words, words.length >= kept).slice(0, most);
+      const words = cut(text(v), kept).text;
+      // Most were cut before they came here, and nothing says which. One cut in
+      // the middle of a character is one shorter than the most there may be.
+      const mayBeCut = words.length >= kept - 1;
+      return cut(this.#secrets.mask(words, mayBeCut), most).text;
     };
     const page = await this.#read(tab);
     const { away, dropped } = this.#gate.told();

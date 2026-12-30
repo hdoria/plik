@@ -61,7 +61,7 @@ struct DocumentReview: View {
                     ForEach(versions, id: \.n) { v in
                         Button { open(v.n) } label: {
                             VStack(alignment: .leading, spacing: 3) {
-                                Text("v\(v.n) · \(ByteCountFormatter.string(fromByteCount: Int64(v.size), countStyle: .file)) · \(When.ago(v.at))")
+                                Text("v\(v.n) · \(Int64(v.size).saidAsFile) · \(When.ago(v.at))")
                                 Text(v.note).foregroundStyle(Theme.text2).multilineTextAlignment(.leading)
                             }
                         }

@@ -128,6 +128,43 @@ describe("a file an agent may send", () => {
     expect(attachable("sales.xlsx", data)).toBeUndefined();
   });
 
+  // One program goes by the first of the two, and another by the last.
+  it.each([
+    ["first", "oleObject", "image"],
+    ["last", "image", "oleObject"],
+  ])(
+    "is never a sheet that lists its ties twice, the object %s",
+    async (_place, one, other) => {
+      const name = "xl/_rels/workbook.xml.rels";
+      const spare = "xl/_rels/workbook.xml.relz";
+      const data = await officeFile([MAIN.xlsx], {
+        [name]: relsOf(`${OPEN}${one}`),
+        [spare]: relsOf(`${OPEN}${other}`),
+      });
+      // Each name is before its part, and again in the list at the end.
+      const twice = Buffer.from(
+        data.toString("latin1").replaceAll(spare, name),
+        "latin1"
+      );
+      expect(attachable("sales.xlsx", twice)).toBeUndefined();
+    }
+  );
+
+  it("is never a sheet with two parts of one name, even two alike", async () => {
+    const data = await officeFile([MAIN.xlsx], { "xl/a.xml": "a" });
+    const two = await officeFile([MAIN.xlsx], {
+      "xl/a.xml": "a",
+      "xl/b.xml": "a",
+    });
+    expect(attachable("sales.xlsx", data)).toBeDefined();
+    expect(attachable("sales.xlsx", two)).toBeDefined();
+    const twice = Buffer.from(
+      two.toString("latin1").replaceAll("xl/b.xml", "xl/a.xml"),
+      "latin1"
+    );
+    expect(attachable("sales.xlsx", twice)).toBeUndefined();
+  });
+
   it("is never a sheet with a part under a password", async () => {
     const data = await officeFile([MAIN.xlsx], { "xl/a.xml": "a" });
     expect(attachable("sales.xlsx", data)).toBeDefined();
