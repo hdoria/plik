@@ -90,6 +90,7 @@ import type { StoreAdded, StoreReview } from '../../shared/store-plan'
 import { laneSuffix, TEAM_LANE } from '../../shared/lane'
 import { requesterDecides } from '../../shared/actions'
 import { asReacted, forgetReactions, noteReactions, withReactions } from './reacted-messages'
+import { readHistory } from './history-pages'
 import { asChanged, forgetChanged, noteChanged } from './changed-messages'
 import { FILES_CHOSEN, FILES_OTHER_AGENTS } from '../../shared/agent-files'
 import type { ChosenLeave } from './conversation-files'
@@ -690,9 +691,10 @@ export function loadOlder(conversationId: string, through?: string, reopening = 
   const before = state.history[conversationId]
   if (!before) return Promise.resolve(true)
   const started = historyClock
-  const p = call('olderMessages', { conversationId, before, ...(through ? { through } : {}), ...(reopening ? { reopening } : {}) })
+  const current = () => !state.coreDown && window.tucano.isSignedOut?.() !== true && read === conversationRevision(conversationId)
+  const p = readHistory({ conversationId, before, ...(through ? { through } : {}), ...(reopening ? { reopening } : {}) }, current)
     .then(({ messages: page, since, far }) => {
-      if (read !== conversationRevision(conversationId)) return false
+      if (!current()) return false
       if (far) {
         return 'far' as const
       }
@@ -759,13 +761,14 @@ export async function setServiceLevel(id: string, agentId: string, level: Connec
 // False when there was no answer: whether it is there is still not known.
 export async function loadThread(rootId: string): Promise<boolean> {
   const read = historyClock
-  const came = await call('threadMessages', { rootId }).catch(lostOrRefused)
+  const current = (id: string) => !state.coreDown && window.tucano.isSignedOut?.() !== true && read >= conversationRevision(id) && state.conversations.some(c => c.id === id)
+  const came = await readHistory({ rootId }, current).catch(lostOrRefused)
   if (came === false) {
     return false
   }
-  const list = asReacted(asChanged(came === 'refused' ? [] : came, read), read)
+  const list = asReacted(asChanged(came === 'refused' ? [] : came.messages, read), read)
   const id = list[0]?.conversationId
-  if (!id || read < conversationRevision(id) || !state.conversations.some(c => c.id === id)) return true
+  if (!id || !current(id)) return true
   set((s) => ({ ...s, messages: { ...s.messages, [id]: mergeMessages(messagesIn(s, id), list.map(m => visibleSummary(s, m))) }, artifacts: withAttached(s.artifacts, list) }))
   return true
 }
@@ -2681,9 +2684,9 @@ export const deleteMessage = (messageId: string): Promise<void> => fire(L('ui.st
 // and give a change that arrived during the read precedence over it.
 async function readArchive(id: string, rootId: string, current: () => boolean): Promise<boolean | undefined> {
   const read = historyClock
-  const thread = await call('threadMessages', { rootId }).catch(() => null)
+  const thread = await readHistory({ rootId }, current, true).catch(() => null)
   if (!thread || !current()) { return undefined }
-  const root = asChanged(thread, read).find(m => m.id === rootId && m.conversationId === id)
+  const root = asChanged(thread.messages, read).find(m => m.id === rootId && m.conversationId === id)
   const here = messageById(state, rootId, id)
   if (!root || !here) { return undefined }
   if (here.threadArchivedAt !== root.threadArchivedAt) {

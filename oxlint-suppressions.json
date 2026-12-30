@@ -11473,7 +11473,7 @@
       "count": 2
     },
     "unicorn/switch-case-braces": {
-      "count": 8
+      "count": 7
     }
   },
   "src/core/postgres/sessions.ts": {
@@ -31398,7 +31398,7 @@
       "count": 3
     },
     "no-inline-comments": {
-      "count": 256
+      "count": 255
     },
     "typescript/consistent-type-definitions": {
       "count": 5

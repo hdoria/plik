@@ -281,7 +281,7 @@ struct PeopleContent: View {
 
             VStack(alignment: .leading, spacing: 8) {
                 if store.isOwner {
-                    Text("Este servidor é seu: ele não tem como sair de você. Pra apagar tudo, desligue e apague a pasta de dados dele. Neste iPhone, dá pra só esquecer o servidor em Você › Trocar de servidor.")
+                    Text("Este servidor é seu: ele não tem como sair de você. Pra apagar tudo, desligue e apague a pasta de dados dele. Neste iPhone, dá pra só esquecer o espaço em Você › Trocar de espaço.")
                         .textStyle(.note).foregroundStyle(Theme.text3).padding(.horizontal, 4)
                 } else {
                     Button("Sair deste servidor", role: .destructive) { leaving = true }

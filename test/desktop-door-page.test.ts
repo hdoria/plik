@@ -113,6 +113,43 @@ test("never makes markup of what a server said", async () => {
   expect(page.document.querySelector("img")).toBeNull();
 });
 
+test("keeps the space name and address in sight and sends only its listed id", async () => {
+  const page = open(() => ({
+    fields: [],
+    links: [],
+    spaces: [
+      { host: "one.plik.chat", id: "one", name: "Company <img>" },
+      {
+        host: "two.plik.chat",
+        id: "two",
+        name: "Company Two",
+        saved: "local-id",
+      },
+    ],
+    text: "Choose a space",
+    title: "Your spaces",
+  }));
+  await settled();
+  const choices = page.at("spaces");
+  expect(choices.textContent).toContain("Company <img>");
+  expect(choices.textContent).toContain("one.plik.chat");
+  expect(choices.querySelector("img")).toBeNull();
+  expect(choices.querySelectorAll("li")).toHaveLength(2);
+  expect(choices.querySelectorAll("li:last-child button")).toHaveLength(1);
+  choices
+    .querySelector<HTMLElement>("li:first-child button:last-child")
+    ?.click();
+  await settled();
+  choices
+    .querySelector<HTMLElement>("li:first-child button:first-of-type")
+    ?.click();
+  await settled();
+  expect(page.sent).toStrictEqual([
+    { do: "add", id: "one" },
+    { do: "space", id: "one" },
+  ]);
+});
+
 test("leaves what is being typed alone when only the servers changed", async () => {
   const page = open(() => EMAIL);
   await settled();
@@ -150,4 +187,17 @@ test("asks once for the code of an invite, which has nothing to type", async () 
   expect(page.at("err").textContent).toBe("The server didn't answer");
   // The keyboard is back on the button, which was drawn again.
   expect(focused).toStrictEqual(["go"]);
+});
+
+test("clears unsent email and pasted links when a space appears", async () => {
+  const page = open(() => EMAIL);
+  await settled();
+  page.at("email").value = "leaving@example.com";
+  page.at("link").value = "pending";
+  page.show([{ id: "one", name: "A", open: true }]);
+  await settled();
+  page.show([]);
+  await settled();
+  expect(page.at("email").value).toBe("");
+  expect(page.at("link").value).toBe("");
 });
