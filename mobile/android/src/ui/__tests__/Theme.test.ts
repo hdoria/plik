@@ -108,15 +108,17 @@ function screens(folder: string) {
 }
 
 // The brand's orange is for what isn't read: icons, dots, fills. Words take `actionText`. These are the ways a color gets to
-// words: their style, the piece that writes them, a link, a function that gives the color of a tag.
+// words: their style, the piece that writes them and its default, a link, a function that gives the color of a tag.
 test.each([
   ['Android', 'android/src', [
     /\bcolor: ?[^,}\n]*T\.accent\b/g, /<\w*(?:Pill|Button|Bordered|Action|Text)\b[^>]*T\.accent\b/g,
-    /\binline\([^)]*T\.accent\b/g, /\blinks \?\? T\.accent\b/g, /(?:return|:) T\.accent;/g,
+    /\binline\([^)]*T\.accent\b/g, /\b(?:color|tint|links) \?\? T\.accent\b/g, /(?:return|:) T\.accent;/g,
+    /\b(?:trailing|access)Color=\{[^}]*T\.accent\b/g,
   ]],
   ['iPhone', 'ios/Tucano', [
     /\.tint\([^)]*Theme\.accent\b/g, /\bPill\(.*Theme\.accent\b/g, /\blinks: Color = Theme\.accent\b/g, /\?\? Theme\.accent\b|: Theme\.accent \}/g,
-    /\b(?:Text|Label)\(.*(?:\n\s*\..*)*?\s*\.foregroundStyle\((?:[^)]*Theme\.accent|\.red|\.orange)\b/g,
+    /\b(?:Text|Label|Button)\(.*(?:\n\s*\..*)*?\s*\.foregroundStyle\([^)]*(?:Theme\.accent|\.red|\.orange)\b/g,
+    /\b(?:text|color): Theme\.accent\b/g,
   ]],
 ])('on %s, no words are in the orange of icons and fills', (_phone, folder, ways) => {
   const written = screens(folder).flatMap(({ file, text }) => ways.flatMap(way => [...text.matchAll(way)].map(found => `${file}: ${found[0].slice(-80)}`)))
@@ -124,7 +126,7 @@ test.each([
 })
 
 // In a menu, a question or a swipe the system draws the whole button, and one with an icon is of a menu or a swipe. On the
-// screen itself the system's red is pale on the light paper.
+// screen itself the system's red is pale on the light paper. Only a button that says its words in the call is seen here.
 test('on iPhone, a button on the screen that erases is a `DangerButton`', () => {
   const systems = /confirmationDialog|\.alert\(|swipeActions|contextMenu|\bMenu\b/
   const pale = screens('ios/Tucano').flatMap(({ file, text }) => {
