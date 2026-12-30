@@ -32,6 +32,7 @@ import { Icon } from "./ui";
 
 interface Target {
   agent: Agent;
+  audience: string;
   file: Artifact;
   handle: string;
   off: string | undefined;
@@ -77,6 +78,8 @@ function useTarget(id: string) {
     }
     return {
       agent,
+      // Ordinary read markers also replace the conversation.
+      audience: JSON.stringify([conversation.people, conversation.pair]),
       file,
       handle: conversation.kind === "channel" ? agent.handle : "",
       off,
@@ -99,6 +102,7 @@ function draftKey({ scope, viewer, agent, file, threadId }: Target): string {
 }
 
 function useOffer(target: Target | undefined, open: boolean) {
+  const access = useStore((s) => ({ people: s.people, floor: s.summaryFloor }));
   const ai = useStore((s) => s.aiRev);
   const pauseRev = useStore((s) => s.pauseRev);
   // Only the open picture needs to refresh its list of versions.
@@ -116,8 +120,8 @@ function useOffer(target: Target | undefined, open: boolean) {
   });
   const [attempt, setAttempt] = useState(0);
   const query = useMemo(
-    () => ({ ai, attempt, pauseRev, revision, target }),
-    [ai, attempt, pauseRev, revision, target]
+    () => ({ access, ai, attempt, pauseRev, revision, target }),
+    [access, ai, attempt, pauseRev, revision, target]
   );
   const [read, setRead] = useState<{
     query: typeof query;

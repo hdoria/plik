@@ -68,6 +68,11 @@ async function fakeCall<M extends Method>(
 let emit: (event: CoreEvent) => void = noop;
 vi.mock(import("../src/renderer/src/rpc"), () => ({
   call: fakeCall,
+  callWithTimeout: async <M extends Method>(
+    _ms: number | undefined,
+    method: M,
+    ...params: Params<M> extends undefined ? [] : [Params<M>]
+  ) => await fakeCall(method, ...params),
   connect: async (apply: typeof emit) => {
     emit = apply;
     await Promise.resolve();
@@ -86,6 +91,8 @@ vi.mock(import("../src/renderer/src/components/Feedback"), () => ({
 
 const { createRoot } = await import("react-dom/client");
 const { Sidebar } = await import("../src/renderer/src/components/Sidebar");
+const { ChangeButton, FileChangePanel } =
+  await import("../src/renderer/src/components/FileChange");
 const { ConversationView } =
   await import("../src/renderer/src/components/Conversation");
 const { setServed } = await import("../src/renderer/src/served");
@@ -373,6 +380,97 @@ test("a channel tells only whoever had a reply stopped there", async () => {
   });
   expect(status()).toBe(L("ui.postgresAgents.paused"));
 });
+
+test.each([true, false])(
+  "checks the file button and editor when the channel audience changes (initial access %s)",
+  async (initial) => {
+    await show({ at: room, methods: [...METHODS, "fileChange"] });
+    const file = {
+      agentId: agent.id,
+      conversationId: room.id,
+      createdAt: 2,
+      id: "source",
+      kind: "text" as const,
+      messageId: "answer",
+      name: "area.py.txt",
+      size: 10,
+      source: "attachment",
+      title: "Area",
+    };
+    const me = { id: "me", since: 1 };
+    const newcomer = { id: "new", since: 3 };
+    const audience = (allowed: boolean) => ({
+      ...room,
+      people: allowed ? [me] : [me, newcomer],
+    });
+    let allowed = initial;
+    answers.fileChange = () =>
+      allowed
+        ? {
+            agentId: agent.id,
+            code: "return x*y",
+            computer: false,
+            paused: false,
+            pauseRevision: 0,
+            sent: false,
+            supported: true,
+            versions: [],
+          }
+        : null;
+    await act(async () => {
+      store.navigate({ kind: "conversation", id: room.id });
+      emit({ type: "conversation", conversation: audience(initial) });
+      emit({
+        type: "message",
+        message: {
+          id: file.messageId,
+          conversationId: room.id,
+          author: { kind: "agent", id: agent.id },
+          at: file.createdAt,
+          attachments: [file],
+          text: "Area",
+        },
+      });
+      store.openPanel({ kind: "picture", id: file.id });
+      root.render(
+        <>
+          <ChangeButton id={file.id} />
+          <FileChangePanel id={file.id} />
+        </>
+      );
+      await Promise.resolve();
+    });
+    const check = (visible: boolean, count: number) => {
+      expect(calls.filter(([method]) => method === "fileChange")).toHaveLength(
+        count
+      );
+      expect(!!document.querySelector(".artifact-card__open")).toBe(visible);
+      expect(!!document.querySelector(".file-change")).toBe(visible);
+    };
+    check(initial, 2);
+    await news({
+      type: "conversation",
+      conversation: { ...audience(initial), lastAt: 4 },
+    });
+    check(initial, 2);
+    allowed = !initial;
+    await news({ type: "conversation", conversation: audience(allowed) });
+    check(allowed, 4);
+    allowed = false;
+    await news({
+      type: "conversation",
+      conversation: { ...room, people: [{ ...me, since: 5 }] },
+    });
+    check(false, 6);
+    allowed = true;
+    await news({ type: "people", people: [...store.getState().people] });
+    check(true, 8);
+    allowed = false;
+    await news({ type: "invites", summaryFloor: 6 });
+    check(false, 10);
+    expect(calls.some(([method]) => method === "sendMessage")).toBeFalsy();
+  }
+);
 
 test("on SQLite the menu keeps its words and its own way", async () => {
   await show({ postgres: false });

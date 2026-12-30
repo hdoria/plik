@@ -89,3 +89,7 @@ Decision after review of c9af1e633. Confirmation settles the previous request. A
 ## Comparing versions after the original disappears
 
 Decision after review of 51dde9d8f. Give a marked original priority while it is visible. If it was removed or falls outside the reader’s history, compare remaining pictures by name within the same thread. A missing ID cannot link different names or threads. The query still considers only readable pictures from the same agent and conversation.
+
+## An audience change while the file is open
+
+Decision after review of 0d3678bd3. A person joining a closed channel may be unable to read an earlier attachment. Recheck the button and open editor on changes to that audience, including a new join time, and when the server updates people or the history boundary. Ordinary read markers and new messages do not change the audience. Only a fresh answer can offer the file again. A refusal clears the editor. No new answer grants consent or sends a message.

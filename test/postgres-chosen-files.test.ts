@@ -604,9 +604,20 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         { id: c.id, people: [owner, ana, outsider] }
       );
       await expect(offer(first)).resolves.toBeNull();
+      await expect(offer(source)).resolves.toBeNull();
       await expect(c.asks(ana, [source], { threadId })).rejects.toMatchObject({
         code: FILES_CHOSEN,
       });
+      await s.chat.setChannelPeople(
+        { id: owner },
+        { id: c.id, people: [owner, ana] }
+      );
+      await expect(offer(source)).resolves.toMatchObject({
+        agentId,
+        supported: true,
+        code: code.toString(),
+      });
+      await expect(offer(source, outsider)).resolves.toBeNull();
       expect(sent).toHaveLength(2);
     }, 60_000);
 
