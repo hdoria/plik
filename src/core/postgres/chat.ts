@@ -725,8 +725,8 @@ export class PostgresChat {
             roomNear = fit.near
           } else {
             if (w.gate.result) {
-              const { needs } = w.gate.result
-              w.gate.result = { status: 'unchecked', ...(needs === undefined ? {} : { needs }) }
+              const { status, needs, unchecked } = w.gate.result
+              w.gate.result = { status: status === 'stopped' ? status : 'unchecked', ...(needs === undefined ? {} : { needs }), ...(unchecked === undefined ? {} : { unchecked }) }
             }
             w = { ...w, attachments: [], text: w.withoutFiles }
           }

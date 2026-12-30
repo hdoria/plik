@@ -84,6 +84,7 @@ describe("the proof of a PostgreSQL answer", () => {
   it.each([
     ["javascript", "alert(1)"].join(":"),
     "file:///etc/passwd",
+    "ftp://example.org/file",
     "data:text/plain,hi",
     "//example.org",
     "https://user@host",

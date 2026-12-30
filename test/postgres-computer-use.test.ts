@@ -1014,6 +1014,22 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       return rows.map(({ data, name }) => [name, data.toString("latin1")]);
     };
 
+    it("ends repeated lookups even when run and image references are fresh", async () => {
+      const [box] = await connected();
+      box?.makes.set("/work/plot.png", PNG);
+      const s = await server();
+      const d = await desk(s);
+      await d.ask([
+        runs("check", "plot.png"),
+        runs("check", "plot.png"),
+        say("Done"),
+      ]);
+      expect(observed(s.sent[1] ?? "").check).not.toBe(
+        observed(s.sent[2] ?? "").check
+      );
+      expect(offers(s.sent[2], RUN_SPEC)).toBeFalsy();
+    }, 60_000);
+
     it("binds a result to this reply's run and image through publication and reload", async () => {
       const [box] = await connected();
       box?.makes.set("/work/plot.png", PNG);
@@ -1119,6 +1135,81 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         status: "unchecked",
         needs: "Check the totals",
       });
+      const stopped = await d.ask([
+        runs("check", "plot.png"),
+        (sent) =>
+          deliver(
+            { image: observed(sent).images[0]?.id, not_checked: "No access" },
+            { state: "stopped" }
+          )(),
+      ]);
+      const page = await openingFor(pool, d.person);
+      expect(
+        page.messages.find((m) => m.id === stopped?.answerId)?.result
+      ).toStrictEqual({
+        status: "stopped",
+        needs: "Check the totals",
+        unchecked: "No access",
+      });
+    }, 60_000);
+
+    it("publishes the before and after versions only in their own result", async () => {
+      const [box] = await connected();
+      box?.makes.set("/work/before.png", PNG);
+      box?.makes.set(
+        "/work/after.png",
+        Buffer.concat([PNG, Buffer.from("updated")])
+      );
+      const s = await server();
+      const d = await desk(s);
+      const reply = await d.ask([
+        runs("first", "before.png"),
+        runs("second", "after.png"),
+        (sent) =>
+          deliver({
+            image_before: observed(s.sent[1] ?? "").images[0]?.id,
+            image: observed(sent).images[0]?.id,
+          })(),
+      ]);
+      const read = await openingFor(pool, d.person);
+      const answer = read.messages.find((m) => m.id === reply?.answerId);
+      expect(answer?.attachments).toHaveLength(2);
+      expect(answer?.result).toMatchObject({
+        status: "checked",
+        imageBefore: answer?.attachments?.[0]?.id,
+        image: answer?.attachments?.[1]?.id,
+      });
+      await expect(
+        d.ask([
+          runs("first", "before.png"),
+          runs("second", "after.png"),
+          () => deliver({ image: observed(s.sent[4] ?? "").images[0]?.id })(),
+        ])
+      ).resolves.toMatchObject({ status: "failed" });
+    }, 60_000);
+
+    it("rolls back a result and its files without replaying the check when publication fails", async () => {
+      const [box] = await connected();
+      box?.makes.set("/work/plot.png", PNG);
+      const s = await server();
+      const d = await desk(s);
+      await sql.query(
+        "ALTER TABLE messages ADD CONSTRAINT no_result CHECK (reply_result IS NULL) NOT VALID"
+      );
+      try {
+        await expect(
+          d.ask([
+            runs("check", "plot.png"),
+            (sent) => deliver({ ran: observed(sent).check })(),
+          ])
+        ).resolves.toMatchObject({ status: "failed", reason: "interrupted" });
+        expect(box?.ran).toStrictEqual(["check"]);
+        await expect(sentFiles(d.dm.id)).resolves.toStrictEqual([]);
+        const read = await openingFor(pool, d.person);
+        expect(read.messages.some((m) => m.result !== undefined)).toBeFalsy();
+      } finally {
+        await sql.query("ALTER TABLE messages DROP CONSTRAINT no_result");
+      }
     }, 60_000);
 
     it("rejects stale result references after replacing a file in one answer", async () => {
