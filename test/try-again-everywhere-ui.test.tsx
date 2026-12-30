@@ -762,12 +762,34 @@ describe("a question to the documents, on PostgreSQL", () => {
     field.remove();
   });
 
-  it("goes back to where the failure is once it isn't sent", async () => {
+  it("goes back to the button once it isn't sent", async () => {
     const region = await failsTwice();
     await answer("ui.dialogs.cancel");
-    expect(document.activeElement).toBe(region);
+    expect(document.activeElement).toBe(again());
     expect(region?.textContent).toBe("");
-    expect(again().isConnected).toBeTruthy();
+    // As many times as it isn't.
+    await press(again());
+    expect(document.activeElement?.textContent).toBe("Cancel");
+    await answer("ui.dialogs.cancel");
+    expect(document.activeElement).toBe(again());
+  });
+
+  it("stays where it went before the question was given up", async () => {
+    await failsTwice();
+    const elsewhere = document.querySelector<HTMLElement>("#elsewhere");
+    elsewhere?.focus();
+    await answer("ui.dialogs.cancel");
+    expect(document.activeElement).toBe(elsewhere);
+  });
+
+  it("isn't taken to the button by a tap that didn't leave it there", async () => {
+    const region = await failsTwice();
+    // Sent, and lost again: the keyboard is where the answer would come.
+    await answer("ui.docs.docAsk.send");
+    expect(document.activeElement).toBe(region);
+    await press(again());
+    await answer("ui.dialogs.cancel");
+    expect(document.activeElement).toBe(region);
   });
 });
 
