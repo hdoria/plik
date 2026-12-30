@@ -228,13 +228,13 @@ struct ProposalView: View {
                     Button("Ver tudo") { opened = words.map(Opened.init) }.buttonStyle(.quiet).accessibilityLabel(named(String(localized: "Ver tudo"), shown))
                 }
             }
-            .sheet(item: $opened, onDismiss: { standing.uncovered(at: ProcessInfo.processInfo.systemUptime) }) { whole in
+            .sheet(item: $opened) { whole in
                 NavigationStack {
                     ScrollView { ProposalView(reply: reply, wholeOf: whole.id, among: "", staysToTell: staysToTell) { opened = nil }.padding(20) }
                         .background(Theme.bg)
                         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fechar") { opened = nil } } }
                 }
-                .tint(Theme.accent)
+                .tint(Theme.accent).countsAsScreen()
             }
             .sheet(isPresented: $editing) { WordsEditor(proposal: p, started: own?.texts ?? [:]) }
             // It says something else now: closed, to be opened and read again.
@@ -343,7 +343,7 @@ private struct WordsEditor: View {
             .discardGuard(dirty: fields.contains { f in typed[f.at].map { $0 != started[f.at] ?? f.text } ?? false }) { store.typedWords[proposal.id] = nil }
             .toolbar { ToolbarItem(placement: .confirmationAction) { SavingButton("Usar", busy: false, action: use) } }
         }
-        .tint(Theme.accent)
+        .tint(Theme.accent).countsAsScreen()
     }
 
     private func text(_ f: EditableText) -> Binding<String> {

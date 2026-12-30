@@ -253,7 +253,7 @@ struct RootView: View {
     private func place<Content: View>(_ i: Int, @ViewBuilder content: () -> Content) -> some View {
         content()
             .environment(\.tabShown, tab == i)
-            .environment(\.screenChanges, covers + screenChanges[i])
+            .environment(\.screenChanges, ScreenChanges(count: covers.count + screenChanges[i], inTab: $screenChanges[i]))
             .opacity(tab == i ? 1 : 0)
             .allowsHitTesting(tab == i)
             .accessibilityHidden(tab != i)
@@ -268,13 +268,13 @@ struct RootView: View {
                 // over a List loses them to the rows under it). Away on pushed screens (a
                 // conversation's composer sits there) and while typing.
                 .safeAreaInset(edge: .bottom, spacing: 0) { bar(shown: !keyboard) }
-                .countsAsScreen($screenChanges[i])
+                .countsAsScreen()
                 .navigationDestination(for: Route.self) { route in
                     // On pushed screens too, so another tab (or this one's top) is a tap away, from
                     // anywhere; not on a conversation, where the composer sits.
                     destination(route)
                         .safeAreaInset(edge: .bottom, spacing: 0) { bar(shown: !keyboard && !route.isConversation) }
-                        .countsAsScreen($screenChanges[i])
+                        .countsAsScreen()
                 }
         }
         // [[Wiki]] links, in a reply or a page, open that page in this tab.

@@ -6,11 +6,9 @@ extension View {
     /// does one meant for the screen that was over this one: that may go by itself, and this was there all along, unseen.
     func stands(_ standing: Binding<Standing>, among: String) -> some View { modifier(Stands(standing: standing, among: among)) }
 
-    /// A screen of a tab: as it comes up, and once it is gone, what is under the finger is another one. The screens say so,
-    /// and not the cards: one also appears when a list scrolls to it, and nothing was over it then.
-    func countsAsScreen(_ changes: Binding<Int>) -> some View {
-        onAppear { changes.wrappedValue += 1 }.onDisappear { changes.wrappedValue += 1 }
-    }
+    /// A screen of a tab, or a window over one: as it comes up, and once it is gone, what is under the finger is another one.
+    /// They say so, and not the cards: one also appears when a list scrolls to it, and nothing was over it then.
+    func countsAsScreen() -> some View { modifier(CountsAsScreen()) }
 
     /// Tells `place` where this ends, for a card over the field: it goes up and down with all that is under it, as the line
     /// of a reply that failed, a photo taken out or the keyboard. It hears of it as it is laid out, not at the next drawing:
@@ -30,14 +28,28 @@ private struct Stands: ViewModifier {
         content
             .onChange(of: among, initial: true) { standing.seen(among, at: ProcessInfo.processInfo.systemUptime) }
             .onChange(of: tabShown) { standing.uncovered(at: ProcessInfo.processInfo.systemUptime) }
-            .onChange(of: screenChanges) { standing.uncovered(at: ProcessInfo.processInfo.systemUptime) }
+            .onChange(of: screenChanges.count) { standing.uncovered(at: ProcessInfo.processInfo.systemUptime) }
     }
 }
 
+private struct CountsAsScreen: ViewModifier {
+    @Environment(\.screenChanges) private var screenChanges
+
+    func body(content: Content) -> some View {
+        content.onAppear { screenChanges.oneMore() }.onDisappear { screenChanges.oneMore() }
+    }
+}
+
+/// How many times what is under the finger may have become another screen: in this tab (Root.swift), and with what covers
+/// all the app (Home.swift).
+struct ScreenChanges {
+    var count = 0
+    var inTab: Binding<Int>?
+    @MainActor func oneMore() { inTab?.wrappedValue += 1 }
+}
+
 extension EnvironmentValues {
-    /// How many times what is under the finger may have become another screen: in this tab (Root.swift), and with what
-    /// covers all the app (Home.swift).
-    @Entry var screenChanges = 0
+    @Entry var screenChanges = ScreenChanges()
 }
 
 extension Standing {

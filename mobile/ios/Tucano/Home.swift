@@ -72,7 +72,7 @@ struct Home: View {
             } else if let s = active, let token = servers.token(for: s), !picking {
                 // A new key for the same Tucano (connected again) starts it over, with the new key.
                 RootView(server: s, token: token, returned: $returned) { picking = true }.id("\(s.id.uuidString)|\(s.origin)|\(token)")
-                    .environment(\.screenChanges, screenChanges).onChange(of: over) { screenChanges += 1 }
+                    .environment(\.screenChanges, ScreenChanges(count: screenChanges)).onChange(of: over) { screenChanges += 1 }
             } else if servers.list.isEmpty {
                 Welcome(signIn: startCloud, scan: { scanning = true }, paste: paste)
             } else {
@@ -328,7 +328,7 @@ struct Home: View {
 
     private func unfinished(_ why: String) { problem = Problem(title: String(localized: "Não deu pra terminar a entrada"), text: why) }
 
-    /// What was over the screen is gone, and out of sight: the link that came meanwhile has where to be asked about.
+    /// What was over the screen is gone, or almost: the link that came meanwhile has where to be asked about.
     private func openArrived() {
         screenChanges += 1
         guard let url = arrived else { return }
