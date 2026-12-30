@@ -5,9 +5,12 @@
 import type { HTMLAttributes, RefCallback } from "react";
 import { flushSync } from "react-dom";
 
+import { pressOnce } from "./held-key";
+
 // `picks`: the arrow picks the option it gets to, as in any form. `moves`: it takes only the focus there, and Space
 // picks. That is for where a pick is saved at once, asks first or is a permission, as who gets into a folder is: nobody
-// changes what an agent may do, or whose an account is, on the way to another option.
+// changes what an agent may do, or whose an account is, on the way to another option. There an Enter still held down picks
+// nothing more: a pick the server refused would go to it again and again.
 type Arrows = "moves" | "picks";
 
 interface RadioKeys extends Pick<
@@ -58,13 +61,16 @@ export const radioKeys = (arrows: Arrows): RadioKeys => ({
     keepOneStop(event.currentTarget, event.target);
   },
   onKeyDown: (event) => {
-    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
-      return;
-    }
     const options = optionsOf(event.currentTarget);
     // A field among the options, as for one written by hand, keeps its own arrows.
     const at =
       event.target instanceof HTMLElement ? options.indexOf(event.target) : -1;
+    if (at !== -1 && arrows === "moves") {
+      pressOnce(event);
+    }
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
+      return;
+    }
     const next =
       at === -1
         ? undefined

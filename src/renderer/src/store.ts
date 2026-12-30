@@ -860,7 +860,12 @@ export function useWholeSteps(ids: string[], on: boolean): { failed: boolean; re
     setFailed(false)
     loadSteps(key.split(',')).catch(() => setFailed(true))
   }, [on, key, tries])
-  return { failed, retry: () => setTries((n) => n + 1) }
+  // Said at the press, as a failure can come back before the effect above is seen.
+  const retry = (): void => {
+    setFailed(false)
+    setTries((n) => n + 1)
+  }
+  return { failed, retry }
 }
 
 // ---------- streaming ----------
@@ -3129,8 +3134,15 @@ export const slug = (name: string): string =>
     .replace(/[^a-z0-9_-]/g, '')
     .slice(0, 32)
 
-// The id of the DM with an agent, created if it doesn't exist yet, without opening it.
-export const dmWith = (agentId: string): Promise<string> => call('openDm', { agentId })
+// The id of the DM with an agent, created if it doesn't exist yet, without opening it. The person asked for something
+// else and never saw a conversation, so `lost` says what became of that when no answer comes.
+export const dmWith = async (agentId: string, lost: string): Promise<string> => {
+  try {
+    return await call('openDm', { agentId })
+  } catch (error) {
+    throw error instanceof NoAnswer ? new NoAnswer(lost) : error
+  }
+}
 
 // Opens the Mac's folder picker; resolves with why it couldn't be lent, if so.
 export async function lendFolder(agentId: string): Promise<string | null> {

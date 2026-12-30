@@ -716,7 +716,12 @@ export function parseOptions(args: string[]): Limits & {
 
 async function main(signal: AbortSignal): Promise<boolean> {
   const options = parseOptions(process.argv.slice(2));
-  const d = { now: Date.now, say: console.error, signal };
+  const d = {
+    now: Date.now,
+    runtime: process.env.RUNTIME_DIRECTORY,
+    say: console.error,
+    signal,
+  };
   if (options.alertTest) {
     await alertTest(options.root, d);
     return true;

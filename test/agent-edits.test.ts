@@ -9,6 +9,8 @@ import type { Agent } from "../src/shared/types";
 const KEY = "tucano-agent-edits";
 const kept = new Map<string, string>();
 Object.assign(globalThis, {
+  // Someone is at the page.
+  document: { visibilityState: "visible" },
   sessionStorage: {
     getItem: (key: string) => kept.get(key) ?? null,
     removeItem: (key: string) => kept.delete(key),
@@ -62,6 +64,9 @@ const reload = async (): Promise<void> => {
   vi.resetModules();
   listeners.clear();
   page = await import("../src/renderer/src/agent-edits");
+  const { setAgentAccess } =
+    await import("../src/renderer/src/postgres-agents");
+  setAgentAccess({ manage: true, service: "available" });
 };
 
 describe("what is not saved on an agent's page", () => {

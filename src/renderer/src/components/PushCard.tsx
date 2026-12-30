@@ -17,7 +17,7 @@ import {
 } from "../push";
 import type { PushPlace } from "../push";
 import { radioKeys } from "../radio-keys";
-import { toast, useStore } from "../store";
+import { reportAdmin, toast, useStore } from "../store";
 import { LoadFailed } from "./AccessOrigins";
 import { Card } from "./Pages";
 import { Icon } from "./ui";
@@ -46,6 +46,7 @@ function Choice({
   const [lost, setLost] = useState(0);
   const [tries, setTries] = useState(0);
   const language = useStore((s) => s.settings.language);
+  const admin = useStore(reportAdmin);
 
   useEffect(() => {
     let live = true;
@@ -93,7 +94,10 @@ function Choice({
       <Icon name="bell" />
       <div className="grow">
         <strong>{L("ui.pushCard.thisDevice")}</strong>
-        <p className="muted small">{L("ui.pushCard.mineIs")}</p>
+        <p className="muted small">
+          {L("ui.pushCard.mineIs")}
+          {admin && ` ${L("ui.pushCard.adminsToo")}`}
+        </p>
       </div>
       <div
         aria-busy={busy}

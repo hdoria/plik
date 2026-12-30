@@ -237,8 +237,8 @@ esac
   );
   return await new Promise((resolve) => {
     execFile(
-      "npx",
-      ["-y", "tsx@4.23.16", "ops/installations.ts", "--root", root, ...args],
+      "npm",
+      ["run", "--silent", "installations", "--", "--root", root, ...args],
       {
         cwd: REPO,
         env: {
@@ -891,8 +891,8 @@ describe.skipIf(process.platform === "win32")(
       expect(smtp.mails).toStrictEqual([]);
       // As if that run was 5 minutes ago.
       const kept = path.join(alerts, "state.json");
-      const earlier = readFileSync(kept, "utf-8").replace(
-        /"at": (?<seen>\d+)/u,
+      const earlier = readFileSync(kept, "utf-8").replaceAll(
+        /"at": (?<seen>\d+)/gu,
         (_, seen: string) => `"at": ${Number(seen) - 300_000}`
       );
       writeFileSync(kept, earlier);
@@ -905,6 +905,30 @@ describe.skipIf(process.platform === "win32")(
       expect(second.code).toBe(0);
       expect(smtp.mails).toHaveLength(1);
       expect(smtp.mails[0]?.text).toContain("- acme: site: https://chat.acme.");
+      // A disk that keeps nothing, and the folder that systemd gives.
+      const memory = path.join(base, "memory");
+      mkdirSync(memory, { mode: 0o700 });
+      vi.stubEnv("RUNTIME_DIRECTORY", memory);
+      onTestFinished(() => {
+        vi.unstubAllEnvs();
+      });
+      rmSync(kept);
+      mkdirSync(kept);
+      const third = await run("--alert");
+      expect(third.out).toContain("What was told can't be kept on the disk: ");
+      expect(third.code).toBe(0);
+      expect(readdirSync(memory)).toHaveLength(1);
+      // Nor npm's cache nor the temporary folder take anything, as when all is
+      // on one disk. npx would end before the command.
+      const closed = path.join(base, "closed");
+      mkdirSync(closed, { mode: 0o500 });
+      vi.stubEnv("TMPDIR", closed);
+      writeFileSync(path.join(base, "bin", "npx"), "#!/bin/sh\nexit 9\n", {
+        mode: 0o755,
+      });
+      const fourth = await run("--alert");
+      expect(fourth.out).toContain("What was told can't be kept on the disk: ");
+      expect(fourth.code).toBe(0);
       const tried = await run("--alert-test");
       expect(tried.out).toBe("Sent a test to ops@example.com\n");
       expect(tried.code).toBe(0);

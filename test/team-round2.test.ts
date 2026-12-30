@@ -3,7 +3,7 @@
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { setLang } from '../src/shared/lang'
 import type { Agent, EngineId, Message, Person, Settings } from '../src/shared/types'
 import { Db } from '../src/core/db'
@@ -14,6 +14,7 @@ import { Memories, memorySystem } from '../src/core/memory'
 import { People } from '../src/core/people'
 import { chimeSystem, handoffSystem, routerSystem } from '../src/core/router'
 import { Runner } from '../src/core/runs'
+import { latch } from './helpers/latch'
 
 const dir = (): string => mkdtempSync(join(tmpdir(), 'tucano-round2-'))
 const agent = (id: string, handle: string, extra: Partial<Agent> = {}): Agent => ({ id, name: handle[0]!.toUpperCase() + handle.slice(1), handle, role: '', color: 'sky', instructions: '', modelId: 'sonnet', effort: 'low', limit: 1_000_000, used: 0, grants: {}, memory: 'auto', computer: false, archived: false, ...extra })
@@ -179,9 +180,9 @@ describe('8. signing in on a server', () => {
 
 describe('10. routed replies in a busy channel', () => {
   const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
-  // The router picks by a word in the last message ("leo:", "nico:"...) after `routerMs`; each agent
-  // takes `agentMs` and records the prompt it got. A message with "falha" makes that reply fail.
-  function rig(db: Db, opts: { routerMs?: number; agentMs?: number } = {}) {
+  // The router picks by a word in the last message ("leo:", "nico:"...), once `mayPick` lets it for that
+  // message; each agent takes `agentMs` and records the prompt it got. A message with "falha" makes that reply fail.
+  function rig(db: Db, opts: { mayPick?: (last: string) => Promise<void>; agentMs?: number } = {}) {
     const prompts: { agent: string; prompt: string }[] = []
     let routerCalls = 0
     const claude: Engine = {
@@ -189,9 +190,9 @@ describe('10. routed replies in a busy channel', () => {
       async *run(t: Turn) {
         if (t.system === routerSystem()) {
           routerCalls++
-          await sleep(opts.routerMs ?? 0)
           const lines = t.prompt.split('\n').filter((l) => l.startsWith('['))
           const last = lines.at(-1) ?? ''
+          await opts.mayPick?.(last)
           const handle = /\b(leo|nico|bia|tom):/.exec(last)?.[1]
           yield { type: 'done', text: JSON.stringify({ handles: handle ? [handle] : [], reason: 'teste' }), usage: { inputTokens: 1, cacheReadTokens: 0, outputTokens: 1 } }
           return
@@ -237,17 +238,41 @@ describe('10. routed replies in a busy channel', () => {
     expect(prompts).toEqual([])
   })
 
-  it('two messages 150 ms apart (one person): each reply ends at its own message and is told which one it answers', async () => {
+  it('two messages 150 ms apart (one person): each reply ends at its own message and is told which one it answers', async ({ task }) => {
     const db = new Db(':memory:')
     db.saveAgent(agent('a1', 'leo'))
     db.saveAgent(agent('a2', 'nico'))
     db.createConversation({ id: 'ch', kind: 'channel', name: 'geral', members: ['a1', 'a2'] })
-    // Leo's first reply has to be in before the second one is written: 130 ms to spare (it was 50, and
-    // a busy macOS runner in CI missed it on 2026-11-25).
-    const { runner, prompts } = rig(db, { routerMs: 250, agentMs: 20 })
+    // The messages carry the test's own time, and each step waits for the one before, however long it takes.
+    let now = Date.now()
+    const time = vi.spyOn(Date, 'now').mockImplementation(() => now)
+    onTestFinished(() => {
+      time.mockRestore()
+    })
+    const pickForA = latch()
+    const pickForB = latch()
+    const { runner, prompts } = rig(db, {
+      mayPick: async (last) => {
+        await (last.includes('pergunta A') ? pickForA : pickForB).opened
+      }
+    })
     await runner.send('ch', 'leo: pergunta A sobre deploy')
-    await sleep(150)
+    now += 150
     await runner.send('ch', 'leo: pergunta B sobre testes')
+    // Both are in the conversation before Leo starts on the first, and his reply to it before he starts on the second.
+    now += 150
+    pickForA.open()
+    const ended = (): (string | undefined)[] => db.recentMessages('ch', 10).filter((m) => m.author.kind === 'agent' && m.run?.status !== 'working').map((m) => m.run?.status)
+    // Up to the test's own limit, less the time to say what never came.
+    await vi.waitFor(
+      () => {
+        expect(ended(), "Leo's reply to the first message, ended in the conversation").toHaveLength(1)
+      },
+      { timeout: task.timeout - 2000 }
+    )
+    expect(ended()).toStrictEqual(['done'])
+    now += 150
+    pickForB.open()
     await runner.idle()
     expect(prompts.map((p) => p.agent)).toEqual(['Leo', 'Leo'])
     const [first, second] = prompts.map((p) => lines(p.prompt))
@@ -255,8 +280,8 @@ describe('10. routed replies in a busy channel', () => {
     expect(first!.join('\n')).not.toContain('pergunta B')
     // The second ends at B, not at Leo's own first reply (which came in after B), and says so.
     expect(second!.at(-1)).toMatch(/pergunta B sobre testes$/)
-    expect(second!.join('\n')).toContain('Leo responde: leo: pergunta A sobre deploy')
     expect(prompts[1]!.prompt).toContain('Você responde a esta mensagem de Ana: “leo: pergunta B sobre testes”')
+    expect(second!.join('\n')).toContain('Leo responde: leo: pergunta A sobre deploy')
     // A mention, a DM: no such line, the prompt reads as always.
     prompts.length = 0
     await runner.send('ch', '@nico oi')
@@ -286,7 +311,7 @@ describe('10. routed replies in a busy channel', () => {
     if (!('person' in davi)) throw new Error('no davi')
     for (const [id, h] of [['a1', 'leo'], ['a2', 'nico'], ['a3', 'bia'], ['a4', 'tom']] as const) db.saveAgent(agent(id, h))
     db.createConversation({ id: 'ch', kind: 'channel', name: 'geral', members: ['a1', 'a2', 'a3', 'a4'] })
-    const { runner, prompts, routerCalls } = rig(db, { routerMs: 120, agentMs: 60 })
+    const { runner, prompts, routerCalls } = rig(db, { agentMs: 60 })
     // With more than one person the router never runs: each one calls with @ (team mode, decisions 21 and 22).
     const said: [string, string][] = [
       [ana.id, '@leo ANA-1 o deploy quebrou'],

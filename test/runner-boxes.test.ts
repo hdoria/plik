@@ -11,9 +11,12 @@ import { PassThrough } from "node:stream";
 import { buffer, text } from "node:stream/consumers";
 import { setTimeout as after } from "node:timers/promises";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Box } from "../src/runner/boxes.ts";
+import { checked } from "../src/runner/closed.ts";
+import { boxRequest, lineOf } from "../src/runner/protocol.ts";
+import { CLOSED } from "./helpers/fake-box";
 import { held } from "./helpers/held";
 
 // It dials the very file it looked at, which only Linux has a way to say, and
@@ -47,6 +50,7 @@ describe.runIf(process.platform === "linux")("a call to a box", () => {
   });
 
   afterEach(async () => {
+    vi.restoreAllMocks();
     for (const line of lines) {
       line.destroy();
     }
@@ -149,5 +153,108 @@ describe.runIf(process.platform === "linux")("a call to a box", () => {
     await expect(
       box.run("one", { command: "true", timeoutMs: -9900 })
     ).rejects.toMatchObject({ code: "timeout" });
+  });
+
+  describe("by a check", () => {
+    // What a closed box says to each thing a check asks.
+    const probe = JSON.stringify(CLOSED);
+    const ran = {
+      code: 0,
+      cut: false,
+      stderr: "",
+      stdout: probe,
+      timedOut: false,
+    };
+    const CLOSED_SAYS = new Map([
+      ["close", lineOf({ ok: true })],
+      ["open", lineOf({ ok: true })],
+      ["run", lineOf({ ok: true, ran })],
+    ]);
+
+    // Says the next of `first` to each call of that kind and hangs up, also with
+    // nothing to say. Any other gets what a closed box says. Returns what it was
+    // asked, in order.
+    const says = (op: string, first: string[]): string[] => {
+      const asked: string[] = [];
+      answers = undefined;
+      door.on("connection", (line: Socket) => {
+        line.once("data", (data: Buffer) => {
+          const is = boxRequest(JSON.parse(data.toString()))?.op ?? "unknown";
+          asked.push(is);
+          const own = is === op ? first.shift() : undefined;
+          if (own === undefined) {
+            line.write(CLOSED_SAYS.get(is) ?? "unknown\n");
+          } else {
+            line.end(own);
+          }
+        });
+      });
+      return asked;
+    };
+
+    it("waits for one that was on its way out, and says what it found", async () => {
+      const asked = says("open", [""]);
+      await expect(checked(box)).resolves.toStrictEqual({
+        says: "closed",
+        standing: "closed",
+      });
+      expect(asked).toStrictEqual(["open", "open", "run", "close"]);
+    });
+
+    it("waits for one that hung up before it heard", async () => {
+      const asked = says("open", []);
+      door.once("connection", (line: Socket) => {
+        line.destroy();
+      });
+      await expect(checked(box)).resolves.toStrictEqual({
+        says: "closed",
+        standing: "closed",
+      });
+      expect(asked).toStrictEqual(["open", "run", "close"]);
+    });
+
+    it("waits no longer for one that only hangs up", async () => {
+      let now = Date.now();
+      vi.spyOn(Date, "now").mockImplementation(() => now);
+      const asked = says(
+        "open",
+        Array.from({ length: 5 }, () => "")
+      );
+      // Of the fifteen seconds there are, each call takes six.
+      door.on("connection", () => {
+        now += 6000;
+      });
+      await expect(checked(box)).resolves.toStrictEqual({
+        says: "The box answered: away",
+        standing: "silent",
+      });
+      expect(asked).toStrictEqual(["open", "open", "open"]);
+    });
+
+    it.each([
+      ["half an answer", '{"ok":tr'],
+      ["an empty line", "\n"],
+      ["something else", "no\n"],
+      ["a refusal nobody knows", lineOf({ error: "later", ok: false })],
+    ])("doesn't wait for one that opens with %s", async (_what, answer) => {
+      const asked = says("open", [answer]);
+      await expect(checked(box)).resolves.toStrictEqual({
+        says: "The box answered: broken",
+        standing: "silent",
+      });
+      expect(asked).toStrictEqual(["open"]);
+    });
+
+    it.each(["run", "close"])(
+      "doesn't wait for one that hangs up in the middle: %s",
+      async (op) => {
+        const asked = says(op, [""]);
+        await expect(checked(box)).resolves.toStrictEqual({
+          says: "The box answered: broken",
+          standing: "silent",
+        });
+        expect(asked).toStrictEqual(["open", "run", "close"]);
+      }
+    );
   });
 });

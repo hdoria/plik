@@ -1,0 +1,1119 @@
+// A save of an agent's page that was on its way, or was refused, as the page
+// started over, which it also does by itself when its line to the server comes
+// back (src/renderer/src/agent-edits.ts). What the server has by then is not
+// said to be missing, and the rest is said once, on whatever screen the page
+// opens. With the real store and a stand-in for the server, which keeps what it
+// saves. In Chromium, with the server going down, it is in
+// test/postgres-web-agent-edits-at-once-ui.test.ts.
+import { parseHTML } from "linkedom";
+import { act } from "react";
+import type { ReactNode } from "react";
+import type { Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { identityOf } from "../src/core/postgres/agent-identity";
+import type { AgentEdits } from "../src/renderer/src/agent-edits";
+import { toAgent } from "../src/shared/agents";
+import { L, setLang } from "../src/shared/lang";
+import { cleanName } from "../src/shared/names";
+import { FAILED } from "../src/shared/rpc";
+import type { CoreEvent, Method } from "../src/shared/rpc";
+import type { Agent, Conversation, Person, Skill } from "../src/shared/types";
+
+const KEY = "tucano-agent-edits";
+const { document, window } = parseHTML(
+  '<html><body><div id="root"></div></body></html>'
+);
+// What the browser keeps for this tab, through a reload.
+const tab = new Map<string, string>();
+let isFull = false;
+let visibility = "visible";
+const nothing = (): void => undefined;
+const location = { hash: "", pathname: "/", search: "" };
+Object.assign(globalThis, {
+  HTMLElement: window.HTMLElement,
+  IS_REACT_ACT_ENVIRONMENT: true,
+  Node: window.Node,
+  document,
+  history: {
+    replaceState: (_state: unknown, _title: string, to: string) => {
+      location.hash = to.slice(to.indexOf("#"));
+    },
+  },
+  localStorage: { getItem: () => null, removeItem: nothing, setItem: nothing },
+  location,
+  matchMedia: () => ({
+    addEventListener: nothing,
+    matches: false,
+    removeEventListener: nothing,
+  }),
+  sessionStorage: {
+    getItem: (key: string) => tab.get(key) ?? null,
+    removeItem: (key: string) => tab.delete(key),
+    setItem: (key: string, value: string) => {
+      if (isFull) {
+        throw new Error("The quota was exceeded");
+      }
+      tab.set(key, value);
+    },
+  },
+  window,
+});
+Object.assign(document, { oninput: null });
+Object.defineProperty(document, "visibilityState", { get: () => visibility });
+// What a page listens to goes with it.
+let heeding: [string, EventListener][] = [];
+const listen = document.addEventListener.bind(document);
+Object.assign(document, {
+  addEventListener: (
+    type: string,
+    heed: EventListener,
+    options?: AddEventListenerOptions
+  ) => {
+    heeding.push([type, heed]);
+    listen(type, heed, options);
+  },
+});
+
+const agentOf = (id: string, name: string): Agent =>
+  toAgent(
+    {
+      createdAt: 1,
+      handle: id,
+      id,
+      instructions: "",
+      name,
+      updatedAt: 1,
+      wiki: "none",
+    },
+    true
+  );
+const DESK = agentOf("desk", "Front desk");
+const BOOKS = agentOf("books", "Bookkeeper");
+const channel = (name: string): Conversation => ({
+  createdAt: 1,
+  createdBy: "oak",
+  id: name,
+  kind: "channel",
+  members: members.has(name) ? ["desk"] : [],
+  name,
+  unread: 0,
+});
+const REPORT: Skill = {
+  agents: [],
+  body: "Steps",
+  createdAt: 1,
+  description: "When",
+  id: "report",
+  name: "report",
+  state: "active",
+  updatedAt: 10,
+};
+const person = (id: string, role: Person["role"]): Person => ({
+  about: "",
+  id,
+  name: `Person ${id}`,
+  role,
+});
+const METHODS: Method[] = [
+  "connections",
+  // Or an agent's page doesn't open again from its address.
+  "createAgent",
+  "listSkills",
+  "saveSkill",
+  "setChannelMembers",
+  "setConnectionAccess",
+  "snapshot",
+  "updateAgent",
+];
+const NO = "Not yours to change";
+
+// The server's side, as it is by now.
+let agents: Agent[] = [];
+// The channels that the front desk is in.
+let members = new Set<string>();
+let followers: string[] = [];
+let level = "none";
+let manage = true;
+let you = "fern";
+let isListLost = false;
+let areSkillsLost = false;
+
+interface Asked {
+  id: number;
+  method: string;
+  params: {
+    add?: string[];
+    level?: string;
+    skill?: Skill;
+    was?: unknown;
+  } & Partial<Agent>;
+}
+// As the server writes it (src/core/postgres/agents.ts).
+const written = (was: Agent, to: Partial<Agent>): Agent => ({
+  ...was,
+  ...to,
+  ...(to.name === undefined ? {} : { name: cleanName(to.name) }),
+  ...(to.handle === undefined
+    ? {}
+    : { handle: to.handle.trim().replace(/^@/u, "").toLowerCase() }),
+  ...(to.role === undefined ? {} : { role: identityOf(to).role }),
+  ...(to.instructions === undefined
+    ? {}
+    : { instructions: identityOf(to).instructions }),
+});
+const elsewhere = (id: string, to: Partial<Agent>): void => {
+  agents = agents.map((a) => (a.id === id ? written(a, to) : a));
+};
+const save = ({ method, params }: Asked): unknown => {
+  if (method === "updateAgent") {
+    const { id = "", was: _was, ...to } = params;
+    elsewhere(id, to);
+    return agents.find((a) => a.id === id);
+  }
+  if (method === "saveSkill") {
+    followers = params.skill?.agents ?? [];
+    return { ...REPORT, agents: followers, updatedAt: 11 };
+  }
+  if (method === "setChannelMembers") {
+    members.add(params.id ?? "");
+  }
+  if (method === "setConnectionAccess") {
+    level = params.level ?? "none";
+  }
+  return undefined;
+};
+const read = (method: string): unknown => {
+  const access = level === "none" ? [] : [{ agentId: "desk", level }];
+  const mail = { access, id: "mail", name: "Mail" };
+  const skills = [{ ...REPORT, agents: followers }];
+  if (method === "listSkills") {
+    return skills;
+  }
+  return method === "connections"
+    ? {
+        connections: [
+          { ...mail, origin: "https://mail.example", state: "ready" },
+        ],
+      }
+    : {
+        agents,
+        approvals: [],
+        artifacts: [],
+        browsers: [],
+        computers: [],
+        connectors: [],
+        conversations: [channel("money"), channel("sales")],
+        memories: [],
+        messages: [],
+        people: [person("fern", "admin"), person("oak", "owner")],
+        postgres: {
+          agents: { manage, service: "available" },
+          methods: METHODS,
+        },
+        routines: [],
+        settings: { language: "en", onboarding: { done: true } },
+        skills,
+        you,
+      };
+};
+type Verdict = { code?: string; error: string } | { transport: number };
+// What the page asked to be saved, in the order it came, and what the server
+// says to each, by turn: with nothing to say, it saves.
+let asked: Asked[] = [];
+let verdicts: Verdict[] = [];
+// The answers that wait for the test: to a save, and to what is connected.
+let late: (() => void)[] | undefined;
+let lists: (() => void)[] | undefined;
+const port = {
+  onmessage: (_message: { data: object }): void => undefined,
+  postMessage: (ask: Asked): void => {
+    const { onmessage } = port;
+    const say = (words: object): void => {
+      onmessage({ data: { id: ask.id, ...words } });
+    };
+    const isList = ask.method === "connections";
+    const isRead =
+      isList || ask.method === "listSkills" || ask.method === "snapshot";
+    const verdict = isRead ? undefined : verdicts.shift();
+    const answer = (): void => {
+      if (isRead) {
+        const isLost =
+          (isList && isListLost) ||
+          (ask.method === "listSkills" && areSkillsLost);
+        say(isLost ? { transport: 0 } : { result: read(ask.method) });
+      } else {
+        say(verdict ?? { result: save(ask) });
+      }
+    };
+    if (!isRead) {
+      asked.push(ask);
+    }
+    const waiting = isList ? lists : late;
+    if (waiting === undefined || (isRead && !isList)) {
+      queueMicrotask(answer);
+    } else {
+      waiting.push(answer);
+    }
+  },
+};
+Object.assign(window, {
+  __TUCANO_WEB__: true,
+  tucano: {
+    connect: () => {
+      const event = new window.Event("message");
+      Object.assign(event, {
+        data: "core:port",
+        ports: [port],
+        source: window,
+      });
+      window.dispatchEvent(event);
+    },
+    onNavigate: nothing,
+    viewing: nothing,
+  },
+});
+
+setLang("en");
+const { createRoot } = await import("react-dom/client");
+// The page's own code, which a reload starts again from nothing.
+const load = async () => {
+  vi.resetModules();
+  const store = await import("../src/renderer/src/store");
+  const edits = await import("../src/renderer/src/agent-edits");
+  const { PostgresAgentPage } =
+    await import("../src/renderer/src/components/PostgresAgentPage");
+  const { Toasts } = await import("../src/renderer/src/components/Toast");
+  // As the app shows it (App.tsx): one screen at a time, over the notes.
+  const Screen = (): ReactNode => {
+    const view = store.useStore((s) => s.view);
+    return (
+      <>
+        {view?.kind === "agent" && (
+          <PostgresAgentPage key={view.id} id={view.id} />
+        )}
+        <Toasts />
+      </>
+    );
+  };
+  return { Screen, edits, store };
+};
+
+const at = document.querySelector<HTMLElement>("#root")!;
+let page: Awaited<ReturnType<typeof load>>;
+let root: Root;
+const settle = async (work: () => void = nothing): Promise<void> => {
+  await act(async () => {
+    work();
+    await new Promise((resolve) => {
+      setTimeout(resolve, 0);
+    });
+  });
+};
+const start = async (): Promise<void> => {
+  page = await load();
+  await act(async () => {
+    await page.store.start();
+  });
+  root = createRoot(at);
+  await settle(() => {
+    root.render(<page.Screen />);
+  });
+};
+// The page goes, with nothing left of it but its tab.
+const leave = async (): Promise<void> => {
+  const left = new Map(tab);
+  Object.assign(port, { onmessage: nothing });
+  for (const [type, heed] of heeding) {
+    document.removeEventListener(type, heed);
+  }
+  heeding = [];
+  await settle(() => {
+    root.unmount();
+  });
+  // Nor do its timers write in the tab any more, as when a note's time is over.
+  page.edits.forgetAgentEdits();
+  tab.clear();
+  for (const [key, value] of left) {
+    tab.set(key, value);
+  }
+  late = undefined;
+};
+const startOver = async (): Promise<void> => {
+  await leave();
+  await start();
+};
+// Another account, with no reload: the page gets everything anew.
+const comes = async (who: string): Promise<void> => {
+  you = who;
+  await act(async () => {
+    await page.store.start();
+  });
+  await settle();
+};
+const hear = async (event: CoreEvent): Promise<void> => {
+  await settle(() => {
+    port.onmessage({ data: { event } });
+  });
+};
+const arrive = async (waiting: (() => void)[] | undefined): Promise<void> => {
+  late = undefined;
+  lists = undefined;
+  await settle(() => {
+    for (const answer of waiting ?? []) {
+      answer();
+    }
+  });
+};
+const look = async (to: "hidden" | "visible"): Promise<void> => {
+  visibility = to;
+  await settle(() => {
+    document.dispatchEvent(new window.Event("visibilitychange"));
+  });
+};
+const click = async (label: string): Promise<void> => {
+  const found = [...at.querySelectorAll<HTMLElement>("button")].find(
+    (b) => b.textContent?.trim() === label
+  );
+  if (found === undefined) {
+    throw new Error(`no button ${label}`);
+  }
+  await settle(() => {
+    found.dispatchEvent(new window.Event("click", { bubbles: true }));
+  });
+};
+const open = async (id: string): Promise<void> => {
+  await settle(() => {
+    page.store.navigate({ id, kind: "agent" });
+  });
+};
+const away = async (): Promise<void> => {
+  await settle(() => {
+    page.store.navigate({ kind: "people" });
+  });
+};
+const edit = async (id: string, change: AgentEdits): Promise<void> => {
+  const agent = page.store.agentById(page.store.getState(), id)!;
+  await settle(() => {
+    page.edits.editAgent(agent, change);
+  });
+};
+// Saves it on its page, and the answer never comes: the line is gone.
+const saveUnheard = async (id: string, change: AgentEdits): Promise<void> => {
+  late = [];
+  await open(id);
+  await edit(id, change);
+  await click(L("ui.dialogs.save"));
+};
+// Saves it, and is told how it went there or on another screen.
+const saveHeard = async (
+  verdict: Verdict | Verdict[],
+  change: AgentEdits,
+  isAway = false
+): Promise<void> => {
+  verdicts = [verdict].flat();
+  await saveUnheard("desk", change);
+  if (isAway) {
+    await away();
+  }
+  await arrive(late);
+};
+const notes = (): (string | null)[] =>
+  [...at.querySelectorAll(".toast:not(.is-leaving) .toast__text")].map(
+    (t) => t.textContent
+  );
+const closeNotes = async (): Promise<void> => {
+  await settle(() => {
+    for (const { id } of page.store.getState().toasts) {
+      page.store.dismissToast(id);
+    }
+  });
+};
+const reason = (): Element | null =>
+  at.querySelector(".agent-page__save-row .field__error");
+const bar = (): string | null =>
+  at.querySelector(".agent-page__save")?.textContent ?? null;
+const kept = (): Record<string, unknown> => {
+  const whole: unknown = JSON.parse(tab.get(KEY) ?? "{}");
+  return { ...(typeof whole === "object" ? whole : {}) };
+};
+const editsOf = (id = "desk"): AgentEdits => page.edits.editsOf(id);
+const UNSURE = L("ui.rpc.changeNotConfirmed");
+const told = (name: string, why = UNSURE): string =>
+  `${L("ui.agentPage.saveStopped", { name })} ${why}`;
+const UNNAMED = `${L("ui.agentPage.saveStoppedUnnamed")} ${L("ui.agentPage.goneWhy")}`;
+
+describe("an agent's save as the page starts over", () => {
+  beforeEach(async () => {
+    agents = [DESK, BOOKS];
+    members = new Set();
+    followers = ["books"];
+    level = "none";
+    manage = true;
+    you = "fern";
+    isListLost = false;
+    areSkillsLost = false;
+    isFull = false;
+    late = undefined;
+    lists = undefined;
+    verdicts = [];
+    asked = [];
+    visibility = "visible";
+    location.hash = "#/people";
+    tab.clear();
+    await start();
+  });
+
+  afterEach(async () => {
+    await closeNotes();
+    await leave();
+  });
+
+  it.each<[string, AgentEdits]>([
+    ["a name", { name: "Reception" }],
+    ["a channel", { "channel:money": true }],
+    ["a skill", { "skill:report": true }],
+    ["a connector", { "service:mail": "read" }],
+  ])(
+    "says on another screen that %s on its way may not be saved, and leads back",
+    async (_what, change) => {
+      await saveUnheard("desk", change);
+      await away();
+      await startOver();
+      expect(notes()).toStrictEqual([told("Front desk")]);
+      expect(editsOf()).toStrictEqual(change);
+      await click(L("ui.agentPage.backToAgent"));
+      expect(page.store.getState().view).toStrictEqual({
+        id: "desk",
+        kind: "agent",
+      });
+      expect(reason()?.textContent).toBe(UNSURE);
+      expect(reason()?.getAttribute("role")).toBe("status");
+      expect(bar()).toContain(L("ui.dialogs.save"));
+      // Only the person sends it again.
+      expect(asked).toHaveLength(1);
+    }
+  );
+
+  it("says it in the bar, and in no note, when the page opens on the agent", async () => {
+    await saveUnheard("desk", { name: "Reception" });
+    await startOver();
+    expect(page.store.getState().view).toMatchObject({ id: "desk" });
+    expect(notes()).toStrictEqual([]);
+    expect(reason()?.textContent).toBe(UNSURE);
+    // Nothing had said it before.
+    expect(reason()?.getAttribute("role")).toBe("alert");
+    // Said, it is said no more on another screen.
+    await away();
+    await startOver();
+    expect(notes()).toStrictEqual([]);
+    await open("desk");
+    expect(reason()?.getAttribute("role")).toBe("status");
+    await click(L("ui.dialogs.save"));
+    expect(bar()).toBeNull();
+    expect(agents[0]?.name).toBe("Reception");
+  });
+
+  it.each<[string, AgentEdits]>([
+    ["as it was typed", { name: "Reception", role: "Greets" }],
+    [
+      "written its own way",
+      {
+        handle: " @Reception ",
+        instructions: "Be brief \n",
+        name: " The\u00AD \uFB01rst  desk",
+        role: "Greets\tand  sells ",
+      },
+    ],
+    ["with the @ left blank", { handle: " ", name: "Reception" }],
+    ["with nothing but the @ left blank", { handle: "" }],
+  ])("says nothing of a save that the server had, %s", async (_how, change) => {
+    await saveUnheard("desk", change);
+    save(asked[0]!);
+    await startOver();
+    expect(bar()).toBeNull();
+    expect(notes()).toStrictEqual([]);
+    expect(editsOf()).toStrictEqual({});
+    expect(tab.size).toBe(0);
+  });
+
+  it.each<[string, AgentEdits]>([
+    ["a channel", { "channel:money": true }],
+    ["a skill", { "skill:report": true }],
+    ["a connector", { "service:mail": "read" }],
+  ])("says nothing of %s that the server had", async (_what, change) => {
+    await saveUnheard("desk", change);
+    save(asked[0]!);
+    await away();
+    await startOver();
+    expect(notes()).toStrictEqual([]);
+    expect(editsOf()).toStrictEqual({});
+    expect(tab.size).toBe(0);
+  });
+
+  it("keeps only what is missing of a save that got halfway", async () => {
+    await saveUnheard("desk", { "channel:money": true, name: "Reception" });
+    save(asked[0]!);
+    await startOver();
+    expect(editsOf()).toStrictEqual({ "channel:money": true });
+    expect(reason()?.textContent).toBe(UNSURE);
+    members.add("money");
+    await startOver();
+    expect(bar()).toBeNull();
+    expect(tab.size).toBe(0);
+  });
+
+  it.each<[string, Verdict[], AgentEdits, AgentEdits, string]>([
+    [
+      "that never left",
+      [{ transport: 0 }],
+      { "channel:money": true, "channel:sales": true },
+      { "channel:sales": true },
+      UNSURE,
+    ],
+    [
+      "that was refused",
+      [{ error: NO }, { transport: 0 }],
+      { "skill:report": true, "channel:money": true },
+      { "skill:report": true },
+      `report: ${NO}`,
+    ],
+  ])(
+    "gives the reason of what is missing, and not of the rest: one %s",
+    async (_how, said, change, left, why) => {
+      await saveHeard(said, change);
+      expect(reason()?.textContent).toContain(`#money: ${UNSURE}`);
+      members.add("money");
+      await startOver();
+      expect(editsOf()).toStrictEqual(left);
+      expect(reason()?.textContent).toBe(why);
+      await startOver();
+      expect(reason()?.textContent).toBe(why);
+    }
+  );
+
+  it("lets go of what the server was still writing as the page came back", async () => {
+    await saveUnheard("desk", { "channel:money": true, name: "Reception" });
+    await startOver();
+    expect(reason()?.textContent).toBe(UNSURE);
+    await hear({ agent: { ...DESK, name: "Reception" }, type: "agent" });
+    expect(editsOf()).toStrictEqual({ "channel:money": true });
+    expect(reason()?.textContent).toBe(UNSURE);
+    members.add("money");
+    await hear({ conversation: channel("money"), type: "conversation" });
+    expect(bar()).toBeNull();
+    expect(tab.size).toBe(0);
+  });
+
+  it("goes on with its note when a part came late, and says it once", async () => {
+    await saveUnheard("desk", { "channel:money": true, name: "Reception" });
+    await away();
+    await startOver();
+    expect(notes()).toStrictEqual([told("Front desk")]);
+    await hear({ agent: { ...DESK, name: "Reception" }, type: "agent" });
+    expect(editsOf()).toStrictEqual({ "channel:money": true });
+    expect(notes()).toStrictEqual([told("Front desk")]);
+    await closeNotes();
+    agents = [{ ...DESK, name: "Reception" }, BOOKS];
+    await startOver();
+    expect(notes()).toStrictEqual([]);
+    await open("desk");
+    expect(reason()?.textContent).toBe(UNSURE);
+  });
+
+  it.each<[string, AgentEdits]>([
+    ["in the same field", { name: "Reception desk" }],
+    ["in another field", { role: "Greets" }],
+  ])(
+    "doesn't blame the save for what was typed after it %s",
+    async (_where, typed) => {
+      await saveUnheard("desk", { name: "Reception" });
+      await edit("desk", typed);
+      save(asked[0]!);
+      await startOver();
+      expect(notes()).toStrictEqual([]);
+      expect(reason()).toBeNull();
+      expect(bar()).toContain(L("ui.agentPage.unsaved"));
+      expect(editsOf()).toStrictEqual(typed);
+    }
+  );
+
+  it.each([
+    ["never got there", false, {}],
+    ["got there", true, { wiki: "none" }],
+  ])(
+    "doesn't miss a change put back on its way, when the save %s",
+    async (_how, isSaved, left) => {
+      await saveUnheard("desk", { wiki: "read" });
+      await edit("desk", { wiki: "none" });
+      if (isSaved) {
+        save(asked[0]!);
+      }
+      await away();
+      await startOver();
+      expect(notes()).toStrictEqual([]);
+      expect(editsOf()).toStrictEqual(left);
+    }
+  );
+
+  it("lets go of a field given up while it was on its way", async () => {
+    await saveUnheard("desk", { name: "Reception" });
+    await settle(() => {
+      page.edits.dropEdit("desk", "name");
+    });
+    await away();
+    await startOver();
+    expect(notes()).toStrictEqual([]);
+    expect(tab.size).toBe(0);
+  });
+
+  it("asks what is connected before it says anything of a connector", async () => {
+    await saveUnheard("desk", { name: "Reception", "service:mail": "write" });
+    save(asked[0]!);
+    await away();
+    lists = [];
+    await startOver();
+    expect(notes()).toStrictEqual([]);
+    // Once more before that came: it is still to be told.
+    await startOver();
+    expect(notes()).toStrictEqual([]);
+    await arrive(lists);
+    expect(notes()).toStrictEqual([told("Reception")]);
+    expect(editsOf()).toStrictEqual({ "service:mail": "write" });
+  });
+
+  it("can't tell of a connector when nobody says what is connected", async () => {
+    level = "write";
+    await saveUnheard("desk", { "service:mail": "none" });
+    await away();
+    isListLost = true;
+    await startOver();
+    expect(notes()).toStrictEqual([told("Front desk")]);
+    expect(editsOf()).toStrictEqual({ "service:mail": "none" });
+  });
+
+  it("keeps a skill to save though the skills left the page before the list came", async () => {
+    followers = ["books", "desk"];
+    await startOver();
+    const change = { "service:mail": "write", "skill:report": false } as const;
+    await saveUnheard("desk", change);
+    await away();
+    lists = [];
+    await startOver();
+    areSkillsLost = true;
+    await hear({ id: "books", type: "agent_removed" });
+    expect(page.store.getState().skills).toStrictEqual([]);
+    await arrive(lists);
+    expect(editsOf()).toStrictEqual(change);
+    expect(notes()).toStrictEqual([told("Front desk")]);
+  });
+
+  it("says nothing of a connector discarded before the list came", async () => {
+    await saveUnheard("desk", { "service:mail": "write" });
+    lists = [];
+    await startOver();
+    await click(L("ui.teams.discard"));
+    await arrive(lists);
+    expect(bar()).toBeNull();
+    expect(notes()).toStrictEqual([]);
+    expect(tab.size).toBe(0);
+  });
+
+  it("doesn't miss what was discarded, and typed again, before the list came", async () => {
+    await saveUnheard("desk", { name: "Reception", "service:mail": "write" });
+    lists = [];
+    await startOver();
+    await click(L("ui.teams.discard"));
+    await edit("desk", { name: "Reception" });
+    await arrive(lists);
+    expect(reason()).toBeNull();
+    expect(notes()).toStrictEqual([]);
+    expect(bar()).toContain(L("ui.agentPage.unsaved"));
+  });
+
+  it("leaves a connector saved again before the list came to that save", async () => {
+    await saveUnheard("desk", { "service:mail": "write" });
+    lists = [];
+    await startOver();
+    late = [];
+    await click(L("ui.dialogs.save"));
+    const answers = late;
+    await arrive(lists);
+    expect(reason()).toBeNull();
+    expect(bar()).toContain(L("ui.pages.saving"));
+    await arrive(answers);
+    expect(bar()).toBeNull();
+    expect(level).toBe("write");
+  });
+
+  it.each([
+    ["on its page", false],
+    ["on another screen", true],
+  ])(
+    "keeps the reason of a refusal said %s, and doesn't say it again",
+    async (_where, isAway) => {
+      await saveHeard({ error: NO }, { name: "Reception" }, isAway);
+      expect(notes()).toStrictEqual(isAway ? [told("Front desk", NO)] : []);
+      await closeNotes();
+      await away();
+      await startOver();
+      expect(notes()).toStrictEqual([]);
+      await startOver();
+      expect(notes()).toStrictEqual([]);
+      await open("desk");
+      expect(reason()?.textContent).toBe(NO);
+      expect(reason()?.getAttribute("role")).toBe("status");
+      expect(editsOf()).toStrictEqual({ name: "Reception" });
+      // Until something is done about it.
+      await edit("desk", { name: "Lobby" });
+      await startOver();
+      expect(reason()).toBeNull();
+      expect(bar()).toContain(L("ui.agentPage.unsaved"));
+    }
+  );
+
+  it("says again what a note was still saying as the page went", async () => {
+    await saveHeard({ error: NO }, { name: "Reception" }, true);
+    await startOver();
+    expect(notes()).toStrictEqual([told("Front desk", NO)]);
+    await closeNotes();
+    await startOver();
+    expect(notes()).toStrictEqual([]);
+  });
+
+  it("says again one that other notes pushed out before it was read", async () => {
+    await saveUnheard("desk", { name: "Reception" });
+    await away();
+    await startOver();
+    await settle(() => {
+      for (const other of ["One", "Two", "Three"]) {
+        page.store.toast(other);
+      }
+    });
+    expect(notes()).toStrictEqual(["One", "Two", "Three"]);
+    await startOver();
+    expect(notes()).toStrictEqual([told("Front desk")]);
+  });
+
+  it.each<[string, Verdict, AgentEdits, string]>([
+    ["lost", { transport: 0 }, { name: "Reception" }, UNSURE],
+    [
+      "lost, of a channel,",
+      { transport: 0 },
+      { "channel:money": true },
+      `#money: ${UNSURE}`,
+    ],
+    [
+      "that it stopped halfway",
+      { code: FAILED, error: "It went wrong" },
+      { name: "Reception" },
+      "It went wrong",
+    ],
+    [
+      "that it stopped halfway, of a channel,",
+      { code: FAILED, error: "It went wrong" },
+      { "channel:money": true },
+      "#money: It went wrong",
+    ],
+  ])(
+    "drops the reason of an answer %s once the server has it, and not before",
+    async (_how, verdict, change, why) => {
+      await saveHeard(verdict, change);
+      expect(reason()?.textContent).toBe(why);
+      await startOver();
+      expect(reason()?.textContent).toBe(why);
+      save(asked[0]!);
+      await startOver();
+      expect(bar()).toBeNull();
+      expect(tab.size).toBe(0);
+    }
+  );
+
+  it("waits for someone to be there to read the note, and says it once", async () => {
+    await saveUnheard("desk", { name: "Reception" });
+    await away();
+    visibility = "hidden";
+    await startOver();
+    expect(notes()).toStrictEqual([]);
+    // Once more before anyone came.
+    await startOver();
+    await look("hidden");
+    expect(notes()).toStrictEqual([]);
+    await look("visible");
+    expect(notes()).toStrictEqual([told("Front desk")]);
+    await closeNotes();
+    await look("hidden");
+    await look("visible");
+    expect(notes()).toStrictEqual([]);
+    await startOver();
+    expect(notes()).toStrictEqual([]);
+    await open("desk");
+    expect(reason()?.textContent).toBe(UNSURE);
+  });
+
+  it("calls the agent by the name it has once someone is there", async () => {
+    await saveUnheard("desk", { role: "Greets" });
+    await away();
+    visibility = "hidden";
+    await startOver();
+    await hear({ agent: { ...DESK, name: "Lobby" }, type: "agent" });
+    await look("visible");
+    expect(notes()).toStrictEqual([told("Lobby")]);
+  });
+
+  it("tells each of two agents its own", async () => {
+    await saveUnheard("books", { name: "Reception" });
+    await saveUnheard("desk", { name: "Lobby" });
+    await startOver();
+    expect(notes()).toStrictEqual([told("Bookkeeper")]);
+    expect(reason()?.textContent).toBe(UNSURE);
+    expect(editsOf()).toStrictEqual({ name: "Lobby" });
+    await click(L("ui.agentPage.backToAgent"));
+    expect(page.store.getState().view).toMatchObject({ id: "books" });
+    expect(reason()?.textContent).toBe(UNSURE);
+    expect(editsOf("books")).toStrictEqual({ name: "Reception" });
+  });
+
+  it.each<[string, () => void]>([
+    [
+      "no longer sees",
+      () => {
+        agents = [BOOKS];
+      },
+    ],
+    [
+      "no longer has, as it was deleted,",
+      () => {
+        agents = [{ ...DESK, archived: true, deleted: true }, BOOKS];
+      },
+    ],
+    [
+      "may no longer manage",
+      () => {
+        manage = false;
+      },
+    ],
+  ])(
+    "doesn't name an agent this person %s, and keeps no reason of it",
+    async (_how, lose) => {
+      await saveUnheard("desk", { role: "Greets" });
+      await away();
+      lose();
+      await startOver();
+      expect(notes()).toStrictEqual([UNNAMED]);
+      expect(at.querySelector(".toast__action")).toBeNull();
+      expect(at.textContent).not.toContain("Front desk");
+      // Back again, it is one more agent with something to save.
+      agents = [DESK, BOOKS];
+      manage = true;
+      await startOver();
+      expect(notes()).toStrictEqual([]);
+      await open("desk");
+      expect(reason()).toBeNull();
+      expect(bar()).toContain(L("ui.agentPage.unsaved"));
+    }
+  );
+
+  it.each<[string, () => void]>([
+    [
+      "left them",
+      () => {
+        agents = [BOOKS];
+      },
+    ],
+    [
+      "is no longer theirs to manage",
+      () => {
+        manage = false;
+      },
+    ],
+  ])(
+    "keeps no refusal, whose words may name it, of an agent that %s",
+    async (_how, lose) => {
+      await saveHeard({ error: "Front desk is alone" }, { role: "Greets" });
+      await away();
+      expect(tab.get(KEY)).toContain("Front desk is alone");
+      lose();
+      await startOver();
+      expect(notes()).toStrictEqual([]);
+      expect(tab.get(KEY)).not.toContain("Front desk");
+    }
+  );
+
+  it("names one that was archived, whose page has no bar", async () => {
+    await saveUnheard("desk", { name: "Reception" });
+    agents = [{ ...DESK, archived: true }, BOOKS];
+    await startOver();
+    expect(page.store.getState().view).toMatchObject({ id: "desk" });
+    expect(notes()).toStrictEqual([told("Front desk")]);
+  });
+
+  it.each<[string, () => Promise<void>]>([
+    [
+      "on its way",
+      async () => {
+        await saveUnheard("desk", { name: "Reception" });
+      },
+    ],
+    [
+      "refused",
+      async () => {
+        await saveHeard({ error: NO }, { name: "Reception" }, true);
+      },
+    ],
+  ])(
+    "tells the next person in this tab nothing of a save %s",
+    async (_how, saves) => {
+      await saves();
+      expect(tab.get(KEY)).toContain("Reception");
+      you = "oak";
+      await startOver();
+      expect(notes()).toStrictEqual([]);
+      expect(tab.size).toBe(0);
+      await open("desk");
+      expect(bar()).toBeNull();
+      // Nor is it back for who had it.
+      you = "fern";
+      await startOver();
+      expect(notes()).toStrictEqual([]);
+      expect(bar()).toBeNull();
+    }
+  );
+
+  it("doesn't tell the next person on the same page what was held back", async () => {
+    await saveUnheard("desk", { name: "Reception" });
+    await away();
+    visibility = "hidden";
+    await startOver();
+    expect(kept().untold).toStrictEqual(["desk"]);
+    await comes("oak");
+    expect(tab.size).toBe(0);
+    await edit("books", { role: "Counts" });
+    expect(tab.get(KEY)).not.toContain("desk");
+    await look("visible");
+    expect(notes()).toStrictEqual([]);
+    await open("desk");
+    expect(bar()).toBeNull();
+  });
+
+  it("doesn't take what the next person on the same page wants for a save of who was there", async () => {
+    await saveUnheard("desk", { "service:mail": "write" });
+    await away();
+    lists = [];
+    await startOver();
+    expect(kept().sent).toStrictEqual({ desk: { "service:mail": "write" } });
+    await comes("oak");
+    expect(tab.size).toBe(0);
+    await edit("books", { role: "Counts" });
+    expect(tab.get(KEY)).not.toContain("desk");
+    await edit("desk", { "service:mail": "write" });
+    await arrive(lists);
+    expect(notes()).toStrictEqual([]);
+    await open("desk");
+    expect(reason()).toBeNull();
+    expect(bar()).toContain(L("ui.agentPage.unsaved"));
+  });
+
+  it.each<[string, Verdict[], string]>([
+    ["refused", [{ error: NO }], "Reception"],
+    ["unanswered", [{ transport: 0 }], "Reception"],
+    ["that never went, with no name,", [], ""],
+  ])(
+    "keeps nothing of a save %s once this device was signed out",
+    async (_how, says, name) => {
+      await open("desk");
+      await edit("desk", { name });
+      expect(tab.size).toBe(1);
+      page.edits.forgetAgentEdits();
+      // The bar is still there for a moment.
+      verdicts = says;
+      await click(L("ui.dialogs.save"));
+      expect(reason()).not.toBeNull();
+      expect(tab.size).toBe(0);
+    }
+  );
+
+  it.each<[string, AgentEdits]>([
+    ["until someone came", { name: "Reception" }],
+    ["until what is connected came", { "service:mail": "write" }],
+  ])(
+    "says nothing of one held back %s, once this device was signed out",
+    async (_what, change) => {
+      await saveUnheard("desk", change);
+      await away();
+      visibility = "hidden";
+      lists = [];
+      await startOver();
+      await settle(() => {
+        page.edits.forgetAgentEdits();
+      });
+      expect(tab.size).toBe(0);
+      await arrive(lists);
+      await look("visible");
+      expect(notes()).toStrictEqual([]);
+      expect(tab.size).toBe(0);
+    }
+  );
+
+  it("shows what someone else made of it, and not the reason beside it", async () => {
+    elsewhere("desk", { name: "Lobby" });
+    await saveHeard(
+      { code: "changed", error: "Someone changed it" },
+      { name: "Reception" }
+    );
+    expect(reason()?.textContent).toBe("Someone changed it");
+    await startOver();
+    expect(
+      at.querySelector(".agent-page__changed blockquote")?.textContent
+    ).toBe("Lobby");
+    expect(reason()).toBeNull();
+    // They left it as this person wants it.
+    elsewhere("desk", { name: "Reception" });
+    await startOver();
+    expect(bar()).toBeNull();
+  });
+
+  it("reads what a page from before this left, and leaves what that one reads", async () => {
+    await saveUnheard("desk", { name: "Reception" });
+    const { account, edits, known } = kept();
+    expect({ edits, known }).toStrictEqual({
+      edits: { desk: { name: "Reception" } },
+      known: { desk: { name: ["Front desk", "Reception"] } },
+    });
+    await leave();
+    tab.set(KEY, JSON.stringify({ account, edits, known }));
+    await start();
+    expect(notes()).toStrictEqual([]);
+    expect(bar()).toContain(L("ui.agentPage.unsaved"));
+  });
+
+  it.each([
+    ["of another kind", { refusals: 3, sent: "desk", untold: { desk: true } }],
+    [
+      "of nothing it knows",
+      {
+        refusals: {
+          books: null,
+          desk: { changed: 1, each: 2, lost: [], why: 4 },
+        },
+        sent: { books: 5, desk: null },
+        untold: [7, null],
+      },
+    ],
+  ])("opens over what was left there %s", async (_what, odd) => {
+    await saveUnheard("desk", { name: "Reception" });
+    const whole = kept();
+    await leave();
+    tab.set(KEY, JSON.stringify({ ...whole, ...odd }));
+    await start();
+    expect(editsOf()).toStrictEqual({ name: "Reception" });
+    expect(notes()).toStrictEqual([]);
+    expect(reason()).toBeNull();
+  });
+
+  it("goes on with nowhere to keep it", async () => {
+    isFull = true;
+    await saveHeard({ error: NO }, { name: "Reception" });
+    expect(reason()?.textContent).toBe(NO);
+  });
+});
