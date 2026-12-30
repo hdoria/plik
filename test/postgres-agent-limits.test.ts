@@ -265,7 +265,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         expect(reply).toMatchObject({ status: "done" });
         expect(said).toHaveLength(1);
         expect(d.calls.length).toBeGreaterThan(1);
-        expect(d.calls.at(-1)).toStrictEqual({ ends: true, tools: [] });
+        expect(d.calls.at(-1)).toStrictEqual({
+          ends: true,
+          tools: ["deliver_result"],
+        });
       },
       60_000
     );

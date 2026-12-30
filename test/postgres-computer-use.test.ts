@@ -2638,7 +2638,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         s.steps.push(runs("ls"), say("Done"));
         await s.tools.decide(d.person.id, cardOf(asked).id, "approved");
         await s.settle();
-        expect(s.sent.map(toolsOf)).toStrictEqual([["run_code"], ["run_code"]]);
+        expect(s.sent.map(toolsOf)).toStrictEqual([
+          ["run_code", "deliver_result"],
+          ["run_code", "deliver_result"],
+        ]);
       } finally {
         await fake.close();
       }
