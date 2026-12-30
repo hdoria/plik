@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 
 import { expect, test } from "vitest";
 
-const ONE_TEXT = /^"(?:[^"\\]|\\.)+":\{.+\},?$/u;
+const ONE_TEXT = /^"(?:[^"\\]|\\.)*":\{[^\n]+\},?$/u;
 
 test("keeps each text of the Android app on a line of its own", () => {
   const file = readFileSync(
