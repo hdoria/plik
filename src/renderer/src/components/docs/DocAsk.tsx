@@ -5,6 +5,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import { createPortal } from 'react-dom'
 import { L } from '../../../../shared/lang'
 import type { Doc, DocAnswer, DocFolder, DocsTree } from '../../../../shared/docs'
+import { pressOnce } from '../../held-key'
 import { useAgentAccess } from '../../postgres-agents'
 import { call } from '../../rpc'
 import { onPostgres, serves } from '../../served'
@@ -51,19 +52,33 @@ export function useAsk(scope?: AskScope): Asking {
   const [pending, setPending] = useState('')
   const seq = useRef(0)
   const last = useRef('')
+  // The `seq` of the question whose answer is still to come, and still wanted. Known at once: a second press may come
+  // before the page is drawn again.
+  const waits = useRef<number>(undefined)
+  const isWaiting = (text: string): boolean => waits.current === seq.current && last.current === text
   const send = (text: string): void => {
     setPending('')
+    if (isWaiting(text)) {
+      return
+    }
     last.current = text
     const mine = ++seq.current
+    waits.current = mine
+    const came = (next: AskState): void => {
+      if (mine === seq.current) {
+        waits.current = undefined
+        setState(next)
+      }
+    }
     setState({ status: 'busy' })
     call('docAsk', { q: text, ...(folder ? { folderId: folder.id } : {}), ...(doc ? { docId: doc.id } : {}), ...(pg ? { consent: true } : {}) }).then(
-      (answer) => mine === seq.current && setState({ status: 'done', answer }),
-      (e: unknown) => mine === seq.current && setState({ status: 'error', text: message(e) })
+      (answer) => came({ status: 'done', answer }),
+      (e: unknown) => came({ status: 'error', text: message(e) })
     )
   }
   const ask = (q: string): void => {
     const text = q.trim()
-    if (!text || !available) return
+    if (!text || !available || isWaiting(text)) return
     if (pg) {
       newTurn()
       setPending(text)
@@ -145,8 +160,10 @@ export function SearchBox({ value, onChange, asking, placeholder, label, always 
           {L('ui.docs.docAsk.clear')}
         </button>
       )}
+      {/* While the answer comes it asks nothing, and still holds the keyboard's place: one that is `disabled` loses it,
+          and the window that asks before sending couldn't give it back. */}
       {canAsk && (
-        <button type="button" className="btn btn--sm dc-ask-btn" disabled={busy} onClick={onAsk}>
+        <button type="button" className="btn btn--sm dc-ask-btn" aria-disabled={busy || undefined} onClick={onAsk} onKeyDown={pressOnce}>
           <Icon name="spark" size={13} /> {always ? L('ui.docs.docAsk.ask') : L('ui.docs.docAsk.askTheDocuments')}
         </button>
       )}
