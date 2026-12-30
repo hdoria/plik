@@ -60,6 +60,8 @@ Limits are in `CONNECTION_LIMITS` ([connections.ts](../src/shared/connections.ts
 
 The owner and administrators can choose **Edit address and sign-in** on the web, desktop, Android and iPhone. Leave the address blank to keep it. The screen shows the current origin, since the saved path or query may contain a secret. To keep the agents' access at a new origin, confirm the displayed destination before testing. The origin includes the scheme, host and port. Changing the path alone requires no confirmation.
 
+![Editing a connector and confirming its new origin](images/pt/connector-edit-origin.png)
+
 Choose no sign-in, a token or the service's sign-in page. You can leave the token blank when keeping the existing token at the same origin. Another origin requires a new token or another sign-in method. An OAuth edit begins a fresh sign-in. If the service requires an application to be registered in advance, enter its credentials again.
 
 The server keeps the previous configuration until the new destination passes the same network and allowed-destinations checks and lists its tools. It saves the new configuration, keeps the connector's identity and current agent access, and ends requests waiting for approval in one transaction. It checks that the administrator and the device that started the edit still have access. The team history records the administrator and connector name. Where an edit's answer was lost, the app checks the receipt before reporting whether it can confirm the change. The receipt holds no address or credential. A late edit cannot overwrite a configuration another administrator already saved.

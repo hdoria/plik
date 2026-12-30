@@ -73,7 +73,7 @@ const TOOLS = [
   { description: "Cria uma tarefa num projeto.", name: "create_issue" },
 ];
 
-const shot = async (page: Page, name: string): Promise<void> => {
+const shot = async (page: Page | Locator, name: string): Promise<void> => {
   if (SHOTS !== "") {
     await page.screenshot({
       animations: "disabled",
@@ -542,7 +542,7 @@ describe.skipIf(!ready)("connectors in the browser on PostgreSQL", () => {
     });
     await expect(confirmOrigin.isChecked()).resolves.toBeFalsy();
     await fits(owner);
-    await shot(owner, "edit-connector-origin");
+    await shot(dialog, "edit-connector-origin");
     await confirmOrigin.check();
     const editToken = dialog.getByLabel("Token", { exact: true });
     await editToken.fill("fixture-invalid-moved-token");
