@@ -239,6 +239,12 @@
   max-width: 420px;
   text-align: center;
 }
+/* On a phone, the sides that what is over it keeps too (.empty in styles.css). The questions have their own. */
+@media (max-width: 760px) {
+  .agent-first {
+    max-width: min(420px, 100vw - 56px);
+  }
+}
 .agent-first--questions {
   display: grid;
   gap: 8px;
