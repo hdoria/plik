@@ -51,7 +51,7 @@
   }
   .topbar__focus.is-active {
     background: var(--accent-soft);
-    color: var(--accent);
+    color: var(--icon-ink, var(--accent));
   }
 
   /* ---------- collapsed list & immersive focus mode ---------- */
@@ -119,7 +119,7 @@
   }
   .app.is-focused .desk-corner .icon-btn.is-active {
     background: var(--accent-soft);
-    color: var(--accent);
+    color: var(--icon-ink, var(--accent));
   }
   /* Ensure non-conversation page headers have clean breathing room below traffic lights & corner toggle on macOS. */
   :root[data-os='mac'] .app.is-focused .hub__drag {
@@ -337,7 +337,7 @@
   padding: 0 6px 0 8px;
   border-radius: 6px;
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--link-ink, var(--toast-ink));
   font-size: 12px;
   font-weight: 500;
   white-space: nowrap;

@@ -259,10 +259,10 @@ export function readPublicBrand(raw: unknown, product: ProductManifest = PRODUCT
 }
 
 // The CSS variables a side of the theme sets, for any surface: the app's (--accent, --primary, the
-// accent's text on light surfaces, --toast-ink) and the simple face's (--lv-go, --lv-link). Values are
+// accent's text on light surfaces, --toast-ink, and its icons and lines, --icon-ink) and the simple face's (--lv-go, --lv-link). Values are
 // the checked #rrggbb colors and colors made from them: a tint for the soft accent, and the accent
 // darkened (light side) or lightened (dark side) until it reads on the surfaces it is drawn over.
-export const BRAND_VARS = ['--accent', '--accent-soft', '--accent-text', '--notice', '--on-notice', '--toast-ink', '--link-ink', '--primary', '--primary-text', '--lv-go', '--lv-mark', '--lv-link'] as const
+export const BRAND_VARS = ['--accent', '--accent-soft', '--accent-text', '--notice', '--on-notice', '--toast-ink', '--link-ink', '--icon-ink', '--primary', '--primary-text', '--lv-go', '--lv-mark', '--lv-link'] as const
 type BrandVars = Partial<Record<(typeof BRAND_VARS)[number], string>>
 
 // The surfaces each side draws text in the accent's color over (styles.css, leve.css and the
@@ -275,6 +275,8 @@ export const SURFACES = {
 const PANEL = { fill: '#1d1a16', ink: '#f7f3ec' }
 // Text needs 4.5:1 (WCAG AA for body text).
 export const TEXT_CONTRAST = 4.5
+// An icon, or the line around what is chosen, needs 3:1 (WCAG AA for what isn't text).
+export const ICON_CONTRAST = 3
 
 const rgba = (hex: string, alpha: number): string => `rgba(${parseInt(hex.slice(1, 3), 16)}, ${parseInt(hex.slice(3, 5), 16)}, ${parseInt(hex.slice(5, 7), 16)}, ${alpha})`
 const mix = (a: string, b: string, t: number): string =>
@@ -311,6 +313,7 @@ export function brandVars(theme: BrandTheme, sideName: 'light' | 'dark'): BrandV
     // A hovered wiki link adds --accent-soft over the page or the person's message bubble.
     const hovered = backgrounds.map((bg) => mix(bg, side.accent!, alpha))
     out['--link-ink'] = readableOn(side.accent, [...backgrounds, ...hovered], towardFor(sideName))
+    out['--icon-ink'] = readableOn(side.accent, [...backgrounds, ...hovered], towardFor(sideName), ICON_CONTRAST)
     out['--lv-go'] = side.accent
     out['--lv-mark'] = side.accent
     out['--lv-link'] = readableOn(side.accent, SURFACES[sideName].leve, towardFor(sideName))
