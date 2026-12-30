@@ -15,7 +15,7 @@ import { DocAskPanel } from './DocAsk'
 import { DocStatusBanner } from './DocStatus'
 import { downloadDoc, useDocActions } from './DocActions'
 import { menuAt, WhoAvatar } from './doc-ui'
-import { kindWords, mayEdit, useActors, type AccessWords } from './useDocs'
+import { kindWords, mayEdit, newTurn, useActors, type AccessWords } from './useDocs'
 
 // Files you look at (a PDF, a picture, a page) use the whole width; files you read keep the narrow column.
 const WIDE: ReadonlySet<DocKind> = new Set<DocKind>(['pdf', 'image', 'html', 'csv'])
@@ -140,7 +140,7 @@ export function DocView({ tree, doc, folder, words }: { tree: DocsTree; doc: Doc
           <button className={`btn btn--sm ${details ? 'is-on' : ''}`} title={L('ui.docs.docView.details')} aria-pressed={details} onClick={toggleDetails}>
             <Icon name="panel" size={13} /> {L('ui.docs.docView.details')}
           </button>
-          <button ref={fullButton} className="btn btn--sm" title={L('ui.docs.docView.fullScreen')} onClick={() => setFull(true)}>
+          <button ref={fullButton} className="btn btn--sm" title={L('ui.docs.docView.fullScreen')} onClick={() => { newTurn(); setFull(true) }}>
             <Icon name="expand" size={13} /> {L('ui.docs.docView.fullScreen')}
           </button>
           <button className="btn btn--sm" title={L('ui.docs.docView.download')} onClick={() => downloadDoc(doc, older ?? undefined)}>

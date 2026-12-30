@@ -14,7 +14,7 @@ import { Modal } from '../Modal'
 import { Icon } from '../ui'
 import { NoAnswerCame, WhatCame } from '../agent-answer'
 import { DocRow } from './doc-ui'
-import { pathText } from './useDocs'
+import { newTurn, pathText } from './useDocs'
 
 // Three words or a question mark: it reads like a question, so the button to ask shows up.
 export const askable = (q: string): boolean => {
@@ -64,8 +64,12 @@ export function useAsk(scope?: AskScope): Asking {
   const ask = (q: string): void => {
     const text = q.trim()
     if (!text || !available) return
-    if (pg) setPending(text)
-    else send(text)
+    if (pg) {
+      newTurn()
+      setPending(text)
+    } else {
+      send(text)
+    }
   }
   const clear = (): void => {
     seq.current++

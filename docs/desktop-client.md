@@ -291,7 +291,9 @@ a key held down doesn't go on to answer it.
   their own. The first time, the app asks the person in a dialog of its own, with the server's address, whether that
   server may use it. A yes is kept in `servers.json` until the server is
   forgotten or paired again. A no isn't kept: the next time the person turns the camera on, the app asks again. Until
-  they click or type in that page, it is refused without asking. Only one question is open at a time. A server that
+  they click or type in that page, it is refused without asking. Only one question is open at a time. While a
+  screen they already picked is about to be shown there is none, so the camera can be asked for, from 0.7 s after they
+  picked: the second click of two doesn't answer. A server that
   isn't on screen, or whose window is hidden, neither asks nor gets the camera, even one that already may. A camera
   already on stays on, also with another server on screen or the window hidden. On a Mac the system then asks for the app as a whole, for the microphone too, and a refusal there
   reaches the page as one (`src/main/server-media.ts`). The app's dialog opens with **Don't allow** chosen. The
@@ -305,7 +307,7 @@ a key held down doesn't go on to answer it.
   gets what was picked, never the list, a window's title or its picture, and never the computer's sound. A server out of
   sight can't bring that window up, there is only one, and once they cancel it a page has to be clicked or typed in to
   bring it up again. A click or a key in the first 0.7 s after it comes up picks nothing: it was meant for something
-  else. When what they picked can't be shown, the app says so. On Linux with Wayland the system's own window asks first, and the app's then shows what was picked
+  else. When what they picked can't be shown, the app says so, once they answered a question already over the window: about a camera asked for meanwhile or, on a Mac, about restarting. On Linux with Wayland the system's own window asks first, and the app's then shows what was picked
   there. A Mac that doesn't let the app see the screen gets a message with a way to the system's settings, and the app has to open again after it is allowed.
   The button in the call asks for the screen as Enter is let go too, so a key held down doesn't answer that message.
 - What was picked doesn't go to the page itself (`src/main/screen-share.ts`). The app shows it in a window of its own

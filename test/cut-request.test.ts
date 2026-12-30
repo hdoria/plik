@@ -1,5 +1,5 @@
 // The step of a browser proof that saves something, when the network cuts its
-// request (test/helpers/cut-request.ts).
+// request, or a file that the page needs for it (test/helpers/cut-request.ts).
 import type { Page } from "playwright";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -157,6 +157,77 @@ describe("a change that a proof asks the page for", () => {
         unconfirmed: fails,
       })
     ).rejects.toBe(failure);
+    expect(send).toHaveBeenCalledOnce();
+  });
+});
+
+describe("a change that needs a file first, as a language does", () => {
+  const FILE = "/assets/en-1.js";
+  const pick = async (
+    send: () => Promise<void>,
+    answered: () => Promise<void>
+  ): Promise<void> => {
+    await sendAgainIfCut(page(), {
+      answered,
+      call: "setMyLanguage",
+      file: `http://127.0.0.1:4000${FILE}`,
+      send,
+      unconfirmed: comes,
+    });
+  };
+
+  it.each([
+    ["the file", FILE],
+    ["the call, once the file came", "/rpc?c=1"],
+  ])("is sent once more when the network cut %s", async (_, path) => {
+    const send = vi
+      .fn<() => Promise<void>>(comes)
+      .mockImplementationOnce(async () => {
+        lose(CUT, "setMyLanguage", path);
+      });
+    const answered = vi
+      .fn<() => Promise<void>>(comes)
+      .mockImplementationOnce(never);
+    await pick(send, answered);
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(ears.size).toBe(0);
+  });
+
+  it("is never sent a third time when the network cuts the file twice", async () => {
+    const send = vi.fn<() => Promise<void>>(async () => {
+      lose(CUT, "", FILE);
+    });
+    const answered = vi
+      .fn<() => Promise<void>>(fails)
+      .mockImplementationOnce(async () => {
+        await new Promise((_resolve, reject) => {
+          setTimeout(() => {
+            reject(failure);
+          }, 5);
+        });
+      });
+    await expect(pick(send, answered)).rejects.toThrow(
+      "no answer to it sent once more"
+    );
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ["was lost for another reason", "net::ERR_CONNECTION_RESET", FILE],
+    ["is another one", CUT, "/assets/tr-1.js"],
+  ])("fails when the file %s", async (_, errorText, path) => {
+    const send = vi.fn<() => Promise<void>>(async () => {
+      lose(errorText, "", path);
+    });
+    await expect(pick(send, never)).rejects.toThrow(
+      "it was not the network that cut it"
+    );
+    expect(send).toHaveBeenCalledOnce();
+  });
+
+  it("fails when the server refused the file", async () => {
+    const send = vi.fn<() => Promise<void>>(comes);
+    await expect(pick(send, never)).rejects.toThrow("nothing was lost");
     expect(send).toHaveBeenCalledOnce();
   });
 });
