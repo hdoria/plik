@@ -286,10 +286,10 @@ export function Composer({ conversationId, thread, standing = 'here' }: { conver
             <Text style={[body(14),{color:T.text}]} numberOfLines={2}>{p.text || p.docs[0]?.name || p.images[0]?.name}</Text>
             <View style={{flexDirection:'row',flexWrap:'wrap',gap:14}}>
               <Text style={[body(13),{color:T.text2}]}>{p.state==='sending'?t('Enviando…'):p.state==='queued'?t('Na fila'):p.doubt===true?t('Sem confirmação'):t('Não enviado')}</Text>
-              {p.state==='failed'&&standing!=='gone'&&<Pressable accessibilityRole="button" onPress={()=>retry(p)}><Text style={{color:T.accent}}>{t('Tentar novamente')}</Text></Pressable>}
+              {p.state==='failed'&&standing!=='gone'&&<Pressable accessibilityRole="button" onPress={()=>retry(p)}><Text style={{color:T.actionText}}>{t('Tentar novamente')}</Text></Pressable>}
               {p.state!=='sending'&&<Pressable accessibilityRole="button" onPress={()=>discard(()=>store.removePending(p))}><Text style={{color:T.danger}}>{t('Descartar')}</Text></Pressable>}
-              {!open&&p.text.length>0&&<Pressable accessibilityRole="button" onPress={()=>copy(p.text)}><Text style={{color:T.accent}}>{t('Copiar')}</Text></Pressable>}
-              {open&&p.state!=='sending'&&!canSend&&!busy&&<Pressable accessibilityRole="button" onPress={()=>edit(p)}><Text style={{color:T.accent}}>{t('Editar')}</Text></Pressable>}
+              {!open&&p.text.length>0&&<Pressable accessibilityRole="button" onPress={()=>copy(p.text)}><Text style={{color:T.actionText}}>{t('Copiar')}</Text></Pressable>}
+              {open&&p.state!=='sending'&&!canSend&&!busy&&<Pressable accessibilityRole="button" onPress={()=>edit(p)}><Text style={{color:T.actionText}}>{t('Editar')}</Text></Pressable>}
             </View>
           </View>)}</ScrollView>}
       {suggestions}
@@ -353,7 +353,7 @@ export function Composer({ conversationId, thread, standing = 'here' }: { conver
             <Text style={[body(13), { color: T.text2 }]}>{t('Não enviado')}</Text>
             {text.trim().length > 0 ? (
               <Pressable accessibilityRole="button" onPress={() => copy(text.trim())} style={{ minHeight: 44, justifyContent: 'center' }}>
-                <Text style={[body(14), { color: T.accent }]}>{t('Copiar')}</Text>
+                <Text style={[body(14), { color: T.actionText }]}>{t('Copiar')}</Text>
               </Pressable>
             ) : null}
             <Pressable accessibilityRole="button" onPress={discardDraft} style={{ minHeight: 44, justifyContent: 'center' }}>

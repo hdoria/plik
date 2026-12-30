@@ -55,7 +55,7 @@ struct AgentExport: View {
             .sheetTitle(String(localized: "Exportar agentes"))
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancelar") { dismiss() } } }
         }
-        .tint(Theme.accent)
+        .tint(Theme.tint)
         .presentationDetents([.large])
         .onChange(of: desk.file == nil) { if let file = desk.file { announce(brings(file)) } }
         .onChange(of: desk.blocked) { if $1 == .many { announce(tooMany) } }
@@ -168,7 +168,7 @@ struct AgentImport: View {
                 .sheetTitle(String(localized: "Importar agentes"))
                 .discardGuard(dirty: false, busy: desk.sending)
         }
-        .tint(Theme.accent)
+        .tint(Theme.tint)
         .presentationDetents([.large])
         .fileImporter(isPresented: $picking, allowedContentTypes: [.json, .plainText, UTType(filenameExtension: "md") ?? .plainText]) { picked in
             switch picked {
@@ -348,6 +348,6 @@ private struct Whole: View {
             .formTitle(oneLine(title))
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Voltar") { dismiss() } } }
         }
-        .tint(Theme.accent)
+        .tint(Theme.tint)
     }
 }

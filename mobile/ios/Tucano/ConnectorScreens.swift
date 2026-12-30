@@ -155,7 +155,7 @@ struct ConnectorScreen: View {
         .background(Theme.bg)
         .navigationTitle(c?.name ?? String(localized: "Conector"))
         .navigationBarTitleDisplayMode(.inline)
-        .tint(Theme.accent)
+        .tint(Theme.tint)
         .sheet(item: $again) { ServiceSheet(again: $0) }
         .onChange(of: c == nil) { if $1 { again = nil; removing = false } }
     }
@@ -272,7 +272,7 @@ struct ServiceMark: View {
     let name: String
     let category: String?
     var body: some View {
-        let color: Color = ["google": .blue, "dev": .indigo, "work": .orange, "business": .teal, "design": .pink, "research": .purple, "finance": .green][category ?? ""] ?? Theme.accent
+        let color: Color = ["google": .blue, "dev": .indigo, "work": .orange, "business": .teal, "design": .pink, "research": .purple, "finance": .green][category ?? ""] ?? Theme.actionText
         Text(String(name.prefix(1)))
             .fixedSymbol(17, .bold, design: .rounded).foregroundStyle(color)
             .frame(width: 36, height: 36).background(color.opacity(0.13), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -285,7 +285,7 @@ struct SafariView: UIViewControllerRepresentable {
     let url: URL
     func makeUIViewController(context: Context) -> SFSafariViewController {
         let s = SFSafariViewController(url: url)
-        s.preferredControlTintColor = UIColor(Theme.accent)
+        s.preferredControlTintColor = UIColor(Theme.tint)
         return s
     }
     func updateUIViewController(_ controller: SFSafariViewController, context: Context) {}

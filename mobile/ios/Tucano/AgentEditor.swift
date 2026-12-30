@@ -172,7 +172,7 @@ struct AgentEditor: View {
                 }
             }
         }
-        .tint(Theme.accent)
+        .tint(Theme.tint)
         .onAppear(perform: fill)
         .onChange(of: allowed, initial: true) { if !$1 { dismiss() } }
         // Brings what is said of the name into view, once its field takes the cursor again.
@@ -421,7 +421,7 @@ struct CharacterPicker: View {
             .sheetTitle(String(localized: "Personagem"))
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Pronto") { dismiss() } } }
         }
-        .tint(Theme.accent)
+        .tint(Theme.tint)
         .presentationDetents([.medium, .large])
     }
 

@@ -168,7 +168,7 @@ private struct AgentMemoryEditor: View {
                 }
             }
         }
-        .tint(Theme.accent)
+        .tint(Theme.tint)
         .presentationDetents([.medium, .large])
         .onAppear { text = memory.text }
         .onChange(of: heard) { if let heard { UIAccessibility.post(notification: .announcement, argument: heard) } }

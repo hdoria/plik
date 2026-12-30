@@ -31,7 +31,7 @@ struct WikiChangesScreen: View {
                                     Task {
                                         do { try await store.request(.wikiRedoChange(c.id)); await load() } catch { store.problem = error.localizedDescription }
                                     }
-                                }.tint(Theme.accent)
+                                }.tint(Theme.tint)
                             }
                         }
                 }
@@ -194,7 +194,7 @@ struct WikiChangeScreen: View {
                     }
                 }
                 .disabled(busy)
-                .tint(Theme.accent)
+                .tint(Theme.tint)
                 .padding(.horizontal, 20).padding(.vertical, 12)
                 .background(.bar)
             }
@@ -281,7 +281,7 @@ struct WikiChangeScreen: View {
     }
 
     static func word(_ op: String) -> String { ["create": String(localized: "nova página"), "append": String(localized: "acrescenta"), "replace": String(localized: "troca")][op] ?? op }
-    static func color(_ op: String) -> Color { op == "replace" ? Theme.warn : op == "create" ? Theme.good : Theme.accent }
+    static func color(_ op: String) -> Color { op == "replace" ? Theme.warn : op == "create" ? Theme.good : Theme.actionText }
 }
 
 /// A page, to write: the whole Markdown. A save on an older copy is refused (someone changed it meanwhile).
@@ -317,7 +317,7 @@ struct WikiEditor: View {
                     }
                 }
         }
-        .tint(Theme.accent)
+        .tint(Theme.tint)
         .onAppear { body_ = page.body }
     }
 

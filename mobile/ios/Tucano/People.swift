@@ -130,7 +130,7 @@ struct AnswerSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fechar") { dismiss() } } }
         }
-        .tint(Theme.accent)
+        .tint(Theme.tint)
         .presentationDetents([.medium, .large])
         .onAppear { focused = question.decisions.isEmpty }
         // Answered elsewhere (another phone, the page, someone covering): nothing left to do here. After an access

@@ -491,7 +491,7 @@ export function WikiPageScreen({ title }: { title: string }) {
         <View style={{ gap: 6 }}>
           {p.kind.length > 0 ? (
             <View style={{ alignSelf: 'flex-start' }}>
-              <Pill text={p.kind} color={T.accent} />
+              <Pill text={p.kind} color={T.actionText} />
             </View>
           ) : null}
           <Text selectable style={[body(32, 'bold'), { color: T.text }]}>{p.title}</Text>
@@ -621,8 +621,8 @@ export function FlowLinks({ titles }: { titles: readonly string[] }) {
           accessibilityRole="link"
           style={{ alignSelf: 'flex-start', paddingVertical: 2, flexDirection: 'row', alignItems: 'center', gap: 6 }}
         >
-          <Icon name={Icons.Link} size={16} color={T.accent} />
-          <Text style={[body(15), { color: T.accent }]}>{title}</Text>
+          <Icon name={Icons.Link} size={16} color={T.actionText} />
+          <Text style={[body(15), { color: T.actionText }]}>{title}</Text>
         </Pressable>
       ))}
     </View>
@@ -1301,7 +1301,7 @@ function opWord(op: string): string {
 }
 
 function opColor(T: ReturnType<typeof useTheme>, op: string): string {
-  return op === 'replace' ? T.warn : op === 'create' ? T.good : T.accent;
+  return op === 'replace' ? T.warn : op === 'create' ? T.good : T.actionText;
 }
 
 /**

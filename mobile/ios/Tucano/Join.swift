@@ -370,7 +370,7 @@ struct NameSheet: View {
             }
             .interactiveDismissDisabled(busy)
         }
-        .tint(Theme.accent)
+        .tint(Theme.tint)
         .presentationDetents([.medium, .large])
         .onAppear {
             guard was == nil else { return }

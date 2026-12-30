@@ -94,7 +94,7 @@ struct MemoryEditor: View {
                 }
             }
         }
-        .tint(Theme.accent)
+        .tint(Theme.tint)
         .presentationDetents([.medium])
         .onAppear { text = memory?.text ?? "" }
     }

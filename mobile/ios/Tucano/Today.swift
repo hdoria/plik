@@ -335,7 +335,7 @@ struct TodayScreen: View {
                     ForEach(channels) { c in Button("#" + c.name) { choose("#" + c.id) } }
                 } label: {
                     Label(destinationLabel, systemImage: "chevron.down.circle").font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Theme.accent).frame(minHeight: 40).lines(2)
+                        .foregroundStyle(Theme.actionText).frame(minHeight: 40).lines(2)
                 }.disabled(sending)
             }
             HStack(spacing: 8) {

@@ -212,7 +212,7 @@ struct AiAccountScreen: View {
         .background(Theme.bg)
         .navigationTitle(a?.name ?? String(localized: "Assinatura"))
         .navigationBarTitleDisplayMode(.inline)
-        .tint(Theme.accent)
+        .tint(Theme.tint)
         .sheet(item: $again) { AddAiSheet(store, again: $0) }
         .onChange(of: a == nil) { if $1 { again = nil; removing = false; opening = false } }
         .onChange(of: runs) { if !$1 { again = nil; opening = false } }
@@ -434,7 +434,7 @@ struct AddAiSheet: View {
                 }
             }
         }
-        .tint(Theme.accent)
+        .tint(Theme.tint)
         .onAppear {
             guard !started else { return }
             started = true

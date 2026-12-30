@@ -31,7 +31,7 @@ export function TalkText({
 }) {
   const T = useTheme();
   const c = color ?? T.text;
-  const l = links ?? T.accent;
+  const l = links ?? T.actionText;
   const q = quote ?? T.text2;
   const b = boxes ?? alpha(T.bg, 0.6);
   const blocks = useMemo(() => Markdown.blocks(text), [text]);

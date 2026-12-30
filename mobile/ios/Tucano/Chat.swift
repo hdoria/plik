@@ -178,7 +178,7 @@ private struct NoThread: View {
                 .frame(maxWidth: .infinity, minHeight: space.size.height)
             }
         }
-        .tint(Theme.accent)
+        .tint(Theme.tint)
         .announces(standing == .gone ? String(localized: "Essa mensagem não está mais aqui.") : nil)
     }
 }
@@ -271,7 +271,7 @@ private struct MessageList: View {
                                 Label("Mostrar anteriores", systemImage: "arrow.up.circle").font(.footnote.weight(.semibold))
                             }
                         }
-                        .buttonStyle(.bordered).buttonBorderShape(.capsule).tint(Theme.accent)
+                        .buttonStyle(.bordered).buttonBorderShape(.capsule).tint(Theme.tint)
                         .disabled(loadingOlder)
                         .frame(maxWidth: .infinity).padding(.vertical, 12)
                     } else if threadRootId == nil, let c = store.conversation(conversationId), let topic = c.topic, !topic.isEmpty {
@@ -885,7 +885,7 @@ struct Composer: View {
         }
         .padding(.top, 10)
         .background(Theme.bg)
-        .tint(Theme.accent)
+        .tint(Theme.tint)
         .disabled(draft.posting)
         .onChange(of: offer?.leave) { draft.offered(offer?.leave) }
         .onChange(of: draft.text) { draft.offered(offer?.leave) }

@@ -280,7 +280,7 @@ private struct AttemptSheet: View {
                 ToolbarItem(placement: .confirmationAction) { SavingButton(goesOn ? "Continuar" : "Tentar de novo", busy: busy, disabled: gone) { send() } }
             }
         }
-        .tint(Theme.accent)
+        .tint(Theme.tint)
         .presentationDetents([.medium, .large])
         .interactiveDismissDisabled(busy)
         .onAppear { focused = !goesOn }
