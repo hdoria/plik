@@ -3,14 +3,19 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 
+// `as` and `className`: another box of the card, with a look of its own.
 export function ScrolledText({
+  as: Box = "p",
+  className = "approval__why approval__notes",
   label,
   text,
 }: {
+  as?: "p" | "pre";
+  className?: string;
   label: string;
   text: string;
 }): ReactNode {
-  const box = useRef<HTMLParagraphElement>(null);
+  const box = useRef<HTMLParagraphElement & HTMLPreElement>(null);
   const [scrolls, setScrolls] = useState(false);
   useEffect(() => {
     const el = box.current;
@@ -29,15 +34,15 @@ export function ScrolledText({
     };
   }, []);
   return (
-    <p
+    <Box
       aria-label={label}
-      className="approval__why approval__notes"
+      className={className}
       ref={box}
       role="region"
       // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- only the keyboard's arrows scroll it without a mouse
       tabIndex={scrolls ? 0 : undefined}
     >
       {text}
-    </p>
+    </Box>
   );
 }

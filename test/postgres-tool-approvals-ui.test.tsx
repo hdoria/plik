@@ -537,7 +537,8 @@ describe('a proposal over the field on PostgreSQL', () => {
 
   it.each<[string, Parameters<typeof L>[0], ToolProposalView]>([
     ['a request', 'ui.toolApprovals.routineRequest', { createdAt: 1, expiresAt: 2, id: 'p4', name: 'Prices', prompt: 'Compare the prices', schedule: { days: [1], time: '09:00' }, state: 'pending', status: 'pending', tool: 'create_routine' }],
-    ['a memory', 'ui.toolApprovals.memoryWords', { createdAt: 1, expiresAt: 2, id: 'p5', state: 'pending', status: 'pending', text: 'Prefers mornings', tool: 'remember' }]
+    ['a memory', 'ui.toolApprovals.memoryWords', { createdAt: 1, expiresAt: 2, id: 'p5', state: 'pending', status: 'pending', text: 'Prefers mornings', tool: 'remember' }],
+    ['what goes to a service', 'ui.toolApprovals.serviceArguments', { arguments: '{\n  "text": "Good morning"\n}', call: 'send_message', createdAt: 1, expiresAt: 2, id: 'p2', service: 'Tracker', state: 'pending', status: 'pending', tool: 'service_propose' }]
   ])('lets the keyboard into %s too long for its box, and past one that fits', async (_what, label, long) => {
     // What a page measures, which no box has here.
     const measured: (() => void)[] = []
@@ -555,8 +556,7 @@ describe('a proposal over the field on PostgreSQL', () => {
       await Promise.resolve()
     })
     await flush()
-    const box = document.querySelector('.approval__notes')
-    expect(box?.getAttribute('role')).toBe('region')
+    const box = document.querySelector('.approval [role="region"]')
     expect(box?.getAttribute('aria-label')).toBe(L(label))
     const tall = (scrollHeight: number): void => {
       Object.defineProperties(box, { clientHeight: { configurable: true, value: 260 }, scrollHeight: { configurable: true, value: scrollHeight } })

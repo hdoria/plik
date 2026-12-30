@@ -2577,6 +2577,7 @@ p.group-start__title {
     linear-gradient(var(--shade), transparent) top / 100% 10px no-repeat scroll,
     linear-gradient(transparent, var(--shade)) bottom / 100% 10px no-repeat scroll;
 }
+.approval__sent:focus-visible,
 .approval__notes:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
