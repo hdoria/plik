@@ -765,7 +765,7 @@ const KEPT: Record<string, [string, RegExp][]> = {
     ['Store.swift', /private func loadReplies\([^\n]*\n {8}let since = asked \?\? replyBook\.reading\(\)\n {8}guard !stopped, phase == \.live, serves\("agentReplies"\), !lost\(conversationId\) else \{ return \.failed \}\n[^\n]*\n[^\n]*as: \[AgentReply\]\.self\), !stopped else \{ return \.failed \}\n {8}guard replyBook\.read\(conversationId, since: since, list\) else \{ return \.overtaken \}\n/],
     ['Store.swift', /func opened\((?:(?!\n {4}\}\n)[\s\S])*Task \{ await refreshReplies\(conversationId\) \}/],
     ['Store.swift', /if replyBook\.answered\(m\) \{(?:(?!\n {12}\}\n)[\s\S])*Task \{ await refreshReplies\(m\.conversationId\) \}/],
-    ['Store.swift', /answersLike\(c\) != true, onScreen\.contains\(c\.id\) \{ Task \{ await refreshReplies\(c\.id\) \} \}/],
+    ['Store.swift', /answersLike\(c\) != true, onScreen\.contains\(c\.id\), !moved\.contains\(c\.id\) \{ Task \{ await refreshReplies\(c\.id\) \} \}/],
     ['Store.swift', /func loadOpenReplies\([^\n]*\n {8}for id in Set\(onScreen \+ others \+ replyBook\.doubtful\) \{ Task \{ await refreshReplies\(id\) \} \}/],
     ['Store.swift', /func attempt\(_ reply: AgentReply, [^\n]*\n {8}defer \{ Task \{ await refreshReplies\(reply\.conversationId\) \} \}/],
     ['Store.swift', /func stop\(_ reply: AgentReply\) async \{\n[^\n]*\n {12}guard await self\.loadReplies\(reply\.conversationId\) != \.failed else \{ return false \}\n[^\n]*\n {8}\}\n {8}await loadReplies\(reply\.conversationId\)\n/],
@@ -1113,11 +1113,33 @@ it.each([
   ['where it is, out of what scrolls in it', 'Proposals.swift', /struct ChatProposal: View \{(?:(?!\n\}\n)[^])*\n {12}ViewThatFits\(in: \.vertical\) \{ card; ScrollView \{ card \} \}\n(?: {16}\.[^\n]*\n)*? {16}\.ends\(\$place\)\n/],
   ['is its end on screen, heard as it is laid out', 'Standing.swift', /func ends\(_ place: Binding<Standing>\) -> some View \{\n {8}onGeometryChange\(for: CGFloat\.self\) \{ \$0\.frame\(in: \.global\)\.maxY\.rounded\(\) \} action: \{ place\.wrappedValue\.seen\("\\\(\$0\)", at: ProcessInfo\.processInfo\.systemUptime\) \}\n/],
   ['and the card has it', 'Proposals.swift', /struct ChatProposal: View \{(?:(?!\n\}\n)[^])*\n {16}ProposalView\(reply: reply, among: "", place: \$place, /],
-  ['with what is around it', 'Proposals.swift', /struct ProposalView: View \{(?:(?!\n\}\n)[^])*\n {12}\.stands\(\$standing, among: among\)\n/],
+  ['with what is around it', 'Proposals.swift', /struct ProposalView: View \{(?:(?!\n\}\n)[^])*\n {12}let around = "\\\(among\) \\\(held\?\.rawValue \?\? ""\)"\n(?:(?!\n\}\n)[^])*\n {12}\.stands\(\$standing, among: around\)\n/],
   ['to ask both of a tap that throws away the words of the person', 'Proposals.swift', /Button\("Desfazer minhas mudanças"\) \{ if standing\.takes\(store, place: place\?\.wrappedValue\) \{ store\.ownWords\[p\.id\] = nil \} \}/],
   ['and of one that decides', 'Proposals.swift', /\n {4}private func decide\([^\n]*\{\n {8}guard standing\.takes\(store, place: place\?\.wrappedValue\) else \{ return \}\n/],
 ])('the request over the field, on the iPhone: %s', (_, file, code) => {
   expect(readFileSync(join(mobile, 'ios/Tucano', file), 'utf8')).toMatch(code)
+})
+
+// What holds it, and when to ask again, is the Core's (ApprovalsTests.swift). Android's is run (Proposals.test.ts, Store.test.ts).
+it.each([
+  ['the card asks, with what it was told and the pause', 'Proposals.swift', /\n {12}let held = reply\.held\(paused: store\.paused\)\n/],
+  ['which says why above the buttons', 'Proposals.swift', /\n {8}if let held \{ Text\(held\.words\)[^\n]*\}\n {8}HStack\(spacing: 8\) \{\n {12}Button\("Recusar"\) \{ decide\(false, texts\) \}/],
+  ['with no yes', 'Proposals.swift', /\n {12}if held == nil, approve \{\n {16}Button\("Aprovar"\) \{ decide\(true, texts\) \}[^\n]*\n {12}\} else if held == nil \{\n {16}Button\("Ver e aprovar", action: open\)[^\n]*\n {12}\}\n/],
+  ['a long one still opens to be read', 'Proposals.swift', /\n {8}if held != nil, !approve \{ whole\(shown, open: open\) \}\n/],
+  ['and no other words to give it', 'Proposals.swift', /\n {8}if held == nil, !p\.editableTexts\.isEmpty \{ Button\("Editar o texto"\)/],
+  ['whoever was writing them keeps them, and is told', 'Proposals.swift', /\.sheet\(isPresented: \$editing\) \{ WordsEditor\(proposal: p, started: [^\n]*, held: held\) \}\n(?:(?!\nprivate struct)[^])*\.onChange\(of: p\.decidable\) \{ _, can in if !can \{ editing = false \} \}\n/],
+  ['in the editor', 'Proposals.swift', /private struct WordsEditor: View \{(?:(?!\n\}\n)[^])*\n {16}if let held \{ Section \{ Text\(held\.words\)/],
+  ['it is said as it comes, on screen, after what is being said', 'Proposals.swift', /\n {8}guard let held, tabShown, inSight, heldSaid\.first\(held, at: ProcessInfo\.processInfo\.systemUptime\) else \{ return \}\n {8}say\(held\.words, after: true\)[^\n]*\n(?:(?!\n\}\n)[^])*\n {8}\.onAppear \{ inSight = true \}\n {8}\.onDisappear \{ inSight = false \}\n {8}\.onChange\(of: held\) \{ sayHeld\(held\) \}\n/],
+  ['the ones below it in Aprovações know that it moved them', 'Screens.swift', /struct ApprovalsScreen: View \{(?:(?!\n\}\n)[^])*let among = proposals\.map \{ \$0\.standsAs\(paused: store\.paused\) \}(?:(?!\n\}\n)[^])*ProposalView\(reply: r, among: among\)/],
+  ['and so do those in the inbox', 'Today.swift', /struct InboxScreen: View \{(?:(?!\n\}\n)[^])*let proposals = store\.proposals\(\)\.map \{ \$0\.standsAs\(paused: store\.paused\) \}\n {8}return [^\n]* \+ proposals\)\.joined\(separator: ","\)/],
+  ['the server is asked again wherever one waits, when what it takes may have changed', 'Store.swift', /\n {8}let moved = e\.movesApprovals\(agents, conversations\) \? replyBook\.waitingIn : \[\]\n {8}for id in moved \{ Task \{ await refreshReplies\(id\) \} \}\n {8}switch e \{\n/],
+  ['and no yes goes up from a card of before', 'Store.swift', /\n {8}if approve, replyBook\.held\(reply, paused: paused\) != nil \{ return nil \}\n(?:(?!\n {4}\}\n)[^])*request\("decideApproval", decision\)/],
+])('what can only be refused for now, on the iPhone: %s', (_, file, code) => {
+  expect(readFileSync(join(mobile, 'ios/Tucano', file), 'utf8')).toMatch(code)
+})
+
+it('only one button on the iPhone approves what an agent proposed', () => {
+  expect(readFileSync(join(mobile, 'ios/Tucano/Proposals.swift'), 'utf8').match(/decide\(true/g)).toHaveLength(1)
 })
 
 // The same, for the notice over it that its agent is in test.

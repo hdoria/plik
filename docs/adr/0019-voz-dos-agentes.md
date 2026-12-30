@@ -47,7 +47,7 @@ Dizer "aprovado" em voz alta não aprova nada. Uma transcrição errada não pod
 - As mensagens ficam na ordem em que as falas chegam, que pode não ser a ordem em que começaram.
 - O áudio passa pelo serviço de voz e pela Deepgram, e ninguém daqui o grava.
 - **Deepgram.** Recebe a voz da pessoa e os nomes dela e do agente, para acertar os nomes. Os pedidos levam `mip_opt_out=true`. Com isso, ela diz guardar o áudio só enquanto processa. Sem isso, pode usá-lo para melhorar os modelos dela ([página da Deepgram](https://developers.deepgram.com/docs/the-deepgram-model-improvement-partnership-program)).
-- **ElevenLabs.** Recebe o texto do que o agente fala. Isso inclui até 600 caracteres da resposta de um trabalho pronto, que pode ter vindo de documentos e de serviços conectados. A retenção zero existe só no plano para empresas ([página da ElevenLabs](https://elevenlabs.io/docs/developers/resources/zero-retention-mode)). Nos outros, o texto pode ficar guardado lá.
+- **ElevenLabs.** Recebe o texto do que o agente fala. Isso inclui até 160 caracteres da resposta de um trabalho pronto, ou 600 de uma pergunta do agente, que pode ter vindo de documentos e de serviços conectados. A retenção zero existe só no plano para empresas ([página da ElevenLabs](https://elevenlabs.io/docs/developers/resources/zero-retention-mode)). Nos outros, o texto pode ficar guardado lá.
 
 A tela diz, antes de a pessoa ligar, que a voz dela é transcrita por um serviço externo. Nenhuma instalação vem com a voz dos agentes ligada: sem valor em `TUCANO_VOICE_BRIDGE_TOKEN`, ela não existe. Quem administra a instalação decide se liga. O servidor aceita a chamada de qualquer cliente, então só ligue quando os aplicativos em uso já mostrarem o aviso.
 
@@ -57,7 +57,9 @@ Pode ligar quem pode escrever para aquele agente na conversa privada. A chamada 
 
 **A pessoa também pode pedir ao agente que encerre.** Ele se despede, e o serviço de voz pede o fim ao PopOS quando a despedida terminou de tocar e ninguém voltou a falar. Se a pessoa interrompe ou fala logo depois, a chamada continua, e o agente responde ao que ela disse. O PopOS confere, na mesma transação que encerra, se a chamada está aberta e se aquele agente é o dela. O fim é o mesmo de quando a sala some: a página diz que a chamada acabou.
 
-Quem entende o pedido é o modelo do agente. Ele recebe a instrução de que encerrar um assunto não é encerrar a chamada, e de perguntar quando tiver dúvida. Num serviço de voz que não sabe encerrar, o PopOS instrui o agente a dizer isso e a apontar o botão vermelho.
+**Uma chamada esquecida acaba sozinha**, depois de 10 minutos sem ninguém falar nem escrever ali, com um aviso no último minuto. Quem decide é o PopOS, pelo que está no banco, e não o serviço de voz: vale também quando ele cai.
+
+Quem entende o pedido de encerrar é o modelo do agente. Ele recebe a instrução de que encerrar um assunto não é encerrar a chamada, e de perguntar quando tiver dúvida. Num serviço de voz que não sabe encerrar, o PopOS instrui o agente a dizer isso e a apontar o botão vermelho.
 
 ## Quanto custa
 
