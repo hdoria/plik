@@ -10,6 +10,7 @@ import { afterAll, describe, expect, it, vi } from "vitest";
 
 import { CONNECT_CSP, connectPage } from "../src/main/connect-page";
 import { inLang } from "../src/shared/lang";
+import { closeBrowser } from "./helpers/close-browser";
 
 interface Paired {
   // The person closes the question: only then the page may send again.
@@ -40,7 +41,7 @@ const browser = await launch();
 vi.setConfig({ hookTimeout: 30_000, testTimeout: 30_000 });
 
 afterAll(async () => {
-  await browser?.close();
+  await closeBrowser(browser);
 });
 
 const LINK = "popos://connect?url=https://team.example&code=one";
