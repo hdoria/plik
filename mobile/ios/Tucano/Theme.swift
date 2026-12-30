@@ -18,8 +18,10 @@ enum Theme {
     static let text3 = dynamic(light: 0x69635A, dark: 0x99938A)
     static let accent = dynamic(light: 0xD9581A, dark: 0xFF8A3D)
     static let accentSoft = dynamic(light: 0xFBE9DE, dark: 0x3A2316)
-    static let good = dynamic(light: 0x1F9D55, dark: 0x3CCB7F)
-    static let warn = dynamic(light: 0xC27803, dark: 0xF2B84B)
+    /// Went well, or goes in. Small words too, also inside a tag: on the light paper it's deep enough to read.
+    static let good = dynamic(light: 0x166D3B, dark: 0x3CCB7F)
+    /// Asks for care. Small words too, as `good`.
+    static let warn = dynamic(light: 0x88570A, dark: 0xF2B84B)
     static let danger = dynamic(light: 0xD23B3B, dark: 0xFF6B6B)
 
     // The 2026 redesign (the "nova proposta" canvas): fewer boxes, soft fills instead of hairlines.
