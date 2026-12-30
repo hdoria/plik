@@ -45,6 +45,7 @@ TUCANO_INSTALLATION_ID=acme-1
 # TUCANO_TRUST_PROXY=1
 # TUCANO_LOCALE=en
 # TUCANO_INSTALLATION_NAME=Acme
+# TUCANO_WORKSPACE_NAME=Acme
 # TUCANO_OPENAI_API_KEY=...
 # TUCANO_OPENAI_MODEL=gpt-5.4-mini
 # TUCANO_CONNECTOR_INTERNAL_ORIGINS=https://mcp.example.internal
@@ -124,6 +125,8 @@ SELECT pid, backend_start, client_addr FROM pg_stat_activity WHERE application_n
 Each change that takes someone out of a closed channel, closes one or hands one on is written to the installation's revocation registry before it commits, so a restored copy of the database can take that access away again ([postgres-restore.md](postgres-restore.md)). The registry is the file `<installation id>.revocations.jsonl` in `TUCANO_REVOCATIONS`, by default the data directory's path followed by `-revocations` (`~/.tucano-server-revocations`). It must be apart from the data directory: the server refuses a directory inside it, around it, or a link.
 
 The first start (or `owner`) on a database that names no registry starts one there and records its id in `meta.revocation_registry`, with the migration connection: the application role only reads `meta`. From then on the server starts only with that registry, whole and named after this installation, its name and its key. It never starts another one in its place. So keep the directory, back it up apart from the database, and keep `TUCANO_INSTALLATION_NAME` as it was when the registry started. An installation prepared elsewhere (the [proof](postgres-proof.md), say) is started with `TUCANO_REVOCATIONS` pointing at the directory that already holds its registry.
+
+Set `TUCANO_WORKSPACE_NAME` to change the label in the sidebar without changing the registry or the product name. For a company installation, put it in the installation's private `server.env`. With no setting, the label still uses the installation name or the product name.
 
 ## Who signs in
 
