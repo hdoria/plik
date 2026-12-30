@@ -35,7 +35,7 @@ Agents on this server have no other way out. A new one has to ask `blockedPlace`
 With one exception, none of them writes to someone outside unless a person approves it. A message can get there in two of these ways:
 
 - **A connector's tool that sends,** such as Gmail's or Slack's. A person [approves each call](postgres-connectors.md#approve-a-change), with its exact arguments on the card, and can usually change the address or the channel there. The exception is a tool that the service [wrongly says only reads](adr/0011-conectores-remotos.md#leitura-e-escrita), when its name doesn't give it away: it runs without a card, in a routine too.
-- **Code with the internet,** in an agent's computer. The code chooses [where it goes](agent-computers.md#where-it-may-go), within the list, and the approval is [for the whole answer](agent-computers.md#ask-for-the-internet), not for each thing it sends.
+- **Code with the internet,** in an agent's computer. It is off until whoever runs the server [turns it on](agent-computers.md#ask-for-the-internet), with `TUCANO_AGENT_NETWORK`. Then the code chooses [where it goes](agent-computers.md#where-it-may-go), within the list, and the approval is [for the whole answer](agent-computers.md#ask-for-the-internet), not for each thing it sends.
 
 The list looks only at the address a request goes to, never at who gets the message or at what a service does next. A reading in a connector needs no approval, and the service may open other pages to answer it.
 

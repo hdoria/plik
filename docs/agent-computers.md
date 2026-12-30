@@ -588,7 +588,7 @@ RUNNER_PROOF=1 npx vitest run test/runner-docker.test.ts
 | `src/runner/protocol.ts`, `wire.ts` | What the link says to a box and to the server, and the limits |
 | `src/runner/probe.ts`, `closed.ts` | What a box reaches, and whether that is acceptable |
 
-Node runs these files as they are, with no packages and no build. From the rest of the repository they import only which addresses are of the internet (`src/shared/public-address.ts` and `net.ts`), and the images take those two.
+Node runs these files as they are, with no packages and no build. From the rest of the repository they import only which addresses are of the internet (`src/shared/public-address.ts` and `net.ts`) and how a text is cut without half of a character (`src/shared/cut.ts`), and the images take those three.
 
 On the server:
 

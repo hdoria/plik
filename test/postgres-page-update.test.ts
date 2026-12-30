@@ -75,12 +75,14 @@ const appOf = (version: string): string => `
   window.tucano.connect();
   document.querySelector("#root").textContent = "page ${version}";`;
 
-// What answers at the address, how many times it was asked for the line, and how
-// many times the page was loaded, whoever answered.
+// What answers at the address, how many times it was asked for the line, how
+// many times the page was loaded, whoever answered, and how many openings the
+// server in this version read.
 let server: Server | undefined;
 let port = 0;
 let lines = 0;
 let loads = 0;
+let openings = 0;
 // Which of these loads the network left without the bridge or the app: the page
 // makes up for each with one more, which says nothing about the update.
 const cut = new Set<number>();
@@ -130,22 +132,28 @@ const stop = async (): Promise<void> => {
   }
 };
 
-// The server in a version. `stopping`: it still gives the page and its files,
-// and answers the line as it does from when it is told to stop
-// (src/server/postgres-chat.ts).
-const serve = async (version: string, stopping = false): Promise<void> => {
+// The server in a version. `gives`: the version of the page that comes from the
+// address, another one behind a proxy that keeps it. `stopping`: it still gives
+// the page and its files, and answers the line as it does from when it is told
+// to stop (src/server/postgres-chat.ts).
+const serve = async (
+  version: string,
+  { gives = version, stopping = false } = {}
+): Promise<void> => {
   let line: ServerResponse | undefined;
   const files = new Map([
     [
       "/",
-      `<!doctype html><script>${LOST_APP}</script><script>${ASKS}</script><script src="./tucano-web.js"></script><script type="module" src="./assets/index-${version}.js"></script><div id="root"></div>`,
+      `<!doctype html><script>${LOST_APP}</script><script>${ASKS}</script><script src="./tucano-web.js" data-page="${gives}"></script><script type="module" src="./assets/index-${gives}.js"></script><div id="root"></div>`,
     ],
     ["/tucano-web.js", BRIDGE],
-    [`/assets/index-${version}.js`, appOf(version)],
+    [`/assets/index-${gives}.js`, appOf(gives)],
   ]);
+  openings = 0;
   // Whatever the page asks, by the number it gave it.
   take = (asked) => {
     if (typeof asked === "object" && asked !== null && "id" in asked) {
+      openings += 1;
       line?.write(
         `data: ${JSON.stringify({ id: asked.id, result: version })}\n\n`
       );
@@ -159,7 +167,9 @@ const serve = async (version: string, stopping = false): Promise<void> => {
         return;
       }
       line = res;
-      res.write("event: hello\ndata: line\n\n");
+      res.write(
+        `event: page\ndata: ${version}\n\nevent: hello\ndata: line\n\n`
+      );
       return;
     }
     const file = files.get(at);
@@ -187,7 +197,8 @@ const isAsked = async (): Promise<void> => {
 const update = async (
   page: Page,
   version: string,
-  behindProxy: boolean
+  behindProxy: boolean,
+  gives = version
 ): Promise<void> => {
   if (behindProxy) {
     await stop();
@@ -203,7 +214,21 @@ const update = async (
     await refused;
   }
   await stop();
-  await serve(version);
+  await serve(version, { gives });
+};
+
+// The page goes, the server moves to another version, and the browser brings the
+// page back. It has the page and its files, and asks the server only for the
+// line: that one is the first too.
+const comesBack = async (
+  page: Page,
+  version: string,
+  gives = version
+): Promise<void> => {
+  await page.goto("about:blank");
+  await stop();
+  await serve(version, { gives });
+  await page.goBack();
 };
 
 const says = async (page: Page, words: string): Promise<void> => {
@@ -298,30 +323,27 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
         expect(wholeLoads()).toBe(2);
       });
 
-      // Its first line is the new server's, and to the page nothing dropped.
-      it("stays as it came when it had its files and not its line, until the line drops", async () => {
-        await serve("old", true);
+      // Its first line is the new server's, and to the page nothing dropped: it
+      // knows by what the server says of its own page. It asks for no opening
+      // before it goes, so the server reads the workspace once.
+      it("loads itself again when it had its files and not its line", async () => {
+        await serve("old", { stopping: true });
         const page = await open();
         await says(page, "page old");
         await isAsked();
         await update(page, "new", behindProxy);
-        await says(page, "page old, opening new");
-        expect(wholeLoads()).toBe(1);
-        await update(page, "new", behindProxy);
         await says(page, "page new, opening new");
         expect(wholeLoads()).toBe(2);
+        expect(openings).toBe(1);
       });
 
       it("does the same when the network loses the app once in each version", async () => {
-        await serve("old", true);
+        await serve("old", { stopping: true });
         const page = await open({
           files: ["/assets/index-old.js", "/assets/index-new.js"],
         });
         await says(page, "page old");
         await isAsked();
-        await update(page, "new", behindProxy);
-        await says(page, "page old, opening new");
-        expect(wholeLoads()).toBe(1);
         await update(page, "new", behindProxy);
         await says(page, "page new, opening new");
         expect(wholeLoads()).toBe(2);
@@ -330,31 +352,55 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
       });
 
       it("loads itself again when it had its files and the network loses its opening", async () => {
-        await serve("old", true);
+        await serve("old", { stopping: true });
         const page = await open({ opening: true });
         await says(page, "page old");
         await isAsked();
         await update(page, "new", behindProxy);
         await says(page, "page new, opening new");
-        expect(wholeLoads()).toBe(2);
+        // One for the new page, which is the one that asks for the opening, and
+        // one for the opening that it lost.
+        expect(wholeLoads()).toBe(3);
       });
     });
 
-    // The browser has the page and its files, and asks the server only for the
-    // line: that one is the first too.
-    it("stays as it came when the browser brings it back, until someone reloads it", async () => {
+    it("loads itself again when the browser brings it back", async () => {
       await serve("old");
       const page = await open();
       await says(page, "page old, opening old");
-      await page.goto("about:blank");
-      await stop();
-      await serve("new");
-      await page.goBack();
-      await says(page, "page old, opening new");
-      expect(wholeLoads()).toBe(1);
-      await page.reload();
+      await comesBack(page, "new");
       await says(page, "page new, opening new");
       expect(wholeLoads()).toBe(2);
+      expect(openings).toBe(1);
+    });
+
+    it("stays as it came when the browser brings it back and the server only started again", async () => {
+      await serve("old");
+      const page = await open();
+      await says(page, "page old, opening old");
+      await comesBack(page, "old");
+      await expect.poll(() => openings, SOON).toBe(1);
+      await says(page, "page old, opening old");
+      expect(wholeLoads()).toBe(1);
+    });
+
+    it("stays with the older page that a proxy keeps giving, and works", async () => {
+      await serve("old");
+      const page = await open();
+      await says(page, "page old, opening old");
+      await comesBack(page, "new", "old");
+      await says(page, "page old, opening new");
+      expect(wholeLoads()).toBe(3);
+      expect(openings).toBe(1);
+      // Its line drops: once, as any page does, and no more for the version.
+      await update(page, "new", false, "old");
+      await expect.poll(() => openings, SOON).toBe(1);
+      await says(page, "page old, opening new");
+      expect(wholeLoads()).toBe(4);
+      // The proxy gives the server's own again.
+      await update(page, "new", false);
+      await says(page, "page new, opening new");
+      expect(wholeLoads()).toBe(5);
     });
   }
 );

@@ -194,6 +194,9 @@ export const Place = ({
 interface Failure {
   buttonClassName?: string;
   className?: string;
+  // Where the reason and the button go, for what isn't one line. It has the
+  // `role="alert"` then, and `className` isn't used.
+  render?: (reason: ReactNode, again: ReactNode) => ReactNode;
   text?: string;
   tryAgain?: string;
 }
@@ -205,6 +208,7 @@ export const NoAnswerCame = ({
   className = "note note--error",
   lost: times,
   onRetry,
+  render,
   text = L("ui.agentPage.couldntLoad"),
   tryAgain = L("ui.peopleRoles.tryAgain"),
 }: Failure & Pick<Answer<unknown>, "lost" | "onRetry">): ReactNode => {
@@ -218,22 +222,27 @@ export const NoAnswerCame = ({
     }
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- it says that another one was lost
   }, [times]);
-  return (
+  // The same words are only heard again when they are put there again. The button stays, with the focus.
+  const reason = <span key={said}>{text}</span>;
+  const again = (
+    <button
+      className={buttonClassName}
+      onClick={() => {
+        asked.current = true;
+        onRetry();
+      }}
+      ref={button}
+      type="button"
+    >
+      {tryAgain}
+    </button>
+  );
+  return render === undefined ? (
     <p className={className} role="alert">
-      {/* The same words are only heard again when they are put there again. The button stays, with the focus. */}
-      <span key={said}>{text}</span>{" "}
-      <button
-        className={buttonClassName}
-        onClick={() => {
-          asked.current = true;
-          onRetry();
-        }}
-        ref={button}
-        type="button"
-      >
-        {tryAgain}
-      </button>
+      {reason} {again}
     </p>
+  ) : (
+    render(reason, again)
   );
 };
 

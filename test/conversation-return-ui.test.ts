@@ -180,6 +180,12 @@ const HELD = {
 };
 const listTop = async (page: Page): Promise<number> =>
   await page.locator(".messages").evaluate((list) => list.scrollTop);
+// As when the scrollbar is dragged: no wheel, finger or key.
+const scrollTo = async (page: Page, top: number): Promise<void> => {
+  await page.locator(".messages").evaluate((list, to) => {
+    list.scrollTop = to;
+  }, top);
+};
 const refuse = async (page: Page, on: boolean): Promise<void> => {
   await page.evaluate((yes) => {
     window.talk?.refuse(yes);
@@ -433,6 +439,75 @@ const MEANWHILE = {
   typed: async (page: Page): Promise<void> => {
     await composer(page).pressSequentially("Hello");
   },
+};
+// The page opens again and the network loses its styles, without which the list has nothing to scroll. The messages before
+// these are on their way.
+const openBare = async (page: Page): Promise<void> => {
+  await open(page, "other");
+  await page.route(
+    "**/*.css",
+    async (route) => {
+      await route.abort();
+    },
+    { times: 1 }
+  );
+  await page.reload();
+  await page.waitForFunction(() => window.talk !== undefined);
+  await page.evaluate(() => {
+    window.talk?.hold();
+  });
+  await open(page, "long");
+  await page.waitForSelector(".messages__older", { state: "attached" });
+};
+// Its styles come, and in the same moment the messages before, or not yet.
+const dress = async (page: Page, answered: boolean): Promise<void> => {
+  await page.evaluate(async (both) => {
+    const lost = document.querySelector<HTMLLinkElement>(
+      'link[rel="stylesheet"]'
+    );
+    const file = await fetch(lost?.href ?? "");
+    const style = document.createElement("style");
+    style.textContent = await file.text();
+    lost?.replaceWith(style);
+    if (both) {
+      window.talk?.answer();
+    }
+  }, answered);
+};
+// What is in the list grows after the next scroll in it, and before the browser tells the app of that scroll.
+const growAtScroll = async (page: Page): Promise<void> => {
+  await page.evaluate(() => {
+    const grow = ({ target }: Event): void => {
+      if (target instanceof Element && target.matches(".messages")) {
+        window.removeEventListener("scroll", grow, true);
+        const style = document.createElement("style");
+        style.textContent =
+          ".messages > [data-id] { margin-bottom: 40px !important }";
+        document.head.append(style);
+      }
+    };
+    window.addEventListener("scroll", grow, true);
+  });
+};
+// The list has stopped: some browsers glide to where a key or a finger takes it.
+const stopped = async (page: Page): Promise<void> => {
+  let last = Number.NaN;
+  await expect
+    .poll(
+      async () => {
+        const before = last;
+        last = await listTop(page);
+        return last === before;
+      },
+      { interval: 300 }
+    )
+    .toBe(true);
+};
+// The next message comes, and what the page does with it is over.
+const comesNext = async (page: Page): Promise<void> => {
+  await arrive(page, 260);
+  await page.waitForSelector('.messages > [data-id="long-260"]');
+  await page.waitForTimeout(500);
 };
 const visit = async (
   search: string,
@@ -2390,5 +2465,106 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
         });
       }, 180_000);
     });
+  });
+
+  describe("while what it is made of still comes", () => {
+    const some = `web&quiet=${mostlyRuns(20)}`;
+
+    it.each([some, `${some}&leve&team`])(
+      "opens at its end when its styles were lost, and come with the messages before (%s)",
+      async (mode) => {
+        await visit(mode, async (page) => {
+          await openBare(page);
+          await dress(page, true);
+          await found(page, "long-100");
+          await page.waitForTimeout(500);
+          await expect
+            .poll(async () => await where(page))
+            .toMatchObject({ end: 0 });
+          await comesNext(page);
+          await expect
+            .poll(async () => await where(page))
+            .toMatchObject({ end: 0 });
+        });
+      },
+      180_000
+    );
+
+    it("stays at its end when what is in it grows before the browser tells of the scroll there", async () => {
+      await visit("web", async (page) => {
+        await open(page, "other");
+        await growAtScroll(page);
+        await open(page, "long");
+        await page.waitForTimeout(500);
+        await expect
+          .poll(async () => await where(page))
+          .toMatchObject({ end: 0 });
+        await comesNext(page);
+        await expect
+          .poll(async () => await where(page))
+          .toMatchObject({ end: 0 });
+      });
+    }, 180_000);
+
+    it.each([
+      ["wheel", HANDS.wheel],
+      ["key", HANDS.key],
+      ["finger", HANDS.finger],
+      [
+        "scrollbar",
+        async (page: Page): Promise<void> => {
+          await scrollTo(page, (await listTop(page)) - 400);
+        },
+      ],
+    ])(
+      "leaves whoever goes up from its end where they are, whatever grows and comes (%s)",
+      async (_, goUp) => {
+        await visit(some, async (page) => {
+          await openBare(page);
+          await dress(page, false);
+          await page.waitForTimeout(500);
+          await expect
+            .poll(async () => await where(page))
+            .toMatchObject({ end: 0 });
+          await growAtScroll(page);
+          await goUp(page, true);
+          await expect
+            .poll(async () => {
+              const { end } = await where(page);
+              return end;
+            })
+            .toBeGreaterThan(100);
+          await stopped(page);
+          const { offset, row } = await where(page);
+          await page.evaluate(() => {
+            window.talk?.answer();
+          });
+          await found(page, "long-100");
+          await comesNext(page);
+          await expect(where(page)).resolves.toMatchObject({ offset, row });
+        });
+      },
+      180_000
+    );
+
+    it("leaves whoever came back to its end and goes up again where they are, also where the end was before", async () => {
+      await visit("web", async (page) => {
+        await page.waitForTimeout(500);
+        const before = await listTop(page);
+        await wheel(page, -300);
+        await expect
+          .poll(async () => await where(page))
+          .not.toMatchObject({ end: 0 });
+        await comesNext(page);
+        await scrollTo(page, 1_000_000);
+        await expect
+          .poll(async () => await where(page))
+          .toMatchObject({ end: 0 });
+        await page.waitForTimeout(500);
+        await scrollTo(page, before);
+        await page.waitForTimeout(500);
+        await expect(listTop(page)).resolves.toBe(before);
+      });
+    }, 180_000);
   });
 });

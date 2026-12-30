@@ -25,9 +25,16 @@ export class Output {
 
   text(): string {
     this.take(this.decoder.end());
-    return this.cut
-      ? `${this.start}\n[${this.left} characters left out]\n${this.end}`
-      : this.start + this.end;
+    if (!this.cut) {
+      return this.start + this.end;
+    }
+    // Half of a character on either side goes with what was left out. Only
+    // here: until something is, the start and the end are joined again.
+    const start = this.start.replace(/[\uD800-\uDBFF]$/u, "");
+    const end = this.end.replace(/^[\uDC00-\uDFFF]/u, "");
+    const halves =
+      this.start.length - start.length + (this.end.length - end.length);
+    return `${start}\n[${this.left + halves} characters left out]\n${end}`;
   }
 
   private take(text: string): void {

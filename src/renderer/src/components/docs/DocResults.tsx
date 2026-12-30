@@ -8,6 +8,7 @@ import { message } from '../Invite'
 import { ContextMenu, type MenuState } from '../Dialogs'
 import { Icon } from '../ui'
 import { useDocActions } from './DocActions'
+import { WhatCame } from '../agent-answer'
 import { DocRow, DocsError, DocsLoading, menuAt } from './doc-ui'
 import { pathText } from './useDocs'
 
@@ -32,7 +33,7 @@ export function DocResults({ tree, query, folderId }: { tree: DocsTree; query: s
   useEffect(() => setHits(null), [query, rev, folderId])
 
   const found = (): ReactNode => {
-    if (error) return <DocsError title={L('ui.docs.docResults.iCouldntSearchRightNow')} text={error} onRetry={() => (setError(''), setAgain((n) => n + 1))} />
+    if (error) return <DocsError title={L('ui.docs.docResults.iCouldntSearchRightNow')} lost={1} text={error} onRetry={() => (setError(''), setAgain((n) => n + 1))} />
     if (!hits) return <DocsLoading label={L('ui.docs.docResults.searching')} />
     if (!hits.length)
       return (
@@ -56,7 +57,9 @@ export function DocResults({ tree, query, folderId }: { tree: DocsTree; query: s
   // A change to any file starts the search over. The open menu and its windows stay meanwhile, with what was typed there.
   return (
     <>
-      {found()}
+      <WhatCame lost={error ? 1 : 0} name={L('ui.settingsLayout.searchResults')} waits={!hits}>
+        {found()}
+      </WhatCame>
       <ContextMenu menu={menu} onClose={() => setMenu(null)} />
       {actions.dialogs}
     </>

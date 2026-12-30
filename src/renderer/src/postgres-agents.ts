@@ -155,8 +155,11 @@ export function useAgentBusy(id: string): boolean {
   return useSyncExternalStore(subscribe, read, read)
 }
 
+// None of a conversation this page didn't read.
+export const agentRepliesIn = (conversationId: string): AgentReplyView[] => replies.get(conversationId) ?? NONE
+
 export function useAgentReplies(conversationId: string): AgentReplyView[] {
-  const read = useCallback(() => replies.get(conversationId) ?? NONE, [conversationId])
+  const read = useCallback(() => agentRepliesIn(conversationId), [conversationId])
   return useSyncExternalStore(subscribe, read, read)
 }
 

@@ -192,7 +192,8 @@ export const ACCESS_SHIM = `const access = (() => {
 // page would fail to load and leave a blank window or an error in its place. Defines `reloader` for
 // the bridge: `start()` asks the server, and reloads as soon as it answers (any answer from the
 // Tucano itself, a refusal too: the page shows that, or a redirect: a sign-in in front of it, which only
-// a real load can follow to its own site); until then it asks again, waiting longer each time, up to
+// a real load can follow to its own site; or a proxy's that takes no HEAD, 405 or 501, as in lost-app.js: the page
+// would wait there for good); until then it asks again, waiting longer each time, up to
 // 15 s. `nudge()` (the network came back, the page is on screen again) asks right away, or a second
 // after the request already out, if that one fails: one at a time.
 // A 401 is said to the app first, as ACCESS_SHIM does: the page that opens next doesn't have it.
@@ -216,7 +217,7 @@ export const RELOAD_SHIM = `const reloader = (() => {
       (r) => {
         clearTimeout(cut)
         if (r.status === 401) window.dispatchEvent(new Event('tucano:signed-out'))
-        if (r.ok || r.status === 401 || r.status === 403 || r.type === 'opaqueredirect') location.reload()
+        if (r.ok || [401, 403, 405, 501].includes(r.status) || r.type === 'opaqueredirect') location.reload()
         else later()
       },
       () => {

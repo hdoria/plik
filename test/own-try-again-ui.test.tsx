@@ -266,7 +266,7 @@ const OWN: Part[] = [
     asks: "activity",
     leaves: true,
     name: "who left, and the activity",
-    part: () => <TeamHistory owner people={[]} suspended={[]} />,
+    part: () => <TeamHistory confirmed owner people={[]} suspended={[]} />,
     said: loaded(
       new Intl.ListFormat(locale(), { type: "conjunction" }).format([
         L("ui.leve.team.people.whoLeft"),
