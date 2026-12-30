@@ -2854,6 +2854,8 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
           await page.waitForSelector(
             '.side-panel .messages > [data-id="reply-20"]'
           );
+          // For longer than they flash.
+          await page.waitForTimeout(2000);
           await dress(page, false);
           await comesTo(page, "long-257");
           await expect(downTo(page, "long-257")).resolves.toBeGreaterThan(100);
@@ -3003,10 +3005,60 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
             window.talk?.open("long", "long-200");
           });
           await page.waitForSelector('.messages > [data-id="long-200"]');
-          await page.waitForTimeout(500);
+          await page.waitForTimeout(2000);
           await dress(page, false);
           await comesTo(page, "long-200");
           await expect(downTo(page, "long-200")).resolves.toBeGreaterThan(100);
+        });
+      }, 180_000);
+
+      it("comes to a message chosen in place of where they stopped, also for whoever goes on to a reply of a thread", async () => {
+        await visit("web&replies=90", async (page) => {
+          await readUpTo(page, "long-235");
+          await openBare(page);
+          await page.evaluate(() => {
+            window.talk?.open("long", "long-200");
+          });
+          await page.waitForSelector('.messages > [data-id="long-200"]');
+          await page.waitForTimeout(2000);
+          await page.evaluate(() => {
+            window.talk?.thread("long-259", "reply-20");
+          });
+          await page.waitForSelector(
+            '.side-panel .messages > [data-id="reply-20"]'
+          );
+          await dress(page, false);
+          await comesTo(page, "long-200");
+          await expect(downTo(page, "long-200")).resolves.toBeGreaterThan(100);
+        });
+      }, 180_000);
+
+      it("leaves whoever reads a long message that opens a thread where they are", async () => {
+        await visit("web&replies=90", async (page) => {
+          await openBare(page);
+          await page.evaluate(() => {
+            window.talk?.thread("long-259");
+          });
+          await page.waitForSelector(".side-panel .messages > [data-id]");
+          const opens = page.locator(".side-panel .thread__lead");
+          await opens.evaluate((row) => {
+            row.style.minHeight = "3000px";
+            row.scrollIntoView({ block: "start" });
+          });
+          await page.mouse.move(500, 400);
+          await page.mouse.wheel(0, 900);
+          await pageStopped(page);
+          const down = async (): Promise<number> =>
+            await opens.evaluate((row) => {
+              const list = row.parentElement?.getBoundingClientRect().top ?? 0;
+              return row.getBoundingClientRect().top - Math.max(0, list);
+            });
+          const was = await down();
+          expect(was).toBeLessThan(-500);
+          await dress(page, false);
+          await expect
+            .poll(async () => Math.abs((await down()) - was))
+            .toBeLessThan(3);
         });
       }, 180_000);
 

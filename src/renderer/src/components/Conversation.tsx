@@ -907,11 +907,11 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
       t = setTimeout(() => el.classList.remove('is-flash'), 1800)
     }
     show()
-    // Before its styles, that took the page to it. The list goes, and it flashes, once they come.
-    whenDressed(() => {
+    // Before its styles, that took the page to it. The list goes, and it flashes, once they come: there, and no longer to
+    // where they stopped.
+    if (whenDressed(show)) {
       restored.current = true
-      show()
-    })
+    }
     return () => {
       clearTimeout(t)
     }

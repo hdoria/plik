@@ -211,6 +211,10 @@ export const onHand = (
   );
 };
 
+// What someone reads in a list: its messages, the one that opens a thread, a reply on its way. Not the room of the rows that
+// aren't drawn, nor what the list says of itself.
+const READ = ":scope > :not(.row-space, .messages__older, .messages__jump)";
+
 // Without its styles, which may still come (bare-list.ts): the list doesn't scroll, the page does.
 export const isBare = (list: HTMLElement): boolean =>
   window.getComputedStyle?.(list).overflowY === "visible";
@@ -234,7 +238,7 @@ const seenIn = (list: HTMLElement): Seen | null => {
     return "end";
   }
   const from = Math.max(0, top);
-  for (const row of list.querySelectorAll<HTMLElement>(":scope > [data-id]")) {
+  for (const row of list.querySelectorAll<HTMLElement>(READ)) {
     const at = row.getBoundingClientRect();
     if (at.bottom > from) {
       return at.top < innerHeight ? { offset: at.top - from, row } : null;
