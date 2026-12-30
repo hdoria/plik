@@ -60845,10 +60845,7 @@
       "count": 1
     },
     "curly": {
-      "count": 22
-    },
-    "no-await-in-loop": {
-      "count": 2
+      "count": 21
     },
     "no-inline-comments": {
       "count": 3
@@ -60913,9 +60910,6 @@
     "unicorn/numeric-separators-style": {
       "count": 2
     },
-    "unicorn/prefer-set-has": {
-      "count": 1
-    },
     "unicorn/require-array-join-separator": {
       "count": 3
     },
@@ -60929,9 +60923,6 @@
       "count": 2
     },
     "vitest/prefer-to-have-length": {
-      "count": 1
-    },
-    "vitest/valid-expect": {
       "count": 1
     }
   },
