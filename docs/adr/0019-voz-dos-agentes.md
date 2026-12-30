@@ -47,7 +47,7 @@ Dizer "aprovado" em voz alta não aprova nada. Uma transcrição errada não pod
 - As mensagens ficam na ordem em que as falas chegam, que pode não ser a ordem em que começaram.
 - O áudio passa pelo serviço de voz e pela Deepgram, e ninguém daqui o grava.
 - **Deepgram.** Recebe a voz da pessoa e os nomes dela e do agente, para acertar os nomes. Os pedidos levam `mip_opt_out=true`. Com isso, ela diz guardar o áudio só enquanto processa. Sem isso, pode usá-lo para melhorar os modelos dela ([página da Deepgram](https://developers.deepgram.com/docs/the-deepgram-model-improvement-partnership-program)).
-- **ElevenLabs.** Recebe o texto do que o agente fala. Isso inclui até 600 caracteres da resposta de um trabalho pronto, que pode ter vindo de documentos e de serviços conectados. A retenção zero existe só no plano para empresas ([página da ElevenLabs](https://elevenlabs.io/docs/developers/resources/zero-retention-mode)). Nos outros, o texto pode ficar guardado lá.
+- **ElevenLabs.** Recebe o texto do que o agente fala. Isso inclui até 160 caracteres da resposta de um trabalho pronto, ou 600 de uma pergunta do agente, que pode ter vindo de documentos e de serviços conectados. A retenção zero existe só no plano para empresas ([página da ElevenLabs](https://elevenlabs.io/docs/developers/resources/zero-retention-mode)). Nos outros, o texto pode ficar guardado lá.
 
 A tela diz, antes de a pessoa ligar, que a voz dela é transcrita por um serviço externo. Nenhuma instalação vem com a voz dos agentes ligada: sem valor em `TUCANO_VOICE_BRIDGE_TOKEN`, ela não existe. Quem administra a instalação decide se liga. O servidor aceita a chamada de qualquer cliente, então só ligue quando os aplicativos em uso já mostrarem o aviso.
 

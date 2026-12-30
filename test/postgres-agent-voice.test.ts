@@ -1230,6 +1230,23 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(still.status).toBe(200);
     });
 
+    it("reads out little of a long result, and all of a question", async () => {
+      const call = await start();
+      const long = "O contrato tem uma cláusula de prazo e outra de multa. ";
+      model = async () =>
+        await Promise.resolve({ cut: false, ok: true, text: long.repeat(6) });
+      await handoff(call.id, "Leia o contrato");
+      await waitFor("the result", () => voice.said.length === 1);
+      expect(voice.said[0]?.text).toBe(
+        `${long.repeat(2)}${L("core.calls.restThere")}`
+      );
+      const which = `${long.repeat(4)}Qual delas?`;
+      model = async () => await Promise.resolve(question(which));
+      await handoff(call.id, "Confira a outra");
+      await waitFor("the question", () => voice.said.length === 2);
+      expect(voice.said[1]?.text).toContain("Qual delas?");
+    });
+
     it("ends the call its person asked the agent to end, once", async () => {
       const call = await start();
       const ended = await end(call.id);

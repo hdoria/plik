@@ -33,7 +33,7 @@ Num servidor com `TUCANO_VOICE_BRIDGE_TOKEN`, a pessoa liga para o agente na con
 
 - **Quem pode.** A dona da conversa, enquanto uma mensagem dela ali chamaria o agente. Pausar os agentes, arquivar ou apagar aquele, ou perder o acesso a ele encerra a chamada, pelas mesmas regras de [quem perde o acesso](#quem-perde-o-acesso). Ela acaba também quando a pessoa sai ou pede ao agente para encerrar.
 - **O que o agente responde na hora.** Uma fala curta, com o modelo e as instruções dele e o texto recente daquela conversa. Sem ferramenta, memória, documento nem serviço conectado.
-- **O que dá trabalho.** Vira uma mensagem da pessoa, respondida como qualquer outra, com os mesmos limites e aprovações. O agente diz na chamada como terminou. A aprovação é só no cartão da conversa: dizer "aprovo" não aprova nada.
+- **O que dá trabalho.** Vira uma mensagem da pessoa, respondida como qualquer outra, com os mesmos limites e aprovações. O agente diz na chamada como terminou: as primeiras frases do resultado, até 160 caracteres, para a próxima pergunta não esperar. O resto está na conversa. Uma pergunta dele é lida até 600 caracteres. A aprovação é só no cartão da conversa: dizer "aprovo" não aprova nada.
 - **O que fica.** Cada fala, da pessoa e do agente, é uma mensagem da conversa, marcada com `spoken`. Ela não conta como não lida nem avisa ninguém. O áudio não é gravado.
 
 Quem pede em nome da chamada é o serviço de voz, em `/voice-bridge`, com a credencial da instalação. Cada pedido traz a reunião e o agente, e o servidor confere no banco, na hora, se a reunião está aberta, se a pessoa está nela e se ainda pode falar com aquele agente. As regras ficam em `src/core/postgres/agent-voice.ts`, e a entrada, em `src/server/voice-bridge.ts`.
