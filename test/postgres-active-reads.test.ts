@@ -27,7 +27,7 @@ const ALLOWED: Record<string, { reads: number; why: string }> = {
   'src/core/postgres/team-history.ts': { reads: 4, why: 'names people in the record of changes' },
   'src/core/postgres/thread-lookups.ts': { reads: 1, why: 'who a reply is for, as in agent-knowledge' },
   'src/core/postgres/thread-summaries.ts': { reads: 1, why: 'who a summary is for, as in agent-knowledge' },
-  'src/core/postgres/wiki-messages.ts': { reads: 1, why: 'who already reads a message, before the wiki shows it to all' },
+  'src/core/postgres/wiki-audience.ts': { reads: 1, why: 'who already reads a message, before the wiki shows it to all' },
   'src/server/postgres-mode.ts': { reads: 1, why: 'tells the operator which of the two it is, and refuses both' },
   'ops/new-client.ts': { reads: 1, why: 'counts the owner, whom nobody suspends' }
 }

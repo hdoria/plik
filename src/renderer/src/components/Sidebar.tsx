@@ -409,7 +409,7 @@ export function Sidebar(): ReactNode {
     ...(serves('renameChannel') ? [{ label: L('ui.sidebar.channelSettings'), icon: 'gear' as const, onClick: () => openDialog({ kind: 'settings', id: c.id }) }] : []),
     ...(team && (canEditChannel({ people, you }, c) || c.people) && serves('setChannelPeople') ? [{ label: L('ui.sidebar.whoReadsThisChannel'), icon: 'lock' as const, onClick: () => openDialog({ kind: 'channel-people', id: c.id }) }] : []),
     ...(c.unread ? [{ label: L('ui.sidebar.markAsRead'), icon: 'check' as const, onClick: () => markRead(c.id) }] : []),
-    ...(canEditChannel({ people, you }, c) && serves('setWikiCapture', 'setProactive') ? [wikiItem(c.id, c.wikiCapture !== false), proactiveItem(c.id, c.proactive !== false)] : []),
+    ...(!onPostgres() && canEditChannel({ people, you }, c) && serves('setWikiCapture', 'setProactive') ? [wikiItem(c.id, c.wikiCapture !== false), proactiveItem(c.id, c.proactive !== false)] : []),
     ...(serves('updateSettings') ? [channelHide(c), ...channelMenuRest(c)] : [])
   ])
   const channelMenuRest = (c: (typeof channels)[number]): MenuItem[] => [
@@ -437,7 +437,7 @@ export function Sidebar(): ReactNode {
   ]
   const dmMenu = (dm: Conversation): MenuItem[] => withDelete(dm, [
     { label: L('ui.sidebar.markAsRead'), icon: 'check', onClick: () => markRead(dm.id) },
-    ...(serves('setWikiCapture') ? [wikiItem(dm.id, dm.wikiCapture !== false)] : [])
+    ...(!onPostgres() && serves('setWikiCapture') ? [wikiItem(dm.id, dm.wikiCapture !== false)] : [])
   ])
   const withDelete = (c: Conversation, items: MenuItem[]): MenuItem[] => {
     if (!canDelete(c)) return items
