@@ -321,6 +321,7 @@ describe.each(PLACES)("%s", (_what, { method, name, shows, view }) => {
     expect(alerts()).toHaveLength(1);
     expect(alerts()[0]).toContain(why().message);
     expect(shows()).toBeFalsy();
+    expect(text()).not.toContain(L("ui.wiki.thisPageDoesntExistYet"));
     await again();
     expect(alerts()).toHaveLength(1);
     expect(button(L("ui.wiki.tryAgain"))).toBeDefined();
