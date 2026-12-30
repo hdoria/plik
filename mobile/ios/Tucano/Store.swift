@@ -456,6 +456,9 @@ final class Store: PreferenceKeeper {
         if case .agent(let a) = e, onPostgres, Access.revives(agent(a.id), a) { return }
         skillBook.heard(e, before: agents)
         for shelf in sources.allObjects { if case .conversation(let c) = e { shelf.heard(e, before: conversation(c.id)) } else { shelf.heard(e, before: nil) } }
+        // Whether what waits can be approved is asked again, wherever it waits.
+        let moved = e.movesApprovals(agents, conversations) ? replyBook.waitingIn : []
+        for id in moved { Task { await refreshReplies(id) } }
         switch e {
         case .message(let m):
             take(m)
@@ -499,7 +502,7 @@ final class Store: PreferenceKeeper {
                 Task { await loadOlder(c.id) } // its messages went with it, and only the conversation comes back
             }
             // This comes with every message and every read: only a change in who answers is worth another read.
-            if before?.answersLike(c) != true, onScreen.contains(c.id) { Task { await refreshReplies(c.id) } }
+            if before?.answersLike(c) != true, onScreen.contains(c.id), !moved.contains(c.id) { Task { await refreshReplies(c.id) } }
             if before?.audienceLike(c) != true { withdrawRoutines { $0.conversationId == c.id } }
         case .conversationRemoved(let id):
             lose(id)
@@ -1350,9 +1353,11 @@ final class Store: PreferenceKeeper {
     /// Approves or refuses what an agent proposed; `texts` are the words approved in place of the agent's, as the card
     /// showed them. Returns the proposal as it ended, unconfirmed when the server took it, or may have, but this phone
     /// couldn't read how it ended (it is told once it is read: tellCleared), or nil when there is nothing to say: it was
-    /// already deciding it, or was signed out or lost the conversation meanwhile. Throws what the server refused.
+    /// already deciding it, or it can't be approved any more, as its card says by now, or was signed out or lost the
+    /// conversation meanwhile. Throws what the server refused.
     func decide(_ reply: AgentReply, approve: Bool, texts: [String: String] = [:]) async throws -> Decided? {
         guard let p = reply.proposal, let decision = p.decision(approve: approve, texts: texts) else { return nil }
+        if approve, replyBook.held(reply, paused: paused) != nil { return nil }
         let visit = visit
         let ended = try await deciding.run(p.id) { () async throws -> Decided? in
             let doubted = replyBook.trust(p.id)

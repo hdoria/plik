@@ -1,3 +1,4 @@
+import type { Held } from './Approvals'
 import { type JSON, Author, type Conversation, Decodable, type Message, arr, at, keyed, listOf, num, obj, str } from './Models'
 import { ToolProposal } from './Proposals'
 import { Reread } from './Reread'
@@ -105,6 +106,8 @@ export class AgentReply {
     private readonly unavailable: boolean,
     /** What its answer proposed, for this person to decide. */
     readonly proposal: ToolProposal | null,
+    /** Approving that now would only end it (src/shared/agents.ts AgentReplyView): beside it, and never in it. */
+    private readonly approvalUnavailable: boolean,
     /** What it is reading or writing now, and all the rest of it, as they came: only to tell news apart. */
     readonly work: ReplyWork | null,
     readonly canSteer: boolean,
@@ -117,8 +120,21 @@ export class AgentReply {
     return new AgentReply(
       this.id, this.agentId, this.conversationId, this.requestId, this.threadId, this.answerId, p.status ?? this.status, this.picked, this.reason,
       this.considering, this.leadOut, p.draft ?? this.draft, this.searching, this.truncated, this.unavailable,
-      p.proposal === undefined ? this.proposal : p.proposal, this.work, this.canSteer, this.directionReceipts, this.now, this.rest,
+      p.proposal === undefined ? this.proposal : p.proposal, this.approvalUnavailable, this.work, this.canSteer, this.directionReceipts,
+      this.now, this.rest,
     )
+  }
+
+  /** Why what it proposed can only be refused for now, by the page's rule (PostgresToolApprovals.tsx useHeld). Null: it isn't so, or it isn't decided here. */
+  held(paused: boolean): Held | null {
+    if (this.proposal?.decidable !== true) return null
+    if (this.approvalUnavailable) return 'changed'
+    return paused ? 'paused' : null
+  }
+
+  /** What the ones it is in a list with are told of it, for their taps (Standing.ts): held or free again, it grows or shrinks, and moves the ones below. */
+  standsAs(paused: boolean): string {
+    return `${this.id} ${this.held(paused) ?? ''}`
   }
 
   get choosing(): boolean {
@@ -170,6 +186,7 @@ export class AgentReply {
       c.bool('truncated', false),
       c.bool('attemptUnavailable', false),
       c.maybe('proposal', ToolProposal),
+      c.bool('approvalUnavailable', false),
       workOf(c.o),
       at(steer, 'available') === true,
       arr(at(steer, 'receipts'))?.filter((id): id is string => typeof id === 'string') ?? [],
@@ -379,6 +396,16 @@ export class ReplyBook {
       .filter((r) => r.proposal?.waits === true && (threadId === null || r.threadId === threadId))
       .reverse()
       .sort((a, b) => (a.proposal?.createdAt ?? 0) - (b.proposal?.createdAt ?? 0))
+  }
+
+  /** The conversations where one waits. */
+  get waitingIn(): string[] {
+    return [...this.lists].flatMap(([id, list]) => (list.some((r) => r.proposal?.waits === true) ? [id] : []))
+  }
+
+  /** `AgentReply.held`, by the last that was heard of it: the card that was tapped may be from before. */
+  held(reply: AgentReply, paused: boolean): Held | null {
+    return (this.lists.get(reply.conversationId)?.find((r) => r.id === reply.id) ?? reply).held(paused)
   }
 
   /** Whether what an agent proposed with this message still waits for this person. */

@@ -12869,6 +12869,8 @@
   "ui.calls.openTheConversation": "Abrir a conversa",
   "ui.calls.out": "Você não está mais na chamada.",
   "ui.calls.over": "A chamada acabou.",
+  "ui.calls.overQuiet": "A chamada acabou porque ninguém falou por {minutes} minutos.",
+  "ui.calls.quiet": "Ninguém fala há {minutes} minutos. A chamada acaba em 1 minuto se continuar assim.",
   "ui.calls.retrying": "Reconectando…",
   "ui.calls.ringing": "Chamando {name}…",
   "ui.calls.screenBlocked": "Este computador não deixa o navegador mostrar a tela. Permita nas configurações de privacidade do sistema, em gravação de tela, e abra o navegador de novo.",

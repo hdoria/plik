@@ -15,6 +15,7 @@ import {
   mentionedHandles,
   refuseAgent,
 } from "../../shared/agents";
+import { keepable } from "../../shared/keepable";
 import { L } from "../../shared/lang";
 import type {
   Conversation,
@@ -440,10 +441,7 @@ export class PostgresMessageEdits {
     p: { messageId: string; text: string },
     now: number
   ): Promise<void> {
-    if (p.text.includes("\0")) {
-      throw new Refusal(L("core.postgresTasks.invalid"));
-    }
-    const text = withoutGoal(p.text.trim());
+    const text = withoutGoal(keepable(p.text).trim());
     await this.change(personId, p.messageId, async (c, conversation, own) => {
       if (conversation.archived === true) {
         throw new Refusal(setAsideError());
