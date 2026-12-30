@@ -42,7 +42,15 @@ async function shoot(page: Page, name: string, at?: Locator): Promise<void> {
     // oxlint-disable-next-line eslint/no-await-in-loop -- one width, then the other
     await at?.scrollIntoViewIfNeeded();
     // oxlint-disable-next-line eslint/no-await-in-loop -- one width, then the other
-    const past = await pastTheEdge(page);
+    const [past, clipped] = await Promise.all([
+      pastTheEdge(page),
+      page
+        .locator(".reply-result")
+        .evaluateAll((els) =>
+          els.some((el) => el.scrollWidth > el.clientWidth)
+        ),
+    ]);
+    expect(clipped).toBeFalsy();
     expect({ name, past }).toStrictEqual({ name, past: [] });
     if (SHOTS !== "") {
       // oxlint-disable-next-line eslint/no-await-in-loop -- one width, then the other
@@ -238,6 +246,16 @@ describe.skipIf(!ready)("the agents' computer, in the browser", () => {
             )
         )
         .toBeTruthy();
+      const result = page.locator(".reply-result");
+      await result.getByText("Conferido", { exact: true }).waitFor();
+      await result.getByText("Execução 1 concluída com sucesso").waitFor();
+      await result
+        .getByText("Confira os totais antes de enviar.", { exact: false })
+        .waitFor();
+      await expect(result.getByRole("link").getAttribute("href")).resolves.toBe(
+        "https://example.org/vendas"
+      );
+      await expect(result.getByRole("img").count()).resolves.toBe(1);
       await shoot(page, "made", sheet);
       // A file beside a picture isn't as tall as it, and one with a long name is
       // whole on a phone.
@@ -265,6 +283,7 @@ describe.skipIf(!ready)("the agents' computer, in the browser", () => {
       ]);
       const runs = boxes.map((box) => box.ran.length);
       await page.reload();
+      await result.getByText("Conferido", { exact: true }).waitFor();
       const work = page.locator(".reply-work");
       await work.locator("button[aria-expanded]").click();
       await work.getByText("Vendas por cidade.csv", { exact: true }).waitFor();

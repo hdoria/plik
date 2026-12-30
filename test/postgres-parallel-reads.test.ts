@@ -364,6 +364,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(offeredIn(d.sent[2])).toStrictEqual([
         "service_propose",
         "make_file",
+        "deliver_result",
       ]);
     }, 60_000);
 

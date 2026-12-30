@@ -34,9 +34,11 @@ import { PostgresComputers } from "../src/core/postgres/computers";
 import { PostgresConnectors } from "../src/core/postgres/connectors";
 import { PostgresDocuments } from "../src/core/postgres/documents";
 import type { Extract } from "../src/core/postgres/documents-rules";
+import { olderMessages } from "../src/core/postgres/history";
 import { PersonalMemories } from "../src/core/postgres/memories";
 import { PostgresMessageEdits } from "../src/core/postgres/message-edits";
 import { Computer } from "../src/core/postgres/open-computer";
+import { openingFor } from "../src/core/postgres/opening";
 import { PostgresPeople } from "../src/core/postgres/people";
 import { PostgresRoutines } from "../src/core/postgres/routines";
 import { sealer } from "../src/core/postgres/sealing";
@@ -103,14 +105,37 @@ const asText: Extract = async (_, bytes) =>
 
 type Step = (sent: string) => Said | Promise<Said>;
 let calls = 0;
-const calling =
-  (name: string, args: Record<string, unknown>): Step =>
+const command =
+  (name: string, args: Record<string, unknown>): (() => Said) =>
   () => ({ calls: [{ args, id: `call_${(calls += 1)}`, name }] });
+const calling = (name: string, args: Record<string, unknown>): Step =>
+  command(name, args);
 const runs = (script: string, ...attach: string[]): Step =>
   calling("run_code", { attach, script });
 const say =
   (words: string): Step =>
   () => ({ text: words });
+
+const deliver = (proof: object, more: object = {}) =>
+  command("deliver_result", {
+    title: "Sales by city",
+    state: "done",
+    needs: "Check the totals",
+    link: "https://example.org",
+    proof,
+    ...more,
+  });
+const observed = (sent: string) => {
+  const { input } = z
+    .object({ input: z.array(z.object({ output: z.string().optional() })) })
+    .parse(JSON.parse(sent));
+  return z
+    .object({
+      check: z.string(),
+      images: z.array(z.object({ id: z.string() })).default([]),
+    })
+    .parse(JSON.parse(input.at(-1)?.output ?? ""));
+};
 
 const offers = (sent: string | undefined, tool: { description: string }) =>
   sent?.includes(JSON.stringify(tool.description));
@@ -988,6 +1013,151 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       );
       return rows.map(({ data, name }) => [name, data.toString("latin1")]);
     };
+
+    it("binds a result to this reply's run and image through publication and reload", async () => {
+      const [box] = await connected();
+      box?.makes.set("/work/plot.png", PNG);
+      const s = await server();
+      const d = await desk(s);
+      const reply = await d.ask([
+        runs("private-script", "plot.png"),
+        (sent) => {
+          const { check, images } = observed(sent);
+          return deliver({ ran: check, image: images[0]?.id })();
+        },
+      ]);
+      const read = await openingFor(pool, d.person);
+      const answer = read.messages.find((m) => m.id === reply?.answerId);
+      const image = answer?.attachments?.[0]?.id;
+      expect(image).toBeTruthy();
+      expect(answer).toMatchObject({
+        text: "Sales by city",
+        result: {
+          status: "checked",
+          image,
+          run: 1,
+          passed: true,
+          needs: "Check the totals",
+          link: "https://example.org/",
+        },
+      });
+      expect(JSON.stringify(answer)).not.toContain("private-script");
+      const older = await olderMessages(pool, d.person, {
+        conversationId: d.dm.id,
+        before: Date.now() + 1,
+      });
+      expect(
+        older.messages.find((m) => m.id === answer?.id)?.result
+      ).toStrictEqual(answer?.result);
+      const stranger = await joins();
+      await expect(
+        olderMessages(pool, stranger, {
+          conversationId: d.dm.id,
+          before: Date.now() + 1,
+        })
+      ).rejects.toThrow(/.+/u);
+      const old = observed(s.sent[1] ?? "");
+      await expect(
+        d.ask([runs("new", "plot.png"), deliver({ ran: old.check })])
+      ).resolves.toMatchObject({ status: "failed" });
+      await expect(
+        d.ask([runs("new", "plot.png"), deliver({ image })])
+      ).resolves.toMatchObject({ status: "failed" });
+    }, 60_000);
+
+    it("keeps a stopped result and a failed check distinct and drops the card on request deletion", async () => {
+      await connected();
+      const s = await server();
+      const d = await desk(s);
+      const answer = async (id: string | undefined) => {
+        const page = await openingFor(pool, d.person);
+        return page.messages.find((m) => m.id === id)?.result;
+      };
+      const stopped = await d.ask([deliver({}, { state: "stopped" })]);
+      await expect(answer(stopped?.answerId)).resolves.toMatchObject({
+        status: "stopped",
+        needs: "Check the totals",
+      });
+      await new PostgresMessageEdits(pool, s.chat, () => {}).delete(
+        d.person.id,
+        { messageId: stopped?.requestId ?? "" },
+        Date.now()
+      );
+      await expect(answer(stopped?.answerId)).resolves.toBeUndefined();
+      const failed = await d.ask([
+        runs("cat missing"),
+        (sent) => deliver({ ran: observed(sent).check })(),
+      ]);
+      await expect(answer(failed?.answerId)).resolves.toMatchObject({
+        status: "unchecked",
+        run: 1,
+        passed: false,
+      });
+      const skipped = await d.ask([deliver({ not_checked: "No access" })]);
+      await expect(answer(skipped?.answerId)).resolves.toMatchObject({
+        status: "unchecked",
+        unchecked: "No access",
+      });
+      await expect(
+        d.ask([deliver({ not_checked: "No access" }, { link: "file:///bad" })])
+      ).resolves.toMatchObject({ status: "failed" });
+    }, 60_000);
+
+    it("withdraws the proof if the files cannot be kept", async () => {
+      const [box] = await connected();
+      box?.makes.set("/work/plot.png", PNG);
+      const s = await server({ room: { person: 1024 ** 3, team: 0 } });
+      const d = await desk(s);
+      const reply = await d.ask([
+        runs("check", "plot.png"),
+        (sent) => deliver({ image: observed(sent).images[0]?.id })(),
+      ]);
+      const read = await openingFor(pool, d.person);
+      const answer = read.messages.find((m) => m.id === reply?.answerId);
+      expect(answer?.attachments).toBeUndefined();
+      expect(answer?.result).toStrictEqual({
+        status: "unchecked",
+        needs: "Check the totals",
+      });
+    }, 60_000);
+
+    it("rejects stale result references after replacing a file in one answer", async () => {
+      const [box] = await connected();
+      box?.makes.set("/work/plot.png", PNG);
+      const s = await server();
+      const d = await desk(s);
+      let old = "";
+      let image = "";
+      const change: Step = (sent): Said => {
+        const seen = observed(sent);
+        old = seen.check;
+        image = seen.images[0]?.id ?? "";
+        box?.makes.set(
+          "/work/plot.png",
+          Buffer.concat([PNG, Buffer.from("new")])
+        );
+        return command("run_code", { script: "edit", attach: ["plot.png"] })();
+      };
+      await expect(
+        d.ask([
+          runs("check", "plot.png"),
+          change,
+          () => deliver({ ran: old })(),
+        ])
+      ).resolves.toMatchObject({ status: "failed" });
+      expect(old).toBeTruthy();
+      await expect(
+        d.ask([runs("check", "plot.png"), change, () => deliver({ image })()])
+      ).resolves.toMatchObject({ status: "failed" });
+      expect(image).toBeTruthy();
+      await expect(
+        d.ask([
+          runs("check", "plot.png"),
+          change,
+          (sent) => deliver({ ran: observed(sent).check })(),
+        ])
+      ).resolves.toMatchObject({ status: "done" });
+    }, 60_000);
 
     it("refuses a ZIP made by the agent before attaching the reply", async () => {
       const [box] = await connected();

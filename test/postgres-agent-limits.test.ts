@@ -173,7 +173,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(d.calls).toHaveLength(AGENT_LIMITS.steps + 1);
       // Only the last one is told to end, and has nothing to look things up with: it may still answer with a file.
       const last = d.calls.pop();
-      expect(last).toStrictEqual({ ends: true, tools: ["make_file"] });
+      expect(last).toStrictEqual({
+        ends: true,
+        tools: ["make_file", "deliver_result"],
+      });
       expect(d.calls.map((c) => c.ends)).not.toContain(true);
       for (const { tools } of d.calls) {
         expect(tools).toStrictEqual(expect.arrayContaining(WIKI));

@@ -702,6 +702,49 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         await expect(told(phone)).resolves.toStrictEqual([[NEW]]);
       });
 
+      it("keeps the entire result off the lock screen", async () => {
+        const name = `Bot${fresh()}`;
+        const bot = await agents.create(FIXTURE.owner, {
+          handle: name.toLowerCase(),
+          name,
+        });
+        const dm = await agents.openDm(FIXTURE.owner, bot.id);
+        await boss.subscribe("mine");
+        respond = () =>
+          calls("deliver_result", {
+            title: "Private plan",
+            state: "stopped",
+            needs: "Approve the private quote",
+            link: "https://private.example/123",
+            proof: { not_checked: "Private reason" },
+          });
+        await say(boss, dm.id, "finish");
+        const { rows } = await sql.query(
+          "SELECT reply_result FROM messages WHERE conversation_id=$1 AND author_kind='agent'",
+          [dm.id]
+        );
+        expect(rows).toMatchObject([
+          {
+            reply_result: {
+              status: "stopped",
+              needs: "Approve the private quote",
+            },
+          },
+        ]);
+        expect(got).toStrictEqual([
+          {
+            endpoint: boss.endpoint,
+            note: {
+              again: true,
+              body: DIRECT,
+              conversationId: dm.id,
+              tag: `direct:${dm.id}`,
+              title: "Pomar",
+            },
+          },
+        ]);
+      });
+
       it("tells whoever an agent answers, asks or waits for", async () => {
         const name = `Bot${fresh()}`;
         const bot = await agents.create(FIXTURE.owner, {

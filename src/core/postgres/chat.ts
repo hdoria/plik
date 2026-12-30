@@ -144,6 +144,7 @@ export interface AgentGate {
   webPages?: readonly string[]
   // What the answer searched the web for, shown under it too.
   webSearches?: readonly string[]
+  result?: Message['result']
   allowed(c: PoolClient, conversation: Conversation, ownerId: string): Promise<boolean>
   written(c: PoolClient, message: Message): Promise<void>
 }
@@ -723,6 +724,10 @@ export class PostgresChat {
           if (fit.full === undefined) {
             roomNear = fit.near
           } else {
+            if (w.gate.result) {
+              const { needs } = w.gate.result
+              w.gate.result = { status: 'unchecked', ...(needs === undefined ? {} : { needs }) }
+            }
             w = { ...w, attachments: [], text: w.withoutFiles }
           }
         }
@@ -735,6 +740,7 @@ export class PostgresChat {
           message.routine = w.run
           to.unread = []
         }
+        if (w.by === 'agent' && w.gate.result) { message.result = w.gate.result }
         if (w.by === 'agent' && w.picked) {
           message.picked = w.picked
           if (w.pickedWhy !== undefined) {

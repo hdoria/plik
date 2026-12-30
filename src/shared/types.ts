@@ -10,6 +10,7 @@ import type { Answer, Decision } from './questions'
 import type { ToolProposalView } from './tool-approvals'
 import type { InboxDoc, InboxDocDate } from './docs'
 import type { PageSigns } from './wall'
+import type { ReplyResult } from './reply-result'
 import type { MessageReaction } from './reactions'
 import type { Skin } from './skins'
 import type { Workplace } from './workplace'
@@ -849,6 +850,7 @@ export interface Message {
   webPages?: string[]
   // PostgreSQL, on an agent's answer: what it searched the web for, word for word as the server sent it out.
   webSearches?: string[]
+  result?: ReplyResult
   // PostgreSQL: how many of its files whoever runs the installation took away to make room (docs/server.md).
   filesRemoved?: number
   // PostgreSQL, on an agent's message: it is the note left in place of an answer it couldn't finish.

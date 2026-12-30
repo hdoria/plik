@@ -48,7 +48,7 @@ const SEARCH_SHOW = 8
 const SEARCH_WINDOW_DAYS = 180
 const SEARCH_SCAN_ROWS = 20_000
 
-export const MESSAGE = 'id, conversation_id, author_kind, author_id, text, at, thread_id, thread_archived_at, routine_run, edited_at, deleted_at, picked, picked_why, web_pages, web_searches, files_removed'
+export const MESSAGE = 'id, conversation_id, author_kind, author_id, text, at, thread_id, thread_archived_at, routine_run, edited_at, deleted_at, picked, picked_why, web_pages, web_searches, reply_result, files_removed'
 
 // Who reads, as the database has them now.
 export interface Reader {
@@ -93,7 +93,7 @@ function earlierLine(r: Reader, conv: Conversation): Message {
 async function weigh(c: PoolClient, selected: string, args: unknown[], floor: number, count: (bytes: number) => void): Promise<number> {
   const from = `$${args.length + 1}`
   const { rows } = await c.query<{ bytes: string; hidden: string }>(
-    `SELECT coalesce(sum(octet_length(m.text) + ${threadSummaryBytes('$3', '$4')} + ${MESSAGE_BYTES}) FILTER (WHERE m.at >= ${from}), 0) AS bytes,
+    `SELECT coalesce(sum(octet_length(m.text) + coalesce(octet_length(m.reply_result::text), 0) + ${threadSummaryBytes('$3', '$4')} + ${MESSAGE_BYTES}) FILTER (WHERE m.at >= ${from}), 0) AS bytes,
        count(*) FILTER (WHERE m.at < ${from}) AS hidden FROM (${selected}) m`,
     [...args, floor]
   )
