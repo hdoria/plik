@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef } from 'react';
-import { AppState, Modal, type AppStateStatus, type ModalProps } from 'react-native';
+import { AppState, Modal, type ModalProps } from 'react-native';
 import { useTabShown } from '../app/Nav';
 import { Cover, Finger, Standing } from '../core/Standing';
 
@@ -36,7 +36,7 @@ export const barGone = (bottom: number): void => bar.left(performance.now(), bot
  * is `focus`, which also comes and goes with what leaves the screen in sight. Returns what stops it.
  */
 export function watchSystemScreens(): () => void {
-  const is = (state: AppStateStatus): void => {
+  const is = (state: typeof AppState.currentState): void => {
     if (state === 'background') system.came(performance.now());
     else system.left(performance.now());
   };
