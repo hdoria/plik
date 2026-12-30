@@ -163,6 +163,25 @@ describe('archiving a thread', () => {
     expect(store.rows('c', null).map(m => m.id)).toEqual(['root', 'reply'])
   })
 
+  test('checks a lost archive answer without merging just the root', async () => {
+    server.postgres.historyPages = true
+    await store.reload()
+    const call = line.call
+    line.call = (method, params) => {
+      const result = call(method, params)
+      if (method === 'archiveThread') throw new Timeout()
+      if (method !== 'threadMessages') return result
+      const author = { kind: 'person', id: 'me' }
+      if (asked(method).length === 1) return { messages: [{ ...marked, author }], next: root.id }
+      expect(store.messageById(root.id)?.threadArchivedAt).toBeNull()
+      return { messages: [{ ...reply, author }] }
+    }
+    await store.archiveThread(store.messageById(root.id)!, true)
+    expect(asked('threadMessages')).toEqual([{ rootId: root.id, cursor: '' }, { rootId: root.id, cursor: root.id }])
+    expect(store.messageById(root.id)?.threadArchivedAt).toBe(3)
+    expect(store.problem).toBeNull()
+  })
+
   test('says why the server refused without reading again', async () => {
     line.call = () => { throw new Refused('Gone') }
     await store.archiveThread(store.messageById(root.id)!, true)

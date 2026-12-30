@@ -2,6 +2,21 @@
   "sourceLanguage": "pt-BR",
   "strings": {
     "A IA lê as mensagens deste canal para propor mudanças na wiki.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "AI reads messages in this channel to suggest wiki changes."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "A IA lê as mensagens deste canal para propor mudanças na wiki."}}}},
+    "Não deu para entrar nesse espaço. Escolha outro ou peça um novo código.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Couldn’t sign in to this space. Choose another one or request a new code."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Não deu para entrar nesse espaço. Escolha outro ou peça um novo código."}}}},
+    "Este acesso não vale mais. Esqueça o espaço e entre de novo.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "This sign-in is no longer valid. Forget the space and sign in again."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Este acesso não vale mais. Esqueça o espaço e entre de novo."}}}},
+    "Entrar com e-mail": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Sign in with email"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Entrar com e-mail"}}}},
+    "Escolha um espaço": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Choose a space"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Escolha um espaço"}}}},
+    "Use o e-mail que você confirmou nos seus espaços.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Use the email address you confirmed in your spaces."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Use o e-mail que você confirmou nos seus espaços."}}}},
+    "Os espaços já estão neste celular. Para entrar com outra conta, esqueça o espaço primeiro.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "These spaces are already on this phone. To sign in with another account, forget the space first."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Os espaços já estão neste celular. Para entrar com outra conta, esqueça o espaço primeiro."}}}},
+    "Abra um espaço ou toque em Adicionar para guardar mais de um neste celular.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Open a space or tap Add to save more than one on this phone."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Abra um espaço ou toque em Adicionar para guardar mais de um neste celular."}}}},
+    "O prazo acabou ou seu acesso mudou. Peça outro código.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Time ran out or your access changed. Request another code."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "O prazo acabou ou seu acesso mudou. Peça outro código."}}}},
+    "Não deu para confirmar a entrada. Confira a conexão e peça outro código.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Couldn’t confirm your sign-in. Check your connection and request a new code."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Não deu para confirmar a entrada. Confira a conexão e peça outro código."}}}},
+    "Não consegui guardar o acesso neste celular. Peça outro código e tente de novo.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Couldn’t save your sign-in on this phone. Request another code and try again."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Não consegui guardar o acesso neste celular. Peça outro código e tente de novo."}}}},
+    "Nenhum espaço disponível para este e-mail.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "No spaces are available for this email address."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Nenhum espaço disponível para este e-mail."}}}},
+    "Abrir conta salva": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Open saved account"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Abrir conta salva"}}}},
+    "Na nuvem": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "In the cloud"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Na nuvem"}}}},
+    "Toque em Entrar com e-mail e use o endereço confirmado no seu espaço.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Tap Sign in with email and enter the address you confirmed in your space."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Toque em Entrar com e-mail e use o endereço confirmado no seu espaço."}}}},
+    "Adicionar espaço": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Add space"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Adicionar espaço"}}}},
     "%@ aceitou a chave.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "%@ accepted the key."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "%@ aceitou a chave."}}}},
     "%@ de %@": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "%2$@'s %1$@"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "%@ de %@"}}}},
     "A %@ não deu um código para entrar. Tente de novo em alguns minutos. Se continuar, o servidor pode não estar alcançando a %@.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "%@ didn't give a code to sign in with. Try again in a few minutes. If it goes on, the server may not be reaching %@."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "A %@ não deu um código para entrar. Tente de novo em alguns minutos. Se continuar, o servidor pode não estar alcançando a %@."}}}},
@@ -6104,18 +6119,18 @@
     },
     "Desligar link": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Turn off link"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Desligar link"}}}},
     "Desligar o link para várias pessoas?": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Turn off the link for several people?"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Desligar o link para várias pessoas?"}}}},
-    "Deslize pra esquerda pra esquecer um servidor neste iPhone. Ele continua no ar, com tudo.": {
+    "Deslize para a esquerda para esquecer um espaço neste iPhone. Os dados do espaço continuam lá.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Swipe left to forget a server on this iPhone. It stays up, with everything in it."
+            "value": "Swipe left to forget a space on this iPhone. Its data stays in the space."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Deslize pra esquerda pra esquecer um servidor neste iPhone. Ele continua no ar, com tudo."
+            "value": "Deslize para a esquerda para esquecer um espaço neste iPhone. Os dados do espaço continuam lá."
           }
         }
       }
@@ -6938,18 +6953,18 @@
         }
       }
     },
-    "Este servidor é seu: ele não tem como sair de você. Pra apagar tudo, desligue e apague a pasta de dados dele. Neste iPhone, dá pra só esquecer o servidor em Você › Trocar de servidor.": {
+    "Este servidor é seu: ele não tem como sair de você. Pra apagar tudo, desligue e apague a pasta de dados dele. Neste iPhone, dá pra só esquecer o espaço em Você › Trocar de espaço.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This server is yours, so you can't leave it. To delete everything, shut it down and delete its data folder. On this iPhone, you can just forget the server in You › Switch server."
+            "value": "This server is yours, so you can't leave it. To delete everything, shut it down and delete its data folder. On this iPhone, you can just forget the space in You › Switch space."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Este servidor é seu: ele não tem como sair de você. Pra apagar tudo, desligue e apague a pasta de dados dele. Neste iPhone, dá pra só esquecer o servidor em Você › Trocar de servidor."
+            "value": "Este servidor é seu: ele não tem como sair de você. Pra apagar tudo, desligue e apague a pasta de dados dele. Neste iPhone, dá pra só esquecer o espaço em Você › Trocar de espaço."
           }
         }
       }
@@ -10031,18 +10046,18 @@
         }
       }
     },
-    "O app conecta num servidor que já existe. Ele pode vir de dois lugares.": {
+    "Escolha como acessar um espaço que já existe.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The app connects to a server that already exists. It can come from two places."
+            "value": "Choose how to access an existing space."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "O app conecta num servidor que já existe. Ele pode vir de dois lugares."
+            "value": "Escolha como acessar um espaço que já existe."
           }
         }
       }
@@ -12723,18 +12738,18 @@
         }
       }
     },
-    "Seus servidores": {
+    "Espaços": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Your servers"
+            "value": "Spaces"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Seus servidores"
+            "value": "Espaços"
           }
         }
       }
@@ -12996,18 +13011,18 @@
         }
       }
     },
-    "Tenho um convite": {
+    "Tenho um convite ou link": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "I have an invite"
+            "value": "I have an invite or link"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tenho um convite"
+            "value": "Tenho um convite ou link"
           }
         }
       }
@@ -13301,18 +13316,18 @@
         }
       }
     },
-    "Trocar de servidor": {
+    "Trocar de espaço": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Switch server"
+            "value": "Switch space"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Trocar de servidor"
+            "value": "Trocar de espaço"
           }
         }
       }
