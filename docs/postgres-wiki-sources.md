@@ -2,6 +2,8 @@
 
 Na instalação, qualquer pessoa com acesso ativo pode adicionar uma nota, um link público ou um arquivo à [wiki](postgres-wiki.md). Todos os membros podem ler o texto e baixar os originais, inclusive quem só vê alguns canais. Só o dono e os administradores podem remover uma fonte ou mudar as orientações de escrita.
 
+As [propostas automáticas por canal](postgres-wiki.md#automatic-proposals-from-a-channel) começam desligadas. Ativá-las autoriza o provedor a ler texto novo daquele canal para propor uma mudança, sem guardar a conversa como fonte. A aprovação continua a cargo do dono ou de um administrador.
+
 ## O que o servidor recebe
 
 | Método | Comportamento |
