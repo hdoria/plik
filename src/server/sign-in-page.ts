@@ -35,6 +35,7 @@ export type SignInStep =
 
 export interface SignInPage {
   brand: PageBrand;
+  cloud?: boolean;
   // Whether the company's account opens it too (docs/adr/0014).
   company?: boolean | undefined;
   error?: string | undefined;
@@ -354,13 +355,15 @@ function said(page: SignInPage, step: SignInStep): Said {
     };
   }
   const asks = step.step === "email";
+  const prompt =
+    page.cloud === true
+      ? L("server.cloud.email")
+      : L("shared.signIn.emailText");
   return {
     inner:
       (asks ? emailStep(page, step.email ?? "") : "") +
       companyLink(page, !asks),
-    text: asks
-      ? L("shared.signIn.emailText")
-      : L("shared.signIn.noEmail", { product }),
+    text: asks ? prompt : L("shared.signIn.noEmail", { product }),
     title: L("shared.signIn.title", { product }),
   };
 }
