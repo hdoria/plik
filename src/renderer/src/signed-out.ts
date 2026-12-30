@@ -13,6 +13,7 @@ import { forgetMessageEdits } from "./own-messages";
 import { forgetProposalCards } from "./proposal-cards";
 import { forgetProposalDrafts } from "./proposal-drafts";
 import { forgetPlaces } from "./reading-places";
+import { forgetToDoSaves } from "./to-do-saves";
 
 export const closeWithAccess = (root: Pick<Root, "unmount">): void => {
   window.addEventListener(
@@ -28,6 +29,7 @@ export const closeWithAccess = (root: Pick<Root, "unmount">): void => {
       forgetPlaces();
       forgetProposalCards();
       forgetProposalDrafts();
+      forgetToDoSaves();
       forgetUnconfirmed();
       root.unmount();
       void closeCalls();

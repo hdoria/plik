@@ -458,6 +458,7 @@ export const COUNTED: Record<Method, boolean> = {
   setMySeenVersion: false,
   webPush: false,
   setWebPush: false,
+  noticeTaken: false,
   setWorkspacePicture: false
 }
 

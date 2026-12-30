@@ -53,6 +53,7 @@ import { restoreFormDrafts, stashFormDrafts } from './form-drafts'
 import { restoreUnsavedEdits } from './own-messages'
 import { restoreProposalCards, stashProposalCards } from './proposal-cards'
 import { restoreProposalDrafts, stashProposalDrafts } from './proposal-drafts'
+import { restoreToDoSaves } from './to-do-saves'
 
 const BoardPage = lazy(() => import('./components/Board').then((m) => ({ default: m.BoardPage })))
 const TeamBoardPage = lazy(async () => {
@@ -132,6 +133,7 @@ export function App(): ReactNode {
   useEffect(restoreProposalCards, [you])
   useEffect(restoreProposalDrafts, [you])
   useEffect(restoreUnsavedEdits, [you])
+  useEffect(restoreToDoSaves, [you])
   // A Leve screen left in the history (or the address) after switching to Completo: its first channel.
   const leveOnly = !leve && !!view && LEVE_KINDS.includes(view.kind)
   useEffect(() => {
