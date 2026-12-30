@@ -89,6 +89,8 @@ const { createRoot } = await import("react-dom/client");
 const { Dialogs } = await import("../src/renderer/src/components/Dialogs");
 const { DocumentsView } =
   await import("../src/renderer/src/components/docs/Documents");
+const { sendToWiki } =
+  await import("../src/renderer/src/components/docs/DocActions");
 const store = await import("../src/renderer/src/store");
 
 const ANA: Person = { about: "", id: "ana", name: "Ana", role: "owner" };
@@ -157,9 +159,12 @@ const treeOf = (docs: Doc[]): DocsTree => ({
 });
 const POSTGRES: Method[] = [
   "docAddVersion",
+  "docAsk",
   "docFolderSave",
   "docHistory",
+  "docInboxAdd",
   "docMove",
+  "docPurge",
   "docRename",
   "docRestoreVersion",
   "docSearch",
@@ -220,7 +225,7 @@ const openMenu = async (nth = 0): Promise<void> => {
 };
 // The page where the file is, with its menu open.
 const openAt = async (
-  view: (typeof PLACES)[number]["view"],
+  view: Parameters<typeof store.navigate>[0],
   tree: DocsTree
 ): Promise<void> => {
   server = tree;
@@ -270,6 +275,18 @@ const type = async (
       "value"
     )!.set!.call(into, text);
     into!.dispatchEvent(new window.Event("input", { bubbles: true }));
+  });
+};
+const press = async (selector: string): Promise<void> => {
+  await act(async () => {
+    document.querySelector<HTMLButtonElement>(selector)!.click();
+  });
+};
+const pickFile = async (selector: string): Promise<void> => {
+  await act(async () => {
+    const picker = document.querySelector<HTMLInputElement>(selector)!;
+    Object.assign(picker, { files: [new File(["a"], "notes.txt")] });
+    picker.dispatchEvent(new window.Event("change", { bubbles: true }));
   });
 };
 const dialog = (): Element | null => document.querySelector(".modal");
@@ -582,17 +599,78 @@ describe("when another item is picked while the page still reads", () => {
     expect(dialog()?.textContent).toContain(opens);
   });
 
+  it.each([
+    {
+      at: SEARCH,
+      meanwhile: async () => {
+        await pickFile('.dc-dropzone > [type="file"]');
+      },
+      opens: "Where should it go?",
+      what: "where to keep a file",
+    },
+    {
+      at: SEARCH,
+      meanwhile: async () => {
+        await act(async () => {
+          const drop = new window.Event("drop", {
+            bubbles: true,
+            cancelable: true,
+          });
+          Object.assign(drop, {
+            dataTransfer: { files: [new File(["a"], "dropped.txt")] },
+          });
+          document.querySelector(".dc-dropzone")!.dispatchEvent(drop);
+        });
+      },
+      opens: "dropped.txt",
+      what: "a file dropped on the page",
+    },
+    {
+      at: FOLDER,
+      meanwhile: async () => {
+        await press(".dc-trash .text-btn");
+        await press(".dc-trash__purge");
+      },
+      opens: "old.txt",
+      what: "deleting a file for good",
+    },
+    {
+      at: SEARCH,
+      meanwhile: async () => {
+        await act(async () => {
+          void sendToWiki([NEWER], true);
+        });
+      },
+      opens: WIKI,
+      what: "sending what was just kept to the Wiki",
+    },
+    {
+      at: { view: { kind: "documents", q: "which notes?" } as const },
+      meanwhile: async () => {
+        await press(".dc-ask-btn");
+      },
+      opens: "which notes?",
+      what: "a question to the documents",
+    },
+  ])(
+    "opens nothing over the window of $what",
+    async ({ at, meanwhile, opens }) => {
+      const old = { ...NOTES, id: "d9", name: "old.txt", trashedAt: 2 };
+      await openAt(at.view, treeOf([NOTES, old]));
+      const slow = await startChange(treeOf([RENAMED, old]));
+      await click(RENAME);
+      await meanwhile();
+      await finish(slow);
+      expect(document.querySelectorAll(".modal")).toHaveLength(1);
+      expect(dialog()?.textContent).toContain(opens);
+    }
+  );
+
   it("opens nothing over the question of a new version", async () => {
     await openAt(OPEN_FILE.view, treeOf([NEWER]));
     const slow = await startChange(treeOf([{ ...NEWER, name: "new.txt" }]));
     await click(RENAME);
-    await act(async () => {
-      const picker = document.querySelector<HTMLInputElement>(
-        '.dc-side [type="file"]'
-      )!;
-      Object.assign(picker, { files: [new File(["a"], "notes.txt")] });
-      picker.dispatchEvent(new window.Event("change", { bubbles: true }));
-    });
+    await pickFile('.dc-side [type="file"]');
     await finish(slow);
     expect(document.querySelectorAll(".modal")).toHaveLength(1);
     expect(dialog()?.textContent).toContain("notes.txt");

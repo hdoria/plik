@@ -23841,7 +23841,7 @@
       "count": 1
     },
     "curly": {
-      "count": 15
+      "count": 13
     },
     "import/consistent-type-specifier-style": {
       "count": 1
@@ -24178,7 +24178,7 @@
       "count": 1
     },
     "no-sequences": {
-      "count": 2
+      "count": 1
     },
     "no-use-before-define": {
       "count": 2
@@ -24197,9 +24197,6 @@
     },
     "typescript/strict-boolean-expressions": {
       "count": 8
-    },
-    "typescript/strict-void-return": {
-      "count": 1
     },
     "unicorn/consistent-function-scoping": {
       "count": 1
@@ -24277,7 +24274,7 @@
   },
   "src/renderer/src/components/docs/upload.ts": {
     "curly": {
-      "count": 15
+      "count": 14
     },
     "import/consistent-type-specifier-style": {
       "count": 1
@@ -24319,7 +24316,7 @@
       "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 5
+      "count": 4
     },
     "typescript/promise-function-async": {
       "count": 1

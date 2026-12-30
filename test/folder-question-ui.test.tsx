@@ -399,6 +399,20 @@ describe("when another item is picked while the page still reads", () => {
     expect(question()?.querySelector("input")?.value).toBe("Invoices");
   });
 
+  it("says nothing of it on another page", async () => {
+    const answer = await pickWaiting("Rename folder");
+    await act(async () => {
+      store.navigate({ kind: "documents" });
+    });
+    await act(async () => {
+      answer.resolve({
+        ...treeOf([FINANCE, INVOICES]),
+        can: { f1: "view", f2: "view" },
+      });
+    });
+    expect(told()).toStrictEqual([]);
+  });
+
   it("asks nothing once the person left the page and came back", async () => {
     const answer = await pickWaiting("Delete folder");
     for (const folder of ["f1", "f2"]) {

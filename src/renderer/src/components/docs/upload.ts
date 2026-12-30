@@ -8,7 +8,7 @@ import { onPostgres, serves } from '../../served'
 import { toast } from '../../store'
 import { message } from '../Invite'
 import { sendToWiki } from './DocActions'
-import { treeNow } from './useDocs'
+import { newTurn, treeNow } from './useDocs'
 
 export const ACCEPT = DOC_EXTENSIONS.join(',') // for the file picker
 const MEDIA = /\.(mp4|mov|avi|mkv|webm|m4v|mp3|wav|m4a|aac|flac|ogg)$/i
@@ -99,7 +99,11 @@ export function useInboxUpload({ review = false } = {}) {
       else ok.push({ f, key: ++seq.current })
     }
     if (no.length) setRefused((r) => [...r, ...no])
-    if (review && onPostgres()) return setQueue((q) => [...q, ...ok])
+    if (review && onPostgres()) {
+      newTurn()
+      setQueue((q) => [...q, ...ok])
+      return
+    }
     await upload(ok)
   }
   const upload = async (ok: Arrival[], consent = false): Promise<void> => {

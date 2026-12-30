@@ -62,19 +62,21 @@ export function DocFolderView({ tree, folder, words, upload }: { tree: DocsTree;
   // The open menu keeps its items from when it opened, and someone else may have renamed, filled, emptied, moved or
   // deleted the folder since: what is picked there reads it again.
   // Undefined: there is nothing to do anymore. The folder is gone, and the page says so, or the person can only read it.
-  const folderNow = async (): Promise<{ now: DocFolder; latest: DocsTree } | undefined> => {
+  const folderNow = async (isTurn = (): boolean => true): Promise<{ now: DocFolder; latest: DocsTree } | undefined> => {
     const latest = await treeNow()
     const now = folderOf(latest, folder.id)
     if (now && !mayEdit(latest, now.id)) {
-      toast(L('ui.docs.docFolder.youCanOnlyReadThisFolder'))
+      if (isTurn()) {
+        toast(L('ui.docs.docFolder.youCanOnlyReadThisFolder'))
+      }
       return undefined
     }
     return now && { latest, now }
   }
   // The same for what opens a window, in its turn.
-  const folderToOpen: typeof folderNow = async () => {
+  const folderToOpen = async (): ReturnType<typeof folderNow> => {
     const isTurn = newTurn()
-    const there = await folderNow()
+    const there = await folderNow(isTurn)
     return isTurn() ? there : undefined
   }
   const renameFolder = async (): Promise<void> => {

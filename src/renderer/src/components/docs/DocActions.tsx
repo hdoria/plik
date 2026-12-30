@@ -32,6 +32,7 @@ export async function sendToWiki(files: WikiFile[], forAll: boolean): Promise<vo
   if (ready.length < files.length) toast(L('ui.docs.docActions.thisDocumentIsStillWaiting'))
   if (!ready.length) return
   if (onPostgres()) {
+    newTurn()
     const label = L('ui.docs.docActions.sendToTheWiki')
     if (!await confirmDialog({ title: label, body: L('ui.docs.docActions.wikiCopy'), confirm: label })) return
   }
