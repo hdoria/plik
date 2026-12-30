@@ -10,6 +10,8 @@ A single match opens directly. For several, pick a space. In the browser, use th
 
 The public desktop and phone apps recognize `https://plik.chat` and accept only HTTPS destinations immediately below that host. They store a separate account per space. Existing direct accounts stay on the device. An installation with its own hostname can still be added by its address. A different portal origin works in a browser but would have to be explicitly trusted by a separate native build.
 
+![Plik web space picker in Portuguese with two example companies](images/pt/cloud-spaces.png)
+
 ## Enrol an installation
 
 1. Back up the installation, check the backup and [update its image](new-client.md#move-to-another-version) before changing the domain. Keep its original installation slug. An older image ignores the settings.
