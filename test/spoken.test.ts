@@ -46,6 +46,15 @@ describe("written words as a voice says them", () => {
       cut: true,
       text: "abcd",
     });
+    // Nor does a number stop at its dot, or a word in the middle.
+    expect(firstSentences("São R$ 12.500 no total. Fim.", 12).text).toBe(
+      "São R$"
+    );
+    expect(firstSentences("São R$ 12.500 no total. Fim.", 24)).toStrictEqual({
+      cut: true,
+      text: "São R$ 12.500 no total.",
+    });
+    expect(firstSentences("Um dois três", 7).text).toBe("Um dois");
     // An emoji the cut falls in is left out whole.
     expect(
       ["ab😀 cd", "abc😀 cd", "abcd😀"].map(

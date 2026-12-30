@@ -44,6 +44,7 @@ import {
 import type { Answer } from '../core/Questions'
 import { type Ending, saidAway, type OwnTexts, type ToolProposal } from '../core/Proposals'
 import { type Reading, Told, readBack } from '../core/Decision'
+import { movesApprovals } from '../core/Approvals'
 import { AgentReply, type AtWork, ReplyBook } from '../core/Replies'
 import { type Arrival, type FirstSetup, type Look, type OpeningStep, Picks, type ProfileChange, arrivalAfter, lacksFirstAgent, lookOf, openingKept, openingLeaves, partsOf, profileHas } from '../core/Preferences'
 import { ComputerBook, type ComputerChange } from '../core/Computers'
@@ -789,6 +790,9 @@ export class Store {
     if (this.history.gone(contentOf(e)) || (e.kind === 'agent' && this.onPostgres && revives(this.agent(e.agent.id), e.agent))) return
     this.skillBook.heard(e, e.kind === 'agent' ? this.agent(e.agent.id) : null)
     for (const shelf of this.sources) shelf.heard(e, e.kind === 'conversation' ? this.conversation(e.conversation.id) : null)
+    // Whether what waits can be approved is asked again, wherever it waits.
+    const moved = movesApprovals(e, e.kind === 'agent' ? this.agent(e.agent.id) : null, e.kind === 'conversation' ? this.conversation(e.conversation.id) : null) ? this.replyBook.waitingIn : []
+    for (const id of moved) void this.refreshReplies(id)
     switch (e.kind) {
       case 'message': {
         const m = e.message
@@ -838,7 +842,7 @@ export class Store {
           void this.loadOlder(e.conversation.id) // its messages went with it, and only the conversation comes back
         }
         // This comes with every message and every read: only a change in who answers is worth another read.
-        if (before?.answersLike(e.conversation) !== true && this._onScreen.includes(e.conversation.id)) void this.refreshReplies(e.conversation.id)
+        if (before?.answersLike(e.conversation) !== true && this._onScreen.includes(e.conversation.id) && !moved.includes(e.conversation.id)) void this.refreshReplies(e.conversation.id)
         if (before?.audienceLike(e.conversation) !== true) this.withdrawRoutines((r) => r.conversationId === e.conversation.id)
         break
       }
@@ -1669,11 +1673,12 @@ export class Store {
    * Approves or refuses what an agent proposed; `texts` are the words approved in place of the agent's, as the card
    * showed them. Returns the proposal as it ended, 'unconfirmed' when the server took it, or may have, but this phone
    * couldn't read how it ended (it is told once it is read: tellCleared), or null when there is nothing to say: it was
-   * already deciding it, or was signed out or lost the conversation meanwhile. Throws what the server refused.
+   * already deciding it, or it can't be approved any more, as its card says by now, or was signed out or lost the
+   * conversation meanwhile. Throws what the server refused.
    */
   async decideProposal(reply: AgentReply, approve: boolean, texts: OwnTexts | null = null): Promise<ToolProposal | 'unconfirmed' | null> {
     const p = reply.proposal
-    if (p === null || !p.decidable) return null
+    if (p === null || !p.decidable || (approve && this.replyBook.held(reply, this.paused) !== null)) return null
     const { visit } = this
     const left = (): boolean => visit !== this.visit || this.history.gone(reply.conversationId)
     try {

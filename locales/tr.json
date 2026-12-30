@@ -2430,6 +2430,8 @@
   "ui.calls.agentWorking": "Üzerinde çalışıyor",
   "ui.calls.callAgent": "Bu ajanla sesli konuş",
   "ui.calls.hangUp": "Aramayı bitir",
+  "ui.calls.overQuiet": "{minutes} dakika boyunca kimse konuşmadığı için arama sona erdi.",
+  "ui.calls.quiet": "{minutes} dakikadır kimse konuşmadı. Böyle devam ederse arama bir dakika içinde sona erecek.",
   "ui.calls.spoken": "Bir aramada söylendi",
   "ui.coach.agent": "ajan",
   "ui.coach.approvals": "Onaylar",

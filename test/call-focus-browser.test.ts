@@ -1,7 +1,9 @@
 // The bar of the call this person is in, laid out in a real browser and in the app itself
 // (test/fixtures/open-document.ts): in focus the name of the call is whole, clear of the buttons in the corner and, on a
-// Mac, of the window's own, and all of them can be pressed. In a conversation, out of focus, on a phone and with the
-// call expanded the name stays where it was. Nothing carries the call's sound here: it goes on connecting, or drops.
+// Mac, of the window's own, and all of them can be pressed. In a Mac's window zoomed in until the page is as narrow as a
+// phone, it is clear of the menu's button too, in focus or not. Otherwise, in a conversation, out of focus, on a phone
+// and with the call expanded the name stays where it was. Nothing carries the call's sound here: it goes on connecting,
+// or drops.
 // Playwright's Chromium when this machine has it, otherwise the Chrome installed; with neither, skipped.
 import { existsSync } from "node:fs";
 
@@ -26,6 +28,9 @@ const LONG = "relacionamento-com-os-clientes-de-atendimento-e-suporte-loja";
 // Focus has its corner from 761 on.
 const WIDTHS = [761, 900, 1280];
 const PHONES = [320, 390, 760];
+// A Mac's window is never under 900: zoomed in, its page is.
+const ZOOMED = [390, 720, 760];
+const MAC_WINDOW = 900;
 // The call's client gives up on a line that says nothing after 5 s, or after what is left of them.
 const GIVES_UP_MS = 4000;
 const launch = async (): Promise<Browser | undefined> => {
@@ -103,16 +108,42 @@ const focusOn = async (page: Page): Promise<void> => {
   await page.keyboard.press("ControlOrMeta+Shift+F");
   await settled(page.locator(".desk-corner"));
 };
+// Focus in a narrow page, or in a conversation, where the corner's two buttons aren't shown.
+const narrowFocusOn = async (page: Page): Promise<void> => {
+  await page.keyboard.press("ControlOrMeta+Shift+F");
+  await settled(page.locator(".app.is-focused"));
+};
+// The page of a Mac's window at a zoom that leaves it this wide: the window's own buttons don't grow with it, and take
+// less of it (Workspaces.tsx, and buttonsInPage in src/main/servers.ts).
+const zoomTo = async (page: Page, width: number): Promise<void> => {
+  await page.setViewportSize({ height: 800, width });
+  await page.evaluate((whole) => {
+    const part = window.innerWidth / whole;
+    document.documentElement.style.setProperty("--buttons-w", `${90 * part}px`);
+    Object.assign(
+      document.querySelector<HTMLElement>(".window-buttons")!.style,
+      {
+        height: `${14 * part}px`,
+        left: `${16 * part}px`,
+        top: `${30 - 7 * part}px`,
+        width: `${60 * part}px`,
+      }
+    );
+  }, MAC_WINDOW);
+};
 const inCorner = (page: Page, name: string): Locator =>
   page.locator(".desk-corner").getByRole("button", { name: L(name) });
 
-// What is wrong at each width with the name of the call, its light, and the buttons beside it: something over them,
-// looked for all over the name and across each button, or no room.
+// What is wrong at each width with the name of the call, its light, and the buttons beside it, the corner's and the
+// menu's among them: something over them, looked for all over the name and across each button, or no room.
 const wrong = async (page: Page, widths = WIDTHS): Promise<string[]> => {
   const found: string[] = [];
   for (const width of widths) {
     // oxlint-disable-next-line no-await-in-loop -- one width at a time
     await page.setViewportSize({ height: 800, width });
+    // The sidebar goes away at the first narrow one.
+    // oxlint-disable-next-line no-await-in-loop -- one width at a time
+    await untilStill(page);
     found.push(
       // oxlint-disable-next-line no-await-in-loop -- one width at a time
       ...(await page.evaluate(() => {
@@ -132,7 +163,9 @@ const wrong = async (page: Page, widths = WIDTHS): Promise<string[]> => {
                 all || Math.abs(x - across) < 1 || Math.abs(y - down) < 1;
               const met = isLooked ? document.elementFromPoint(x, y) : part;
               if (!part.contains(met)) {
-                const over = met?.closest(".desk-corner, .window-buttons");
+                const over = met?.closest(
+                  ".desk-corner, .mobile-nav, .window-buttons"
+                );
                 said.add(`${over?.className ?? "something else"} over ${what}`);
               }
             }
@@ -145,10 +178,16 @@ const wrong = async (page: Page, widths = WIDTHS): Promise<string[]> => {
           true
         );
         look(bar.querySelector(".call-stage__live")!, "its light", false);
-        const corner = document.querySelector(".desk-corner");
-        for (const one of [bar, corner].flatMap((part) => [
+        // A narrow page shows the menu's button, and none of the corner's.
+        const isNarrow = window.innerWidth <= 760;
+        const corner = isNarrow ? null : document.querySelector(".desk-corner");
+        const buttons = [bar, corner].flatMap((part) => [
           ...(part?.querySelectorAll("button:not(.call-stage__name)") ?? []),
-        ])) {
+        ]);
+        if (isNarrow) {
+          buttons.push(document.querySelector(".mobile-nav")!);
+        }
+        for (const one of buttons) {
           look(one, one.ariaLabel ?? one.textContent, false);
         }
         // Lower than the bar, it would be over the people in the call.
@@ -288,22 +327,25 @@ describe.skipIf(!browser)("the name of a call in focus", () => {
   });
 
   it.each(["in a browser", "on a Mac"])(
-    "starts where it did with the call expanded, in a conversation, on a phone and out of focus, %s",
+    "starts where it did with the call expanded, in a conversation and out of focus, and in a narrow page after the menu's button, %s",
     async (where) => {
       const isMac = where === "on a Mac";
       const start = isMac ? 96 : 20;
+      const afterMenu = isMac ? 134 : 52;
       await visit({ at: "board" }, async (page) => {
         if (isMac) {
           await onMac(page);
         }
         await expect(
           starts(page, [...WIDTHS, ...PHONES])
-        ).resolves.toStrictEqual([20, 20, 20, 52, 52, 52]);
+        ).resolves.toStrictEqual([20, 20, 20, afterMenu, afterMenu, afterMenu]);
         await page.setViewportSize({ height: 800, width: 1280 });
         await focusOn(page);
-        await expect(starts(page, PHONES)).resolves.toStrictEqual(
-          isMac ? [88, 88, 88] : [52, 52, 52]
-        );
+        await expect(starts(page, PHONES)).resolves.toStrictEqual([
+          afterMenu,
+          afterMenu,
+          afterMenu,
+        ]);
         await page
           .locator(".call-stage")
           .getByRole("button", { name: L("ui.calls.expand") })
@@ -325,4 +367,98 @@ describe.skipIf(!browser)("the name of a call in focus", () => {
       });
     }
   );
+});
+
+describe.skipIf(!browser)("the name of a call beside the menu's button", () => {
+  it.each([...PAGES, ["a conversation", "c/room"]] as const)(
+    "is whole on a Mac, in focus and out of it, on %s",
+    async (_, at) => {
+      await visit({ at }, async (page) => {
+        await onMac(page);
+        await expect(wrong(page, ZOOMED)).resolves.toStrictEqual([]);
+        await narrowFocusOn(page);
+        await expect(wrong(page, ZOOMED)).resolves.toStrictEqual([]);
+      });
+    }
+  );
+
+  it("is whole on a Mac at the zoom that makes the page narrow, the call expanded too", async () => {
+    await visit({ at: "board" }, async (page) => {
+      await onMac(page);
+      const look = async (): Promise<string[]> => {
+        const found: string[] = [];
+        for (const width of ZOOMED) {
+          // oxlint-disable-next-line no-await-in-loop -- one width at a time
+          await zoomTo(page, width);
+          // oxlint-disable-next-line no-await-in-loop -- one width at a time
+          found.push(...(await wrong(page, [width])));
+        }
+        return found;
+      };
+      await zoomTo(page, 720);
+      const menu = await page.locator(".mobile-nav").boundingBox();
+      expect(menu?.x).toBe(72);
+      await expect(starts(page, [720])).resolves.toStrictEqual([116]);
+      await expect(look()).resolves.toStrictEqual([]);
+      await narrowFocusOn(page);
+      await expect(look()).resolves.toStrictEqual([]);
+      await page
+        .locator(".call-stage")
+        .getByRole("button", { name: L("ui.calls.expand") })
+        .click();
+      await page.locator(".call-stage.is-wide").waitFor();
+      await expect(look()).resolves.toStrictEqual([]);
+    });
+  });
+
+  it("is cut on a Mac only for want of room, with a long one and the words beside it", async () => {
+    for (const lang of ["en", "pt"]) {
+      for (const dropped of [false, true]) {
+        // oxlint-disable-next-line no-await-in-loop -- one page at a time
+        await visit(
+          { at: "board", call: LONG, dropped, lang },
+          async (page) => {
+            await onMac(page);
+            // The rest goes to other lines, all of it in the page.
+            await expect(wrong(page, [390])).resolves.toStrictEqual([
+              "not all of the name",
+            ]);
+            await expect(wrong(page, [760])).resolves.toStrictEqual([]);
+          }
+        );
+      }
+    }
+  });
+
+  it("is whole on a Mac beside the button, which opens the menu, in focus and out of it", async () => {
+    await visit({ at: "board" }, async (page) => {
+      await onMac(page);
+      await zoomTo(page, 720);
+      const opens = async (): Promise<void> => {
+        await page
+          .getByRole("button", { name: L("ui.app.openTheMenu") })
+          .click();
+        await page.locator(".app.is-nav-open").waitFor();
+        await page
+          .locator(".nav-shade")
+          .click({ position: { x: 700, y: 400 } });
+        await page.locator(".app:not(.is-nav-open)").waitFor();
+        await expect(wrong(page, [720])).resolves.toStrictEqual([]);
+      };
+      await opens();
+      await narrowFocusOn(page);
+      await opens();
+    });
+  });
+
+  it("has no room left for it in the first setup, which has no menu", async () => {
+    await visit({ at: "board" }, async (page) => {
+      await onMac(page);
+      // The same call, in the page of the first setup (App.tsx).
+      await page.locator(".main").evaluate((main) => {
+        main.classList.replace("main", "setup-page");
+      });
+      await expect(starts(page, PHONES)).resolves.toStrictEqual([12, 12, 12]);
+    });
+  });
 });

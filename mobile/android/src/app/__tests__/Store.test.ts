@@ -3034,6 +3034,93 @@ describe('what an agent proposes', () => {
     expect(await going).toBeNull()
   })
 
+  describe('and can only be refused for now', () => {
+    const held = (id: string): Json => ({ ...(proposing(id) as object), approvalUnavailable: true })
+    const why = (): (string | null)[] => store.proposals().map((r) => r.held(store.paused))
+    const channel = (more: Record<string, Json> = {}): Json => ({ type: 'conversation', conversation: { id: 'c', kind: 'channel', name: 'team', members: ['a'], ...more } })
+
+    test.each<[string, Json]>([
+      ['someone’s role', { type: 'people', people: [{ id: 'me', name: 'Me', role: 'member' }] }],
+      ['a service', { type: 'connections' }],
+      ['a computer', { type: 'agent_computers' }],
+      ['a folder', { type: 'docs' }],
+      ['what an agent may do', { type: 'agent', agent: { id: 'a', name: 'Ana', wiki: 'none' } }],
+      ['who answers in the channel', channel({ answers: 'auto' })],
+    ])('is read again, away from its conversation, when %s changes, and is free again the same way', async (_, event) => {
+      server.replies = [held('p1')]
+      await news(event)
+      await settled()
+      expect(asked('agentReplies')).toHaveLength(2) // the first is the opening's
+      expect([waits(), why()]).toEqual([['p1'], ['changed']])
+
+      server.replies = [proposing('p1')]
+      await news({ type: 'connections' })
+      await settled()
+      expect(why()).toEqual([null])
+    })
+
+    test('is read once more for all the news that comes while it is being read, on screen or not', async () => {
+      store.opened('c')
+      await settled()
+      server.calls = []
+      const others = line.call
+      let answer = (): void => {}
+      line.call = (method, params) => {
+        const list = others(method, params)
+        return method === 'agentReplies' ? new Promise((resolve) => { answer = () => resolve(list) }) : list
+      }
+      await news(channel({ answers: 'auto' }))
+      for (let i = 0; i < 20; i++) await news({ type: i % 2 === 0 ? 'docs' : 'connections' })
+      expect(asked('agentReplies')).toHaveLength(1)
+      answer()
+      await settled()
+      answer()
+      await settled()
+      expect(asked('agentReplies')).toHaveLength(2)
+    })
+
+    test('is read once for a change of who answers in the conversation on screen', async () => {
+      store.opened('c')
+      await settled()
+      server.calls = []
+      await news(channel({ answers: 'auto' }))
+      await settled()
+      expect(asked('agentReplies')).toEqual([{ conversationId: 'c' }])
+    })
+
+    test('asks nothing while nothing waits, nor for a message there', async () => {
+      server.calls = []
+      await news(channel({ unread: 2 }))
+      await news({ type: 'agent_replies', conversationId: 'c', replies: [proposing('p1', 'refused')] })
+      await news({ type: 'connections' })
+      await settled()
+      expect(asked('agentReplies')).toEqual([])
+    })
+
+    test('is not approved from a card of before, and is refused from it', async () => {
+      const [before] = store.proposals()
+      await news({ type: 'agent_replies', conversationId: 'c', replies: [held('p2'), held('p1')] })
+      expect(await store.decideProposal(before!, true, { text: 'mine' })).toBeNull()
+      expect(asked('decideApproval')).toEqual([])
+      expect(waits()).toEqual(['p1', 'p2'])
+      await store.decideProposal(before!, false)
+      expect(asked('decideApproval')).toEqual([{ id: 'p1', decision: 'refused' }])
+    })
+
+    test('while agents are paused, and is free once they are back, with nothing asked of the server', async () => {
+      server.calls = []
+      await news({ type: 'agents_paused', paused: true })
+      expect(why()).toEqual(['paused', 'paused'])
+      const [p1] = store.proposals()
+      expect(await store.decideProposal(p1!, true)).toBeNull()
+      expect(asked('decideApproval')).toEqual([])
+      await news({ type: 'agents_paused', paused: false })
+      expect(why()).toEqual([null, null])
+      expect(asked('agentReplies')).toEqual([])
+      expect(await store.decideProposal(p1!, true)).toMatchObject({ status: 'done' })
+    })
+  })
+
   test('waits for nobody on a server that takes no decision', async () => {
     server.methods = ['agentReplies']
     await live()
