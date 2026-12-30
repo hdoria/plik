@@ -91,7 +91,7 @@ export class LostPictures<P> {
     }
   }
 
-  /** The app is out of sight, or this server was left: nothing is asked for until `back`. */
+  /** The app is out of sight, or this server was left: what was lost isn't asked for until `back`. */
   pause(): void {
     this.paused = true
     this.cut()
