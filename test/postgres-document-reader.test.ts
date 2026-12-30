@@ -10,6 +10,7 @@ import { mayRead, OPENING_ROOM } from '../src/server/opening-room'
 import { turns } from '../src/server/opening-turns'
 import type { DestinationRules } from '../src/shared/destinations'
 import { ANY_DESTINATION } from '../src/shared/destinations'
+import { keptAt, longAt } from './helpers/cuts'
 import { testDir } from './helpers/temp'
 import { oversizedWordFile, wordArchive, wordFile } from './helpers/word-file'
 
@@ -252,4 +253,24 @@ test('keeps no more of an answer than a reading may have', async () => {
   expect(page).toStrictEqual({ title: 'a'.repeat(1000), text: 'b'.repeat(500_000) })
   const text = await documentReader(answering("'b'.repeat(2_000_000)"))('example.pdf', bytes)
   expect(text).toHaveLength(500_000)
+})
+
+// Only the ends: a difference between texts this long takes long to show.
+const ends = (texts: (string | undefined)[]) => texts.map((text) => ({ end: text?.slice(-3), length: text?.length }))
+
+test.each([
+  { most: 1000, part: 'title' },
+  { most: 500_000, part: 'text' }
+] as const)('cuts the $part of a page between characters', async ({ most, part }) => {
+  const pages = await Promise.all(
+    longAt(most).map(async (said) => await replying({ title: 'Example', text: 'Body', [part]: said })('https://example.com/', ANY_DESTINATION))
+  )
+  const kept = pages.map((page) => (page && 'text' in page ? page[part] : undefined))
+  expect(ends(kept)).toStrictEqual(ends(keptAt(most)))
+})
+
+test('cuts the text of a file between characters', async () => {
+  const most = 500_000
+  const kept = await Promise.all(longAt(most).map(async (said) => await documentReader(answering(JSON.stringify(said)))('example.pdf', bytes)))
+  expect(ends(kept)).toStrictEqual(ends(keptAt(most)))
 })

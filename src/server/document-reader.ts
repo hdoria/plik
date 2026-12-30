@@ -9,6 +9,7 @@ import type { Reach } from '../core/postgres/page-reach'
 import { ReadersBusy } from '../core/postgres/readers-busy'
 import { Refusal } from '../core/postgres/refusal'
 import type { LinkRead } from '../core/postgres/wiki-sources'
+import { cut } from '../shared/cut'
 import type { DestinationRules } from '../shared/destinations'
 import { L } from '../shared/lang'
 import type { Give, Turns } from './opening-turns'
@@ -457,7 +458,7 @@ export function documentReader(entry?: string | URL, timeout?: number) {
   // `signal`: aborted when nobody waits for the file any more. It leaves the line, or its reader ends, and it has no words.
   return async (name: string, data: Buffer, signal?: AbortSignal, zipAttachment = false): Promise<string> => {
     const text = await read({ name, data, ...(zipAttachment ? { zipAttachment } : {}) }, signal)
-    return typeof text === 'string' ? text.slice(0, MOST.text) : ''
+    return typeof text === 'string' ? cut(text, MOST.text).text : ''
   }
 }
 
@@ -477,7 +478,7 @@ export function linkReader(entry?: string | URL, timeout?: number) {
     // A page whose way can't be told is not a page: nobody could say whether the team still allows it.
     const led = 'led' in page ? page.led : []
     return typeof title === 'string' && typeof text === 'string' && isWay(led)
-      ? { title: title.slice(0, MOST.title), text: text.slice(0, MOST.text), ...(led.length > 0 ? { led } : {}) }
+      ? { title: cut(title, MOST.title).text, text: cut(text, MOST.text).text, ...(led.length > 0 ? { led } : {}) }
       : undefined
   }
 }
