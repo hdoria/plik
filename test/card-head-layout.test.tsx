@@ -400,7 +400,7 @@ const choiceOf = async (
 };
 
 describe.skipIf(!browser)("the box to choose from at the top of a card", () => {
-  // At 320 the two don't fit as they are. There a button goes under the title, and the box gets narrower instead.
+  // At 320 the two don't fit as they are. A button may go under the title there. The box never does: both get narrower.
   it.each(
     LANGS.flatMap((lang) => SCREENS.map((screen) => [lang, screen] as const))
   )("stays beside the title, in %s at %i", async (lang, screen) => {

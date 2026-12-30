@@ -469,7 +469,7 @@ const reasons = (): Record<string, ReactNode> => {
   return {
     "a field to put right": field,
     "a long reason": long,
-    "a new agent": (
+    "an agent that wasn't created": (
       <span className="field__error" role="alert">
         {REASON}
       </span>
@@ -546,11 +546,13 @@ describe.skipIf(!browser)("why an agent wasn't saved, over its face", () => {
         ?.locator(":is(.save-state, .field__error)")
         .evaluateAll((all) =>
           all.map((why) => {
-            // Whatever the notation of the color, a canvas says how much of what is behind it shows.
+            // Whatever the notation of the color, a canvas says how much of what is behind it shows. One it can't read
+            // leaves it as it was, with nothing on it.
             const paper = document.createElement("canvas").getContext("2d");
             if (!paper) {
               throw new Error("no canvas");
             }
+            paper.fillStyle = "transparent";
             paper.fillStyle = getComputedStyle(why).backgroundColor;
             paper.fillRect(0, 0, 1, 1);
             return paper.getImageData(0, 0, 1, 1).data[3] === 255;
