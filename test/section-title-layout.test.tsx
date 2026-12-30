@@ -24,7 +24,15 @@ Object.assign(globalThis, {
 });
 const { Section } = await import("../src/renderer/src/components/Pages");
 
-const css = ["styles", "skins", "desktop", "rail", "leve", "completo"]
+const css = [
+  "styles",
+  "skins",
+  "desktop",
+  "rail",
+  "leve",
+  "completo",
+  "postgres-agents",
+]
   .map((name) =>
     readFileSync(
       new URL(`../src/renderer/src/${name}.css`, import.meta.url),
@@ -64,8 +72,8 @@ interface Shown {
   title: string;
 }
 
-// The sections, one below the other, in a page of the app. Every letter is as wide as the next, so that the fonts of
-// the machine decide nothing.
+// The sections, one below the other, in what an agent's page has around them. Every letter is as wide as the next, with
+// room between them, so that the longest word is longer than a phone's line in the fonts of any machine.
 const open = async (
   screen: number,
   sections: readonly Shown[]
@@ -77,21 +85,25 @@ const open = async (
     throw new Error("no browser");
   }
   await view.setContent(`<!doctype html><html data-skin="plik"><style>${css}
-    * { font-family: monospace !important; animation: none !important }</style>
+    * { font-family: monospace !important; letter-spacing: 1px !important; animation: none !important }</style>
     ${renderToStaticMarkup(
       <div className="page-body">
-        <div className="agent-sections">
-          {sections.map(({ aside, title }) => (
-            <Section
-              aside={aside}
-              help={L("ui.postgresAgents.instructionsHint")}
-              key={title}
-              title={title}
-            >
-              <div className="lrow">{title}</div>
-              <div className="lrow">{title}</div>
-            </Section>
-          ))}
+        <div className="agent-page">
+          <fieldset className="member-lock">
+            <div className="agent-sections">
+              {sections.map(({ aside, title }) => (
+                <Section
+                  aside={aside}
+                  help={L("ui.postgresAgents.instructionsHint")}
+                  key={title}
+                  title={title}
+                >
+                  <div className="lrow">{SHORT}</div>
+                  <div className="lrow">{SHORT}</div>
+                </Section>
+              ))}
+            </div>
+          </fieldset>
         </div>
       </div>
     )}</html>`);
