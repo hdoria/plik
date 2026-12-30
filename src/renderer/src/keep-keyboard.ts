@@ -5,6 +5,7 @@ import type { RefObject } from "react";
 import { flushSync } from "react-dom";
 
 import { touchScreen } from "./touch-screen";
+import { nearestTo } from "./use-row-focus";
 
 // What asked for the change, when it was a click: `detail` is 0 for one made with
 // the keyboard.
@@ -12,23 +13,29 @@ export interface Click {
   detail: number;
 }
 
-// Where nothing in particular came in its place: Tab goes on from the page, and
-// Enter presses nothing there.
+// Takes the keyboard to what isn't there to be pressed: Tab goes on from it, and
+// Enter does nothing there.
+const land = (el: HTMLElement, options?: FocusOptions): void => {
+  // Only now: what always takes the focus takes it at every click.
+  if (!el.hasAttribute("tabindex")) {
+    el.tabIndex = -1;
+    el.addEventListener(
+      "blur",
+      () => {
+        el.removeAttribute("tabindex");
+      },
+      { once: true }
+    );
+  }
+  el.focus(options);
+};
+
+// Where nothing in particular came in its place.
 export const focusPage = (): void => {
   const page = document.querySelector("main");
-  if (page === null) {
-    return;
+  if (page !== null) {
+    land(page, { preventScroll: true });
   }
-  // Only now: a page that always takes the focus takes it at every click.
-  page.tabIndex = -1;
-  page.addEventListener(
-    "blur",
-    () => {
-      page.removeAttribute("tabindex");
-    },
-    { once: true }
-  );
-  page.focus({ preventScroll: true });
 };
 
 // In a narrow window the sidebar is a drawer (styles.css), and closed it waits beside
@@ -127,12 +134,13 @@ const focusConversation = (): void => {
   }
 };
 
+// `here`: what the keyboard was on, if it goes with what closes.
 const closeFrom = (
   here: HTMLElement | undefined,
   close: () => void,
   goOn: () => void
 ): void => {
-  if (here?.matches(BESIDE) !== true) {
+  if (here === undefined) {
     close();
     return;
   }
@@ -144,13 +152,16 @@ const closeFrom = (
   }
 };
 
+const ifBeside = (here: HTMLElement | undefined): HTMLElement | undefined =>
+  here?.matches(BESIDE) === true ? here : undefined;
+
 // It has no click of its own, and is always the keyboard's.
 const ESC: Click = { detail: 0 };
 
 // What is beside a conversation closes, with Esc or with a `click`. The keyboard that was
 // in there goes on from the conversation.
 export const closeBeside = (close: () => void, click = ESC): void => {
-  closeFrom(underKeyboard(click), close, focusConversation);
+  closeFrom(ifBeside(underKeyboard(click)), close, focusConversation);
 };
 
 // The same, once the server answers. Whoever is writing in there by then doesn't go on in
@@ -158,5 +169,57 @@ export const closeBeside = (close: () => void, click = ESC): void => {
 export const closeBesideLater = (close: () => void): void => {
   const here = underKeyboard();
   const isWriting = here?.matches("input, textarea") === true;
-  closeFrom(here, close, isWriting ? focusPage : focusConversation);
+  closeFrom(ifBeside(here), close, isWriting ? focusPage : focusConversation);
+};
+
+// What an agent proposed, each on a card (PostgresToolApprovals.tsx), and where a card
+// says what it is: its title or, while its words are being changed, their fields.
+const PROPOSAL = "[data-proposal]";
+const PROPOSED = ".approval__title, .proposal-editor";
+
+// What stands, once a card closes, where the first part of the page that went with it
+// was: the name of the next section, or the word that nothing waits. Asked before.
+const placeAfter = (card: HTMLElement): (() => HTMLElement | undefined) => {
+  const page = card.closest(".page-body");
+  const parts = (): Element[] => [...(page?.children ?? [])];
+  const before = parts();
+  return () => {
+    const at = before.findIndex((part) => !part.isConnected);
+    // The last one, when that was the end of the page.
+    const place = parts()
+      .slice(0, at + 1)
+      .at(-1);
+    return place instanceof HTMLElement ? place : undefined;
+  };
+};
+
+// One of those cards closes with a `click` on its X. The keyboard goes on from the title
+// of the card that comes up to its place or, after the last one, of the one before it:
+// never from an X, where the next Enter would close another. With no card left, from the
+// field in a conversation, and in "For you" from where the card was.
+export const closeProposal = (
+  id: string,
+  close: () => void,
+  click: Click
+): void => {
+  const cards = [...document.querySelectorAll<HTMLElement>(PROPOSAL)];
+  const card = cards.find(({ dataset }) => dataset.proposal === id);
+  if (card === undefined) {
+    close();
+    return;
+  }
+  const place = placeAfter(card);
+  closeFrom(underKeyboard(click), close, () => {
+    // Another may go along with it.
+    const next = nearestTo(card, cards).find((one) => one.isConnected);
+    const title = next?.querySelector<HTMLElement>(PROPOSED);
+    const there = place();
+    if (title) {
+      land(title);
+    } else if (there) {
+      land(there, { preventScroll: true });
+    } else {
+      focusConversation();
+    }
+  });
 };
