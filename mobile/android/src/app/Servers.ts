@@ -51,6 +51,16 @@ export class HomeUnreachable extends Error {
 
 const LIST = 'servers.list';
 
+function recordsIn(text: string | null): unknown[] | null {
+  if (text === null) return [];
+  try {
+    const parsed: unknown = JSON.parse(text);
+    return Array.isArray(parsed) ? parsed as unknown[] : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * The servers, kept on this phone: the list in AsyncStorage (left out of backups), each token sealed
  * in the Keystore (this device only, never in a backup). (Servers.swift)
@@ -81,21 +91,17 @@ export class Servers {
     try {
       const text = await AsyncStorage.getItem(LIST);
       servers.snapshot = text;
-      try {
-        const readable: Server[] = [];
-        const parsed: unknown = text === null ? [] : JSON.parse(text);
-        if (Array.isArray(parsed)) {
-          for (const record of parsed as unknown[]) {
-            const server = Server.decode(record);
-            if (server && Secrets.get(server.id)) readable.push(server);
-            else servers.hidden.push(record);
-          }
-          servers._list = readable;
-        } else {
-          servers.damaged = true;
-        }
-      } catch {
+      const parsed = recordsIn(text);
+      if (parsed === null) {
         servers.damaged = true;
+      } else {
+        const readable: Server[] = [];
+        for (const record of parsed) {
+          const server = Server.decode(record);
+          if (server && Secrets.get(server.id)) readable.push(server);
+          else servers.hidden.push(record);
+        }
+        servers._list = readable;
       }
     } catch {}
     await loadBrands(servers._list.map((s) => s.id));
@@ -156,7 +162,12 @@ export class Servers {
    * A key for a server, kept. A computer at home is known by its certificate too: when its address
    * changed, the QR read again updates the one here instead of adding a second.
    */
-  keep(origin: string, key: string, pin: string | null = null): Server {
+  async keep(origin: string, key: string, pin: string | null = null): Promise<Server> {
+    let earlier: Promise<void>;
+    do {
+      earlier = this.writes;
+      await earlier;
+    } while (earlier !== this.writes);
     const originText = String(origin);
     const saved = this.saved();
     const known = saved.find((s) => sameURI(s.origin, originText))
@@ -174,8 +185,9 @@ export class Servers {
   }
 
   private saved(): Server[] {
-    const hidden = this.retained(this.list).map(Server.decode).filter((s): s is Server => s !== null);
-    return [...this.list, ...hidden];
+    const ids = new Set(this.list.map((server) => server.id));
+    const stored = (recordsIn(this.snapshot ?? null) ?? []).map(Server.decode);
+    return [...this.list, ...stored.filter((s): s is Server => s !== null && !ids.has(s.id))];
   }
 
   /** The directory knows no account already on this phone. Never change one of its keys. */
@@ -216,7 +228,7 @@ export class Servers {
       this.list = next;
       return true;
     } finally {
-      if (!kept) Secrets.delete(server.id);
+      if (!kept) await Secrets.delete(server.id);
     }
   }
 
@@ -227,7 +239,9 @@ export class Servers {
   /** Forgetting one: its token, and its page's cookies (WebView). */
   forget(server: Server): void {
     eraseOffline(server.id);
-    Secrets.delete(server.id);
+    const deleting = Secrets.delete(server.id);
+    // A new pairing may now reuse this id. Wait for the old key's deletion before saving its replacement.
+    this.writes = this.writes.then(() => deleting);
     try {
       Servers.forgetPage(server);
     } catch {}

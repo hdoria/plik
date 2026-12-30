@@ -39,7 +39,24 @@ struct ServerIndexTests {
         defaults.removeObject(forKey: "servers")
         #expect(!partial.write([east, north]))
         #expect(partial.accounts(including: [east, north]) == [east, north, west])
-        #expect(partial.accounts(including: [west, north]) == [west, north])
+        #expect(partial.accounts(including: [west, north]) == [west, north, east])
+    }
+
+    @Test("a failed removal leaves the saved id available for re-pairing")
+    func reusesIdAfterFailedRemoval() throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let west = Space(id: "west"), east = Space(id: "east")
+        let index = ServerIndex<Space>(defaults: defaults, readable: { _ in true })
+        #expect(index.write([west, east]))
+
+        // The stored records are still present, but another writer changed the snapshot.
+        let stored = Data(#"[{ "id": "west" }, { "id": "east" }]"#.utf8)
+        defaults.set(stored, forKey: "servers")
+        #expect(!index.write([east]))
+        #expect(index.accounts(including: [east]) == [east, west])
+        #expect(defaults.data(forKey: "servers") == stored)
     }
 
     @Test("keeps a copy of damaged data while saving usable records")

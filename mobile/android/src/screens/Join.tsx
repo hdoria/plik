@@ -70,7 +70,7 @@ export function InviteSheet({ pairing, servers, joined, onDismiss }: { pairing: 
     const came = await coming
     if (came === null) return
     try {
-      const s = servers.keep(pairing.origin, came.key)
+      const s = await servers.keep(pairing.origin, came.key)
       if (came.joined) await OnboardingMemo.joined(s, about)
       onDismiss()
       joined(s)

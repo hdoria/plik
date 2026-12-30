@@ -19,8 +19,8 @@ export const Secrets = {
     }
   },
 
-  delete(id: string): void {
-    void SecureStore.deleteItemAsync(key(id), OPTIONS).catch(() => {});
+  delete(id: string): Promise<void> {
+    return SecureStore.deleteItemAsync(key(id), OPTIONS).catch(() => {});
   },
 };
 

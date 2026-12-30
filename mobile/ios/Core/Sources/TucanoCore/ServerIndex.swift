@@ -37,9 +37,10 @@ public final class ServerIndex<Record: Codable & Identifiable> {
         }
     }
 
-    /// Current accounts may include a pairing whose last write failed.
+    /// Use the current records first and keep ids from the last save until a removal is persisted.
     public func accounts(including current: [Record]) -> [Record] {
-        current + retained(excluding: current)
+        let ids = Set(current.map(\.id))
+        return current + (list + hidden).filter { !ids.contains($0.id) }
     }
 
     private func retained(excluding current: [Record]) -> [Record] {

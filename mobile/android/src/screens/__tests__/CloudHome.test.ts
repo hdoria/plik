@@ -1,4 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import * as SecureStore from "expo-secure-store";
 import { createElement } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
@@ -273,7 +274,7 @@ it("keeps partial records while adding a space, and recovers a readable account 
 it("can pair again with the space that lost its key", async () => {
   storage.set(index, prior);
   const servers = await Servers.load();
-  const repaired = servers.keep(west.origin, first);
+  const repaired = await servers.keep(west.origin, first);
   expect(repaired.id).toBe(oldAccount.id);
   expect(await servers.addSpace(east, second)).toBe(true);
   const restored = await Servers.load();
@@ -290,7 +291,7 @@ it("does not duplicate a restored account if its first write failed", async () =
   const write = vi
     .spyOn(AsyncStorage, "setItem")
     .mockRejectedValueOnce(new Error("full"));
-  const repaired = servers.keep(west.origin, first);
+  const repaired = await servers.keep(west.origin, first);
   expect(repaired.id).toBe(oldAccount.id);
   expect(await servers.addSpace(east, second)).toBe(true);
   expect(write.mock.calls.filter(([key]) => key === index)).toHaveLength(2);
@@ -298,6 +299,41 @@ it("does not duplicate a restored account if its first write failed", async () =
     west.origin,
     east.origin,
   ]);
+});
+
+it("re-pairs with the original id when forgetting and saving both fail", async () => {
+  storage.set(index, prior);
+  vault.set("server-token.existing", first);
+  const servers = await Servers.load();
+  const original = servers.at(west.origin);
+  if (!original) throw new Error("missing space");
+  const setItem = AsyncStorage.setItem;
+  const write = vi.spyOn(AsyncStorage, "setItem").mockImplementation(
+    (key, value) =>
+      key === index ? Promise.reject(new Error("full")) : setItem(key, value)
+  );
+  let finishDeletion = () => {};
+  const pendingDeletion = new Promise<void>((resolve) => {
+    finishDeletion = resolve;
+  });
+  vi.spyOn(SecureStore, "deleteItemAsync").mockImplementationOnce(async (key) => {
+    await pendingDeletion;
+    vault.delete(key);
+  });
+
+  servers.forget(original);
+  const rePair = servers.keep(west.origin, second);
+  expect(vault.get("server-token.existing")).toBe(first);
+  finishDeletion();
+  const repaired = await rePair;
+  expect(repaired.id).toBe(original.id);
+  await vi.waitFor(() =>
+    expect(write.mock.calls.filter(([key]) => key === index)).toHaveLength(2)
+  );
+  expect(storage.get(index)).toBe(prior);
+  const reopened = await Servers.load();
+  expect(reopened.at(west.origin)?.id).toBe(original.id);
+  expect(reopened.token(repaired)).toBe(second);
 });
 
 it.each(["broken", "{}"])(
