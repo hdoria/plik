@@ -43,6 +43,8 @@ A board that still shows the deleted channel may clear its destination automatic
 
 The board follows the person's own requests in DMs and channels. A card opens the conversation and the thread of the reply. A reload includes pending work, open questions and approval requests even when newer messages filled the first page. Only requests the caller can still read and agents they can still see get cards. Finished work in the current message window stays under Done for the day. Under Needs you, the card that has waited longest is first, counted from the end of the answer that asks. One that comes while the page is open goes below the ones already there. Stopping a reply keeps the request in the chat. The provider may still charge for a call it already received.
 
+The card under the mouse, or the one that has the keyboard, stays where it is on the screen when a lane above it changes its height, or when what stopped comes or goes over the columns ([use-still-board.ts](../src/renderer/src/use-still-board.ts)). What stopped has only the room of the titles until the person goes to it. The board goes back once they leave the cards, or after a minute with no mouse and no key. In its own column, a new card above still takes it down.
+
 ## Whose list it is
 
 - A list belongs to its person alone. Every read and write names the caller as the owner. The owner of the installation and the admins read and change only their own to-dos, like everyone else.
