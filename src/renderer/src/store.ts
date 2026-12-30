@@ -857,7 +857,12 @@ export function useWholeSteps(ids: string[], on: boolean): { failed: boolean; re
     setFailed(false)
     loadSteps(key.split(',')).catch(() => setFailed(true))
   }, [on, key, tries])
-  return { failed, retry: () => setTries((n) => n + 1) }
+  // Said at the press, as a failure can come back before the effect above is seen.
+  const retry = (): void => {
+    setFailed(false)
+    setTries((n) => n + 1)
+  }
+  return { failed, retry }
 }
 
 // ---------- streaming ----------
