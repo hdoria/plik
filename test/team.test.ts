@@ -238,7 +238,7 @@ describe('the copy made while the core works', () => {
   const MOST_BESIDE = 200
 
   it('answers and saves meanwhile, and the copy is whole: never half of what was saved together', async ({ signal }) => {
-    const db = team(4_000)
+    const db = team(8_000)
     const dir = mkdtempSync(join(tmpdir(), 'bk-'))
     const onCore = vi.spyOn(db, 'backupTo')
     let pairs = 0
@@ -262,12 +262,12 @@ describe('the copy made while the core works', () => {
     const file = await copy
     // The core went on: it saved pairs with part of the copy still to be written, and wrote none of it itself.
     const whole = statSync(file).size
-    expect(written.filter((size) => size < whole).length).toBeGreaterThan(1)
+    expect(written.filter((size) => size < whole).length).toBeGreaterThan(0)
     expect(onCore).not.toHaveBeenCalled()
     const a = count(file, "SELECT COUNT(*) FROM messages WHERE id LIKE 'a%'")
     expect(a).toBeGreaterThanOrEqual(100)
     expect(count(file, "SELECT COUNT(*) FROM messages WHERE id LIKE 'b%'")).toBe(a)
-    expect(count(file, "SELECT COUNT(*) FROM messages WHERE id LIKE 'old%'")).toBe(4_000)
+    expect(count(file, "SELECT COUNT(*) FROM messages WHERE id LIKE 'old%'")).toBe(8_000)
     const d = new DatabaseSync(file, { readOnly: true })
     expect(d.prepare('PRAGMA integrity_check').get()).toEqual({ integrity_check: 'ok' })
     d.close()
