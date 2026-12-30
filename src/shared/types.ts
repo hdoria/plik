@@ -1017,8 +1017,9 @@ export interface Settings {
 }
 
 // Which chirp a notification plays: a knock when an agent needs me, two notes when the work
-// is done, none when I turned the sounds off. The system's own notification is always silent,
-// so this is the only sound the app makes.
+// is done, none when I turned the sounds off. The system's own notification is silent then,
+// so this is the only sound the app makes. One that a server tells while its page isn't in use
+// (docs/postgres-push.md) has the system's sound instead, and never this.
 export function chirpOf(kind: 'approval' | 'question' | 'done' | undefined, sounds: boolean | undefined): 'chama' | 'pronto' | null {
   if (sounds === false) return null
   return kind === 'approval' || kind === 'question' ? 'chama' : 'pronto'

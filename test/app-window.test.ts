@@ -158,6 +158,9 @@ vi.mock(import("electron"), () => {
           title,
         });
       }
+      close(): void {
+        this.#heard.clear();
+      }
       on(event: string, listener: (said: object) => void): void {
         this.#heard.set(event, listener);
       }
