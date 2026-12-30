@@ -490,6 +490,7 @@ const about = (
 test("the team's history says whose limit changed", async () => {
   await show(
     <TeamHistory
+      confirmed
       owner
       people={[{ id: "bia", name: "Bia", role: "member" }]}
       suspended={[]}
@@ -533,7 +534,7 @@ const entry = (id: string, detail: Record<string, number>) => ({
 });
 
 test("the team's history says what it was and what it is", async () => {
-  await show(<TeamHistory owner people={[]} suspended={[]} />, {
+  await show(<TeamHistory confirmed owner people={[]} suspended={[]} />, {
     activity: () => [
       entry("d", { was: 500 }),
       entry("c", { tokens: 500, was: 0 }),
