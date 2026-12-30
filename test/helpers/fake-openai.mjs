@@ -26,7 +26,7 @@ globalThis.fetch = async (input, init = {}) => {
   const writes = ['create_wiki_page', 'edit_wiki_page', 'create_document']
   const offered = new Set(names)
   const tools = body.tools === undefined || (body.parallel_tool_calls === (offered.has('search_memories') || reads.some((r) => offered.has(r))) && offered.size === names.length &&
-    body.tools.every((t) => t.strict === true && (['create_channel', 'create_task', 'remember', 'make_file', ...reads, ...writes].includes(t.name) || (['ask_question', 'create_routine', 'search_memories'].includes(String(t.name)) && body.instructions.includes('talking privately')))))
+    body.tools.every((t) => t.strict === true && (['create_channel', 'create_task', 'remember', 'make_file', 'deliver_result', ...reads, ...writes].includes(t.name) || (['ask_question', 'create_routine', 'search_memories'].includes(String(t.name)) && body.instructions.includes('talking privately')))))
   if (body.store !== false || !tools) throw new Error('Not the request the server should send')
   const asked = body.input.at(-1)?.content ?? ''
   const previous = body.input.at(-2)
@@ -72,7 +72,7 @@ globalThis.fetch = async (input, init = {}) => {
   if (last?.type === 'function_call_output') {
     const page = last.call_id === 'call_calendar'
     const next = page ? [...reads, ...writes] : reads
-    if (names.some(name => name !== 'make_file' && !next.includes(name))) throw new Error('Only reads and a file are allowed after a lookup, and a wiki page after one of the wiki')
+    if (names.some(name => name !== 'make_file' && name !== 'deliver_result' && !next.includes(name))) throw new Error('Only reads and a file are allowed after a lookup, and a wiki page after one of the wiki')
     const result = JSON.parse(last.output)
     const text = page ? result.text.trim() : result.documents[0].excerpt.trim()
     return Response.json({ status: 'completed', output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Encontrei: ' + text }] }] })

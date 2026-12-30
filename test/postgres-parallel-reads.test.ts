@@ -364,6 +364,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(offeredIn(d.sent[2])).toStrictEqual([
         "service_propose",
         "make_file",
+        "deliver_result",
       ]);
     }, 60_000);
 
@@ -412,8 +413,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         [fig?.id, expect.stringContaining("one_at_a_time")],
         [medlar?.id, expect.stringContaining("one_at_a_time")],
       ]);
-      // Having looked nothing up, it may still do all it could.
-      expect(offeredIn(d.sent[3])).toStrictEqual(offeredIn(d.sent[2]));
+      // The refused proposal still needs an explanation. It can use the other tools.
+      expect(offeredIn(d.sent[3])).toStrictEqual(
+        offeredIn(d.sent[2]).filter((name) => name !== "deliver_result")
+      );
       expect(offeredIn(d.sent[3])).toContain("ask_question");
       // Then the person hears it.
       expect(both).toMatchObject({ status: "done" });

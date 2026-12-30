@@ -181,6 +181,31 @@ public enum Author: Decodable, Hashable, Sendable {
     public var isHuman: Bool { switch self { case .me, .person: true; default: false } }
 }
 
+public struct ReplyResult: Decodable, Hashable, Sendable {
+    public enum Status: String, Decodable, Sendable { case checked, unchecked, stopped }
+    public let status: Status
+    public let run: Int?
+    public let passed: Bool?
+    public let image: String?
+    public let imageBefore: String?
+    public let needs: String?
+    public let unchecked: String?
+    private let link: String?
+
+    public var page: URL? {
+        guard let link, link.range(of: #"^https?://[^/\s\\][^\s\\]*$"#, options: [.regularExpression, .caseInsensitive]) != nil,
+              let url = URL(string: link), url.host != nil, url.user == nil, url.password == nil else { return nil }
+        return url
+    }
+    public var valid: Bool {
+        switch status {
+        case .checked: unchecked == nil && passed != false && (image != nil || (run != nil && passed == true))
+        case .stopped: needs?.isEmpty == false
+        case .unchecked: true
+        }
+    }
+}
+
 public struct Message: Decodable, Identifiable, Hashable, Sendable {
     public let id: String
     public var threadArchivedAt: Double?
@@ -194,9 +219,11 @@ public struct Message: Decodable, Identifiable, Hashable, Sendable {
     public var threadId: String?
     public var failed: Bool // a note left in place of an answer: the reply failed
     public var asked: Bool // a question the agent asked, whose answer the inbox takes
+    public let result: ReplyResult?
+    public let attachments: [Artifact]
     public var noNews: Bool // a routine's request whose run found nothing new and ended without a message
 
-    enum K: String, CodingKey { case id, conversationId, author, text, at, threadId, threadArchivedAt, threadSummary, deletedAt, failed, asked, noNews }
+    enum K: String, CodingKey { case id, conversationId, author, text, at, threadId, threadArchivedAt, threadSummary, deletedAt, failed, asked, noNews, result, attachments }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
         id = try c.decode(String.self, forKey: .id)
@@ -214,6 +241,11 @@ public struct Message: Decodable, Identifiable, Hashable, Sendable {
         failed = c.value(.failed, false)
         asked = c.value(.asked, false)
         noNews = c.value(.noNews, false)
+        let card: ReplyResult? = c.maybe(.result)
+        let answer = !deleted && author.agentId != nil
+        result = answer && card?.valid == true ? card : nil
+        let files: [Artifact] = c.value(.attachments, [])
+        attachments = answer ? files.filter { [id, conversationId] in $0.messageId == id && $0.conversationId == conversationId } : []
     }
 
     /// One taken back comes without words: every place that shows a message says so, in the app's language now.
