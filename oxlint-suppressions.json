@@ -59019,16 +59019,13 @@
   },
   "test/side-by-side.test.ts": {
     "curly": {
-      "count": 27
+      "count": 26
     },
     "no-await-in-loop": {
       "count": 9
     },
     "no-inline-comments": {
-      "count": 8
-    },
-    "no-plusplus": {
-      "count": 1
+      "count": 7
     },
     "no-promise-executor-return": {
       "count": 1
