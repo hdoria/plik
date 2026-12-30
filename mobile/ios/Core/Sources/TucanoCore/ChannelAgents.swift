@@ -24,6 +24,11 @@ public struct Choice: Equatable, Sendable {
 }
 
 extension Conversation {
+    public func nameAfterSaving(_ edit: TextEdit) -> String {
+        guard let next = edit.toSave(now: name), !next.isEmpty else { return name }
+        return next
+    }
+
     /// The web page's answersAlone, over all pending changes. An explicit lead has no substitute.
     public func losesAnswer(after change: Choice, agents: [Agent], people: [Person], you: String?) -> Bool {
         guard !change.remove.isEmpty else { return false }

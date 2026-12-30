@@ -41,6 +41,19 @@ struct ChannelAgentsTests {
     private let team = [Agent(id: "lia", name: "Lia"), Agent(id: "vera", name: "Vera"), Agent(id: "bia", name: "Bia")]
     private let people = ["owner", "admin", "member"].map { Person(id: $0, name: $0, role: $0) }
 
+    @Test func theWarningUsesTheNameBeingSavedWithTheAgents() throws {
+        var c = try channel()
+        c.name = "sales"
+        var edit = TextEdit()
+        edit.type("  team  ", now: c.name)
+        #expect(c.nameAfterSaving(edit) == "team")
+        edit.type("  ", now: c.name)
+        #expect(c.nameAfterSaving(edit) == "sales")
+        edit.type("sales", now: c.name)
+        c.name = "orders"
+        #expect(c.nameAfterSaving(edit) == "orders")
+    }
+
     @Test func removingTheLeadWarnsEvenWithAnotherAgentAndUndoClearsIt() throws {
         var c = try channel()
         var choice = Choice(remove: ["vera"])

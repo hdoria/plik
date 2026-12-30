@@ -89,9 +89,9 @@ struct MemberPicker: View {
 }
 
 extension Store {
-    func answerWarning(_ channel: Conversation, after change: Choice) -> String? {
+    func answerWarning(_ channel: Conversation, after change: Choice, rename: TextEdit = TextEdit()) -> String? {
         guard served.methods != nil, channel.losesAnswer(after: change, agents: agents, people: people, you: you) else { return nil }
-        let name = "#\(channel.name)"
+        let name = "#\(channel.nameAfterSaving(rename))"
         return String(localized: "Depois de salvar, nenhum agente responde em \(name) sem um @.")
     }
 }
@@ -122,7 +122,7 @@ struct ChannelSettings: View {
 
     var body: some View {
         let c = store.conversation(id), nameNow = c?.name ?? "", shownName = name.shown(now: nameNow)
-        let warning = c.flatMap { store.answerWarning($0, after: turned) }
+        let warning = c.flatMap { store.answerWarning($0, after: turned, rename: name) }
         NavigationStack {
             Form {
                 Section("Nome") {
