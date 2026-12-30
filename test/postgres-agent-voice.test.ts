@@ -31,6 +31,7 @@ import type {
 } from "../src/core/ai/service";
 import { limited } from "../src/core/postgres/ai-limit";
 import { aiServices } from "../src/core/postgres/ai-services";
+import { PostgresCalls } from "../src/core/postgres/calls";
 import { deviceIdFromHash } from "../src/core/postgres/devices";
 import { startCalls } from "../src/server/calls";
 import type { Calls } from "../src/server/calls";
@@ -117,9 +118,32 @@ const note = (
 ): string =>
   `${JSON.stringify({ delta: failureNote(reason, undefined, limitOf) })}\n{"done":true}\n`;
 
+// Work that ends in a card, which waits for the person's yes.
+const asksForChannel: AgentService["reply"] = async (request) =>
+  await Promise.resolve(
+    request.tools === undefined
+      ? { cut: false, ok: true, text: "Combinado." }
+      : {
+          calls: [
+            {
+              arguments: '{"name":"Obra"}',
+              id: "c1",
+              name: "create_channel",
+            },
+          ],
+          cut: false,
+          ok: true,
+          text: "",
+        }
+  );
+
 const stalls: AgentService["reply"] = async (_request, signal) => {
   await once(signal, "abort");
   return { ok: false, reason: "unavailable" };
+};
+
+const nothing = async (): Promise<void> => {
+  await Promise.resolve();
 };
 
 const refusal = async (answer: Response): Promise<unknown> => [
@@ -151,6 +175,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
 
     // Whether no AI service is set up.
     let noService = false;
+    let looksMs = LOOKS_MS;
 
     const serve = async (bridge: string | undefined): Promise<void> => {
       const service: AgentService = {
@@ -174,7 +199,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         },
         installation: { id: "installation-1", name: "Pomar" },
         listening: LISTENING,
-        looksMs: LOOKS_MS,
+        looksMs,
         services: {
           ...aiServices(noService ? undefined : service),
           ...(noService
@@ -901,23 +926,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
 
     it("leaves an approval to the card in the chat, whatever is said", async () => {
       const call = await start();
-      model = async (request) =>
-        await Promise.resolve(
-          request.tools === undefined
-            ? { cut: false, ok: true, text: "Combinado." }
-            : {
-                calls: [
-                  {
-                    arguments: '{"name":"Obra"}',
-                    id: "c1",
-                    name: "create_channel",
-                  },
-                ],
-                cut: false,
-                ok: true,
-                text: "",
-              }
-        );
+      model = asksForChannel;
       await handoff(call.id, "Cria um canal chamado Obra");
       await waitFor("it to be said", () => voice.said.length > 0);
       expect(voice.said[0]?.text).toBe(L("core.calls.askWaits"));
@@ -1241,6 +1250,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         "UPDATE messages SET at = at - $2 WHERE conversation_id = $1",
         [dm, ms]
       );
+      await sql.query(
+        "UPDATE agent_replies SET finished_at = finished_at - $2 WHERE conversation_id = $1",
+        [dm, ms]
+      );
     };
     const callNews = () =>
       page
@@ -1335,6 +1348,209 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(callNews().at(-1)).toMatchObject({
         call: { id: call.id },
         type: "call",
+      });
+    });
+
+    const notice = async (): Promise<number | undefined> => {
+      const opening = await page.call<{ calls: Call[] }>("snapshot", {});
+      return opening.calls[0]?.endsAt;
+    };
+    const lastReply = async (): Promise<string | undefined> => {
+      const { rows } = await sql.query<{ id: string }>(
+        "SELECT id FROM agent_replies WHERE conversation_id = $1 ORDER BY created_at DESC, parent_reply_id NULLS LAST LIMIT 1",
+        [dm]
+      );
+      return rows[0]?.id;
+    };
+    // Everything sent before this has come once its own message has.
+    const speak = async (callId: string, text: string): Promise<void> => {
+      const startMs = heard().length;
+      await hear(callId, { speaker: `u:${owner.id}`, startMs, text });
+      await waitFor("the line", () => heard().some((m) => m.text === text));
+    };
+
+    describe("looked at only when a test says", () => {
+      let failed: ReturnType<typeof vi.fn<(error: unknown) => void>>;
+      let byHand: PostgresCalls;
+
+      beforeAll(() => {
+        looksMs = 3_600_000;
+      });
+
+      beforeEach(() => {
+        failed = vi.fn<(error: unknown) => void>();
+        byHand = new PostgresCalls(
+          pool,
+          pages.chat,
+          {
+            bring: nothing,
+            close: nothing,
+            connected: () => [owner.id],
+            open: nothing,
+            people: async () => await Promise.resolve([owner.id]),
+            putOut: nothing,
+          },
+          { failed }
+        );
+      });
+
+      afterEach(async () => {
+        await byHand.stop();
+      });
+
+      afterAll(() => {
+        looksMs = LOOKS_MS;
+      });
+
+      it.each([
+        ["the first look", false],
+        ["a look before the last minute", true],
+      ])(
+        "takes back a notice that only an opening gave, after %s",
+        async (_when, looked) => {
+          const call = await start();
+          if (looked) {
+            await byHand.sweep();
+          }
+          await later(near);
+          await expect(notice()).resolves.toBeGreaterThan(Date.now());
+          await speak(call.id, "Ainda estou aqui");
+          const before = callNews().length;
+          await byHand.sweep();
+          await waitFor("the news", () => callNews().length === before + 1);
+          expect(warned()).toBeFalsy();
+          // Told once.
+          await byHand.sweep();
+          await speak(call.id, "E continuo");
+          expect(callNews()).toHaveLength(before + 1);
+          expect(failed).not.toHaveBeenCalled();
+        }
+      );
+
+      it("tells again what failed to be told, both ways", async () => {
+        const call = await start();
+        const down = new Error("the database went away");
+        const breaks = () =>
+          vi.spyOn(pages.chat, "changeChannel").mockRejectedValue(down);
+        await later(near);
+        const first = breaks();
+        await byHand.sweep();
+        expect(failed).toHaveBeenCalledWith(down);
+        expect(warned()).toBeFalsy();
+        first.mockRestore();
+        await byHand.sweep();
+        await waitFor("the warning", warned);
+        await speak(call.id, "Ainda estou aqui");
+        const second = breaks();
+        await byHand.sweep();
+        expect(warned()).toBeTruthy();
+        second.mockRestore();
+        await byHand.sweep();
+        await waitFor("it to be taken back", () => !warned());
+      });
+
+      it("counts from the end of work that left no answer", async () => {
+        const call = await start();
+        model = stalls;
+        await handoff(call.id, "Resuma o ano");
+        await waitFor("the model to be asked", () => asked.length > 0);
+        await later(CALLS.quietMs * 2);
+        await page.call("cancelAgentReply", { id: await lastReply() });
+        await waitFor("it to be let go", async () => {
+          const { rowCount } = await sql.query("SELECT 1 FROM call_asks");
+          return rowCount === 0;
+        });
+        await byHand.sweep();
+        await expect(notice()).resolves.toBeUndefined();
+        await speak(call.id, "Deixa para depois");
+        await later(near);
+        await byHand.sweep();
+        await waitFor("the warning", warned);
+      });
+
+      it("takes back a notice given since it last looked, at work under way", async () => {
+        const call = await start();
+        model = stalls;
+        await handoff(call.id, "Resuma o ano");
+        await waitFor("the model to be asked", () => asked.length > 0);
+        await later(CALLS.quietMs);
+        await byHand.sweep();
+        await page.call("cancelAgentReply", { id: await lastReply() });
+        await later(near);
+        await expect(notice()).resolves.toBeGreaterThan(Date.now());
+        await speak(call.id, "Ainda estou aqui");
+        const before = callNews().length;
+        await byHand.sweep();
+        await waitFor("the news", () => callNews().length === before + 1);
+        expect(warned()).toBeFalsy();
+      });
+
+      it("waits for what was asked in writing, and for its next attempt", async () => {
+        const call = await start();
+        model = stalls;
+        await page.call("sendMessage", {
+          conversationId: dm,
+          text: "O prazo?",
+        });
+        await waitFor("the model to be asked", () => asked.length === 1);
+        await later(CALLS.quietMs * 2);
+        await byHand.sweep();
+        await expect(notice()).resolves.toBeUndefined();
+        const id = await lastReply();
+        await page.call("cancelAgentReply", { id });
+        await page.call("retryAgentReply", { id });
+        await waitFor("it to be asked again", () => asked.length === 2);
+        await later(CALLS.quietMs * 2);
+        await byHand.sweep();
+        await expect(notice()).resolves.toBeUndefined();
+        await speak(call.id, "Obrigada");
+      });
+
+      it("isn't kept by an approval that waits", async () => {
+        const call = await start();
+        model = asksForChannel;
+        await handoff(call.id, "Cria um canal chamado Obra");
+        await waitFor("it to be said", () => voice.said.length > 0);
+        expect(voice.said[0]?.text).toBe(L("core.calls.askWaits"));
+        await later(CALLS.quietMs);
+        await byHand.sweep();
+        await waitFor(
+          "the end",
+          () => callNews().at(-1)?.type === "call_ended"
+        );
+        expect(callNews().at(-1)).toMatchObject({ why: "quiet" });
+      });
+
+      it("isn't kept by work under way for a routine", async () => {
+        await start();
+        model = stalls;
+        await page.call("sendMessage", { conversationId: dm, text: "O dia" });
+        await waitFor("the model to be asked", () => asked.length > 0);
+        await sql.query(
+          "UPDATE messages SET author_kind = 'routine' WHERE conversation_id = $1",
+          [dm]
+        );
+        await later(near);
+        await byHand.sweep();
+        await waitFor("the warning", warned);
+        expect(callNews().at(-1)?.type).toBe("call");
+      });
+
+      it("ends a call whose finished work was never let go", async () => {
+        const call = await start();
+        await handoff(call.id, "Resuma o dia");
+        await waitFor("the answer", () => voice.said.length > 0);
+        await sql.query(
+          "INSERT INTO call_asks (reply_id, call_id) SELECT id, $2 FROM agent_replies WHERE conversation_id = $1",
+          [dm, call.id]
+        );
+        await later(CALLS.quietMs);
+        await byHand.sweep();
+        await waitFor(
+          "the end",
+          () => callNews().at(-1)?.type === "call_ended"
+        );
+        expect(callNews().at(-1)).toMatchObject({ why: "quiet" });
       });
     });
 

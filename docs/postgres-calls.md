@@ -50,7 +50,7 @@ Quem pede em nome da chamada é o serviço de voz, em `/voice-bridge`, com a cre
 
 A chamada com um agente acaba sozinha depois de 10 minutos sem ninguém falar nem escrever naquela conversa. No último minuto, a tela da chamada avisa. Basta falar ou escrever para ela continuar. Sem isso, uma aba esquecida manteria a chamada aberta e o serviço de transcrição ligado por horas.
 
-- **Trabalho pedido na chamada.** O tempo só conta depois que ele termina.
+- **Trabalho pedido ali, por voz ou por escrito.** O tempo só conta depois que ele termina, com ou sem resposta. Uma aprovação que espera pela pessoa não segura a chamada.
 - **Rotinas.** O que uma rotina pergunta ou recebe ali não conta como conversa.
 - **Reuniões entre pessoas.** Não têm esse limite.
 

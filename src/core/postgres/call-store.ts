@@ -32,7 +32,7 @@ export interface Entered {
 
 export interface StoredCall extends Omit<Call, "endsAt"> {
   // In a call with an agent, when something was last said or written there.
-  // Undefined while the agent works on what it was asked for in the call.
+  // Undefined while the agent works on what a person asked for there.
   quietSince?: number;
   state: "ending" | "open" | "opening";
 }
@@ -56,16 +56,24 @@ interface CallRow {
 const toPerson = ({ id, joinedAt, ringsUntil }: PersonRow): CallPerson =>
   joinedAt === null ? { id, ringsUntil } : { id, joinedAt };
 
-// What a routine asks there and gets back is nobody talking.
+// The last thing said or written there, or the end of the last work a person
+// asked for, which may have left no message. Undefined while there is such work,
+// asked by voice or in writing. One that waits for an approval has ended, and
+// goes on as another reply. What a routine asks and gets back is nobody talking.
 const QUIET_SINCE = `
   CASE WHEN EXISTS (SELECT 1 FROM conversations v WHERE v.id = k.conversation_id AND v.kind = 'dm')
-        AND NOT EXISTS (SELECT 1 FROM call_asks a WHERE a.call_id = k.id)
+        AND NOT EXISTS (SELECT 1 FROM agent_replies r JOIN messages q ON q.id = r.request_id
+                         WHERE r.conversation_id = k.conversation_id AND q.author_kind = 'person'
+                           AND r.status IN ('pending', 'running'))
     THEN greatest(k.started_at, (
       SELECT m.at FROM messages m
        WHERE m.conversation_id = k.conversation_id AND m.author_kind IN ('person', 'agent')
          AND NOT EXISTS (SELECT 1 FROM agent_replies r JOIN messages q ON q.id = r.request_id
                           WHERE r.answer_id = m.id AND q.author_kind = 'routine')
-       ORDER BY m.at DESC LIMIT 1))
+       ORDER BY m.at DESC LIMIT 1), (
+      SELECT max(r.finished_at) FROM agent_replies r JOIN messages q ON q.id = r.request_id
+       WHERE r.conversation_id = k.conversation_id AND q.author_kind = 'person'
+         AND r.finished_at > k.started_at))
   END`;
 
 async function callsIn(
