@@ -2,6 +2,9 @@
 // nowhere, Enter would do nothing, and Tab could start again from the top.
 import { useLayoutEffect, useRef } from "react";
 import type { RefObject } from "react";
+import { flushSync } from "react-dom";
+
+import { touchScreen } from "./touch-screen";
 
 // What asked for the change, when it was a click: `detail` is 0 for one made with
 // the keyboard.
@@ -106,4 +109,54 @@ export const useKeepKeyboard = (
     beforeRef.current = undefined;
     keepKeyboard(here);
   });
+};
+
+// What opens beside a conversation: a thread, a file, a piece of work, who is in it.
+const BESIDE = ".split > :is(.side-panel, .in-room) *";
+const CONVERSATION_FIELD = ".split > .conversation .composer textarea";
+
+// On a tablet with a keyboard too, the field would bring out the one on the screen.
+const focusConversation = (): void => {
+  const field = touchScreen()
+    ? null
+    : document.querySelector<HTMLElement>(CONVERSATION_FIELD);
+  if (field === null) {
+    focusPage();
+  } else {
+    field.focus({ preventScroll: true });
+  }
+};
+
+const closeFrom = (
+  here: HTMLElement | undefined,
+  close: () => void,
+  goOn: () => void
+): void => {
+  if (here?.matches(BESIDE) !== true) {
+    close();
+    return;
+  }
+  // Drawn at once: over the whole page, what closes hides the conversation until then.
+  flushSync(close);
+  // Not when it closed nothing, nor when the thread under a file came back and took it.
+  if (document.activeElement === document.body) {
+    goOn();
+  }
+};
+
+// It has no click of its own, and is always the keyboard's.
+const ESC: Click = { detail: 0 };
+
+// What is beside a conversation closes, with Esc or with a `click`. The keyboard that was
+// in there goes on from the conversation.
+export const closeBeside = (close: () => void, click = ESC): void => {
+  closeFrom(underKeyboard(click), close, focusConversation);
+};
+
+// The same, once the server answers. Whoever is writing in there by then doesn't go on in
+// the conversation, where the next Enter would send the rest to everyone who reads it.
+export const closeBesideLater = (close: () => void): void => {
+  const here = underKeyboard();
+  const isWriting = here?.matches("input, textarea") === true;
+  closeFrom(here, close, isWriting ? focusPage : focusConversation);
 };

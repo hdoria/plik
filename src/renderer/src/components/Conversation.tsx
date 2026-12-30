@@ -39,6 +39,7 @@ import { HowItWasDone, WorkCard } from './WorkCard'
 import { carriesWork, isLive, useFollowed } from '../work'
 import { useDesktopLayout } from './DesktopBar'
 import { pressOnce } from '../held-key'
+import { closeBeside } from '../keep-keyboard'
 import { useWho, WhoButton, WhoColumn } from './Who'
 import { FeedbackDraftCard } from './Feedback'
 import { lentComputersOf, missingComputers, worksOnMine } from '../lent'
@@ -2676,7 +2677,7 @@ function ThreadPanel({ rootId, conv, title, members, focusId, focusKey, onJump }
       if (e.key !== 'Escape' || e.repeat || e.isComposing || e.defaultPrevented || escTakenAbove()) return
       // Over the whole page, the first Esc brings the conversation back; the next one closes it.
       if (getState().panelWide) widenPanel(false)
-      else openPanel(null)
+      else closeBeside(() => { openPanel(null) })
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -2726,7 +2727,7 @@ function ThreadPanel({ rootId, conv, title, members, focusId, focusKey, onJump }
           </button>
         )}
         <WidenButton />
-        <button className="icon-btn" title={L('ui.conversation.close')} aria-label={L('ui.conversation.closeTheThread')} onClick={() => openPanel(null)}>
+        <button className="icon-btn" title={L('ui.conversation.close')} aria-label={L('ui.conversation.closeTheThread')} onClick={(e) => { closeBeside(() => { openPanel(null) }, e) }}>
           <Icon name="x" size={14} />
         </button>
       </header>

@@ -17,6 +17,15 @@ import {
   vi,
 } from "vitest";
 
+import type { Panel } from "../src/renderer/src/store";
+import type { HeldEsc } from "./fixtures/held-esc";
+
+declare global {
+  interface Window {
+    heldEsc?: HeldEsc;
+  }
+}
+
 const FIXTURE = "test/fixtures/held-esc.ts";
 // Nobody has it: what isn't answered here goes nowhere.
 const ADDRESS = "https://fixture.test/";
@@ -1053,6 +1062,14 @@ describe.skipIf(!browser).each(COMPUTERS)("on $which", ({ key, platform }) => {
       await press("Shift+F");
       await expect(state()).resolves.toStrictEqual(IN_FOCUS);
     };
+    const THREAD = "c/sales/t/offer";
+    const PANEL = ".side-panel--thread";
+    const FIELD = `${PANEL} ${MESSAGE}`;
+    // Over a conversation with a thread beside it.
+    const OF_CONVERSATION = `.composer textarea:not(${FIELD})`;
+    const openThread = async (): Promise<void> => {
+      await goOn(THREAD, PANEL);
+    };
     // Beside a thread, a window this narrow has no room for the sidebar.
     const narrow = async (): Promise<void> => {
       await page.setViewportSize({ height: 900, width: 1000 });
@@ -1329,15 +1346,7 @@ describe.skipIf(!browser).each(COMPUTERS)("on $which", ({ key, platform }) => {
     });
 
     describe("as the sidebar goes, or comes back, by itself", () => {
-      const THREAD = "c/sales/t/offer";
-      const PANEL = ".side-panel--thread";
-      const FIELD = `${PANEL} ${MESSAGE}`;
       const EDGE = ".sidebar-resize";
-      // Over a conversation with a thread beside it.
-      const OF_CONVERSATION = `.composer textarea:not(${FIELD})`;
-      const openThread = async (): Promise<void> => {
-        await goOn(THREAD, PANEL);
-      };
 
       it.each(["pressed", "held down"])(
         "goes to the button that hides it as Esc, %s, closes the thread that took its room",
@@ -1518,6 +1527,221 @@ describe.skipIf(!browser).each(COMPUTERS)("on $which", ({ key, platform }) => {
         await goTo(IN_RAIL);
         await click(`${PANEL} [aria-label="Close the thread"]`);
         await expect.poll(stateAndLost).toStrictEqual({ ...AS_IT_OPENS, lost });
+      });
+    });
+
+    describe("as what is beside a conversation closes", () => {
+      const BESIDE = ".side-panel";
+      const CLOSE = `${BESIDE} > header > button:last-child`;
+      const EXPAND = `${BESIDE} [aria-label="Expand"]`;
+      const ARCHIVE = `${PANEL} [aria-label="Archive thread"]`;
+      const PEOPLE = ".in-room";
+      const FILE: Panel = { id: "gone", kind: "artifact" };
+      const show = async (panel: Panel): Promise<void> => {
+        await page.evaluate((one) => {
+          window.heldEsc!.beside(one);
+        }, panel);
+        await page.locator(CLOSE).waitFor();
+      };
+      const closed = async (): Promise<void> => {
+        await page
+          .locator(`:is(${BESIDE}, ${PEOPLE})`)
+          .waitFor({ state: "detached" });
+      };
+      // What the conversation's own field has once someone goes on typing.
+      const written = async (): Promise<string> => {
+        await closed();
+        await page.keyboard.type("Hi");
+        return await page.locator(OF_CONVERSATION).inputValue();
+      };
+      const isOnPage = async (): Promise<boolean> => {
+        await closed();
+        return await hasFocus("main");
+      };
+
+      it.each([
+        { how: "pressed", width: 1400 },
+        { how: "held down", width: 1400 },
+        { how: "pressed", width: 1000 },
+        { how: "held down", width: 1000 },
+      ])(
+        "goes from the field of a thread to the conversation's with Esc, $how, $width pixels wide",
+        async ({ how, width }) => {
+          await open(THREAD, PANEL);
+          await resizeTo(width);
+          await goTo(FIELD);
+          await page.keyboard.type("Later");
+          await (how === "pressed"
+            ? page.keyboard.press("Escape")
+            : hold("Escape"));
+          await expect(written()).resolves.toBe("Hi");
+          await expect(state()).resolves.toStrictEqual(AS_IT_OPENS);
+          await openThread();
+          await expect(page.locator(FIELD).inputValue()).resolves.toBe("Later");
+        }
+      );
+
+      it("stays in the thread with the Esc that brings the conversation back beside it", async () => {
+        await open(THREAD, PANEL);
+        await goTo(EXPAND);
+        await page.keyboard.press("Enter");
+        await goTo(FIELD);
+        await page.keyboard.press("Escape");
+        await expect
+          .poll(async () => await page.locator(OF_CONVERSATION).isVisible())
+          .toBeTruthy();
+        await expect(keeps(page.locator(FIELD))).resolves.toBeTruthy();
+        await page.keyboard.press("Escape");
+        await expect(written()).resolves.toBe("Hi");
+      });
+
+      it.each(["Enter", "Space"])(
+        "goes there from the thread's own button, with %s",
+        async (one) => {
+          await open(THREAD, PANEL);
+          await goTo(CLOSE);
+          await page.keyboard.press(one);
+          await expect(written()).resolves.toBe("Hi");
+        }
+      );
+
+      it("sends and breaks nothing there while the same Enter is still down", async () => {
+        await open(THREAD, PANEL);
+        await page.locator(OF_CONVERSATION).fill("Not yet. ");
+        await goTo(CLOSE);
+        await hold("Enter");
+        await expectKeyboardOn(OF_CONVERSATION);
+        await expect(page.locator(OF_CONVERSATION).inputValue()).resolves.toBe(
+          "Not yet. "
+        );
+      });
+
+      it("goes there from a thread that is over the whole page", async () => {
+        await open(THREAD, PANEL);
+        await goTo(EXPAND);
+        await page.keyboard.press("Enter");
+        await expect
+          .poll(async () => await page.locator(OF_CONVERSATION).isVisible())
+          .toBeFalsy();
+        await goTo(CLOSE);
+        await page.keyboard.press("Enter");
+        await expect(written()).resolves.toBe("Hi");
+      });
+
+      it.each<{ panel: Panel; what: string }>([
+        { panel: FILE, what: "a file" },
+        {
+          panel: { agentId: "cedar", kind: "service", name: "site" },
+          what: "a service",
+        },
+        {
+          panel: { agentId: "cedar", kind: "browser" },
+          what: "an agent's browser",
+        },
+        { panel: { id: "gone", kind: "picture" }, what: "a picture" },
+        { panel: { job: "gone", kind: "work" }, what: "a piece of work" },
+      ])("goes there from $what", async ({ panel }) => {
+        await open("c/sales", MESSAGE);
+        await show(panel);
+        await goTo(CLOSE);
+        await page.keyboard.press("Enter");
+        await expect(written()).resolves.toBe("Hi");
+      });
+
+      it("goes there from who is in the channel", async () => {
+        await open("c/sales", MESSAGE);
+        await page.locator(".topbar__who").click();
+        await goTo(`${PEOPLE} button`);
+        await page.keyboard.press("Enter");
+        await expect(written()).resolves.toBe("Hi");
+      });
+
+      it("goes there from a piece of work over the whole page, to answer what it asks", async () => {
+        await open("c/sales", MESSAGE, "?question");
+        await resizeTo(700);
+        await show({ job: "question", kind: "work" });
+        await goTo('[data-use="work_answer"]');
+        await page.keyboard.press("Enter");
+        await expect(written()).resolves.toBe("Hi");
+      });
+
+      it("goes to the thread under a file, which takes it for itself", async () => {
+        await open(THREAD, PANEL);
+        await show(FILE);
+        await goTo(CLOSE);
+        await page.keyboard.press("Enter");
+        await expectKeyboardOn(FIELD);
+        await expect(keeps(page.locator(FIELD))).resolves.toBeTruthy();
+      });
+
+      it("goes there once the thread is archived", async () => {
+        await open(THREAD, PANEL, "?archive");
+        await goTo(ARCHIVE);
+        await page.keyboard.press("Enter");
+        await expect(written()).resolves.toBe("Hi");
+      });
+
+      it("goes to the page itself if a thread is archived only once someone writes in it", async () => {
+        await open(THREAD, PANEL, "?archive");
+        await page.evaluate(() => {
+          window.heldEsc!.holds = "archiveThread";
+        });
+        await goTo(ARCHIVE);
+        await page.keyboard.press("Enter");
+        await expect
+          .poll(
+            async () => await page.evaluate(() => window.heldEsc!.held.length)
+          )
+          .toBe(1);
+        await goTo(FIELD);
+        await page.evaluate(() => {
+          window.heldEsc!.held[0]!();
+        });
+        await expect(isOnPage()).resolves.toBeTruthy();
+      });
+
+      it("goes to the page itself on a tablet, where the field would bring out its keyboard", async () => {
+        await open(THREAD, PANEL);
+        await onTablet();
+        await goTo(FIELD);
+        await page.keyboard.press("Escape");
+        await expect(isOnPage()).resolves.toBeTruthy();
+      });
+
+      it("goes to the page itself where nothing is written, as with an archived agent", async () => {
+        await open("c/former/t/former-offer", PANEL, "?former");
+        await goTo(CLOSE);
+        await page.keyboard.press("Enter");
+        await expect(isOnPage()).resolves.toBeTruthy();
+        await expect(page.locator(MESSAGE).count()).resolves.toBe(0);
+      });
+
+      it("isn't brought there by the mouse, not even from the button that is clicked", async () => {
+        await open(THREAD, PANEL);
+        for (const from of [FIELD, CLOSE]) {
+          // oxlint-disable eslint/no-await-in-loop -- one after the other
+          await goTo(from);
+          await click(CLOSE);
+          await closed();
+          await page.waitForTimeout(150);
+          await expect(hasFocus("body")).resolves.toBeTruthy();
+          await openThread();
+          // oxlint-enable eslint/no-await-in-loop
+        }
+      });
+
+      it("stays where it is outside, with the Esc that closes the thread", async () => {
+        await open(THREAD, PANEL);
+        for (const stay of [inRail("Board"), page.locator(ROW)]) {
+          // oxlint-disable eslint/no-await-in-loop -- one after the other
+          await page.keyboard.press("Tab");
+          await stay.focus();
+          await page.keyboard.press("Escape");
+          await closed();
+          await expect(keeps(stay)).resolves.toBeTruthy();
+          await openThread();
+          // oxlint-enable eslint/no-await-in-loop
+        }
       });
     });
   });

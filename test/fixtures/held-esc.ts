@@ -5,9 +5,11 @@
 // has the report with `?report`, or with `?sqlite` one where it is in SQLite, which shows the org chart to who runs it.
 // That one opens in Leve with `leve` too, has a routine of each agent with `routine`, and with `member` is seen by someone
 // who doesn't run it. What comes up over any page by itself, a call and the word that the program stopped, comes when the
-// test says (test/window-strips-browser.test.ts).
+// test says (test/window-strips-browser.test.ts), and so does what opens beside a conversation. A thread can be archived
+// with `archive`, an agent waits for an answer with `question`, and with `former` there is a conversation with one that
+// is archived, which is only read.
 import { openedWithCalls } from "../../src/renderer/src/calls";
-import { getState } from "../../src/renderer/src/store";
+import { getState, openPanel } from "../../src/renderer/src/store";
 import { toAgent } from "../../src/shared/agents";
 import type {
   Method,
@@ -19,6 +21,7 @@ import type {
 import type {
   Agent,
   Conversation,
+  Message,
   Report,
   Routine,
   WikiPage,
@@ -60,6 +63,28 @@ const sales: Conversation = {
   members: [],
   name: "sales",
 };
+const former: Conversation = {
+  id: "former",
+  kind: "dm",
+  members: ["birch"],
+  name: "",
+  threads: true,
+};
+const question: Message = {
+  at: 2,
+  author: { id: "cedar", kind: "agent" },
+  conversationId: "sales",
+  id: "question",
+  run: {
+    endedAt: 2,
+    job: "question",
+    question: "Which day?",
+    startedAt: 1,
+    status: "waiting_input",
+    steps: [],
+  },
+  text: "",
+};
 // Started by something other than the clock: it is over the week, whatever the day.
 const quiet: Routine = {
   agentId: "cedar",
@@ -78,6 +103,7 @@ const routines: Routine[] = [
 ];
 const asked = new URLSearchParams(location.search);
 const METHODS: Method[] = [
+  ...(asked.has("archive") ? (["archiveThread"] as const) : []),
   "createChannel",
   "deleteConversation",
   "docHistory",
@@ -104,19 +130,37 @@ const METHODS: Method[] = [
 ];
 // What the search comes up over, and a question that comes up over the search.
 const { ask, docs, messages, task } = await import("./behind-search");
+const farewell: Message[] = messages.map((message) => ({
+  ...message,
+  conversationId: former.id,
+  id: `former-${message.id}`,
+  ...(message.threadId === undefined
+    ? { attachments: [] }
+    : { threadId: `former-${message.threadId}` }),
+}));
 const snapshot = (): Snapshot => ({
-  agents: [agentOf("cedar", "Cedar"), agentOf("fern", "Fern", "cedar")],
+  agents: [
+    agentOf("cedar", "Cedar"),
+    agentOf("fern", "Fern", "cedar"),
+    ...(asked.has("former")
+      ? [{ ...agentOf("birch", "Birch"), archived: true }]
+      : []),
+  ],
   approvals: [],
   artifacts: [],
   browsers: [],
   computers: [],
   connectors: [],
-  conversations: [sales],
+  conversations: asked.has("former") ? [sales, former] : [sales],
   delegations: [],
   inbox: { approvals: [], questions: [] },
   isolatedComputers: false,
   memories: [],
-  messages,
+  messages: [
+    ...messages,
+    ...(asked.has("question") ? [question] : []),
+    ...(asked.has("former") ? farewell : []),
+  ],
   packaged: false,
   people: [
     {
@@ -212,11 +256,12 @@ port2.start();
 const ignore = (): void => {
   // Nothing of this happens here.
 };
-// `heard`: how many times what is behind everything on the page heard Esc. `copies`: the next key is the one before, said
+// `beside`: something opens beside the conversation. `heard`: how many times what is behind everything on the page heard Esc. `copies`: the next key is the one before, said
 // again, as a Mac says the Esc that gives up on an accent. `holds`: what the core is asked for and doesn't answer until each
 // of `held` is called. `rings`: someone calls. `stops`: the program behind the page stops.
 const heldEsc: {
   ask: typeof ask;
+  beside: typeof openPanel;
   copies: boolean;
   heard: number;
   held: (() => void)[];
@@ -225,6 +270,7 @@ const heldEsc: {
   stops: () => void;
 } = {
   ask,
+  beside: openPanel,
   copies: false,
   heard: 0,
   held: [],
