@@ -1,8 +1,9 @@
 // The line around the card the person is on, as a real browser draws it on the board: beside the window of that card,
 // around the button that has the keyboard, and once, not twice, around the card that has it. In every look, light and
-// dark, on every kind of card. It is read from the picture of the page (test/fixtures/board-keys.tsx) and not from the
-// style sheet, where the line was all along with nobody seeing it. Playwright's Chromium when this machine has it,
-// otherwise the Chrome installed; with neither, skipped.
+// dark, on every kind of card. On a team's board, around the card whose window is open, seen through what that window
+// puts over the board. It is read from the picture of the page (test/fixtures/board-keys.tsx, and for a team's board
+// test/fixtures/open-document.ts) and not from the style sheet, where the line was all along with nobody seeing it.
+// Playwright's Chromium when this machine has it, otherwise the Chrome installed; with neither, skipped.
 import { existsSync } from "node:fs";
 
 import { chromium } from "playwright";
@@ -29,7 +30,15 @@ vi.setConfig({
   testTimeout: 120_000,
 });
 
-let serve: Awaited<ReturnType<typeof fixturePage>>;
+type Serve = Awaited<ReturnType<typeof fixturePage>>;
+let serve: Serve;
+const html = (code: string): string =>
+  `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><div id="root"></div>${code}</body></html>`;
+
+const DONE = "m:q-sown";
+const DUG = "m:q-dug";
+const ROUTINE = "r:seeds";
+const WATER = "t:water";
 
 // The colors of an Omarchy desktop are a look too (App.tsx).
 const LOOKS = [...SKINS, "desktop"].flatMap((skin) =>
@@ -38,7 +47,7 @@ const LOOKS = [...SKINS, "desktop"].flatMap((skin) =>
 
 const visit = async (
   check: (page: Page) => Promise<void>,
-  { search = "", width = 1400 } = {}
+  { card = WATER, from = serve, search = "", width = 1400 } = {}
 ): Promise<void> => {
   const page = await browser!.newPage({
     // Two dots to a pixel: half a pixel of a line is one of them.
@@ -50,10 +59,10 @@ const visit = async (
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   try {
-    await serve(page.context());
+    await from(page.context());
     await untilReady(page, "to-do", async () => {
       await page.goto(`${FIXTURE_PAGE}?${search}`);
-      await page.waitForSelector('[data-card="t:water"]');
+      await page.waitForSelector(`[data-card="${card}"]`);
     });
     await check(page);
     expect(errors).toStrictEqual([]);
@@ -176,7 +185,8 @@ const wrong = (lines: number, now: Edge[], before: Edge[]): string[] =>
     })
   );
 
-const isMarked = async (page: Page, card: string): Promise<void> => {
+// This card and no other, or none at all.
+const isMarked = async (page: Page, ...card: string[]): Promise<void> => {
   await expect
     .poll(
       async () =>
@@ -186,7 +196,7 @@ const isMarked = async (page: Page, card: string): Promise<void> => {
           )
         )
     )
-    .toStrictEqual([card]);
+    .toStrictEqual(card);
 };
 // Whether the keyboard is on the card itself, on something in it, or somewhere else.
 const keyboard = async (page: Page, card: string): Promise<string> =>
@@ -221,27 +231,36 @@ const onButtonOf = async (page: Page, card: string): Promise<Edge[]> => {
   await isMarked(page, card);
   return await inEveryLook(page, card);
 };
+// With its window open on a team's board: the keyboard goes into it.
+const isOpen = async (page: Page, card: string): Promise<void> => {
+  await isMarked(page, card);
+  await expect
+    .poll(
+      async () =>
+        await page
+          .locator(".bd-side")
+          .evaluate((el) => el.contains(document.activeElement))
+    )
+    .toBeTruthy();
+};
+// And another one after it. The window covers the board, so only the keyboard goes from it to a card.
+const openNext = async (page: Page, card: string): Promise<void> => {
+  await goTo(page, card, "Shift+Tab");
+  await page.keyboard.press("Enter");
+  await isOpen(page, card);
+};
 // How much of its column is in sight around the card.
 const room = async (page: Page, card: string): Promise<number> =>
   await page.locator(`[data-card="${card}"]`).evaluate((el) => {
-    const [mine, all] = [el, el.closest("[data-col]")!].map((part) =>
+    const [mine, all] = [el, el.closest(".bd-col")!].map((part) =>
       part.getBoundingClientRect()
     );
     return Math.min(mine!.top - all!.top, all!.bottom - mine!.bottom);
   });
 
-const DONE = "m:q-sown";
-const DUG = "m:q-dug";
-const ROUTINE = "r:seeds";
-const WATER = "t:water";
-
 describe.skipIf(!browser)("the card the person is on", () => {
   beforeAll(async () => {
-    serve = await fixturePage(
-      "test/fixtures/board-keys.tsx",
-      (code) =>
-        `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><div id="root"></div>${code}</body></html>`
-    );
+    serve = await fixturePage("test/fixtures/board-keys.tsx", html);
   });
 
   afterAll(async () => {
@@ -368,6 +387,148 @@ describe.skipIf(!browser)("the card the person is on", () => {
       await page.locator(".bd-clone").waitFor({ state: "detached" });
       await isMarked(page, WATER);
       await expect(line(`[data-card="${WATER}"]`)).resolves.toBe("solid");
+    });
+  });
+
+  describe("on a team's board", () => {
+    // Below the field for a new one, below that card, and at the top of the last column.
+    const FIRST = "card";
+    const NEXT = "todo-1";
+    const TOP = "done-1";
+    let app: Serve;
+    const visitTeam = async (
+      check: (page: Page) => Promise<void>,
+      cards = 1
+    ): Promise<void> => {
+      await visit(check, {
+        card: FIRST,
+        from: app,
+        search: `cards=${cards}#/board/team/team`,
+        // The start of the last column is clear of the window.
+        width: 1800,
+      });
+    };
+    const openWith = {
+      keyboard: async (page: Page, card: string): Promise<void> => {
+        await goTo(page, card, "Tab");
+        await page.keyboard.press("Enter");
+        await isOpen(page, card);
+      },
+      mouse: async (page: Page, card: string): Promise<void> => {
+        await click(page, card);
+        await takeMouseAway(page);
+        await isOpen(page, card);
+      },
+    };
+
+    beforeAll(async () => {
+      app = await fixturePage("test/fixtures/open-document.ts", html);
+    });
+
+    it.each(["mouse", "keyboard"] as const)(
+      "has one line around it with its window open, and none once it is another's: with the %s",
+      async (how) => {
+        await visitTeam(async (page) => {
+          await openWith[how](page, FIRST);
+          const first = await inEveryLook(page, FIRST);
+          const notTop = await inEveryLook(page, TOP);
+          await openNext(page, TOP);
+          const notFirst = await inEveryLook(page, FIRST);
+          const top = await inEveryLook(page, TOP);
+          expect({
+            first: wrong(1, first, notFirst),
+            top: wrong(1, top, notTop),
+          }).toStrictEqual({ first: [], top: [] });
+        });
+      }
+    );
+
+    it("has one with the keyboard on it too, and leaves it to the keyboard once the window closes", async () => {
+      await visitTeam(async (page) => {
+        const before = await inEveryLook(page, TOP);
+        await openWith.mouse(page, FIRST);
+        const beside = await inEveryLook(page, TOP);
+        await openNext(page, TOP);
+        await goTo(page, TOP, "Shift+Tab");
+        await isMarked(page, TOP);
+        const both = await inEveryLook(page, TOP);
+        await page.locator(".bd-side").press("Escape");
+        await page.locator(".bd-side").waitFor({ state: "detached" });
+        await isMarked(page);
+        await expect(keyboard(page, TOP)).resolves.toBe("on it");
+        const closed = await inEveryLook(page, TOP);
+        await goTo(page, NEXT, "Shift+Tab");
+        const left = await inEveryLook(page, TOP);
+        expect({
+          both: wrong(1, both, beside),
+          closed: wrong(1, closed, before),
+          left: wrong(0, left, before),
+        }).toStrictEqual({ both: [], closed: [], left: [] });
+      });
+    });
+
+    it("has all of it in a column that scrolls, at its foot and at its top", async () => {
+      await visitTeam(async (page) => {
+        for (const [card, key] of [
+          ["todo-14", "Tab"],
+          ["todo-2", "Shift+Tab"],
+        ] as const) {
+          // oxlint-disable-next-line no-await-in-loop -- one card after the other
+          await goTo(page, card, key);
+          // oxlint-disable-next-line no-await-in-loop -- one card after the other
+          await page.keyboard.press("Enter");
+          // oxlint-disable-next-line no-await-in-loop -- one card after the other
+          await isOpen(page, card);
+          // Two of distance and two of line.
+          // oxlint-disable-next-line no-await-in-loop -- one card after the other
+          await expect
+            .poll(async () => await room(page, card))
+            .toBeGreaterThanOrEqual(4);
+          // oxlint-disable-next-line no-await-in-loop -- one card after the other
+          await page.locator(".bd-side").press("Escape");
+          // oxlint-disable-next-line no-await-in-loop -- one card after the other
+          await page.locator(".bd-side").waitFor({ state: "detached" });
+        }
+      }, 24);
+    });
+
+    it("has none as it is carried, nor has the place it goes to, and a press beside the open window carries nothing", async () => {
+      await visitTeam(async (page) => {
+        await untilStill(page);
+        const carry = async (): Promise<void> => {
+          const [from, to] = await Promise.all(
+            [FIRST, NEXT].map(
+              async (card) =>
+                (await page.locator(`[data-card="${card}"]`).boundingBox())!
+            )
+          );
+          await page.mouse.move(from!.x + 40, from!.y + 20);
+          await page.mouse.down();
+          // Before the next one, which is where it is already.
+          await page.mouse.move(to!.x + 60, to!.y + 6, { steps: 6 });
+        };
+        const lines = async (what: string): Promise<string[]> =>
+          await page
+            .locator(what)
+            .evaluateAll((all) =>
+              all.map((el) => getComputedStyle(el).outlineStyle)
+            );
+        await carry();
+        await page.locator(`[data-card="${NEXT}"].tb-before`).waitFor();
+        await expect(
+          lines(`[data-card="${FIRST}"].ghost`)
+        ).resolves.toStrictEqual(["none"]);
+        await expect(lines(".tb-before")).resolves.toStrictEqual(["none"]);
+        await isMarked(page);
+        await page.mouse.up();
+        await page.locator(".ghost").waitFor({ state: "detached" });
+        await openWith.mouse(page, FIRST);
+        await carry();
+        await page.locator(".bd-side").waitFor({ state: "detached" });
+        await expect(lines(".ghost, .tb-before")).resolves.toStrictEqual([]);
+        await isMarked(page);
+        await page.mouse.up();
+      });
     });
   });
 });

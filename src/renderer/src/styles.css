@@ -17461,7 +17461,7 @@ button.agent-card__now:hover {
 .bd-card.task { touch-action: none; }
 .bd-card:hover { box-shadow: var(--bd-shadow2), inset 0 0 0 1px var(--bd-line2); transform: translateY(-1px); }
 /* The card the person is on (use-board-focus.ts): with its window open beside the board, or with the keyboard on a
-   button in it. It is the line that the keyboard draws around a card, so one that has both has one line. Never a
+   button in it. On a team's (TeamBoard.tsx), the one whose window is open. It is the line that the keyboard draws around a card, so one that has both has one line. Never a
    box-shadow: that is the card's own edge, which each look and each kind of card changes. */
 .bd-card.focus:not(.ghost, .bd-clone) {
   outline: 2px solid var(--accent);
@@ -17549,7 +17549,8 @@ button.agent-card__now:hover {
 .bd-cols.hovering .bd-card.fam { box-shadow: var(--bd-shadow2), inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 55%, transparent); }
 
 /* ---------- the open card ---------- */
-.bd-scrim { position: fixed; inset: 0; z-index: 40; background: rgba(24, 16, 8, 0.16); backdrop-filter: blur(1.5px); animation: bd-fade var(--duration-fast) var(--ease-smooth-out); }
+/* Under a team's card (TeamCardPanel.tsx). It never blurs the board: the line around the card that is open would go. */
+.bd-scrim { position: fixed; inset: 0; z-index: 40; background: rgba(24, 16, 8, 0.16); animation: bd-fade var(--duration-fast) var(--ease-smooth-out); }
 .bd-side { position: fixed; z-index: 41; top: max(10px, env(safe-area-inset-top, 0px)); right: max(10px, env(safe-area-inset-right, 0px)); bottom: max(10px, env(safe-area-inset-bottom, 0px)); width: min(480px, calc(100% - 20px)); border-radius: 22px; background: var(--panel); box-shadow: var(--bd-lift), inset 0 0 0 1px var(--bd-line); display: flex; flex-direction: column; animation: bd-slide var(--duration-slow) var(--ease-smooth-out); overflow: hidden; }
 @keyframes bd-slide { from { transform: translateX(60px); opacity: 0; filter: blur(var(--blur-small)); } } /* a panel: slow and smooth, no bounce */
 @keyframes bd-fade { from { opacity: 0; } }
