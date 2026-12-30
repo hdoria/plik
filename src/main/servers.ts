@@ -10,6 +10,7 @@ import { randomUUID } from 'node:crypto'
 import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { hostname } from 'node:os'
 import { join } from 'node:path'
+import { setTimeout as wait } from 'node:timers/promises'
 import { L, lang } from '../shared/lang'
 import { displayNameProblem, PRODUCT } from '../shared/product'
 import { isOutsideLink } from '../shared/links'
@@ -31,7 +32,7 @@ import type { Agrees } from './questions'
 import { askForCamera, giveMedia, Refusals } from './server-media'
 import { ScreenShare } from './screen-share'
 import type { SharedFrame } from './screen-share'
-import { chooseScreen, sayNotShared, screenGate } from './server-screen'
+import { chooseScreen, sayNotShared, screenGate, TOO_SOON_MS } from './server-screen'
 import { redeemCode, thisDevice } from './redeem'
 import { saidName } from './said-name'
 import { signOut } from './sign-out'
@@ -163,6 +164,7 @@ export class Servers {
   // How far a page's request for the screen is: a question is in front of the person, the choice or the notice that
   // it failed, or what they picked is about to be shown, with nothing for them to answer.
   private screen: 'asking' | 'starting' | undefined
+  private pickedAt = -Infinity
   private readonly share = new ScreenShare()
   private readonly refusals = new Refusals()
   private readonly cameraOff = new CameraOff()
@@ -698,7 +700,7 @@ export class Servers {
     if (this.cameraAsked ? this.cameraAsked.access !== access : this.refusals.holds(id) || isCovered(window)) {
       return false
     }
-    this.cameraAsked ??= { access, answer: askForCamera(window, serverName(saved.origin)).finally(() => { this.cameraAsked = undefined }) }
+    this.cameraAsked ??= { access, answer: this.askCamera(id, window, serverName(saved.origin)).finally(() => { this.cameraAsked = undefined }) }
     if (!(await this.cameraAsked.answer)) {
       this.refusals.hold(id)
       return false
@@ -708,6 +710,19 @@ export class Servers {
     }
     this.save(this.list().map((s) => (s.id === id ? { ...s, camera: true } : s)))
     return true
+  }
+
+  // The click that picked a screen may be the first of two, and the second isn't an answer about the camera: the
+  // question waits, and what let it be asked is looked at again after.
+  private async askCamera(id: string, window: BrowserWindow, server: string): Promise<boolean> {
+    const left = this.pickedAt + TOO_SOON_MS - performance.now()
+    if (left > 0) {
+      await wait(left)
+      if (window.isDestroyed() || !this.seen(id) || isCovered(window)) {
+        return false
+      }
+    }
+    return await askForCamera(window, server)
   }
 
   // Picked each time, and only for the server on screen, then and once it is picked.
@@ -726,6 +741,7 @@ export class Servers {
         return undefined
       }
       this.screen = 'starting'
+      this.pickedAt = performance.now()
       try {
         return await this.share.start(picked, serverName(origin), window)
       } catch {

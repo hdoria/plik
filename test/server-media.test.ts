@@ -265,6 +265,7 @@ vi.mock(import("../src/main/screen-share"), () => {
 
 const { BrowserWindow } = await import("electron");
 const { keepNoCameraList } = await import("../src/main/camera-off");
+const { TOO_SOON_MS } = await import("../src/main/server-screen");
 const { Servers } = await import("../src/main/servers");
 
 const ANA = "https://ana.example.com";
@@ -1047,6 +1048,7 @@ describe("the screen a server's page shows", () => {
     const shown = latch();
     fake.starting = shown.opened;
     const sender = page("ana");
+    const before = performance.now();
     const first = askForScreen("ana", { sender });
     await vi.waitFor(() => {
       expect(fake.starts).toHaveBeenCalledOnce();
@@ -1058,6 +1060,8 @@ describe("the screen a server's page shows", () => {
     // Their no holds until they do something there.
     fake.says = 1;
     await expect(ask("ana", ["video"])).resolves.toBeFalsy();
+    // Not right under the click that picked it, which may be the first of two.
+    expect(performance.now() - before).toBeGreaterThan(TOO_SOON_MS - 10);
     fake.says = 0;
     await expect(ask("ana", ["video"])).resolves.toBeFalsy();
     expect(fake.asked).toHaveLength(1);
@@ -1074,6 +1078,28 @@ describe("the screen a server's page shows", () => {
     expect(fake.starts).toHaveBeenCalledOnce();
   });
 
+  it.each([
+    ["is out of sight", window.isVisible],
+    ["has another question over it, on a Mac", window.isEnabled],
+  ])(
+    "brings no question about the camera when the window %s by then",
+    async (_what, says) => {
+      on("darwin");
+      const shown = latch();
+      fake.starting = shown.opened;
+      const first = askForScreen("ana", { sender: page("ana") });
+      await vi.waitFor(() => {
+        expect(fake.starts).toHaveBeenCalledOnce();
+      });
+      const camera = ask("ana", ["video"]);
+      says.mockReturnValue(false);
+      await expect(camera).resolves.toBeFalsy();
+      expect(fake.asked).toStrictEqual([]);
+      shown.open();
+      await expect(first).resolves.not.toBeNull();
+    }
+  );
+
   it("is said to have failed only after the question about the camera, and under no other", async () => {
     const [failed, answer, read] = [latch(), latch(), latch()];
     fake.starting = failed.opened;
@@ -1084,14 +1110,22 @@ describe("the screen a server's page shows", () => {
       expect(fake.starts).toHaveBeenCalledOnce();
     });
     const camera = ask("ana", ["video"]);
-    expect(fake.asked).toHaveLength(1);
     failed.open();
+    await vi.waitFor(
+      () => {
+        expect(fake.asked).toHaveLength(1);
+      },
+      { timeout: 5000 }
+    );
     await wait(50);
-    expect(fake.asked).toHaveLength(1);
+    const asksForCamera = L("main.servers.letItUseTheCamera", {
+      server: "ana.example.com",
+    });
+    expect(fake.asked).toStrictEqual([asksForCamera]);
     fake.answering = read.opened;
     answer.open();
     await expect(camera).resolves.toBeTruthy();
-    const told = [expect.any(String), "Couldn't share what you picked"];
+    const told = [asksForCamera, "Couldn't share what you picked"];
     await vi.waitFor(() => {
       expect(fake.asked).toStrictEqual(told);
     });

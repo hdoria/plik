@@ -292,7 +292,8 @@ a key held down doesn't go on to answer it.
   server may use it. A yes is kept in `servers.json` until the server is
   forgotten or paired again. A no isn't kept: the next time the person turns the camera on, the app asks again. Until
   they click or type in that page, it is refused without asking. Only one question is open at a time. While a
-  screen they already picked is about to be shown there is none, so the camera can be asked for. A server that
+  screen they already picked is about to be shown there is none, so the camera can be asked for, from 0.7 s after they
+  picked: the second click of two doesn't answer. A server that
   isn't on screen, or whose window is hidden, neither asks nor gets the camera, even one that already may. A camera
   already on stays on, also with another server on screen or the window hidden. On a Mac the system then asks for the app as a whole, for the microphone too, and a refusal there
   reaches the page as one (`src/main/server-media.ts`). The app's dialog opens with **Don't allow** chosen. The
