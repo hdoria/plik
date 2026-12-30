@@ -4,7 +4,13 @@
 // them. Kept while they go to another screen, and in this tab through a reload,
 // for the account that typed them. With each field goes what this person knows of
 // it, so that what someone else made of it meanwhile is shown before it is lost.
-import { useLayoutEffect, useSyncExternalStore } from "react";
+//
+// The page also starts over by itself, once its line to the server comes back
+// (src/server/index.ts), and the answer to a save is lost with that line. So what
+// was on its way is kept too, and why a save was refused: once the page is back,
+// what the server has is settled, and of the rest they are told. Nothing is sent
+// again by itself.
+import { useEffect, useLayoutEffect, useSyncExternalStore } from "react";
 
 import { AGENT_COLORS } from "../../shared/agents";
 import type { AgentLook, AgentWas } from "../../shared/agents";
@@ -12,13 +18,30 @@ import { aiChoice } from "../../shared/ai-providers";
 import type { AiChoice } from "../../shared/ai-providers";
 import { AGENT_EFFORTS } from "../../shared/effort";
 import type { AgentEffort } from "../../shared/effort";
+import { L } from "../../shared/lang";
+import { cleanName } from "../../shared/names";
 import { TAB_TEXTS } from "../../shared/tab-texts";
 import type { Agent } from "../../shared/types";
-import { asPicks, isPick, isService, picksNow, picksOf } from "./agent-picks";
-import type { AnyRow, PickKey, Picks } from "./agent-picks";
+import {
+  asPicks,
+  hasPick,
+  isPick,
+  isService,
+  picksNow,
+  picksOf,
+} from "./agent-picks";
+import type { AnyRow, PickKey, Picks, Seen } from "./agent-picks";
 import { lookOf } from "./components/AgentIdentityFields";
+import { opensAgent, readAccess } from "./postgres-agents";
 import { sessionScope } from "./session";
-import { agentById, getState, subscribe as onStore } from "./store";
+import {
+  agentById,
+  getState,
+  loadServices,
+  navigate,
+  subscribe as onStore,
+  toast,
+} from "./store";
 
 export interface AgentFields {
   // Null is the installation's default.
@@ -109,11 +132,13 @@ const isLook = (v: unknown): v is AgentLook =>
 // comes back.
 const written = (field: AgentField, value: unknown): unknown => {
   if (typeof value === "string") {
-    const text = value.trim();
     if (field === "handle") {
-      return text.replace(/^@/u, "").toLowerCase();
+      return value.trim().replace(/^@/u, "").toLowerCase();
     }
-    return field === "instructions" ? text : text.replaceAll(/\s+/gu, " ");
+    if (field === "instructions") {
+      return value.trim();
+    }
+    return cleanName(field === "role" ? value.replaceAll(/\s+/gu, " ") : value);
   }
   if (field === "look" && isLook(value)) {
     const { avatar, avatarFinish, color, customColor } = value;
@@ -186,10 +211,14 @@ const sending = new Map<string, AgentEdits>();
 // have them.
 const unanswered = new Map<string, Picks>();
 // Why the last save was refused, by agent, in the words shown: until something
-// changes there, or is saved or discarded. Only while this page is open.
+// changes there, or is saved or discarded.
 export interface Refusal {
   // The save that went over something this page hadn't heard of.
   changed?: Sent;
+  // Its words by channel, skill or connector, when they came one by one.
+  each?: Record<string, string>;
+  // The save that nobody said no to: the server may have it.
+  lost?: AgentEdits;
   why: string;
 }
 interface Sent {
@@ -197,6 +226,16 @@ interface Sent {
   was: AgentWas;
 }
 const refusals = new Map<string, Refusal>();
+// What was on its way, or lost, as the last page went, until this one knows what
+// the server has of it.
+const back = new Map<string, AgentEdits>();
+let cameBack = false;
+// What this page said that the server didn't confirm: it may only have been late.
+const missed = new Map<string, AgentEdits>();
+// The agents whose save stopped with nobody told yet, and the notes on screen
+// that say so: one is told once its note was there long enough to be read.
+const untold = new Set<string>();
+const notes = new Map<string, number>();
 // The agent this page had as it sent the last save, by id, and what the server
 // answered of the fields it saved: until it hears of anything newer, it may still
 // hear of that save. Any other field of the answer may be someone else's.
@@ -213,6 +252,58 @@ const listeners = new Set<() => void>();
 // signed out. Signing in again opens another page, which starts without this.
 let signedOut = false;
 
+const entriesOf = (v: unknown): [string, unknown][] =>
+  isObject(v) ? Object.entries(v) : [];
+
+const readEach = (v: unknown): Record<string, string> =>
+  Object.fromEntries(
+    entriesOf(v).filter(
+      (entry): entry is [string, string] => typeof entry[1] === "string"
+    )
+  );
+
+function readRefusal(v: unknown): Refusal | undefined {
+  if (!isObject(v) || typeof v.why !== "string") {
+    return undefined;
+  }
+  const { changed, each, lost, why } = v;
+  const was = isObject(changed) ? changed.was : undefined;
+  return {
+    ...(isObject(changed) && isObject(was)
+      ? { changed: { sent: readEdits(changed.sent), was } }
+      : {}),
+    ...(isObject(each) ? { each: readEach(each) } : {}),
+    ...(isObject(lost) ? { lost: readEdits(lost) } : {}),
+    why,
+  };
+}
+
+// The saves of the page before this one. An older page left none of this.
+function restoreSaves(kept: Record<string, unknown>): void {
+  for (const [id, v] of entriesOf(kept.refusals)) {
+    const refusal = readRefusal(v);
+    const lost = refusal?.lost ?? refusal?.changed?.sent;
+    if (refusal !== undefined) {
+      refusals.set(id, refusal);
+    }
+    if (lost !== undefined) {
+      back.set(id, lost);
+    }
+  }
+  for (const [id, sent] of entriesOf(kept.sent)) {
+    if (isObject(sent)) {
+      back.set(id, readEdits(sent));
+    }
+  }
+  const ids: unknown[] = Array.isArray(kept.untold) ? kept.untold : [];
+  for (const id of ids) {
+    if (typeof id === "string") {
+      untold.add(id);
+    }
+  }
+  cameBack = true;
+}
+
 function restore(): Map<string, AgentEdits> {
   known = new Map();
   try {
@@ -220,14 +311,15 @@ function restore(): Map<string, AgentEdits> {
     if (!isObject(kept) || kept.account !== account) {
       // Someone else's in this tab are not left for the next person to find.
       sessionStorage.removeItem(KEY);
-    } else if (isObject(kept.edits)) {
+    } else {
       const found = new Map(
-        Object.entries(kept.edits).map(([id, e]) => [id, readEdits(e)])
+        entriesOf(kept.edits).map(([id, e]) => [id, readEdits(e)])
       );
       const knew = isObject(kept.known) ? kept.known : {};
       known = new Map(
         [...found].map(([id, e]) => [id, readKnown(knew[id], e)])
       );
+      restoreSaves(kept);
       return found;
     }
   } catch {
@@ -238,17 +330,26 @@ function restore(): Map<string, AgentEdits> {
 
 const knownOf = (id: string): Known => known.get(id) ?? NOTHING;
 
-const keepInTab = (all: Map<string, AgentEdits>): void => {
+const keepInTab = (): void => {
+  // A page that was signed out keeps no more, though its bar is there for a moment
+  // yet, and may be asked to save.
+  if (signedOut) {
+    return;
+  }
+  const sent = new Map([...back, ...sending]);
   try {
-    if (all.size === 0) {
+    if ([edits, refusals, sent, untold].every(({ size }) => size === 0)) {
       sessionStorage.removeItem(KEY);
     } else {
       sessionStorage.setItem(
         KEY,
         JSON.stringify({
           account,
-          edits: Object.fromEntries(all),
+          edits: Object.fromEntries(edits),
           known: Object.fromEntries(known),
+          refusals: Object.fromEntries(refusals),
+          sent: Object.fromEntries(sent),
+          untold: [...untold],
         })
       );
     }
@@ -280,8 +381,20 @@ function forgetPassed(): void {
     }
   }
   if (shorter) {
-    keepInTab(edits);
+    keepInTab();
   }
+}
+
+function forgetSaves(): void {
+  sending.clear();
+  unanswered.clear();
+  refusals.clear();
+  answers.clear();
+  back.clear();
+  missed.clear();
+  untold.clear();
+  notes.clear();
+  cameBack = false;
 }
 
 // Another account in this window starts with none of these.
@@ -289,22 +402,12 @@ function mine(): Map<string, AgentEdits> {
   const now = accountNow();
   if (account !== now) {
     account = now;
+    forgetSaves();
     edits = restore();
-    sending.clear();
-    unanswered.clear();
-    refusals.clear();
-    answers.clear();
     forgetPassed();
   }
   return edits;
 }
-
-// As soon as the page knows who it is (App.tsx).
-export const dropOthersEdits = (): void => {
-  if (getState().you !== "") {
-    mine();
-  }
-};
 
 const only = (some: Known, keeps: (field: AgentField) => boolean): Known =>
   Object.fromEntries(
@@ -319,6 +422,14 @@ const tell = (): void => {
   }
 };
 
+// Something was done about it.
+const dropReason = (id: string): void => {
+  refusals.delete(id);
+  missed.delete(id);
+  untold.delete(id);
+  notes.delete(id);
+};
+
 // Every change goes through here, so a page that was signed out keeps no more.
 // `knows`: of the fields in `next`, and nothing of any other is kept.
 function put(id: string, next: AgentEdits, knows: Known = knownOf(id)): void {
@@ -326,7 +437,7 @@ function put(id: string, next: AgentEdits, knows: Known = knownOf(id)): void {
     return;
   }
   const all = mine();
-  refusals.delete(id);
+  dropReason(id);
   if (Object.keys(next).length === 0) {
     all.delete(id);
     known.delete(id);
@@ -337,7 +448,7 @@ function put(id: string, next: AgentEdits, knows: Known = knownOf(id)): void {
       only(knows, (field) => Object.hasOwn(next, field))
     );
   }
-  keepInTab(all);
+  keepInTab();
   tell();
 }
 
@@ -346,10 +457,7 @@ export const forgetAgentEdits = (): void => {
   signedOut = true;
   edits.clear();
   known.clear();
-  sending.clear();
-  unanswered.clear();
-  refusals.clear();
-  answers.clear();
+  forgetSaves();
   try {
     sessionStorage.removeItem(KEY);
   } catch {
@@ -538,14 +646,13 @@ export const dropSettled = (id: string, rows: AnyRow[], all = false): void => {
 // What is sent is this person's from now on, whatever comes of the answer: the
 // page may be gone by then, with only this tab's storage left.
 export const savingEdits = (id: string, sent: AgentEdits): void => {
-  const all = mine();
-  refusals.delete(id);
+  mine();
+  dropReason(id);
+  back.delete(id);
   sending.set(id, sent);
   answers.set(id, { shown: agentById(getState(), id) });
-  if (!signedOut) {
-    known.set(id, withSent(knownOf(id), sent));
-    keepInTab(all);
-  }
+  known.set(id, withSent(knownOf(id), sent));
+  keepInTab();
   tell();
 };
 
@@ -579,6 +686,7 @@ const answered = (id: string, sent: AgentEdits): boolean => {
 
 export const discardEdits = (id: string): void => {
   unanswered.delete(id);
+  back.delete(id);
   put(id, NONE);
 };
 
@@ -674,37 +782,20 @@ export const editsUnanswered = (
 export const keepRefusal = (
   id: string,
   why?: string,
-  changed?: Sent
+  about: Omit<Refusal, "why"> = {}
 ): boolean => {
   if (why !== undefined) {
     mine();
-    refusals.set(id, { changed, why });
+    refusals.set(id, { ...about, why });
+    keepInTab();
     tell();
   }
   return watched.has(id);
 };
 
-onStore(forgetPassed);
-
-// An agent that left this person takes its reason, which may name it. So does a
-// change that turns out to be their own.
-onStore(() => {
-  for (const [id, { changed }] of refusals) {
-    const agent = agentById(getState(), id);
-    if (
-      agent === undefined ||
-      agent.deleted === true ||
-      (changed !== undefined && heardOwn(id, changed) !== undefined)
-    ) {
-      refusals.delete(id);
-      tell();
-    }
-  }
-});
-
 // Its page is about to open for it, or is open already. An archived agent's has
 // no bar, and brought back later it would take the focus from whoever is there.
-export const seekRefusal = (id: string): void => {
+const seekRefusal = (id: string): void => {
   const archived = agentById(getState(), id)?.archived === true;
   sought = archived ? undefined : refusals.get(id);
   tell();
@@ -714,6 +805,272 @@ export const refusalFound = (): void => {
   sought = undefined;
   tell();
 };
+
+// To whoever the page is closed to by now: neither the agent's name nor the
+// server's words, which may say it.
+export const noteClosed = (): void => {
+  toast(`${L("ui.agentPage.saveStoppedUnnamed")} ${L("ui.agentPage.goneWhy")}`);
+};
+
+// On the screen they are at, unless it is the agent's page, whose bar says it.
+const note = (id: string): void => {
+  const agent = agentById(getState(), id);
+  if (!opensAgent(readAccess(), agent)) {
+    dropReason(id);
+    noteClosed();
+    return;
+  }
+  const { view } = getState();
+  if (view?.kind === "agent" && view.id === id && !agent.archived) {
+    return;
+  }
+  const what = L("ui.agentPage.saveStopped", { name: agent.name });
+  const why = refusals.get(id)?.why;
+  toast(why === undefined ? what : `${what} ${why}`, {
+    label: L("ui.agentPage.backToAgent"),
+    run: () => {
+      seekRefusal(id);
+      navigate({ id, kind: "agent" });
+    },
+  });
+  const shown = getState().toasts.at(-1);
+  if (shown !== undefined) {
+    notes.set(id, shown.id);
+  }
+};
+
+// A note goes by itself after a moment, and the page also starts over with nobody
+// at it: it waits for them.
+const sayUntold = (): void => {
+  mine();
+  if (untold.size === 0) {
+    return;
+  }
+  if (document.visibilityState === "hidden") {
+    document.addEventListener("visibilitychange", sayUntold);
+  } else {
+    for (const id of untold) {
+      if (!notes.has(id) && !back.has(id)) {
+        note(id);
+      }
+    }
+  }
+  keepInTab();
+};
+
+// A save stopped, and its person isn't on the agent's page to read why.
+export const noteStopped = (id: string): void => {
+  notes.delete(id);
+  untold.add(id);
+  sayUntold();
+};
+
+// Whether the server has it as it was sent. An empty @handle was never sent.
+const hasIt = (s: Seen, agent: Agent, key: string, value: unknown): boolean => {
+  const [pick] = picksOf({ [key]: value });
+  if (pick !== undefined) {
+    return hasPick(s, agent, pick);
+  }
+  const field = FIELDS.find((f) => f === key);
+  return (
+    field === undefined ||
+    (field === "handle" && written(field, value) === "") ||
+    isAmong(field, fieldsOf(agent)[field], [value])
+  );
+};
+
+// Of a save in parts, only the words of what is still missing: the server has the
+// rest after all.
+const whyMissing = (
+  before: Refusal | undefined,
+  sent: AgentEdits,
+  left: AgentEdits
+): Refusal => {
+  if (before !== undefined && before.each === undefined) {
+    return before;
+  }
+  const each = Object.fromEntries(
+    Object.entries(before?.each ?? {}).filter(([key]) =>
+      Object.hasOwn(left, key)
+    )
+  );
+  const words = Object.values(each);
+  return {
+    each,
+    lost: sent,
+    why: words.length > 0 ? words.join(" ") : L("ui.rpc.changeNotConfirmed"),
+  };
+};
+
+// What came of a save whose answer the last page didn't hear. What the server
+// `has` is no edit any more. What it doesn't have may still have been saved, and
+// gone over since: the words say only that nobody confirmed it.
+const settle = (
+  id: string,
+  sent: AgentEdits,
+  has: (agent: Agent, key: string, value: unknown) => boolean
+): void => {
+  const agent = agentById(getState(), id);
+  const before = refusals.get(id);
+  const isTold = before !== undefined && !untold.has(id);
+  const shown = notes.get(id);
+  back.delete(id);
+  if (!opensAgent(readAccess(), agent)) {
+    dropReason(id);
+    if (!isTold) {
+      untold.add(id);
+    }
+    return;
+  }
+  const now = serverHas(agent);
+  const isSent = (key: string): boolean => Object.hasOwn(sent, key);
+  const left = editsWhere(editsOf(id), (key, value) =>
+    isSent(key) && same(value, Reflect.get(sent, key))
+      ? !has(agent, key, value)
+      : !same(value, Reflect.get(now, key))
+  );
+  put(id, left);
+  const isMissing = Object.keys(left).some(
+    (key) => isSent(key) && !has(agent, key, Reflect.get(sent, key))
+  );
+  if (isMissing) {
+    refusals.set(id, whyMissing(before, sent, left));
+    missed.set(id, sent);
+    if (!isTold) {
+      untold.add(id);
+    }
+    if (shown !== undefined) {
+      notes.set(id, shown);
+    }
+  }
+};
+
+type Saves = readonly [string, AgentEdits][];
+
+const settleAll = (saves: Saves, s: Seen): void => {
+  for (const [id, sent] of saves) {
+    // Not one that was discarded or saved again meanwhile, nor of who was here
+    // before.
+    if (back.get(id) === sent) {
+      settle(id, sent, (agent, key, value) => hasIt(s, agent, key, value));
+    }
+  }
+  sayUntold();
+  keepInTab();
+  tell();
+};
+
+// What is connected doesn't come with the first state of the page. The `skills`
+// did, and may be out of the page by then, while they are read again.
+const settleServices = async (
+  saves: Saves,
+  skills: Seen["skills"]
+): Promise<void> => {
+  let services: Seen["services"] = null;
+  try {
+    services = await loadServices();
+  } catch {
+    // Nobody can tell whether the server has them.
+  }
+  settleAll(saves, { ...getState(), services, skills });
+};
+
+const asksServices = ([, sent]: Saves[number]): boolean =>
+  Object.keys(sent).some(isService);
+
+// Once, with the first state this page gets.
+const comeBack = (): void => {
+  if (!cameBack) {
+    return;
+  }
+  cameBack = false;
+  const saves = [...back];
+  if (saves.length === 0 && untold.size === 0) {
+    return;
+  }
+  const first = getState();
+  settleAll(
+    saves.filter((save) => !asksServices(save)),
+    first
+  );
+  const waiting = saves.filter(asksServices);
+  if (waiting.length > 0) {
+    void settleServices(waiting, first.skills);
+  }
+};
+
+// As soon as the page knows who it is (App.tsx).
+export const dropOthersEdits = (): void => {
+  if (!signedOut && getState().you !== "") {
+    mine();
+    comeBack();
+  }
+};
+
+onStore(forgetPassed);
+onStore(dropOthersEdits);
+
+// An agent that left this person takes its reason, which may name it. So does a
+// change that turns out to be their own.
+onStore(() => {
+  let fewer = false;
+  for (const [id, { changed }] of refusals) {
+    if (
+      !opensAgent(readAccess(), agentById(getState(), id)) ||
+      (changed !== undefined && heardOwn(id, changed) !== undefined)
+    ) {
+      dropReason(id);
+      fewer = true;
+    }
+  }
+  if (fewer) {
+    keepInTab();
+    tell();
+  }
+});
+
+const hasField = (agent: Agent, key: string, value: unknown): boolean =>
+  !isPick(key) && hasIt(getState(), agent, key, value);
+
+// The server was still writing it as the page came back. Of the fields only: the
+// page settles the rest as it shows them (dropSettled).
+onStore(() => {
+  for (const [id, sent] of missed) {
+    const agent = agentById(getState(), id);
+    if (
+      agent !== undefined &&
+      Object.entries(editsOf(id)).some(
+        ([key, value]) =>
+          same(value, Reflect.get(sent, key)) && hasField(agent, key, value)
+      )
+    ) {
+      settle(id, sent, hasField);
+      keepInTab();
+      tell();
+    }
+  }
+});
+
+const wasTold = (id: string): void => {
+  notes.delete(id);
+  if (untold.delete(id)) {
+    keepInTab();
+  }
+};
+
+// Its note is going: it was there its time, or was closed. One that others pushed
+// out before is still to be told.
+onStore(() => {
+  const { toasts } = getState();
+  for (const [id, shown] of notes) {
+    const its = toasts.find((t) => t.id === shown);
+    if (its === undefined) {
+      notes.delete(id);
+    } else if (its.leaving === true) {
+      wasTold(id);
+    }
+  }
+});
 
 const subscribe = (listener: () => void): (() => void) => {
   listeners.add(listener);
@@ -737,10 +1094,11 @@ export const useChangedFields = (
 export const useSavingEdits = (id: string): boolean =>
   useSyncExternalStore(subscribe, () => sending.has(id));
 
-// For the bar that says why, while it is on screen.
+// For the bar that says why, while it is on screen. `isNews`: nothing said it
+// before, neither a note nor the page before this one.
 export const useRefusal = (
   id: string
-): { refusal: Refusal | undefined; wanted: boolean } => {
+): { isNews: boolean; refusal: Refusal | undefined; wanted: boolean } => {
   useLayoutEffect(() => {
     watched.add(id);
     return () => {
@@ -752,5 +1110,15 @@ export const useRefusal = (
     return refusals.get(id);
   });
   const asked = useSyncExternalStore(subscribe, () => sought);
-  return { refusal, wanted: refusal !== undefined && refusal === asked };
+  const isNews = untold.has(id) && !notes.has(id);
+  useEffect(() => {
+    if (refusal !== undefined) {
+      wasTold(id);
+    }
+  }, [id, refusal]);
+  return {
+    isNews,
+    refusal,
+    wanted: refusal !== undefined && refusal === asked,
+  };
 };
