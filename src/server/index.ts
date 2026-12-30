@@ -793,7 +793,6 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
   setTimeout(saySlow, Math.max(0, ${BOOT_SLOW_MS} - performance.now()))
   ${ACCESS_SHIM}
   ${RELOAD_SHIM}
-  access.unread = true
   let client = null
   // The conversation open on this page, told to the server once the line is up (and on each change),
   // so what arrives there is read already, as on the desktop. Out of sight (another tab, a locked phone)
@@ -1148,7 +1147,6 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
   window.tucano = {
     connect: () => {
       wanted = true
-      access.unread = false
       give()
     },
     isSignedOut: () => access.gone,
