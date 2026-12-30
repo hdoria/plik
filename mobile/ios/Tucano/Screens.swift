@@ -820,7 +820,7 @@ enum Route: Hashable {
     case thread(String, String) // a channel's thread: the conversation, its first message
     case agent(String)
     case wiki(String)
-    case wikiChange(String)
+    case wikiChange(String, waiting: Bool = false) // `waiting`: opened from what needs this person, so once it is decided the ones that still wait are shown
     case wikiHistory(String)
     case connector(String)
     case skill(String)
