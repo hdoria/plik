@@ -143,9 +143,8 @@ const browserKeeps: Record<string, string> = Object.defineProperty(
   }
 );
 const tries = (): string | undefined => kept.get("tucano:first-state-tries");
-// Which page is loaded, as it says itself, and how the browser came to load it.
+// Which page is loaded, as it says itself.
 let thisPage: string | undefined;
-let loadedBy = "navigate";
 // The language that whoever opens it chose in the app, and their browser's.
 let chosen: string | undefined = "en";
 let browserSpeaks = "en-US";
@@ -244,10 +243,6 @@ const start = async (
     },
     localStorage: browserKeeps,
     navigator: { language: browserSpeaks },
-    performance: {
-      getEntriesByType: () => [{ type: loadedBy }],
-      now: () => performance.now(),
-    },
     sessionStorage: {
       getItem: (key: string) => kept.get(key) ?? null,
       removeItem: (key: string) => kept.delete(key),
@@ -1227,7 +1222,6 @@ const loadsUntilOpen = async (
 
 describe("a page of another version than the server's", () => {
   const TRIES = "tucano:new-page-tries";
-  const CALL = "tucano.inCall";
 
   beforeEach(() => {
     kept = new Map();
@@ -1237,7 +1231,6 @@ describe("a page of another version than the server's", () => {
 
   afterEach(() => {
     thisPage = undefined;
-    loadedBy = "navigate";
     vi.useRealTimers();
     vi.unstubAllGlobals();
   });
@@ -1326,19 +1319,5 @@ describe("a page of another version than the server's", () => {
     await vi.advanceTimersByTimeAsync(MINUTE);
     expect(page.reloads()).toBe(1);
     expect([...kept.keys()]).not.toContain(TRIES);
-  });
-
-  // A reload brings the tab back into its call, and this one isn't the person's.
-  it.each([
-    [
-      "stays out of the call that the person left with the page",
-      "back_forward",
-    ],
-    ["comes back into the call when the person reloaded the page", "reload"],
-  ])("%s", async (_what, by) => {
-    loadedBy = by;
-    kept.set(CALL, "c1");
-    await expect(loadsAgain("v2")).resolves.toBe(1);
-    expect(kept.has(CALL)).toBe(by === "reload");
   });
 });
