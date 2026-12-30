@@ -49,7 +49,7 @@ export const mineNow = mine.get;
 export type Over =
   | { because: string }
   | { personId: string; why: "declined" | "missed" }
-  | { why: "out" | "over" };
+  | { why: "out" | "over" | "quiet" };
 
 const over = watched<Over | undefined>(undefined);
 export const useOver = over.use;
@@ -394,8 +394,8 @@ export function heardCall(e: CallEvent, you: string): void {
   if (now?.callId === e.callId) {
     hangUp();
     over.set(
-      e.why === "over" || other === undefined
-        ? { why: "over" }
+      e.why === "quiet" || e.why === "over" || other === undefined
+        ? { why: e.why === "quiet" ? "quiet" : "over" }
         : { personId: other.id, why: e.why }
     );
   }
