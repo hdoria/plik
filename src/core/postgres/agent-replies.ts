@@ -277,7 +277,7 @@ interface Reading {
   redirected?: boolean
   // The files each came with then, and whether the agent had got them: what it was told of them stays the same too, even
   // if the message is deleted, or the answer that got them ends meanwhile.
-  files?: Map<string, { files: AttachmentKind[]; got: boolean; moved: AttachmentKind[]; removed: number }>
+  files?: Map<string, { files: AttachmentKind[]; got: boolean; moved: AttachmentKind[]; removed: number; other_request: boolean }>
   // What came of the documents of its message, read once, where there is no computer to open them on.
   documents?: DocumentsRead
   // The private summary it first read. One that went with a message of the conversation is left out like its words.
@@ -2637,25 +2637,30 @@ export class AgentReplies implements ChatAgents {
     // Only the server can write a receipt with a space in its id. A typed @mention stays in the input.
     // A to-do started from the board still supplies its context to a later chat message. It is a separate, explicit entry point.
     const fromBoard = `EXISTS (SELECT 1 FROM message_receipts r WHERE r.message_id = messages.id AND r.client_id LIKE 'task %')`
-    const { rows: read } = await c.query<{ id: string; author_kind: string; author_id: string | null; text: string; deleted: boolean; edited_at: string | null; named: boolean; files: AttachmentKind[]; moved: AttachmentKind[]; got: boolean; removed: number; task: boolean }>(
+    const { rows: read } = await c.query<{ id: string; author_kind: string; author_id: string | null; text: string; deleted: boolean; edited_at: string | null; named: boolean; files: AttachmentKind[]; moved: AttachmentKind[]; got: boolean; removed: number; task: boolean; other_request: boolean }>(
       `SELECT id, author_kind, author_id, text, deleted_at IS NOT NULL AS deleted, edited_at,
               (edited_at IS NOT NULL AND sent_with_handles IS TRUE) AS named,
               ARRAY(SELECT f.kind FROM message_attachments f WHERE f.message_id = messages.id AND (f.id = ANY($13)) IS NOT TRUE ORDER BY f.ordinal) AS files,
               ARRAY(SELECT f.kind FROM message_attachments f WHERE f.message_id = messages.id AND f.id = ANY($13) ORDER BY f.ordinal) AS moved,
               coalesce(files_removed, 0) AS removed,
               EXISTS (SELECT 1 FROM agent_replies r WHERE r.request_id = messages.id AND r.agent_id = $10 AND (r.id = $11 OR r.status = 'done') AND ${FILES_WENT}) AS got,
-              ${fromBoard} AS task
+              ${fromBoard} AS task, work.other_request
          FROM messages
+         CROSS JOIN LATERAL (
+           SELECT messages.id <> $8 AND EXISTS (
+             SELECT 1 FROM agent_replies other
+             WHERE other.request_id = messages.id AND other.requested_by = $14 AND other.agent_id = $10
+               AND NOT ${fromBoard}
+               AND (other.created_at < $15 OR (other.created_at = $15 AND other.parent_reply_id IS NULL))
+               AND (other.finished_at IS NULL OR other.finished_at >= $15)
+           ) AS other_request
+         ) work
         WHERE conversation_id = $1 AND seq <= $2 AND at >= $3
           AND (author_kind IN ('person', 'agent') OR (id = $8 AND author_kind = 'routine'))
           AND (NOT $9::boolean OR id = $8)
           AND (deleted_at IS NULL OR id = ANY($12)) AND steer_reply_id IS NULL
-          AND (id = $8 OR CASE WHEN $16::boolean THEN id = ANY($12) ELSE NOT EXISTS (
-            SELECT 1 FROM agent_replies other
-            WHERE other.request_id = messages.id AND other.requested_by = $14 AND other.agent_id = $10
-              AND NOT ${fromBoard}
-              AND (other.created_at < $15 OR (other.created_at = $15 AND other.parent_reply_id IS NULL))
-              AND (other.finished_at IS NULL OR other.finished_at >= $15)) END)
+          AND (id = $8 OR CASE WHEN $16::boolean THEN id = ANY($12) ELSE NOT work.other_request
+            OR files_removed > 0 OR EXISTS (SELECT 1 FROM message_attachments f WHERE f.message_id = messages.id) END)
           AND (id = $8 OR CASE WHEN $6::bigint IS NULL THEN at > $7 ELSE at >= $7 AND seq > $6 END)
           AND (($4::text IS NULL AND thread_id IS NULL) OR id = $4 OR thread_id = $4)
         ORDER BY seq DESC LIMIT $5`,
@@ -2675,9 +2680,9 @@ export class AgentReplies implements ChatAgents {
       if (asked?.text === '' || uncalled) {
         return undefined
       }
-      state.words = new Map(found.map((r) => [r.id, r.text]))
+      state.words = new Map(found.map((r) => [r.id, r.other_request ? '' : r.text]))
       state.changed = new Map(found.map((r) => [r.id, r.edited_at]))
-      state.files = new Map(found.map(({ id, files, got, moved, removed }) => [id, { files, got, moved, removed }]))
+      state.files = new Map(found.map(({ id, files, got, moved, removed, other_request }) => [id, { files, got, moved, removed, other_request }]))
       // A newer recap can contain other work that was still open at this send.
       state.summary = (conv.summaryAt ?? Infinity) < Number(row.created_at) ? conv.summary : undefined
     }
@@ -2709,13 +2714,14 @@ export class AgentReplies implements ChatAgents {
       const own = m.author_kind === 'agent' && m.author_id === a.agent.id && row.picked !== 'choosing'
       // The pictures and PDFs that go with this call, or went with one it answered, need no telling.
       // Nor does the agent get told of its own under its words, which it would write under the next ones too.
-      const before = m.got ? m.files.filter((kind) => !isAgentFileKind(kind)) : m.files
+      const before = m.got && !m.other_request ? m.files.filter((kind) => !isAgentFileKind(kind)) : m.files
       const calls = m.id === row.request_id
       const left = own ? '' : filesNote(files && row.shares_files && calls ? files.left : before)
       const there = files && files.there.length > 0 && row.shares_any_file && state.computer && calls ? onComputer(files.there) : ''
       const brought = files && calls ? chosenNote(files.chosen, state.computer ? 'computer' : 'here') : ''
       const note = [there || [left, own ? '' : movedNote(m.moved), own ? '' : removedNote(m.removed)].filter(Boolean).join('\n'), brought].filter(Boolean).join('\n')
-      const body = [cut(agentInput(words.get(m.id) ?? m.text, channel && m.task), this.limits.input).text, note].filter(Boolean).join('\n')
+      const message = m.other_request ? '[Files of a different request.]' : cut(agentInput(words.get(m.id) ?? m.text, channel && m.task), this.limits.input).text
+      const body = [message, note].filter(Boolean).join('\n')
       const who = names.get(m.author_id ?? '') ?? 'Someone'
       const text = own || !channel || m.author_kind === 'routine' ? body : `${m.author_kind === 'agent' ? `${who} (agent)` : who}: ${body}`
       // The calling message always goes; the ones before it while they fit.
@@ -2727,7 +2733,7 @@ export class AgentReplies implements ChatAgents {
       const turn: ReplyTurn = { role: own ? 'assistant' : 'user', text }
       if (m.deleted) {
         withdrawn.add(turn)
-      } else if (words.get(m.id) !== m.text) {
+      } else if (!m.other_request && words.get(m.id) !== m.text) {
         edited = true
       }
       if (m.id === row.request_id) {

@@ -649,7 +649,9 @@ describe.skipIf(!PROOF)('pictures and PDFs sent to an agent on PostgreSQL', () =
     await expect(replyOf(second)).resolves.toStrictEqual({ status: 'done', reason: null, shares_files: false })
     expect(sent).toHaveLength(2)
     expect(sent[0]).toContain('"files"')
+    expect(sent[1]).toContain("Files of a different request")
     expect(sent[1]).toContain("can't open: 1 PDF")
+    expect(sent[1]).not.toMatch(/read this|invoice\.pdf/u)
     expect(sent[1]).not.toContain('"files"')
   }, 60_000)
 
