@@ -156,6 +156,28 @@ describe("a notice for the desktop app", () => {
     expect(notices.waiting("bia")).toBe(0);
   });
 
+  it("goes again when its page loads again in the middle of a return", async () => {
+    lines.clear();
+    const gate: { open?: () => void } = {};
+    const asked = new Promise<DesktopNotice | undefined>((resolve) => {
+      gate.open = () => {
+        resolve(undefined);
+      };
+    });
+    tell("a", "approval");
+    tell("gone", "mention", async () => await asked);
+    tell("b");
+    lines.add("bia");
+    notices.back("bia");
+    await vi.advanceTimersByTimeAsync(0);
+    // Down the line that ends now.
+    expect(tags()).toStrictEqual(["approval:a"]);
+    notices.back("bia");
+    gate.open?.();
+    await notices.idle();
+    expect(tags()).toStrictEqual(["approval:a", "approval:a", "message:b"]);
+  });
+
   it("isn't taken by another device", async () => {
     tell("a");
     const [first] = went;
@@ -183,13 +205,13 @@ describe("a notice for the desktop app", () => {
 
   it("comes with no more than three on a return, the most pressing first and then the newest", async () => {
     lines.clear();
+    tell("e", "mention");
+    tell("d", "approval");
     for (const name of ["a", "b", "c"]) {
-      tell(name);
       // oxlint-disable-next-line no-await-in-loop -- one after the other
       await vi.advanceTimersByTimeAsync(1000);
+      tell(name);
     }
-    tell("d", "approval");
-    tell("e", "mention");
     await comesBack();
     expect(tags()).toStrictEqual(["approval:d", "mention:e", "message:c"]);
     // The rest is in the app, still unread, and no later return brings it.

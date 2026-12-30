@@ -722,7 +722,7 @@ export class PostgresChatPages {
   // A notice for the desktop app, down the latest line of that device alone, once its opening went out. False when it
   // has none: signed out, disconnected, or away.
   giveNotice(device: string, id: string, note: PushNote): boolean {
-    const line = [...this.lines.values()].findLast((l) => l.device === device && !l.muted && !l.phone)
+    const line = [...this.lines.values()].findLast((l) => l.device === device && !l.muted)
     if (line === undefined) {
       return false
     }
