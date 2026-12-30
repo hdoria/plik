@@ -10027,7 +10027,7 @@
       "count": 4
     },
     "curly": {
-      "count": 73
+      "count": 72
     },
     "import/consistent-type-specifier-style": {
       "count": 21
@@ -10354,7 +10354,7 @@
       "count": 2
     },
     "no-use-before-define": {
-      "count": 28
+      "count": 16
     },
     "no-void": {
       "count": 1
@@ -10839,16 +10839,16 @@
   },
   "src/core/postgres/history.ts": {
     "curly": {
-      "count": 20
+      "count": 16
     },
     "import/consistent-type-specifier-style": {
       "count": 2
     },
     "no-use-before-define": {
-      "count": 23
+      "count": 21
     },
     "prefer-destructuring": {
-      "count": 3
+      "count": 2
     },
     "typescript/no-non-null-assertion": {
       "count": 5
@@ -10872,7 +10872,7 @@
       "count": 1
     },
     "unicorn/no-await-expression-member": {
-      "count": 9
+      "count": 8
     },
     "unicorn/no-useless-undefined": {
       "count": 2
@@ -10937,7 +10937,7 @@
       "count": 1
     },
     "curly": {
-      "count": 14
+      "count": 12
     },
     "import/consistent-type-specifier-style": {
       "count": 1
@@ -10964,7 +10964,7 @@
       "count": 2
     },
     "typescript/strict-boolean-expressions": {
-      "count": 4
+      "count": 3
     }
   },
   "src/core/postgres/message-receipts.ts": {
@@ -11439,9 +11439,6 @@
     }
   },
   "src/core/postgres/server-messages.ts": {
-    "curly": {
-      "count": 2
-    },
     "default-case": {
       "count": 1
     },
@@ -11470,13 +11467,13 @@
       "count": 5
     },
     "typescript/strict-boolean-expressions": {
-      "count": 3
+      "count": 2
     },
     "unicorn/no-negated-condition": {
       "count": 2
     },
     "unicorn/switch-case-braces": {
-      "count": 8
+      "count": 7
     }
   },
   "src/core/postgres/sessions.ts": {
@@ -11523,9 +11520,6 @@
     "no-shadow": {
       "count": 1
     },
-    "require-unicode-regexp": {
-      "count": 3
-    },
     "typescript/no-non-null-assertion": {
       "count": 4
     },
@@ -11539,12 +11533,6 @@
       "count": 3
     },
     "typescript/strict-boolean-expressions": {
-      "count": 3
-    },
-    "unicorn/escape-case": {
-      "count": 1
-    },
-    "unicorn/prefer-string-replace-all": {
       "count": 3
     }
   },
@@ -12087,12 +12075,9 @@
   },
   "src/core/postgres/wiki-messages.ts": {
     "curly": {
-      "count": 8
+      "count": 5
     },
     "require-await": {
-      "count": 1
-    },
-    "typescript/consistent-type-definitions": {
       "count": 1
     },
     "typescript/parameter-properties": {
@@ -13168,23 +13153,6 @@
     },
     "unicorn/numeric-separators-style": {
       "count": 7
-    }
-  },
-  "src/core/skill-markdown.ts": {
-    "curly": {
-      "count": 4
-    },
-    "prefer-named-capture-group": {
-      "count": 3
-    },
-    "require-unicode-regexp": {
-      "count": 5
-    },
-    "typescript/no-non-null-assertion": {
-      "count": 2
-    },
-    "unicorn/consistent-existence-index-check": {
-      "count": 1
     }
   },
   "src/core/skills.ts": {
@@ -15491,13 +15459,13 @@
       "count": 1
     },
     "curly": {
-      "count": 45
+      "count": 40
     },
     "no-await-in-loop": {
       "count": 1
     },
     "no-inline-comments": {
-      "count": 4
+      "count": 3
     },
     "no-loop-func": {
       "count": 1
@@ -15509,22 +15477,22 @@
       "count": 6
     },
     "no-sequences": {
-      "count": 4
+      "count": 2
     },
     "no-unused-expressions": {
-      "count": 4
+      "count": 2
     },
     "no-use-before-define": {
       "count": 1
     },
     "prefer-named-capture-group": {
-      "count": 2
+      "count": 1
     },
     "require-unicode-regexp": {
-      "count": 12
+      "count": 9
     },
     "typescript/no-non-null-assertion": {
-      "count": 4
+      "count": 3
     },
     "typescript/no-unnecessary-type-assertion": {
       "count": 1
@@ -15560,10 +15528,10 @@
       "count": 6
     },
     "unicorn/prefer-string-replace-all": {
-      "count": 8
+      "count": 7
     },
     "unicorn/text-encoding-identifier-case": {
-      "count": 4
+      "count": 3
     }
   },
   "src/core/wiki-git.ts": {
@@ -16060,12 +16028,9 @@
       "count": 1
     },
     "unicorn/numeric-separators-style": {
-      "count": 7
+      "count": 6
     },
     "unicorn/prefer-string-replace-all": {
-      "count": 1
-    },
-    "unicorn/text-encoding-identifier-case": {
       "count": 1
     }
   },
@@ -17881,7 +17846,7 @@
       "count": 22
     },
     "no-nested-ternary": {
-      "count": 108
+      "count": 107
     },
     "no-plusplus": {
       "count": 2
@@ -17989,7 +17954,7 @@
       "count": 10
     },
     "typescript/strict-boolean-expressions": {
-      "count": 297
+      "count": 296
     },
     "typescript/strict-void-return": {
       "count": 3
@@ -18142,10 +18107,10 @@
       "count": 1
     },
     "react/set-state-in-effect": {
-      "count": 2
+      "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 4
+      "count": 3
     }
   },
   "src/renderer/src/components/Dialogs.tsx": {
@@ -18252,7 +18217,7 @@
       "count": 4
     },
     "typescript/strict-boolean-expressions": {
-      "count": 45
+      "count": 44
     },
     "typescript/strict-void-return": {
       "count": 4
@@ -19653,11 +19618,8 @@
     "typescript/no-confusing-void-expression": {
       "count": 6
     },
-    "typescript/prefer-nullish-coalescing": {
-      "count": 1
-    },
     "typescript/strict-boolean-expressions": {
-      "count": 7
+      "count": 6
     },
     "typescript/strict-void-return": {
       "count": 1
@@ -20087,7 +20049,7 @@
       "count": 1
     },
     "typescript/strict-boolean-expressions": {
-      "count": 50
+      "count": 49
     },
     "typescript/strict-void-return": {
       "count": 2
@@ -22015,9 +21977,6 @@
       "count": 1
     },
     "curly": {
-      "count": 3
-    },
-    "import/consistent-type-specifier-style": {
       "count": 1
     },
     "no-use-before-define": {
@@ -22033,9 +21992,6 @@
       "count": 3
     },
     "react/exhaustive-effect-dependencies": {
-      "count": 2
-    },
-    "react/set-state-in-effect": {
       "count": 1
     },
     "typescript/consistent-return": {
@@ -22654,7 +22610,7 @@
       "count": 5
     },
     "no-void": {
-      "count": 9
+      "count": 7
     },
     "prefer-destructuring": {
       "count": 1
@@ -22675,7 +22631,7 @@
       "count": 1
     },
     "react/button-has-type": {
-      "count": 15
+      "count": 11
     },
     "react/exhaustive-effect-dependencies": {
       "count": 2
@@ -22693,7 +22649,7 @@
       "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 23
+      "count": 22
     },
     "typescript/no-unsafe-type-assertion": {
       "count": 1
@@ -22752,7 +22708,7 @@
       "count": 1
     },
     "react/button-has-type": {
-      "count": 2
+      "count": 1
     },
     "react/exhaustive-effect-dependencies": {
       "count": 1
@@ -22764,7 +22720,7 @@
       "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 13
+      "count": 12
     },
     "typescript/no-deprecated": {
       "count": 1
@@ -22820,7 +22776,7 @@
       "count": 1
     },
     "react/button-has-type": {
-      "count": 4
+      "count": 3
     },
     "react/exhaustive-effect-dependencies": {
       "count": 1
@@ -22908,7 +22864,7 @@
       "count": 1
     },
     "react/button-has-type": {
-      "count": 5
+      "count": 4
     },
     "react/exhaustive-effect-dependencies": {
       "count": 1
@@ -23085,7 +23041,7 @@
       "count": 2
     },
     "no-void": {
-      "count": 32
+      "count": 30
     },
     "prefer-destructuring": {
       "count": 3
@@ -23691,7 +23647,7 @@
       "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 9
+      "count": 8
     },
     "typescript/no-non-null-assertion": {
       "count": 3
@@ -23879,7 +23835,7 @@
       "count": 1
     },
     "curly": {
-      "count": 15
+      "count": 13
     },
     "import/consistent-type-specifier-style": {
       "count": 1
@@ -23912,13 +23868,10 @@
       "count": 1
     },
     "react/button-has-type": {
-      "count": 4
+      "count": 3
     },
     "react/exhaustive-effect-dependencies": {
       "count": 2
-    },
-    "react/jsx-handler-names": {
-      "count": 1
     },
     "react/set-state-in-effect": {
       "count": 2
@@ -23994,7 +23947,7 @@
       "count": 12
     },
     "typescript/no-confusing-void-expression": {
-      "count": 32
+      "count": 30
     },
     "typescript/strict-boolean-expressions": {
       "count": 9
@@ -24193,7 +24146,7 @@
       "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 13
+      "count": 12
     },
     "typescript/promise-function-async": {
       "count": 1
@@ -24207,7 +24160,7 @@
   },
   "src/renderer/src/components/docs/Documents.tsx": {
     "curly": {
-      "count": 7
+      "count": 6
     },
     "import/consistent-type-specifier-style": {
       "count": 3
@@ -24216,7 +24169,7 @@
       "count": 1
     },
     "no-sequences": {
-      "count": 2
+      "count": 1
     },
     "no-use-before-define": {
       "count": 2
@@ -24228,16 +24181,13 @@
       "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 13
+      "count": 12
     },
     "typescript/no-unsafe-type-assertion": {
       "count": 2
     },
     "typescript/strict-boolean-expressions": {
       "count": 8
-    },
-    "typescript/strict-void-return": {
-      "count": 1
     },
     "unicorn/consistent-function-scoping": {
       "count": 1
@@ -24298,7 +24248,7 @@
       "count": 3
     },
     "react/button-has-type": {
-      "count": 8
+      "count": 7
     },
     "react/set-state-in-effect": {
       "count": 1
@@ -24315,7 +24265,7 @@
   },
   "src/renderer/src/components/docs/upload.ts": {
     "curly": {
-      "count": 15
+      "count": 14
     },
     "import/consistent-type-specifier-style": {
       "count": 1
@@ -24357,7 +24307,7 @@
       "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 5
+      "count": 4
     },
     "typescript/promise-function-async": {
       "count": 1
@@ -24521,7 +24471,7 @@
       "count": 6
     },
     "import/consistent-type-specifier-style": {
-      "count": 3
+      "count": 2
     },
     "import/no-cycle": {
       "count": 5
@@ -24946,7 +24896,7 @@
       "count": 1
     },
     "react/button-has-type": {
-      "count": 9
+      "count": 7
     },
     "react/exhaustive-effect-dependencies": {
       "count": 2
@@ -28014,7 +27964,7 @@
       "count": 7
     },
     "curly": {
-      "count": 219
+      "count": 217
     },
     "default-case": {
       "count": 1
@@ -28056,7 +28006,7 @@
       "count": 18
     },
     "no-void": {
-      "count": 52
+      "count": 51
     },
     "no-warning-comments": {
       "count": 1
@@ -28092,7 +28042,7 @@
       "count": 3
     },
     "typescript/no-confusing-void-expression": {
-      "count": 46
+      "count": 43
     },
     "typescript/no-meaningless-void-operator": {
       "count": 4
@@ -28113,7 +28063,7 @@
       "count": 5
     },
     "typescript/promise-function-async": {
-      "count": 155
+      "count": 154
     },
     "typescript/return-await": {
       "count": 1
@@ -28774,7 +28724,7 @@
       "count": 2
     },
     "typescript/dot-notation": {
-      "count": 9
+      "count": 8
     },
     "typescript/no-confusing-void-expression": {
       "count": 12
@@ -28795,7 +28745,7 @@
       "count": 2
     },
     "typescript/prefer-nullish-coalescing": {
-      "count": 4
+      "count": 3
     },
     "typescript/promise-function-async": {
       "count": 6
@@ -28804,7 +28754,7 @@
       "count": 2
     },
     "typescript/strict-boolean-expressions": {
-      "count": 10
+      "count": 9
     },
     "typescript/strict-void-return": {
       "count": 2
@@ -29224,7 +29174,7 @@
       "count": 13
     },
     "prefer-destructuring": {
-      "count": 5
+      "count": 3
     },
     "promise/always-return": {
       "count": 4
@@ -29531,7 +29481,7 @@
   },
   "src/server/postgres-skills.ts": {
     "curly": {
-      "count": 5
+      "count": 2
     },
     "typescript/no-confusing-void-expression": {
       "count": 1
@@ -29543,9 +29493,6 @@
       "count": 5
     },
     "typescript/strict-boolean-expressions": {
-      "count": 1
-    },
-    "unicorn/consistent-function-scoping": {
       "count": 1
     }
   },
@@ -31439,7 +31386,7 @@
       "count": 3
     },
     "no-inline-comments": {
-      "count": 256
+      "count": 255
     },
     "typescript/consistent-type-definitions": {
       "count": 5
@@ -39354,7 +39301,7 @@
       "count": 18
     },
     "typescript/no-unsafe-member-access": {
-      "count": 45
+      "count": 44
     },
     "typescript/no-unsafe-return": {
       "count": 2
@@ -41155,9 +41102,6 @@
       "count": 1
     },
     "require-unicode-regexp": {
-      "count": 1
-    },
-    "typescript/no-confusing-void-expression": {
       "count": 1
     },
     "typescript/no-unnecessary-type-assertion": {
@@ -59060,16 +59004,13 @@
   },
   "test/side-by-side.test.ts": {
     "curly": {
-      "count": 27
+      "count": 26
     },
     "no-await-in-loop": {
       "count": 9
     },
     "no-inline-comments": {
-      "count": 8
-    },
-    "no-plusplus": {
-      "count": 1
+      "count": 7
     },
     "no-promise-executor-return": {
       "count": 1
@@ -61744,13 +61685,13 @@
   },
   "test/team.test.ts": {
     "curly": {
-      "count": 5
+      "count": 4
     },
     "no-await-in-loop": {
-      "count": 2
+      "count": 1
     },
     "no-inline-comments": {
-      "count": 5
+      "count": 4
     },
     "no-loop-func": {
       "count": 1
@@ -61758,17 +61699,11 @@
     "no-plusplus": {
       "count": 6
     },
-    "no-promise-executor-return": {
-      "count": 2
-    },
     "no-sequences": {
       "count": 1
     },
     "no-unmodified-loop-condition": {
       "count": 1
-    },
-    "promise/param-names": {
-      "count": 2
     },
     "require-unicode-regexp": {
       "count": 2
@@ -61777,7 +61712,7 @@
       "count": 3
     },
     "typescript/strict-void-return": {
-      "count": 4
+      "count": 1
     },
     "unicorn/consistent-function-scoping": {
       "count": 3
@@ -66191,7 +66126,7 @@
       "count": 1
     },
     "no-promise-executor-return": {
-      "count": 4
+      "count": 3
     },
     "no-sequences": {
       "count": 14
@@ -66206,7 +66141,7 @@
       "count": 1
     },
     "promise/param-names": {
-      "count": 5
+      "count": 4
     },
     "require-unicode-regexp": {
       "count": 4
@@ -66239,7 +66174,7 @@
       "count": 2
     },
     "typescript/strict-void-return": {
-      "count": 4
+      "count": 3
     },
     "unicorn/consistent-function-scoping": {
       "count": 3

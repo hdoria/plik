@@ -91,13 +91,19 @@ describe('the same way back, tapped again', () => {
   test('arrived while the app was at something else: kept until that ends, also during a pairing', () => {
     const pairing = 'tucano://connect?url=https%3A%2F%2Fana.example.com&code=c'
     for (const link of [back('s1'), pairing]) {
-      expect(whenRead(link, { pairing: false, covered: false })).toBe('now')
-      expect(whenRead(link, { pairing: false, covered: true })).toBe('after')
+      expect(whenRead(link, { pairing: false, asking: false, covered: false })).toBe('now')
+      expect(whenRead(link, { pairing: false, asking: false, covered: true })).toBe('after')
+    }
+    // With the question about an earlier link open, it stays as it is, and one more waits for the answer.
+    for (const covered of [false, true]) {
+      expect(whenRead(pairing, { pairing: false, asking: true, covered })).toBe('next')
+      expect(whenRead('tucano://nothing', { pairing: false, asking: true, covered })).toBe('next')
+      expect(whenRead(back('s1'), { pairing: false, asking: true, covered })).toBe(covered ? 'after' : 'now')
     }
     // During a pairing, one more code is let go: it would be refused as used.
-    for (const covered of [false, true]) {
-      expect(whenRead(back('s1'), { pairing: true, covered })).toBe('after')
-      expect(whenRead(pairing, { pairing: true, covered })).toBe('never')
+    for (const [covered, asking] of [[false, false], [true, false], [false, true]] as const) {
+      expect(whenRead(back('s1'), { pairing: true, asking, covered })).toBe('after')
+      expect(whenRead(pairing, { pairing: true, asking, covered })).toBe('never')
     }
   })
 

@@ -9,7 +9,9 @@ public struct FileLeave: Codable, Hashable, Sendable {
     public let any: Bool
     public let to: [String]
 
-    public init(any: Bool, to: [String]) { self.any = any; self.to = to }
+    public let zip: Bool?
+
+    public init(any: Bool, to: [String], zip: Bool? = nil) { self.any = any; self.to = to; self.zip = zip }
 }
 
 /// The person's choice about the files in the field, for what the option said then.
@@ -46,26 +48,30 @@ public struct FileOffer: Sendable {
 
     public let agents: [Agent]
     public let any: Bool
+    public let zip: Bool
     public let over: Limit?
     /// A computer takes one agent at a time (src/core/postgres/computers.ts): of several, one runs code.
     public var takesTurns: Bool { any && agents.count > 1 }
-    public var leave: FileLeave? { over == nil ? FileLeave(any: any, to: agents.map(\.id)) : nil }
+    public var leave: FileLeave? { over == nil ? FileLeave(any: any, to: agents.map(\.id), zip: zip ? true : nil) : nil }
 
     /// `computes`: this agent has a computer that opens any file.
-    public init?(_ text: String, files: [Data], called: [Agent], computes: (Agent) -> Bool) {
+    public init?(_ text: String, files: [Data], names: [String] = [], called: [Agent], computes: (Agent) -> Bool) {
         guard !called.isEmpty, !files.isEmpty, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         let any = called.allSatisfy(computes)
-        let going = files.filter(Self.pictureOrPdf)
+        let archives = Set(names.indices.filter { names[$0].lowercased().hasSuffix(".zip") })
+        zip = !archives.isEmpty
+        let going = files.indices.filter { archives.contains($0) || Self.pictureOrPdf(files[$0]) }.map { files[$0] }
         guard any || !going.isEmpty else { return nil }
         agents = called
         self.any = any
-        over = any ? nil : Self.limit(going.map(\.count))
+        over = any && !zip ? nil : Self.limit(going.map(\.count))
     }
 
     /// For what is written and attached now, by what the server said. `replies`: nil before it said whether agents answer.
     @MainActor public init?(_ draft: ChatDraft, in c: Conversation?, agents: [Agent], people: [Person], replies: ReplyAccess?, computers: ComputerBook) {
         guard let replies, replies.available, !replies.paused else { return nil }
         self.init(draft.text, files: draft.images.map(\.data) + draft.docs.map(\.data),
+                  names: draft.images.map(\.name) + draft.docs.map(\.name),
                   called: Mentions.called(by: draft.text, in: c, agents: agents, shared: people.count > 1)) {
             !computers.lost && computers.standing($0) == .ready
         }

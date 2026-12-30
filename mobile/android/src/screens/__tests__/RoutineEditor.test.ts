@@ -2,12 +2,13 @@ import { createElement as h } from 'react'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { type JSON as Json, Routine } from '../../core/Models'
 import { Refusal } from '../../app/Store'
+import { L10n } from '../../ui/L10n'
 import { RoutineEditor } from '../RoutineEditor'
 import { clearScreen, onScreen } from './onScreen'
 
 const { names, phone } = vi.hoisted(() => ({
   names: (...all: string[]) => Object.fromEntries(all.map((name) => [name, name])),
-  phone: { store: {} as Record<string, unknown> },
+  phone: { store: {} as Record<string, unknown>, uses24hours: undefined as boolean | undefined },
 }))
 vi.mock('react', async (original) => ({ ...(await original<object>()), ...(await import('./onScreen')).hooks }))
 vi.mock('react-native', () => ({ ...names('Modal', 'Pressable', 'ScrollView', 'Text', 'View'), useWindowDimensions: () => ({ width: 400 }) }))
@@ -17,7 +18,10 @@ vi.mock('../../app/Store', () => ({
   },
   useStore: () => phone.store,
 }))
-vi.mock('../../ui/L10n', () => ({ L10n: { locale: 'en' }, t: (x: string, ...args: unknown[]) => args.reduce<string>((text, a) => text.replace('%@', String(a)), x) }))
+vi.mock('expo-localization', () => ({
+  getLocales: () => [{ languageCode: 'en', languageTag: 'en-US' }],
+  getCalendars: () => [{ uses24hourClock: phone.uses24hours }],
+}))
 vi.mock('../../ui/Theme', () => ({ alpha: () => '', body: () => ({}), display: () => ({}), useTheme: () => ({}) }))
 vi.mock('../../ui/Scaffolds', () => names('Confirm'))
 vi.mock('../RoutineSources', () => names('RoutineSources'))
@@ -34,6 +38,8 @@ let done: ReturnType<typeof vi.fn<() => void>>
 
 beforeEach(() => {
   clearScreen()
+  L10n.setLanguage('pt')
+  phone.uses24hours = undefined
   sent = []
   done = vi.fn<() => void>()
   const store = {
@@ -168,7 +174,7 @@ test('one with an advanced schedule says its next run only while it is on, saved
     const screen = () => onScreen(h(RoutineEditor, { existing, onDismiss: done }))
     screen()
     return {
-      says: () => screen().some((p) => p.type === 'Text' && p.props.children === new Date(at).toLocaleString('en')),
+      says: () => screen().some((p) => p.type === 'Text' && p.props.children === new Date(at).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })),
       turn: (on: boolean): void => (screen().find((p) => p.type === 'FormToggle' && p.props.title === 'Ligada')!.props as unknown as { onChange: (on: boolean) => void }).onChange(on),
     }
   }
@@ -183,6 +189,29 @@ test('one with an advanced schedule says its next run only while it is on, saved
   expect(off.says()).toBe(false)
   off.turn(true)
   expect(off.says()).toBe(false)
+})
+
+test.each([
+  ['pt', false, '2:15 PM'],
+  ['en', true, '14:15'],
+] as const)('the %s editor uses a 24-hour clock of %s in its previews and picker', (language, uses24hours, time) => {
+  L10n.setLanguage(language)
+  phone.uses24hours = uses24hours
+  const base = { id: 'r', name: 'Check orders', agentId: 'a', conversationId: 'c', enabled: true }
+  const at = new Date(2027, 0, 10, 14, 15).getTime()
+  const words = (pieces: ReturnType<typeof onScreen>): string[] =>
+    pieces.filter((p) => p.type === 'Text').map((p) => String(p.props.children).replace(/\s+/g, ' '))
+  const advanced = Routine.decode({ ...base, schedule: { days: [], time: '14:15', monthDay: 10 }, nextAt: at })
+  expect(words(onScreen(h(RoutineEditor, { existing: advanced, onDismiss: done })))).toEqual(expect.arrayContaining([expect.stringContaining(time)]))
+  clearScreen()
+  const simple = Routine.decode({ ...base, schedule: { days: [0, 1, 2, 3, 4, 5, 6], time: '14:15' }, nextAt: at })
+  const screen = () => onScreen(h(RoutineEditor, { existing: simple, onDismiss: done }))
+  expect(words(screen()).filter((word) => word.includes(time)).length).toBeGreaterThan(1)
+  screen().find((p) => p.type === 'FormRow')!.props.onClick!()
+  const picker = screen()
+  expect(words(picker).some((word) => word === time || word === `0${time}`)).toBe(true)
+  const wheels = picker.filter((p) => p.type === 'Pressable' && (p.props as { accessibilityRole?: string }).accessibilityRole === 'adjustable')
+  expect(wheels).toHaveLength(uses24hours ? 84 : 74)
 })
 
 test('what it can look up goes by the agent and the place picked', () => {

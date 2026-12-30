@@ -11,7 +11,7 @@ import { actionLabel, innerActions, isRunner } from '../../../shared/composio'
 import { alwaysRules, whatsappAlways } from '../../../shared/always'
 import { ruleTool, runnerRules } from '../../../shared/classify'
 import { kindLabel, actionVerb, COMPUTADOR, shellActions, takenAway } from '../../../shared/actions'
-import { isValidElement, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type DragEvent, type ReactNode, type RefObject } from 'react'
+import { Fragment, isValidElement, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type DragEvent, type ReactNode, type RefObject } from 'react'
 import { StreamingMarkdown } from './StreamingMarkdown'
 import Markdown, { type ExtraProps } from 'react-markdown'
 import { StudyScreen } from './SpecialtyParts'
@@ -143,7 +143,7 @@ import { LeveAnswered, LeveApproval, LeveArranged, LeveHanded, LeveThinking, Lev
 import { LeveReplyLink } from './leve/team/ReplyLink'
 import { PersonAvatar } from './PersonPicture'
 import { PersonFace } from './leve/team/bits'
-import { AttachButton, AttachedList, DropOverlay, isFile, LostAttachments, pastedFiles, touchScreen, useAttachments, useFileDrop } from './Attachments'
+import { AttachButton, AttachedList, DropOverlay, isFile, LostOnReload, pastedFiles, touchScreen, useAttachments, useFileDrop } from './Attachments'
 import { composerDraft, draftFor, setComposerDraft } from '../composer-drafts'
 import { changeable, MessageWords, OwnMessageTools } from './OwnMessage'
 import { openEdit, useIsEditing } from '../own-messages'
@@ -173,6 +173,7 @@ import { AnswersSummary, AskCard, asShown, cardAnswers, NextStepsCard, ReplacedS
 import { AskStrip } from './AskStrip'
 import { useReadThread } from './InboxNotices'
 import { hasOpenSteps, questionsOf, type Answer, type Decision } from '../../../shared/questions'
+import { LoadFailed } from './agent-answer'
 import { AgentCardButton } from './AgentCard'
 import { AgentFirstSteps } from './AgentFirstSteps'
 import { AgentInTest } from './AgentTest'
@@ -196,13 +197,16 @@ import { channelHandle } from '../channel-handle'
 import { onPostgres, serves } from '../served'
 import { openAgentSettings } from './AgentArchive'
 import { AgentReplyStatus, talkTo } from './PostgresAgents'
-import { ReplyRows } from './ReplyRows'
+import { FinishedWork, ReplyRows } from './ReplyRows'
 import { WebPages, WebSearches } from './WebPages'
 import { useAgentsOff } from '../agents-off'
 import { useAgentsWithComputer } from '../agents-with-computer'
+import { isZip } from '../../../shared/agent-files'
 import { filesReach, filesWords, stands, useFilesChoice } from '../files-choice'
 import { agentIds, searchesWeb, useSearchChoice } from '../search-choice'
 import { openable, reachHere, useChosenFiles, useConversationFiles } from '../conversation-files'
+import { useTicked } from '../message-choices'
+import { WikiCapture } from './WikiCapture'
 import { ComposerFiles } from './ComposerFiles'
 import { ComposerConsent } from './ComposerConsent'
 import { managesAgents, useAgentAccess, wasDraft } from '../postgres-agents'
@@ -290,7 +294,7 @@ export function ConversationView({ id }: { id: string }): ReactNode {
   const [jump, setJump] = useState<{ id: string; rootId?: string; n: number } | null>(null)
   const onJump = (messageId: string, threadId?: string): void => {
     // In a flat DM the jump goes to the message in the timeline.
-    const into = chat ? undefined : threadId
+    const into = chat && !ownTimeline.some(m => m.id === threadId && m.threadArchivedAt !== undefined) ? undefined : threadId
     if (into) openThread(into)
     setJump({ id: messageId, ...(into ? { rootId: into } : {}), n: Date.now() })
   }
@@ -474,7 +478,7 @@ export function ConversationView({ id }: { id: string }): ReactNode {
 
         {onPostgres() && <CallCard conversationId={id} />}
         {pgChannel && <ArrivalCard conversationId={id} />}
-        <MessageList messages={timeline} replies={chat ? undefined : replies} threadOpen={chat ? undefined : thread} older={older} conversationId={id} empty={conv.kind === 'channel' && !conv.pair && members.length === 0} focus={jump ? (jump.rootId ? undefined : jump.id) : focus} focusKey={jump ? jump.n : chosenAt} further={further && !jump} />
+        <MessageList messages={timeline} replies={chat ? undefined : replies} threadOpen={thread} older={older} conversationId={id} empty={conv.kind === 'channel' && !conv.pair && members.length === 0} focus={jump ? (jump.rootId ? undefined : jump.id) : focus} focusKey={jump ? jump.n : chosenAt} further={further && !jump} />
         {dmAgent?.kind === 'tuca' && <GuestStart conversationId={id} />}
         {gone ? (
           <p className="composer-off muted small">{L('ui.conversation.nameWasDeletedTheConversation', { name: gone.name })}</p>
@@ -638,6 +642,12 @@ const rowKey = (row: Shown): string => (row.kind === 'message' ? row.message.id 
 // How far down its list a row is. Not down the window: the whole page rises a few pixels as it opens.
 const downIn = (list: HTMLElement, row: HTMLElement): number => row.getBoundingClientRect().top - list.getBoundingClientRect().top
 
+// To the end of the list. `rest`: how far down that was.
+const goToEnd = (list: HTMLElement, rest: RefObject<number>): void => {
+  list.scrollTop = list.scrollHeight
+  rest.current = list.scrollTop
+}
+
 type MessageListProps = { bare?: boolean; rootId?: string; messages: Message[]; replies?: Map<string, Message[]>; older?: boolean; conversationId: string; empty?: boolean; focus?: string; focusKey?: number; further?: boolean; onMissed?: () => void; lead?: ReactNode; threadOpen?: string }
 
 export function MessageList(props: MessageListProps): ReactNode {
@@ -647,7 +657,13 @@ export function MessageList(props: MessageListProps): ReactNode {
 function ConversationRows({ bare, rootId, messages: all, replies, older, conversationId, empty, focus, focusKey, further, onMissed, lead, threadOpen }: MessageListProps): ReactNode {
   // An answer sent from a decisions card shows on the card, not again as a message (Decisions.asShown).
   const everything = useStore((s) => messagesIn(s, conversationId)) // a list: the store compares a Map as always equal
-  const messages = useMemo(() => asShown(all, cardAnswers(everything)), [all, everything])
+  const messages = useMemo(() => {
+    const shown = asShown(all, cardAnswers(everything))
+    if (rootId !== undefined || replies || !onPostgres()) { return shown }
+    // A flat DM includes the replies inline, except for a thread set aside.
+    const archived = new Set(everything.filter(m => m.threadArchivedAt !== undefined).map(m => m.id))
+    return archived.size ? shown.filter(m => m.threadId === undefined || !archived.has(m.threadId)) : shown
+  }, [all, everything, replies, rootId])
   // A routine's message rides on its reply, and its runs with nothing new fold into one line (routine-runs.ts).
   const routines = useStore((s) => s.routines)
   const place = placeName(conversationId, rootId)
@@ -701,6 +717,8 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
   const calledOnly = useStore((s) => mentionsOnly(s) && s.conversations.find((x) => x.id === conversationId)?.kind === 'channel')
   const ref = useRef<HTMLDivElement>(null)
   const stick = useRef(!saved)
+  // How far down it was the last time it was at its end, or as near as `stick` takes for it.
+  const rest = useRef(-1)
   const restored = useRef(false)
   // It opened at its end because where they stopped is too far back, or the server said no. That is still where they
   // stopped, until they move.
@@ -727,7 +745,9 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
     cancelAnimationFrame(holding.current)
     stick.current = true
     before.current = null
-    ref.current?.scrollTo({ top: ref.current.scrollHeight })
+    if (ref.current) {
+      goToEnd(ref.current, rest)
+    }
   }, [leaveFocus])
   const over = useReturnOver(ref, { focus, looking, mine, name: place, toEnd })
   useLayoutEffect(() => {
@@ -840,7 +860,7 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
     leftThere.current = unreached
     if (!row || back === 'end') {
       // None is near, or that one draws nothing: never a screen with no rows.
-      el.scrollTop = el.scrollHeight
+      goToEnd(el, rest)
       return
     }
     const restore = (): void => { el.scrollTop += downIn(el, row) - back.offset }
@@ -873,13 +893,13 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
   const last = messages.at(-1)
   useLayoutEffect(() => {
     const el = ref.current
-    if (el && stick.current) el.scrollTop = el.scrollHeight
+    if (el && stick.current) goToEnd(el, rest)
   }, [last, messages.length])
   useEffect(() => {
     const el = ref.current
     if (!el) return
     const watch = new ResizeObserver(() => {
-      if (stick.current) el.scrollTop = el.scrollHeight
+      if (stick.current) goToEnd(el, rest)
     })
     for (const row of el.children) watch.observe(row)
     return () => watch.disconnect()
@@ -893,6 +913,11 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
     const was = before.current
     before.current = null
     if (!el || !was) return
+    // At its end it stays there. While its styles are lost nothing scrolls, and what was on screen was not its end.
+    if (stick.current) {
+      goToEnd(el, rest)
+      return
+    }
     if (was.row?.isConnected && was.y !== undefined) {
       el.scrollTop += downIn(el, was.row) - was.y
       return
@@ -961,9 +986,9 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
     const el = ref.current
     if (!lead || !el || focus || saved) return
     stick.current = true
-    el.scrollTop = el.scrollHeight
+    goToEnd(el, rest)
     const frame = requestAnimationFrame(() => {
-      if (stick.current) el.scrollTop = el.scrollHeight
+      if (stick.current) goToEnd(el, rest)
     })
     return () => cancelAnimationFrame(frame)
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1024,8 +1049,15 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
       ref={ref}
       onScroll={(e) => {
         const el = e.currentTarget
+        // The browser tells of the page's own scroll a moment later. Still where that left it, no one went up: what is in it grew.
+        if (stick.current && el.scrollTop === rest.current) {
+          goToEnd(el, rest)
+        }
         const fromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
         stick.current = fromBottom < 60
+        if (stick.current) {
+          rest.current = el.scrollTop
+        }
         if (hand.current && !stick.current) {
           leftThere.current = false
         }
@@ -1042,7 +1074,9 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
         if (item.kind === 'backstage') return <BackstageLine key={item.key} line={item} focus={holder === item ? focus : undefined} row={backstageRow} />
         const m = item.message
         if (obvious.has(m.id) || chain.hidden.has(m.id)) return null
-        const shelved = replies && (m.threadArchivedAt ? m : item.ask?.threadArchivedAt ? item.ask : undefined)
+        const request = item.ask ?? m
+        const candidate = m.threadArchivedAt === undefined ? item.ask : m
+        const shelved = rootId === undefined && (replies !== undefined || onPostgres()) && candidate?.threadArchivedAt !== undefined && candidate
         if (shelved) return <ArchivedThread key={m.id} root={shelved} rowId={m.id} />
         const above = shown[windowed.from + i - 1]
         const prev = above?.kind === 'message' ? above.message : undefined
@@ -1060,10 +1094,15 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
           !m.run &&
           m.author.kind !== 'system' &&
           m.author.kind !== 'routine'
-        return <MessageRow key={m.id} message={m} grouped={grouped} replies={replies && (replies.get(m.id) ?? NO_REPLIES)} ask={item.ask} askReplies={item.ask && replies?.get(item.ask.id)} fold={m.id !== latestReply} earlier={chain.earlier.get(m.id)} />
+        return <Fragment key={m.id}>
+          <MessageRow message={m} grouped={grouped} replies={replies && (replies.get(m.id) ?? NO_REPLIES)} ask={item.ask} askReplies={item.ask && replies?.get(item.ask.id)} fold={m.id !== latestReply} earlier={chain.earlier.get(m.id)} />
+          {request.id !== threadOpen && (request.author.kind === 'person' || request.author.kind === 'routine') && (
+            <FinishedWork File={ArtifactCard} message={request} />
+          )}
+        </Fragment>
       })}
       {windowed.bottom > 0 && <div aria-hidden="true" className="row-space" style={{ height: windowed.bottom }} />}
-      <ReplyRows conversationId={conversationId} rootId={rootId} threadOpen={threadOpen} threads={!!replies} words={draftWords} />
+      <ReplyRows File={ArtifactCard} conversationId={conversationId} rootId={rootId} threadOpen={threadOpen} threads={!!replies} words={draftWords} />
       {farFromBottom && (
         <div className="messages__jump">
           <button className="messages__jump-btn" title={L('ui.conversation.goToTheEnd')} aria-label={L('ui.conversation.goToTheEndOfTheConversation')} onClick={() => ref.current?.scrollTo({ top: ref.current.scrollHeight, behavior: windowed.bottom || matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })}>
@@ -2188,6 +2227,7 @@ function NoNewsRun({ pair, open, onToggle, replies }: { pair: RoutineRunPair; op
           ) : (
             <MessageRow message={ask} grouped={false} replies={replies && (replies.get(ask.id) ?? NO_REPLIES)} />
           )}
+          <FinishedWork File={ArtifactCard} message={ask} />
         </div>
       )}
     </>
@@ -2651,6 +2691,7 @@ function ThreadPanel({ rootId, conv, title, members, focusId, focusKey, onJump }
   const lead = root && (
     <div className="thread__lead">
       <MessageRow message={root} grouped={false} plain />
+      <FinishedWork File={ArtifactCard} message={root} />
       <div className="thread__divider">
         {replying.length > 0 ? (
           <span key="replying" className="shimmer">
@@ -3623,14 +3664,14 @@ const plainMarkdown = { pre: CodeBlock, a: (p: { href?: string; children?: React
 const draftWords = (text: string): ReactNode => <StreamingMarkdown urlTransform={safeUrl} remarkPlugins={PLAIN_PLUGINS} components={plainMarkdown}>{wikiLinks(readable(text))}</StreamingMarkdown>
 
 // While the whole steps come (a finished reply sends them in brief): one muted line, and a retry if they did not.
-export function StepsLoading({ failed, retry }: { failed: boolean; retry: () => void }): ReactNode {
-  return failed ? (
-    <p className="muted small">
-      {L('ui.conversation.couldNotLoadTheSteps')}{' '}
-      <button className="link" onClick={retry}>{L('ui.conversation.tryAgain')}</button>
-    </p>
-  ) : (
-    <p className="muted small">{L('ui.conversation.loadingTheSteps')}</p>
+// `here`: they came, and stand after this, which says so to a screen reader and has the keyboard the retry had.
+export function StepsLoading({ failed, here, retry }: { failed: boolean; here: boolean; retry: () => void }): ReactNode {
+  const lost = failed && !here ? 1 : 0
+  return (
+    <>
+      <LoadFailed buttonClassName="link" className="muted small" lost={lost} name={L('ui.board.steps')} retry={retry} text={L('ui.conversation.couldNotLoadTheSteps')} tryAgain={L('ui.conversation.tryAgain')} waits={!here} />
+      {!here && !failed && <p className="muted small">{L('ui.conversation.loadingTheSteps')}</p>}
+    </>
   )
 }
 
@@ -3699,9 +3740,8 @@ export function RunSteps({ message, initiallyOpen = false }: { message: Message;
         }}
         onDoubleClick={fold}
       />
-      {run.brief ? (
-        <StepsLoading failed={whole.failed} retry={whole.retry} />
-      ) : (
+      <StepsLoading failed={whole.failed} here={!run.brief} retry={whole.retry} />
+      {!run.brief && (
         <ol className="steps__list">
           {views.map((v) =>
             v.kind === 'say' ? (
@@ -4751,6 +4791,24 @@ function useInSight(field: RefObject<HTMLElement | null>, selector: string | und
 const isStillHeld = ({ key, repeat, shiftKey }: Pick<KeyboardEvent, 'key' | 'repeat' | 'shiftKey'>, canPick: boolean): boolean =>
   repeat && (key === 'Enter' ? canPick || !shiftKey : key === 'Escape' || (canPick && key === 'Tab'))
 
+function filesHint(reach: ReturnType<typeof filesReach>, usual: string, zip: boolean, others: boolean): string {
+  if (!zip) {
+    return L(usual)
+  }
+  const archive = L('ui.postgresAgents.shareZipHint')
+  if (!others) {
+    return archive
+  }
+  if (reach === 'computers') {
+    return [archive, L('ui.postgresAgents.shareZipComputer')].join(' ')
+  }
+  const read = [archive, L('ui.postgresAgents.shareZipRead')]
+  if (reach === 'mixed') {
+    read.push(L('ui.postgresAgents.shareZipMixed'))
+  }
+  return read.join(' ')
+}
+
 // `threadId`: it answers in the thread that message started, not in the conversation.
 // `tools`: a screen's own control in the bar (the Tuca's model, on his builder screen), in place of the hint.
 // notice: one quiet line tucked above the field (a computer its agent uses is off).
@@ -4762,7 +4820,7 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   const [active, setActive] = useState(0)
   const ref = useRef<HTMLTextAreaElement>(null)
   const focusField = useCallback((): void => void (touchScreen() || ref.current?.focus()), [])
-  const { text, setText, items: images, setItems: setImages, note, setNote, refusal, lost, setLost, add: attach, uploading } = useAttachments(focusField, draft)
+  const { text, setText, items: images, setItems: setImages, note, setNote, refusal, lost, lostChoices, forgetLost, add: attach, uploading } = useAttachments(focusField, draft)
   // Dropped, pasted or picked. While a conversation is being made from this view (openMade, PostgreSQL), nothing is
   // typed, sent or taken here.
   const leaving = useStore(leavingView)
@@ -4968,10 +5026,12 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   const shareable = agentsOff === undefined && callees.length > 0 && reach !== undefined
   const offered = { items: images, reach: reach ?? 'seen' as const, there: withOne(computing).join(' '), to: calleeIds }
   const { choose: chooseFiles, chosen: shareFiles, cleared: filesCleared, refused: filesRefused } = useFilesChoice({ draft, text }, shareable, offered)
+  const zipAttached = images.some((item) => isFile(item) && isZip(item.name))
   const words = filesWords(offered.reach, withOne(computing).length)
   const everywhere = callees.length > 0 && withOne(computing).length === callees.length
   const offeredHere = openable(filesHere, everywhere)
-  const hereWords = filesWords(reachHere(withOne(computing).length, callees.length), withOne(computing).length)
+  const hereReach = reachHere(withOne(computing).length, callees.length)
+  const hereWords = filesWords(hereReach, withOne(computing).length)
   const { choose: chooseHere, cleared: hereCleared, drop: dropHere, ids: chosenHere, sent: hereSent } = useChosenFiles({ draft, files: offeredHere, text, there: offered.there, to: calleeIds })
   // And the web search, for those of them that may do one (src/renderer/src/search-choice.ts).
   const searchers = callees.filter(searchesWeb)
@@ -4988,6 +5048,7 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
     draft.forgetAttempt()
     setDocsFor(on ? { text, items: images } : undefined)
   }
+  useTicked(draft, chosenHere, searches, sharePersonalDocs)
 
   const updateMention = (value: string, caret: number): void => {
     const before = value.slice(0, caret)
@@ -5032,11 +5093,11 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
     const now = draft.read()
     // What was chosen on the screen, if what would go now is still the same.
     const agreed = shareFiles && stands(offered, { items: now.items, reach: reachOf(now.items, computingNow()) ?? 'seen', there: withOne(computingNow()).join(' '), to: callsWith(now.text).map((a) => a.id).join(' ') })
-    const leave = agreed ? { any: offered.reach !== 'seen', refused: (why: string) => { filesRefused(offered); return draft.setRefusal(why) }, to: callees.map((a) => a.id) } : undefined
+    const leave = agreed ? { ...(zipAttached ? { zip: true } : {}), any: offered.reach !== 'seen', refused: (why: string) => { filesRefused(offered); return draft.setRefusal(why) }, to: callees.map((a) => a.id) } : undefined
     const docs = sharePersonalDocs && now.text === docsFor?.text && now.items === docsFor.items
     // The same of the files of the conversation.
     const goes = chosenHere.length > 0 && callsWith(now.text).map((a) => a.id).join(' ') === calleeIds && withOne(computingNow()).join(' ') === offered.there
-    const chosen = goes ? { files: chosenHere, refused: (why: string, again: boolean) => { if (again) { dropHere() } return draft.setRefusal(why) }, to: callees.map((a) => a.id) } : undefined
+    const chosen = goes ? { ...(offeredHere.some((f) => chosenHere.includes(f.id) && isZip(f.name)) ? { zip: true } : {}), files: chosenHere, refused: (why: string, again: boolean) => { if (again) { dropHere() } return draft.setRefusal(why) }, to: callees.map((a) => a.id) } : undefined
     // Agreed for who gets it now, and never beside files.
     const searchWeb = searches && leave === undefined && chosen === undefined && agentIds(callsWith(now.text).filter(searchesWeb)) === agentIds(searchers)
     void searchSent(hereSent(draft.send((body, { images, files }, clientId) => sendMessage(conversationId, body, images, threadId, files, undefined, undefined, clientId, leave, docs, searchWeb, chosen), leave, docs, searchWeb, chosen)))
@@ -5130,11 +5191,12 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
         </div>
       )}
       {notice}
+      {onPostgres() && serves('setWikiCapture') && <WikiCapture key={conversationId} id={conversationId} />}
       {/* Only where it can take you to the card: the intro's short chats have it in plain sight. */}
       {strip && onJump && !calling && !cardInView && !askInSight && <AskStrip asked={strip.q} who={strip.who} inThread={!asked && !isDm} more={strip.n - 1} onOpen={() => onJump(strip.q.id, strip.q.threadId)} />}
       <div className={`composer ${plain ? 'composer--plain' : ''}`}>
         <AttachedList items={images} onRemove={(i) => setImages(images.filter((_, j) => j !== i))} />
-        {lost > 0 && <LostAttachments key={key} count={lost} onClose={() => { setLost(0); focusField() }} />}
+        {(lost > 0 || lostChoices.length > 0) && <LostOnReload key={key} attachments={lost} choices={lostChoices} onClose={() => { forgetLost(); focusField() }} />}
         <div className="composer__field">
           <div ref={mirror} className="composer__mirror" aria-hidden>
             {painted}
@@ -5199,9 +5261,10 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
           {shareable && (
             <ComposerConsent
               checked={shareFiles}
-              hint={L(words.hint)}
+              hint={filesHint(reach, words.hint, zipAttached, images.some((item) => !isFile(item) || !isZip(item.name)))}
               label={L(words.label, { name: new Intl.ListFormat(locale(), { type: 'conjunction' }).format(callees.map((a) => a.name)) })}
               name="shareFiles"
+              showHint={zipAttached}
               onChange={(on) => { draft.setRefusal(''); chooseFiles(on) }}
               what="files"
             />
@@ -5210,7 +5273,7 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
             <ComposerFiles
               chosen={chosenHere}
               files={offeredHere}
-              hint={L(hereWords.hint)}
+              hint={filesHint(hereReach, hereWords.hint, offeredHere.some((f) => isZip(f.name)), offeredHere.some((f) => !isZip(f.name)))}
               key={key}
               older={older}
               onChoose={(id, on) => { draft.setRefusal(''); chooseHere(id, on) }}

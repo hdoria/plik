@@ -74,7 +74,10 @@ describe("the inbox, as a reply goes on", () => {
     says(running);
     expect(reads()).toBe(1);
     says(wiki);
-    says(documents);
+    says({
+      ...documents,
+      work: { showAt: 60_000, stages: [{ at: 1, kinds: ["documents"] }] },
+    });
     expect(reads()).toBe(1);
   });
 

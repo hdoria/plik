@@ -23,11 +23,12 @@ import { PostgresPeople } from "../src/core/postgres/people";
 import { signInReturnLink } from "../src/shared/sign-in-return";
 import { fakeRemote } from "./helpers/fake-remote-mcp";
 import type { FakeRemote } from "./helpers/fake-remote-mcp";
-import { firstNavigation } from "./helpers/first-navigation";
+import { firstNavigation, reloadToPrepare } from "./helpers/first-navigation";
 import { skipFirstSetup } from "./helpers/first-setup";
 import { makeAgent } from "./helpers/make-agent";
 import { pageErrors } from "./helpers/page-errors";
 import { pastTheEdge } from "./helpers/past-the-edge";
+import { pickLanguage } from "./helpers/pick-language";
 import {
   cleanProof,
   connection,
@@ -594,7 +595,7 @@ describe.skipIf(!ready)("connectors in the browser on PostgreSQL", () => {
     await stop();
     await start();
     await startedOver;
-    await owner.reload();
+    await reloadToPrepare(owner);
     await openPeople(owner);
     await manage(owner, "Projetos da equipe");
     await expect(level.inputValue()).resolves.toBe("read");
@@ -603,11 +604,11 @@ describe.skipIf(!ready)("connectors in the browser on PostgreSQL", () => {
       ["en", "English", "Connectors"],
       ["tr", "Türkçe", "Bağlayıcılar"],
     ] as const) {
-      await owner
-        .getByRole("radiogroup", { name: "Idioma · Language" })
-        .getByRole("radio", { exact: true, name })
-        .click();
-      await owner.getByRole("heading", { exact: true, name: title }).waitFor();
+      await pickLanguage(owner, name, async () => {
+        await owner
+          .getByRole("heading", { exact: true, name: title })
+          .waitFor();
+      });
       const list = owner.locator("[data-connection]").last();
       await list.scrollIntoViewIfNeeded();
       await shot(owner, `connectors-${language}-1280`);
@@ -617,10 +618,9 @@ describe.skipIf(!ready)("connectors in the browser on PostgreSQL", () => {
       await owner.keyboard.press("Escape");
       await dialog.waitFor({ state: "detached" });
     }
-    await owner
-      .getByRole("radiogroup", { name: "Idioma · Language" })
-      .getByRole("radio", { exact: true, name: "Português" })
-      .click();
+    await pickLanguage(owner, "Português", async () => {
+      await card(owner).waitFor();
+    });
     await manage(owner, "Projetos da equipe");
     await dialog.getByRole("button", { name: "Remover" }).click();
     await owner

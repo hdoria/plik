@@ -1071,6 +1071,57 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       }
     });
 
+    // What an agent's page says before it takes one out of a channel (AgentPicks.tsx).
+    it("leaves a channel with no agent that answers by itself once its lead is taken out", async () => {
+      const boss = await pageOf(owner);
+      const lead = await make(boss);
+      const second = await make(boss);
+      const id = await room(boss, [lead, second]);
+      await boss.call("setChannelMembers", { id, remove: [lead.id] });
+      await expect(as(boss, id)).resolves.toMatchObject({
+        answers: "mention",
+        members: [second.id],
+      });
+      await expect(as(boss, id)).resolves.not.toHaveProperty("lead");
+      await say(boss, id, "Alguém aí?");
+      await alone(true);
+      try {
+        // Nor does the only one left take over for someone alone.
+        await say(boss, id, "E agora?");
+      } finally {
+        await alone(false);
+      }
+      await expect(replies(id)).resolves.toStrictEqual([]);
+      // An @ still calls who it names, and the lead doesn't lead again by coming back.
+      await say(boss, id, `@${second.handle} pode ver?`);
+      await expect(said(id)).resolves.toMatchObject([{ author_id: second.id }]);
+      await boss.call("setChannelMembers", { add: [lead.id], id });
+      await say(boss, id, "E você?");
+      await expect(as(boss, id)).resolves.toHaveProperty("answers", "mention");
+      await expect(replies(id)).resolves.toHaveLength(1);
+    });
+
+    it("leaves nobody to answer where its only agent is taken out, chosen by the AI or by no one", async () => {
+      const boss = await pageOf(owner);
+      const only = await make(boss);
+      const auto = await room(boss, [only], "auto");
+      const unset = await room(boss, [only], null);
+      await alone(true);
+      try {
+        for (const id of [auto, unset]) {
+          await say(boss, id, "Oi");
+          await expect(said(id)).resolves.toMatchObject([
+            { author_id: only.id },
+          ]);
+          await boss.call("setChannelMembers", { id, remove: [only.id] });
+          await say(boss, id, "Ainda aí?");
+          await expect(replies(id)).resolves.toHaveLength(1);
+        }
+      } finally {
+        await alone(false);
+      }
+    });
+
     it("has the AI choose which agent answers, and says why it was that one", async () => {
       const boss = await pageOf(owner);
       const first = await make(boss);

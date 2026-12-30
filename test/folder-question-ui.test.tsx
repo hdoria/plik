@@ -18,6 +18,7 @@ const dom = parseHTML(
   '<!doctype html><html><body><div id="root"></div></body></html>'
 );
 const { document, window } = dom;
+Object.assign(document, { oninput: null });
 Object.assign(globalThis, {
   Element: window.Element,
   HTMLElement: window.HTMLElement,
@@ -310,6 +311,174 @@ describe("when approval changes with the menu open", () => {
       ["docFolderSave", { id: "f2", needsApproval: false }],
     ]);
     expect(told()).toStrictEqual([]);
+  });
+});
+
+describe("when the person can only read it by now", () => {
+  it.each([
+    "Rename folder",
+    "Delete folder",
+    "Ask for approval in this folder",
+  ])("%s says so, and does nothing", async (label) => {
+    await pickThen(label, ({ resolve }) => {
+      resolve({
+        ...treeOf([FINANCE, INVOICES]),
+        can: { f1: "view", f2: "view" },
+      });
+    });
+    expect(question()).toBeNull();
+    expect(asked).not.toHaveBeenCalled();
+    expect(told()).toStrictEqual(["You can only read this folder."]);
+  });
+});
+
+const openMore = async (): Promise<void> => {
+  await act(async () => {
+    document
+      .querySelector<HTMLButtonElement>('[aria-label="More folder options"]')!
+      .click();
+  });
+};
+// The menu of the folder is open and something in it changed: what is picked waits for the answer.
+const pickWaiting = async (label: string): Promise<Deferred<DocsTree>> => {
+  const answer = deferred<DocsTree>();
+  await openMenu(treeOf([FINANCE, INVOICES]));
+  await change(async () => await answer.promise);
+  await click(label);
+  return answer;
+};
+const finish = async (answer: Deferred<DocsTree>): Promise<void> => {
+  await act(async () => {
+    answer.resolve(treeOf([FINANCE, INVOICES]));
+  });
+};
+
+describe("when another item is picked while the page still reads", () => {
+  it.each([
+    {
+      meanwhile: async () => {
+        await act(async () => {
+          store.navigate({ kind: "documents" });
+        });
+      },
+      what: "the person left the page",
+    },
+    {
+      meanwhile: async () => {
+        await openMore();
+        await click("Rename folder");
+      },
+      what: "they asked to rename it",
+    },
+  ])("still asks for approval, though $what", async ({ meanwhile }) => {
+    const answer = await pickWaiting("Ask for approval in this folder");
+    await meanwhile();
+    await finish(answer);
+    expect(asked.mock.calls).toStrictEqual([
+      ["docFolderSave", { id: "f2", needsApproval: true }],
+    ]);
+  });
+
+  it("opens nothing over the window of who sees the folder", async () => {
+    const answer = await pickWaiting("Rename folder");
+    await act(async () => {
+      document
+        .querySelector<HTMLButtonElement>('[title="Who sees this folder"]')!
+        .click();
+    });
+    await finish(answer);
+    expect(document.querySelectorAll(".modal")).toHaveLength(1);
+    expect(question()?.textContent).toContain("Who gets into Invoices");
+  });
+
+  it("opens only the window of the last one", async () => {
+    const answer = await pickWaiting("Delete folder");
+    await openMore();
+    await click("Rename folder");
+    await finish(answer);
+    expect(document.querySelectorAll(".modal")).toHaveLength(1);
+    expect(question()?.querySelector("input")?.value).toBe("Invoices");
+  });
+
+  it("says on another page that the folder it was to ask for is gone", async () => {
+    const answer = await pickWaiting("Ask for approval in this folder");
+    await act(async () => {
+      store.navigate({ kind: "documents" });
+    });
+    await act(async () => {
+      answer.resolve(treeOf([FINANCE]));
+    });
+    expect(asked).not.toHaveBeenCalled();
+    expect(told()).toStrictEqual([
+      "That file or folder isn't here anymore, or you don't have access to it.",
+    ]);
+  });
+
+  it("still opens to rename the folder once a file went to the trash", async () => {
+    const answer = deferred<DocsTree>();
+    await openMenu(treeOf([FINANCE, INVOICES], [FILE]));
+    await change(async () => await answer.promise);
+    await click("Rename folder");
+    await act(async () => {
+      document
+        .querySelector<HTMLButtonElement>('[aria-label="More options"]')!
+        .click();
+    });
+    await click("Send to the trash");
+    await finish(answer);
+    expect(question()?.querySelector("input")?.value).toBe("Invoices");
+  });
+
+  it("still opens to rename the folder once a search in it changed", async () => {
+    const answer = await pickWaiting("Rename folder");
+    for (const words of ["how much?", "how many?"]) {
+      // oxlint-disable-next-line no-await-in-loop -- one search after the other
+      await act(async () => {
+        const box =
+          document.querySelector<HTMLInputElement>(".dc-search input")!;
+        // linkedom gives a field without a type none, and React hears only a text one.
+        box.setAttribute("type", "text");
+        Object.getOwnPropertyDescriptor(
+          window.HTMLInputElement.prototype,
+          "value"
+        )!.set!.call(box, words);
+        box.dispatchEvent(new window.Event("input", { bubbles: true }));
+      });
+    }
+    await finish(answer);
+    expect(question()?.querySelector("input")?.value).toBe("Invoices");
+  });
+
+  it.each([
+    {
+      now: {
+        ...treeOf([FINANCE, INVOICES]),
+        can: { f1: "view", f2: "view" },
+      } satisfies DocsTree,
+      what: "the person can only read the folder",
+    },
+    { now: treeOf([FINANCE]), what: "the folder is gone" },
+  ])("says nothing on another page once $what", async ({ now }) => {
+    const answer = await pickWaiting("Rename folder");
+    await act(async () => {
+      store.navigate({ kind: "documents" });
+    });
+    await act(async () => {
+      answer.resolve(now);
+    });
+    expect(told()).toStrictEqual([]);
+  });
+
+  it("asks nothing once the person left the page and came back", async () => {
+    const answer = await pickWaiting("Delete folder");
+    for (const folder of ["f1", "f2"]) {
+      // oxlint-disable-next-line no-await-in-loop -- one page after the other
+      await act(async () => {
+        store.navigate({ folder, kind: "documents" });
+      });
+    }
+    await finish(answer);
+    expect(question()).toBeNull();
   });
 });
 

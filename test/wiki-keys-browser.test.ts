@@ -53,6 +53,7 @@ const PALETTE = ".wk-palette";
 const FIELD = `${PALETTE} input`;
 const ROW = `${PALETTE} .wk-palette__row`;
 const SEARCH_BUTTON = ".wk-search-btn";
+const WIKI_TAB = '.hub__tab[data-tab="wiki"]';
 
 let serve: Awaited<ReturnType<typeof fixturePage>>;
 let page: Page;
@@ -155,6 +156,17 @@ const shown = async (): Promise<{ page: number; wide: number }> => ({
   page: await page.locator(PAGE).count(),
   wide: await page.locator(WIDE).count(),
 });
+// The search lists the pages that the answer to `wiki` brings, and neither the place of the map nor an open page waits for
+// that. Until it comes the search has no row: Tab would leave it, and Enter would close it with no page picked.
+const listed = async (): Promise<void> => {
+  await page.locator(ROW).first().waitFor();
+};
+const tabToList = async (): Promise<void> => {
+  await page.locator(`${FIELD}:focus`).waitFor();
+  await listed();
+  await page.keyboard.press("Tab");
+  await page.locator(`${ROW}:focus`).waitFor();
+};
 // Where the keyboard is as Esc is pressed in the search of the wiki.
 const KEYBOARD = [
   {
@@ -172,14 +184,7 @@ const KEYBOARD = [
     },
     out: "out of the field by a click",
   },
-  {
-    leave: async (): Promise<void> => {
-      await page.locator(`${FIELD}:focus`).waitFor();
-      await page.keyboard.press("Tab");
-      await page.locator(`${ROW}:focus`).waitFor();
-    },
-    out: "in the list by Tab",
-  },
+  { leave: tabToList, out: "in the list by Tab" },
 ];
 const askOver = async (): Promise<void> => {
   await page.evaluate(() => {
@@ -321,6 +326,11 @@ const hold = async (key: string): Promise<void> => {
     await page.waitForTimeout(50);
   }
 };
+const pickByEnter = async (): Promise<void> => {
+  await listed();
+  await hold("Enter");
+  await page.keyboard.up("Enter");
+};
 
 describe.skipIf(!browser)("the keys of the wiki", () => {
   beforeAll(async () => {
@@ -456,6 +466,37 @@ describe.skipIf(!browser)("the keys of the wiki", () => {
     }
   );
 
+  // The answer with the pages is held, for the search to be open before it, however fast the machine is.
+  it.each([
+    { key: "Tab", there: `${ROW}:focus`, use: tabToList },
+    { key: "an Enter held down", there: PAGE, use: pickByEnter },
+  ])(
+    "a search open before the pages come has them for $key",
+    async ({ there, use }) => {
+      await open("memory", WIKI_TAB);
+      await page.evaluate(() => {
+        window.heldEsc!.holds = "wiki";
+      });
+      await page.locator(WIKI_TAB).click();
+      await page.waitForFunction(() => window.heldEsc?.held.length);
+      await page.keyboard.press("/");
+      await page.locator(`${FIELD}:focus`).waitFor();
+      await expect(page.locator(ROW).count()).resolves.toBe(0);
+      const come = async (): Promise<void> => {
+        // Time for a key that didn't wait for the list.
+        await page.waitForTimeout(150);
+        await page.evaluate(() => {
+          delete window.heldEsc!.holds;
+          for (const answer of window.heldEsc!.held) {
+            answer();
+          }
+        });
+      };
+      await Promise.all([use(), come()]);
+      await page.locator(there).waitFor();
+    }
+  );
+
   describe("the search, as it closes", () => {
     const PICKS = [
       {
@@ -464,13 +505,7 @@ describe.skipIf(!browser)("the keys of the wiki", () => {
           await page.locator(ROW).last().click();
         },
       },
-      {
-        how: "an Enter held down",
-        pick: async (): Promise<void> => {
-          await hold("Enter");
-          await page.keyboard.up("Enter");
-        },
-      },
+      { how: "an Enter held down", pick: pickByEnter },
     ];
 
     it.each(PICKS)("gives way to the page picked by $how", async (one) => {
@@ -503,9 +538,10 @@ describe.skipIf(!browser)("the keys of the wiki", () => {
     // The tab goes to the map, and would close the page.
     it("gives way to the page picked by Enter with the keyboard on the tab of the wiki before", async () => {
       await open("wiki", ".wk-stage");
-      await page.locator('.hub__tab[data-tab="wiki"]').focus();
+      await page.locator(WIKI_TAB).focus();
       await page.keyboard.press("/");
       await page.locator(`${FIELD}:focus`).waitFor();
+      await listed();
       await page.keyboard.press("Enter");
       await page.locator(PAGE).waitFor();
       await page.waitForTimeout(150);

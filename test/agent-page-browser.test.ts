@@ -527,6 +527,63 @@ describe.skipIf(!browser)("an agent's page longer than the window", () => {
     }
   );
 
+  it.each([1280, 390])(
+    "says under each channel it leads that no agent will answer there, at %i",
+    async (width) => {
+      await visit(width, async (page) => {
+        await page
+          .getByRole("tab", { name: L("ui.pages.channelsAndSkills") })
+          .click();
+        const rowOf = (name: string): Locator =>
+          page.locator(`[data-pick="channel:${name}"]`);
+        const heightOf = async (name: string): Promise<number> =>
+          (await rowOf(name).boundingBox())!.height;
+        // Until then, the place where it comes takes no room.
+        await expect(heightOf("sales")).resolves.toBeCloseTo(
+          await heightOf("stock"),
+          1
+        );
+        const isSaidUnder = async (name: string): Promise<void> => {
+          const words = L("ui.agentPage.nobodyAnswers", {
+            channel: `#${name}`,
+          });
+          const said = rowOf(name).getByRole("status");
+          await expect(said.textContent()).resolves.toBe(words);
+          // What the browser gives a screen reader with the switch.
+          const described = rowOf(name).getByRole("switch", {
+            description: words,
+          });
+          await expect(described.count()).resolves.toBe(1);
+          // Under the name and the switch, inside the row and the window.
+          const row = (await rowOf(name).boundingBox())!;
+          const box = (await said.boundingBox())!;
+          const toggle = (await described.boundingBox())!;
+          expect(box.y).toBeGreaterThanOrEqual(toggle.y + toggle.height);
+          expect(box.x).toBeGreaterThanOrEqual(row.x);
+          expect(box.x + box.width).toBeLessThanOrEqual(row.x + row.width);
+          expect(row.x + row.width).toBeLessThanOrEqual(width);
+        };
+        const long = "questions-from-customers-of-the-new-store";
+        await rowOf("stock").getByRole("switch").click();
+        await rowOf("sales").getByRole("switch").click();
+        await rowOf(long).getByRole("switch").click();
+        await isSaidUnder("sales");
+        await isSaidUnder(long);
+        await expect(rowOf("stock").getByRole("status").count()).resolves.toBe(
+          0
+        );
+        await rowOf("sales").getByRole("switch").click();
+        await expect(
+          rowOf("sales").getByRole("status").textContent()
+        ).resolves.toBe("");
+        await expect(heightOf("sales")).resolves.toBeCloseTo(
+          await heightOf("stock"),
+          1
+        );
+      });
+    }
+  );
+
   describe.each([1280, 390])("once the bar goes, at %i", (width) => {
     it.each(ENDS)(
       "has who uses the keyboard on the open tab when it is $ends, where the page was",

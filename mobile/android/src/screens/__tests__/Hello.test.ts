@@ -35,7 +35,7 @@ vi.mock("expo-haptics", () => ({
   performAndroidHapticsAsync: async () => await Promise.resolve(),
 }));
 vi.mock("../../app/Help", () => ({ Help: {} }));
-vi.mock("../../app/Nav", () => ({ Route: {} }));
+vi.mock("../../app/Nav", () => ({ Route: {}, useTabShown: () => true }));
 vi.mock("../../app/ReadAloud", () => ({}));
 vi.mock("../../app/Store", () => ({ useStore: () => phone.store }));
 vi.mock("../../ui/Components", () => named("AgentFace"));
@@ -61,7 +61,7 @@ vi.mock("../AgentTest", () => named("AgentInTestOver"));
 vi.mock("../Artifacts", () => named("ArtifactStrip"));
 vi.mock("../Channels", () => named("ChannelSettings"));
 vi.mock("../Proposals", () => named("ChatProposal"));
-vi.mock("../Replies", () => named("GoingReplies", "NoNews", "ReplyAttempts"));
+vi.mock("../Replies", () => named("FinishedWork", "GoingReplies", "NoNews", "ReplyAttempts"));
 vi.mock("../TalkComposer", () => named("Composer"));
 vi.mock("../TalkText", () => named("TalkText"));
 

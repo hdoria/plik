@@ -28,6 +28,7 @@ import { Icon } from './ui'
 import { Modal } from './Modal'
 import { result, from, SkillPage } from './skills/SkillPage'
 import { Who } from './skills/SkillPeople'
+import { BatchPicker } from './skills/BatchPicker'
 import { AddFromTerminal } from './skills/SkillImport'
 import { Proposal } from './skills/SkillProposal'
 import { SkillForm } from './skills/SkillForm'
@@ -151,7 +152,7 @@ function Skills({ admin, at }: { admin: boolean; at: string | undefined }): Reac
       actions={
         admin && (
           <>
-            {serves('importSkill') && (
+            {pg && serves('importSkills') ? <BatchPicker /> : serves('importSkill') && (
               <>
                 <input
                   ref={picker}

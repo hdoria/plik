@@ -12,6 +12,7 @@ import { performance } from 'node:perf_hooks'
 import pg, { Pool } from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { PostgresChat, type ChatDelivery } from '../src/core/postgres/chat'
+import type { LargePage } from '../src/core/postgres/history'
 import { openingFor, unreadCounts, type Opening } from '../src/core/postgres/opening'
 import { Refusal } from '../src/core/postgres/refusal'
 import { PostgresRoutines } from '../src/core/postgres/routines'
@@ -64,6 +65,22 @@ const results: {
 const jitOf = async (db: Pick<Pool, 'query'>): Promise<string | undefined> => {
   const { rows } = await db.query<{ jit: string }>('SHOW jit')
   return rows[0]?.jit
+}
+
+// What a message counts for besides its text (MESSAGE_BYTES in src/core/postgres/history.ts).
+const EACH = 512
+
+// What a page or thread over `above` bytes waits on (LargePage), and the sizes it was told.
+const waits = (above: number, meanwhile?: () => Promise<unknown>): { large: LargePage; told: number[] } => {
+  const told: number[] = []
+  return { large: { above, count: () => {}, wait: async (bytes) => { told.push(bytes); await meanwhile?.() } }, told }
+}
+
+function nextOf(part: unknown): string {
+  if (part === null || typeof part !== 'object' || !('next' in part) || typeof part.next !== 'string' || !part.next) {
+    throw new Error('Expected a continuation')
+  }
+  return part.next
 }
 
 describe.skipIf(!PROOF)('a chat opening on PostgreSQL', () => {
@@ -293,6 +310,32 @@ describe.skipIf(!PROOF)('a chat opening on PostgreSQL', () => {
         expect(opening.since).toEqual({ general: recent.at })
       })
 
+      it('includes an archived DM root for a reply kept by open work outside the opening page', async () => {
+        const conversationId = 'dm-owner'
+        const archived = post('archived thread', { conversationId })
+        const request = post('older request still at work', { conversationId, threadId: archived.id })
+        const privateRoot = post('private archived thread', { conversationId: 'dm-member' })
+        const stray = post('stray request', { conversationId, threadId: privateRoot.id })
+        const recent = Array.from({ length: 100 }, (_, i) => post(`newer message ${i}`, { conversationId }))
+        for (const m of recent) {
+          post('newer reply', { conversationId, threadId: m.id })
+        }
+        await open()
+        const threadArchivedAt = recent[0]!.at
+        await admin.query('UPDATE messages SET thread_archived_at = $1 WHERE id = ANY($2)', [threadArchivedAt, [archived.id, privateRoot.id]])
+        await admin.query(`INSERT INTO agent_replies (id, agent_id, conversation_id, request_id, requested_by, thread_id, status, created_at)
+          VALUES ('old-work', 'scribe', $1, $2, 'owner', $3, 'running', $4), ('stray-work', 'scribe', $1, $5, 'owner', $6, 'running', $4)`,
+        [conversationId, request.id, archived.id, request.at, stray.id, privateRoot.id])
+
+        const opening = await chat.snapshot(owner)
+        expect(opening.messages.slice(0, 4)).toStrictEqual([{ ...archived, threadArchivedAt }, request, stray, recent[0]])
+        expect(opening.messages.some((m) => m.id === privateRoot.id)).toBeFalsy()
+        expect(opening.since).toStrictEqual({ [conversationId]: recent[0]!.at })
+        await expect(chat.olderMessages(owner, { before: recent[0]!.at, conversationId })).resolves.toStrictEqual({
+          messages: [{ ...archived, threadArchivedAt }, request], since: 0
+        })
+      })
+
       it('keeps a millisecond together without offering an empty older page in the complete channel', async () => {
         const old = post('older')
         for (const conversationId of ['general', 'ops']) {
@@ -338,6 +381,244 @@ describe.skipIf(!PROOF)('a chat opening on PostgreSQL', () => {
         expect(await older(before, reply.id)).toStrictEqual(jump)
         expect(await older(before, elsewhere.id)).toStrictEqual({ messages: all.slice(8, 108), since: all[8]!.at })
         expect(await older(before, all[207]!.id)).toStrictEqual({ messages: [], since: before })
+      })
+
+      const firstPart = { conversationId: 'general', before: Number.MAX_SAFE_INTEGER, cursor: '' }
+
+      it('keeps the root lookup bounded for a legacy jump without shortening the result', async () => {
+        const start = post('start')
+        roots(200)
+        await open()
+        const { pool, record } = countingPool(app)
+        const counted = new PostgresChat(pool, { revocations: revocationsOf(alpha), deliver: () => {} })
+        const { out, sent } = await record(async () => await counted.olderMessages(owner, { before: firstPart.before, conversationId: 'general', through: start.id }))
+        expect(out.messages).toHaveLength(201)
+        expect(sent.find((q) => q.sql.startsWith('SELECT id, at FROM messages'))?.values.at(-1)).toBe(100)
+      })
+
+      it('rejects a shifted history range when removing a root brings an older message ahead of the cursor', async () => {
+        const all = roots(101)
+        const reply = post('last', { threadId: all[2]!.id })
+        await open()
+        const first = await chat.olderMessages(owner, firstPart)
+        expect(first.messages).toStrictEqual(all.slice(1))
+        const cursor = nextOf(first)
+        await admin.query('DELETE FROM messages WHERE id = $1', [all[1]!.id])
+        await expect(chat.olderMessages(owner, { ...firstPart, cursor })).rejects.toThrow('History changed during pagination')
+        const retry = await chat.olderMessages(owner, firstPart)
+        expect(retry.messages).toStrictEqual([all[0], ...all.slice(2)])
+        await expect(chat.olderMessages(owner, { ...firstPart, cursor: nextOf(retry) })).resolves.toStrictEqual({ messages: [reply], since: 0 })
+      })
+
+      it('rejects a shifted history range when a jump target disappears but the cursor survives', async () => {
+        const all = roots(60)
+        const target = post('jump here', { threadId: all[5]!.id })
+        const replies = Array.from({ length: 60 }, () => post('later', { threadId: all[6]!.id }))
+        await open()
+        const params = { ...firstPart, through: target.id }
+        const first = await chat.olderMessages(owner, params)
+        expect(first.messages.at(-1)).toStrictEqual(replies[43])
+        const cursor = nextOf(first)
+        await admin.query('DELETE FROM messages WHERE id = $1', [target.id])
+        await expect(chat.olderMessages(owner, { ...params, cursor })).rejects.toThrow('History changed during pagination')
+      })
+
+      it('pages history across a tie at the boundary and keeps a numeric reading place for both clients', async () => {
+        const earlier = post('earlier')
+        const first = post('same')
+        const tied = post('also', { at: first.at })
+        const all = [first, tied, ...roots(99)]
+        await open()
+        const since = first.at
+        await expect(older(firstPart.before)).resolves.toStrictEqual({ messages: all, since })
+        const page = await answerRpc(chat, owner, 'olderMessages', firstPart)
+        const next = nextOf(page)
+        expect(page).toStrictEqual({ messages: all.slice(0, 100), since, next })
+        await expect(answerRpc(chat, owner, 'olderMessages', { ...firstPart, cursor: next })).resolves.toStrictEqual({ messages: all.slice(100), since })
+        await expect(answerRpc(chat, owner, 'olderMessages', { ...firstPart, before: since })).resolves.toStrictEqual({ messages: [earlier], since: 0 })
+      })
+
+      it.each(['olderMessages', 'threadMessages'] as const)('pages history and replies by count without losing ties or repeating the root (%s)', async (method) => {
+        const start = post('start')
+        const replies = Array.from({ length: 102 }, () => post('same time', { at: start.at, threadId: start.id }))
+        await open()
+        const params = method === 'olderMessages' ? firstPart : { rootId: start.id, cursor: '' }
+        const since = method === 'olderMessages' ? { since: 0 } : {}
+        const page = await answerRpc(chat, owner, method, params)
+        const next = nextOf(page)
+        expect(page).toStrictEqual({ messages: [start, ...replies.slice(0, 99)], next, ...since })
+        await expect(answerRpc(chat, owner, method, { ...params, cursor: next })).resolves.toStrictEqual({ messages: replies.slice(99), ...since })
+        await expect(answerRpc(chat, owner, method, { ...params, cursor: 'missing' })).rejects.toThrow('History changed during pagination')
+        await expect(answerRpc(chat, owner, method, { ...params, cursor: 3 })).rejects.toBeInstanceOf(Refusal)
+      })
+
+      it.each(['olderMessages', 'threadMessages'] as const)('pages history and replies by UTF-8 bytes even when a link goes back to the start (%s)', async (method) => {
+        const start = post('start')
+        const replies = Array.from({ length: 5 }, () => post('界'.repeat(330_000), { threadId: start.id }))
+        await open(1)
+        const params = method === 'olderMessages' ? { ...firstPart, through: replies[4]!.id } : { rootId: start.id, cursor: '' }
+        const since = method === 'olderMessages' ? { since: 0 } : {}
+        const page = await answerRpc(chat, owner, method, params)
+        const next = nextOf(page)
+        expect(page).toStrictEqual({ messages: [start, ...replies.slice(0, 4)], next, ...since })
+        await expect(answerRpc(chat, owner, method, { ...params, cursor: next })).resolves.toStrictEqual({ messages: replies.slice(4), ...since })
+      })
+
+      it('pages history with the notice only once and checks access on each read', async () => {
+        const old = post('before', { at: FIRST_INVITE - 1 })
+        const replies = Array.from({ length: 101 }, () => post('later', { threadId: old.id }))
+        await open()
+        const member = { id: 'member' }
+        const params = { rootId: old.id, cursor: '' }
+        const next = replies[98]!.id
+        await expect(answerRpc(chat, member, 'threadMessages', params)).resolves.toStrictEqual({
+          messages: [expect.objectContaining({ id: 'heritage:general' }), ...replies.slice(0, 99)], next
+        })
+        await expect(answerRpc(chat, member, 'threadMessages', { ...params, cursor: next })).resolves.toStrictEqual({ messages: replies.slice(99) })
+        await expect(answerRpc(chat, member, 'threadMessages', { ...params, cursor: old.id })).rejects.toThrow('History changed during pagination')
+        await admin.query("UPDATE conversations SET closed = true WHERE id = 'general'")
+        try {
+          await expect(answerRpc(chat, member, 'threadMessages', { ...params, cursor: next })).rejects.toBeInstanceOf(Refusal)
+        } finally {
+          await admin.query("UPDATE conversations SET closed = false WHERE id = 'general'")
+        }
+      })
+
+      it.each(['olderMessages', 'threadMessages'] as const)('pages history only for new clients and refuses an unsafe legacy reply before loading text (%s)', async (method) => {
+        const start = post('start')
+        for (let n = 0; n < 17; n += 1) { post('later', { threadId: start.id }) }
+        await open()
+        await admin.query("UPDATE messages SET text = repeat('x', 1000000) WHERE thread_id = $1", [start.id])
+        const params = method === 'olderMessages' ? { conversationId: 'general', before: firstPart.before } : { rootId: start.id }
+        const unsafe = await answerRpc(chat, owner, method, params).then(() => 'loaded').catch(() => 'refused')
+        expect(unsafe).toBe('refused')
+      })
+
+      it('has a page wait from one byte over what may be read at once, and brings it whole after that', async () => {
+        const all = [post('a'.repeat(1000)), post('é'.repeat(1000)), post('short')]
+        const reply = post('r'.repeat(300), { author: scribe, threadId: all[0]!.id })
+        await open()
+        const page = { conversationId: 'general', before: Number.MAX_SAFE_INTEGER }
+        const bytes = 1000 + 2000 + 5 + 300 + 4 * EACH
+        const fits = waits(bytes)
+        await expect(chat.olderMessages(owner, page, fits.large)).resolves.toStrictEqual({ messages: [...all, reply], since: 0 })
+        expect(fits.told).toStrictEqual([])
+        const over = waits(bytes - 1)
+        await expect(chat.olderMessages(owner, page, over.large)).resolves.toStrictEqual({ messages: [...all, reply], since: 0 })
+        expect(over.told).toStrictEqual([bytes])
+      })
+
+      it('has a thread wait, and a page that goes back to a message, by all that they bring', async () => {
+        const all = roots(150)
+        const replies = [post('b'.repeat(4000), { author: scribe, threadId: all[2]!.id }), post('c'.repeat(4000), { threadId: all[2]!.id })]
+        await open()
+        const thread = waits(8000)
+        await expect(chat.threadMessages(owner, { rootId: all[2]!.id }, thread.large)).resolves.toStrictEqual([all[2], ...replies])
+        expect(thread.told).toStrictEqual([8000 + 'message 2'.length + 3 * EACH])
+        // Its last hundred messages do not bring that thread, and what goes back to it does.
+        const last = waits(110 * EACH + 2000)
+        await chat.olderMessages(owner, { conversationId: 'general', before: Number.MAX_SAFE_INTEGER }, last.large)
+        expect(last.told).toStrictEqual([])
+        const back = waits(150 * EACH + 2000)
+        await expect(chat.olderMessages(owner, { conversationId: 'general', before: Number.MAX_SAFE_INTEGER, through: replies[0]!.id }, back.large)).resolves.toStrictEqual({ messages: [...all.slice(2), ...replies], since: all[2]!.at })
+        expect(back.told).toHaveLength(1)
+      })
+
+      it('counts only what the person may read, and has them wait for nothing else', async () => {
+        const old = post('o'.repeat(5000), { at: FIRST_INVITE - 10 })
+        const early = post('p'.repeat(5000), { at: FIRST_INVITE - 9, threadId: old.id })
+        const after = post('theirs', { threadId: old.id })
+        await open()
+        const line: unknown = expect.objectContaining({ id: 'heritage:general' })
+        const page = { conversationId: 'general', before: Number.MAX_SAFE_INTEGER }
+        const members = waits(1000)
+        await expect(chat.olderMessages({ id: 'member' }, page, members.large)).resolves.toStrictEqual({ messages: [line, after], since: 0 })
+        await expect(chat.threadMessages({ id: 'member' }, { rootId: old.id }, members.large)).resolves.toStrictEqual([line, after])
+        expect(members.told).toStrictEqual([])
+        const owners = waits(1000)
+        await expect(chat.threadMessages(owner, { rootId: old.id }, owners.large)).resolves.toStrictEqual([old, early, after])
+        expect(owners.told).toHaveLength(1)
+      })
+
+      it('keeps the cursor when the history notice replaces just one message', async () => {
+        post('earlier', { at: FIRST_INVITE - 11 })
+        const edge = post('before the notice', { at: FIRST_INVITE - 10 })
+        const latest = post('after the notice')
+        await open()
+        const line: unknown = expect.objectContaining({ id: 'heritage:general' })
+        const page = { conversationId: 'general', before: Number.MAX_SAFE_INTEGER, through: edge.id }
+        await expect(chat.olderMessages({ id: 'member' }, page)).resolves.toStrictEqual({ messages: [line, latest], since: edge.at })
+      })
+
+      it('counts the summary only for whoever receives it on the same page', async () => {
+        post('earlier', { conversationId: 'ops' })
+        const selected = post('short', { conversationId: 'ops' })
+        const summary = { text: 'é'.repeat(30), at: selected.at + 1, until: selected.at }
+        await open()
+        await admin.query('UPDATE messages SET thread_summary = $2, thread_summary_at = $3, thread_summary_until = $4 WHERE id = $1', [selected.id, summary.text, summary.at, summary.until])
+        await admin.query("UPDATE conversation_people SET joined_at = $1 WHERE conversation_id = 'ops' AND person_id = 'member'", [selected.at + 1])
+        try {
+          const size = EACH + Buffer.byteLength(selected.text) + Buffer.byteLength(summary.text)
+          const visible = waits(size - 1)
+          const hidden = waits(size - 1)
+          const page = { conversationId: 'ops', before: Number.MAX_SAFE_INTEGER, through: selected.id }
+          await expect(chat.olderMessages(owner, page, visible.large)).resolves.toStrictEqual({ messages: [{ ...selected, threadSummary: summary }], since: selected.at })
+          await expect(chat.olderMessages({ id: 'member' }, page, hidden.large)).resolves.toStrictEqual({ messages: [selected], since: selected.at })
+          expect(visible.told).toStrictEqual([size])
+          expect(hidden.told).toStrictEqual([])
+          const thread = waits(size - 1)
+          await expect(chat.threadMessages(owner, { rootId: selected.id }, thread.large)).resolves.toStrictEqual([{ ...selected, threadSummary: summary }])
+          expect(thread.told).toStrictEqual([size])
+        } finally {
+          await admin.query("UPDATE conversation_people SET joined_at = $1 WHERE conversation_id = 'ops' AND person_id = 'member'", [FIRST_INVITE + 4])
+        }
+      })
+
+      it.each(['short', 'é'.repeat(50)])('counts the recomputed bytes after waiting for a turn', async (text) => {
+        const first = post('before waiting'.repeat(3))
+        await open()
+        const wait = waits(EACH + 10, async () => {
+          await admin.query('UPDATE messages SET text = $2 WHERE id = $1', [first.id, text])
+        })
+        const revised: number[] = []
+        const large = { ...wait.large, count: (bytes: number) => { revised.push(bytes) } }
+        const page = { conversationId: 'general', before: Number.MAX_SAFE_INTEGER }
+        await expect(chat.olderMessages(owner, page, large)).resolves.toStrictEqual({ messages: [{ ...first, text }], since: 0 })
+        expect(wait.told).toStrictEqual([EACH + Buffer.byteLength(first.text)])
+        expect(revised).toStrictEqual([EACH + Buffer.byteLength(text)])
+      })
+
+      it('holds no connection while a page waits, and reads it as it is after that', async () => {
+        const first = post('d'.repeat(3000))
+        await open()
+        const one = new Pool({ ...connection(alpha, 'app'), connectionTimeoutMillis: 2000, max: 1 })
+        try {
+          const small = new PostgresChat(one, { revocations: revocationsOf(alpha), deliver: () => {} })
+          const edited = waits(1000, async () => {
+            await one.query('SELECT 1')
+            await admin.query("UPDATE messages SET text = 'changed meanwhile' WHERE id = $1", [first.id])
+          })
+          await expect(small.threadMessages(owner, { rootId: first.id }, edited.large)).resolves.toStrictEqual([{ ...first, text: 'changed meanwhile' }])
+          expect(edited.told).toHaveLength(1)
+        } finally {
+          await one.end()
+        }
+      })
+
+      it('reads nothing of a page whose wait came to nothing', async () => {
+        const first = post('e'.repeat(3000))
+        const reply = post('f'.repeat(3000), { threadId: first.id })
+        await open()
+        const none = waits(1000, async () => { throw new Error('no turn') })
+        const { pool, record } = countingPool(app)
+        const counted = new PostgresChat(pool, { revocations: revocationsOf(alpha), deliver: () => {} })
+        const page = { conversationId: 'general', before: Number.MAX_SAFE_INTEGER }
+        const { sent } = await record(async () => {
+          await expect(counted.olderMessages(owner, page, none.large)).rejects.toThrow('no turn')
+          await expect(counted.olderMessages(owner, { ...page, through: reply.id }, none.large)).rejects.toThrow('no turn')
+          await expect(counted.threadMessages(owner, { rootId: first.id }, none.large)).rejects.toThrow('no turn')
+        })
+        expect(sent.filter(({ sql }) => /\btext,/u.test(sql))).toStrictEqual([])
       })
 
       // What a conversation asks as it opens where the person stopped (src/shared/reading-places.ts).

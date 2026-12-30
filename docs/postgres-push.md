@@ -7,7 +7,7 @@ A escolha fica em **Pessoas e papéis**, no cartão **Avisos com o app fechado**
 | Opção | O que avisa |
 | --- | --- |
 | Tudo | Toda mensagem que a pessoa ainda não leu, e o que é para ela. |
-| O que é para mim | Pedido de aprovação, pergunta de um agente, menção, resposta em thread que ela acompanha, o que lhe escrevem numa conversa direta, seja pessoa ou agente, documento que espera a aprovação dela e, para quem administra, proposta de mudança da wiki e limite mensal de IA perto do fim. |
+| O que é para mim | Pedido de aprovação, pergunta de um agente, menção, resposta em thread que ela acompanha, o que lhe escrevem numa conversa direta, seja pessoa ou agente, documento que espera a aprovação dela e, para quem administra, proposta de mudança da wiki, limite mensal de IA perto do fim e espaço dos arquivos quase cheio. |
 | Nada | Nenhum aviso. É como todo aparelho começa. |
 
 O navegador só pergunta se pode avisar quando a pessoa escolhe uma das duas primeiras.
@@ -109,6 +109,7 @@ O aplicativo nativo do celular e o app de mesa não recebem estes avisos.
 
 - `test/web-push.test.ts`: a cifra com o exemplo da RFC 8291, a assinatura, os endereços aceitos, as respostas do serviço e a fila. Sem banco.
 - `test/postgres-push.test.ts`: quem é avisado, o que sai, cada jeito de um aparelho parar e o que deixa de valer entre duas tentativas, no PostgreSQL (`POSTGRES_PROOF=1`), com um serviço de mentira.
+- `test/postgres-push-server.test.ts`: no servidor montado, com a IA e o serviço de mentira, que cada ligação de `src/server/index.ts` com o envio leva o aviso até o aparelho: a mensagem que menciona alguém, o documento à espera, a proposta da wiki que alguém pede, a que nasce da leitura automática de um canal, o limite de IA e o espaço dos arquivos. Cada uma tem o seu caso, que falha se ela sair. Fica de fora o aviso do espaço que o servidor dá ao ligar.
 - `test/push-worker.test.ts`: o que o `/sw.js` mostra e aonde o toque leva, com o app fechado e com a página aberta.
 - `test/postgres-document-approvals.test.ts`: de que arquivo se avisa e a quem, na hora em que ele passa a esperar.
 - `test/postgres-wiki-curation.test.ts`: de que proposta se avisa, só depois de gravada.

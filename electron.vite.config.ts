@@ -69,7 +69,7 @@ export default defineConfig({
       // The server's image has no node_modules (Dockerfile): what the server uses goes into its bundle.
       externalizeDeps: { exclude: ['@modelcontextprotocol/sdk', 'jose', 'smol-toml', 'ws'] },
       rolldownOptions: {
-        input: { index: 'src/main/index.ts', server: 'src/server/index.ts', 'read-document': 'src/server/read-document.ts' }
+        input: { index: 'src/main/index.ts', server: 'src/server/index.ts', cloud: 'src/server/cloud-portal.ts', 'read-document': 'src/server/read-document.ts' }
       }
     }
   },

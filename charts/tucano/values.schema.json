@@ -148,6 +148,9 @@
             "en"
           ]
         },
+        "TUCANO_WORKSPACE_NAME": {
+          "type": "string"
+        },
         "TUCANO_CONNECTOR_INTERNAL_ORIGINS": {
           "type": "string",
           "pattern": "^(https?://[^\\s,/]+(\\s*,\\s*https?://[^\\s,/]+)*)?$"

@@ -67,10 +67,11 @@ import type { AddRemove } from '../../shared/channel-change'
 import { permissionsIn, shareAdministration } from './administration'
 import { refuseWhilePaused } from './agent-pause'
 import { attachmentDetails, attachmentFile, attachmentText, olderMessages, searchMessages, threadMessages } from './history'
-import type { AttachmentDetails, AttachmentFile } from './history'
+import type { AttachmentDetails, AttachmentFile, LargePage } from './history'
 import type { Answer } from '../../shared/questions'
 import { cardSend, closed, questionDm, questionFor, type QuestionAnswer } from './agent-questions'
 import { contentHash, isClientId, resend, type SentContent } from './message-receipts'
+import { queueForWiki } from './wiki-audience'
 import { insertMessage, insertReceipt, messageById, messageReceipt, storedMessage } from './message-store'
 import { addressees, visibleAt, type NewMessage, replyThread, threadIn, threadOf } from '../message-routing'
 import { ATTACHMENT_ROOM, fitIn, refuseWithoutRoom } from './attachment-room'
@@ -84,6 +85,7 @@ import { setAsideError } from './channel-keeping'
 import { activeMembers, historyLimit, threadSummaryColumn, openingFor, forReader, sees, toConversation, unreadCounts, type ConversationRow, type Opening } from './opening'
 import type { Arrival } from './push'
 import type { ChannelRevocation, Revocation, RevocationLog } from './revocations'
+import { markThread } from './thread-archive'
 import { transaction } from './transaction'
 import { Refusal } from './refusal'
 import { destination, takeRoutine } from './routine-dispatch'
@@ -114,6 +116,7 @@ export interface SentMessage {
   shareFilesWith?: readonly string[]
   // And every other file of it, to a computer all of them have (docs/agent-computers.md).
   shareAnyFile?: boolean
+  shareZip?: boolean
   // Files already in the conversation that those agents read with it (chosen-files.ts). Never none.
   chosenFiles?: readonly string[]
   sharePersonalDocs?: boolean
@@ -135,6 +138,8 @@ export interface ChatAgents {
 // Whether an agent's message may still go where it was asked for, decided inside its transaction after the
 // conversation's row is locked; and what to record with it once written.
 export interface AgentGate {
+  // A normal completion of an earlier attempt leaves its thread as the readers put it.
+  keepArchivedSince?: number
   notify?: ReadonlySet<string>
   // The addresses of the web pages to show under it, as `allowed` leaves them.
   webPages?: readonly string[]
@@ -176,7 +181,7 @@ interface Place {
   conversation?: Conversation
 }
 
-const CONVERSATION_COLUMNS = 'id, kind, name, closed, label, topic, threads, pair, owner, created_by, created_at, archived, kept_at, agent_ids, answers, lead_agent_id, summary, summary_at'
+const CONVERSATION_COLUMNS = 'id, kind, name, closed, label, topic, threads, pair, owner, created_by, created_at, archived, kept_at, agent_ids, answers, lead_agent_id, summary, summary_at, EXISTS (SELECT 1 FROM wiki_captures w WHERE w.conversation_id = conversations.id) AS wiki_capture'
 
 // Several at once, for what is only shown: no lock.
 export async function conversationsAt(c: PoolClient, ids: readonly string[]): Promise<Conversation[]> {
@@ -187,7 +192,7 @@ export async function conversationsAt(c: PoolClient, ids: readonly string[]): Pr
 
 // What a message's transaction decided to write, and by whom: a person, whose message `agents` see, or an agent,
 // through its gate. A person's send with an id of the page's own leaves its receipt with it.
-type Writing = { conversation: Conversation; text: string; threadId?: string } & ({ by: 'person'; person: Person; attachments: NewAttachment[]; shareFiles: boolean; shareFilesWith?: readonly string[]; shareAnyFile?: boolean; chosenFiles?: readonly string[]; sharePersonalDocs?: boolean; searchWeb?: boolean; question?: QuestionAnswer; task?: { newDm: boolean; agentId: string }; receipt?: { clientId: string; contentHash: string } } | { by: 'routine'; shared: boolean; agentId: string; person: Person; id: string; run: NonNullable<Message['routine']>; revision: number } | { by: 'agent'; agentId: string; attachments: NewAttachment[]; withoutFiles: string; gate: AgentGate; picked?: Message['picked']; pickedWhy?: string; failed?: boolean; asked?: boolean })
+type Writing = { conversation: Conversation; text: string; threadId?: string } & ({ by: 'person'; person: Person; attachments: NewAttachment[]; shareFiles: boolean; shareFilesWith?: readonly string[]; shareAnyFile?: boolean; shareZip?: boolean; chosenFiles?: readonly string[]; sharePersonalDocs?: boolean; searchWeb?: boolean; question?: QuestionAnswer; task?: { newDm: boolean; agentId: string }; receipt?: { clientId: string; contentHash: string } } | { by: 'routine'; shared: boolean; agentId: string; person: Person; id: string; run: NonNullable<Message['routine']>; revision: number } | { by: 'agent'; agentId: string; attachments: NewAttachment[]; withoutFiles: string; gate: AgentGate; picked?: Message['picked']; pickedWhy?: string; failed?: boolean; asked?: boolean })
 
 // A send whose id found the receipt of one already written: what it wrote, and nothing is written now.
 interface SentBefore {
@@ -199,6 +204,29 @@ interface SentBefore {
 export type SendParams = SentContent & { conversationId: string; clientId?: string; shareFilesWith?: readonly string[] | undefined }
 
 type Lock = 'FOR UPDATE' | 'FOR NO KEY UPDATE' | 'FOR SHARE'
+
+export async function conversationAt(c: PoolClient, id: string, lock?: Lock): Promise<Conversation | undefined> {
+  const row = (await c.query<Omit<ConversationRow, 'people'>>(`SELECT ${CONVERSATION_COLUMNS} FROM conversations WHERE id = $1 ${lock ?? ''}`, [id])).rows[0]
+  if (!row) return undefined
+  const people = (await c.query<ChannelPerson>('SELECT person_id AS id, joined_at AS since FROM conversation_people WHERE conversation_id = $1 ORDER BY joined_at, person_id', [id])).rows
+  return toConversation({ ...row, people })
+}
+
+// The people with access now and the conversation, its row locked first so what follows reads it as it is
+// once no other change to it is in progress. The caller, and whose DM it is, come with all they see; the others only with
+// whether they see this conversation and which agents pinned in it (access_in in 0053_teams.sql): a send asks nothing else.
+export async function place(c: PoolClient, personId: string, conversationId: string, lock: Lock): Promise<Place> {
+  const conversation = await conversationAt(c, conversationId, lock)
+  const everyone = (await c.query<{ id: string; name: string; role: Role; about: string; access: PersonAccess | null }>(`SELECT id, name, role, about, CASE WHEN id = ANY($1) THEN effective_access(id, access) ELSE access_in(id, access, $2) END AS access FROM people WHERE active`, [[personId, conversation?.owner ?? ''], conversationId])).rows.map(
+    (r): Person => ({ id: r.id, name: r.name, role: r.role, about: r.about, ...(r.access ? { access: r.access } : {}) })
+  )
+  const person = everyone.find((q) => q.id === personId)
+  return { ...(person ? { person } : {}), everyone, ownerId: everyone.find((q) => q.role === 'owner')?.id ?? '', ...(conversation ? { conversation } : {}) }
+}
+
+function threadGone(): never {
+  throw new Refusal(L('core.messageEdits.gone'))
+}
 
 export class PostgresChat {
   // The conversation each person has open on a page, as the SQLite core keeps it: what arrives there is read
@@ -230,12 +258,14 @@ export class PostgresChat {
 
   // A page further back, a thread whole and the message search, in what the person reads now
   // (src/core/postgres/history.ts). They change nothing, so they don't wait for the conversation's turn.
-  olderMessages(who: Pick<Person, 'id'>, p: { conversationId: string; before: number; through?: string; reopening?: boolean }): Promise<{ messages: Message[]; since: number; far?: true }> {
-    return olderMessages(this.pool, who, p)
+  olderMessages(who: Pick<Person, 'id'>, p: { conversationId: string; before: number; through?: string; reopening?: boolean; cursor?: string }, large?: LargePage): Promise<{ messages: Message[]; since: number; far?: true; next?: string }> {
+    return olderMessages(this.pool, who, p, large)
   }
 
-  threadMessages(who: Pick<Person, 'id'>, p: { rootId: string }): Promise<Message[]> {
-    return threadMessages(this.pool, who, p)
+  threadMessages(who: Pick<Person, 'id'>, p: { rootId: string; cursor?: undefined }, large?: LargePage): Promise<Message[]>
+  threadMessages(who: Pick<Person, 'id'>, p: { rootId: string; cursor?: string }, large?: LargePage): ReturnType<typeof threadMessages>
+  threadMessages(who: Pick<Person, 'id'>, p: { rootId: string; cursor?: string }, large?: LargePage): ReturnType<typeof threadMessages> {
+    return threadMessages(this.pool, who, p, large)
   }
 
   searchMessages(who: Pick<Person, 'id'>, p: { q: string; conversationId?: string }, now = Date.now()): Promise<MessageHit[]> {
@@ -311,6 +341,7 @@ export class PostgresChat {
          ON CONFLICT DO NOTHING`,
         [conv.id, next, now, continuing]
       )
+      await c.query('DELETE FROM wiki_captures WHERE conversation_id = $1', [conv.id])
       await c.query('UPDATE conversations SET closed = true WHERE id = $1', [conv.id])
       if (keeper !== made) await c.query('UPDATE conversations SET created_by = $2 WHERE id = $1', [conv.id, keeper])
       const after = (await conversationAt(c, conv.id))!
@@ -407,7 +438,7 @@ export class PostgresChat {
       // Files chosen here are of the messages here: it stays where it was written, and a question of a thread waits there.
       const question = chosen && target === undefined && asked?.threadId !== undefined ? undefined : asked
       const threadId = target ?? question?.threadId
-      return { by: 'person', person, conversation, text: typed, attachments, shareFiles: !!p.shareFiles, ...(p.shareFilesWith === undefined ? {} : { shareFilesWith: p.shareFilesWith }), shareAnyFile: p.shareAnyFile === true, ...(chosen && p.chosenFiles ? { chosenFiles: p.chosenFiles } : {}), sharePersonalDocs: !!p.sharePersonalDocs, searchWeb: p.searchWeb === true, ...(question ? { question } : {}), ...(threadId ? { threadId } : {}), ...(receipt ? { receipt } : {}) }
+      return { by: 'person', person, conversation, text: typed, attachments, shareFiles: !!p.shareFiles, ...(p.shareFilesWith === undefined ? {} : { shareFilesWith: p.shareFilesWith }), shareAnyFile: p.shareAnyFile === true, shareZip: p.shareZip === true, ...(chosen && p.chosenFiles ? { chosenFiles: p.chosenFiles } : {}), sharePersonalDocs: !!p.sharePersonalDocs, searchWeb: p.searchWeb === true, ...(question ? { question } : {}), ...(threadId ? { threadId } : {}), ...(receipt ? { receipt } : {}) }
     })
   }
 
@@ -479,6 +510,24 @@ export class PostgresChat {
     })
   }
 
+  // As in reachMessage, being able to read the root is enough. Only its immutable
+  // location is looked up before the conversation's turn.
+  async archiveThread(who: Pick<Person, 'id'>, { rootId, archived }: { rootId: string; archived: boolean }): Promise<void> {
+    if (!rootId || rootId.length > 200 || rootId.includes('\0')) { return threadGone() }
+    const { rows } = await this.pool.query<{ conversation_id: string }>('SELECT conversation_id FROM messages WHERE id = $1', [rootId])
+    const id = rows[0]?.conversation_id ?? threadGone()
+    await this.changeChannel(id, async (c) => {
+      await shareAdministration(c)
+      const at = await place(c, who.id, id, 'FOR NO KEY UPDATE')
+      const { person, conversation } = at
+      if (!person || !conversation || !sees(person, conversation, at.ownerId)) { return threadGone() }
+      const root = await storedMessage(c, rootId)
+      const limit = await historyLimit(c)
+      if (!root || root.conversationId !== id || root.threadId !== null || !visibleAt(person, conversation, root.at, limit)) { return threadGone() }
+      return await markThread(c, conversation, readers(at, conversation), limit, rootId, archived ? Date.now() : null)
+    })
+  }
+
   refreshThreadSummary(id: string, rootId: string): Promise<void> {
     // A removal that commits before this turn must be reflected in its audience. Read the
     // current version here too, in case two saves finished before the first notification.
@@ -505,7 +554,7 @@ export class PostgresChat {
       await shareAdministration(c)
       const at = await place(c, '', id, 'FOR SHARE')
       const conv = at.conversation
-      if (!conv?.people || conv.pair) return []
+      if (conv?.kind !== 'channel' || conv.pair) return []
       const audience = readers(at, conv)
       const events = await conversationEvents(c, conv, audience)
       if (!keeperMessageId || !audience.length) return events
@@ -710,6 +759,9 @@ export class PostgresChat {
         }
         if (w.by === 'agent' && w.gate.notify) to.unread = to.unread.filter(id => w.gate.notify!.has(id))
         await insertMessage(c, message, to.unread, w.by === 'routine' ? w.revision : undefined)
+        if (conv.wikiCapture === true && message.text.trim() && (w.by === 'person' || (w.by === 'agent' && w.failed !== true))) {
+          await queueForWiki(c, conv, message.id, message.at)
+        }
         const told = w.by === 'agent' ? w.gate.notify : undefined
         const noticed = w.by === 'routine' ? [] : await insertNotices(c, message, conv, {
           everyone: at.everyone, shown: told === undefined ? to.shown : to.shown.filter((q) => told.has(q.id)), viewing: (id) => this.viewing.get(id) === conv.id
@@ -724,7 +776,7 @@ export class PostgresChat {
           if (message.text || conv.kind === 'dm' || w.shareFiles || w.chosenFiles !== undefined) {
             const team = at.everyone.length > 1
             const replyThreadId = replyThread(conv, message, team)
-            await this.options.agents?.sent(c, { person: w.person, conversation: conv, message, team, replyThreadId, ...(w.task ? { taskAgentId: w.task.agentId } : {}), ...(w.question ? { question: w.question } : {}), ownerId: at.ownerId, ...(w.shareFilesWith === undefined ? {} : { shareFilesWith: w.shareFilesWith }), ...(w.shareFiles ? { shareFiles: true, shareAnyFile: w.shareAnyFile === true } : {}), ...(w.chosenFiles === undefined ? {} : { chosenFiles: w.chosenFiles }), ...(w.sharePersonalDocs ? { sharePersonalDocs: true } : {}), ...(w.searchWeb === true ? { searchWeb: true } : {}) }, now)
+            await this.options.agents?.sent(c, { person: w.person, conversation: conv, message, team, replyThreadId, ...(w.task ? { taskAgentId: w.task.agentId } : {}), ...(w.question ? { question: w.question } : {}), ownerId: at.ownerId, ...(w.shareFilesWith === undefined ? {} : { shareFilesWith: w.shareFilesWith }), ...(w.shareFiles ? { shareFiles: true, shareAnyFile: w.shareAnyFile === true } : {}), ...(w.shareZip === true ? { shareZip: true } : {}), ...(w.chosenFiles === undefined ? {} : { chosenFiles: w.chosenFiles }), ...(w.sharePersonalDocs ? { sharePersonalDocs: true } : {}), ...(w.searchWeb === true ? { searchWeb: true } : {}) }, now)
           }
           // A to-do leaves the board only with its agent's request queued here: otherwise nothing of it stays.
           if (w.task && !(await c.query('SELECT 1 FROM agent_replies WHERE request_id = $1 AND agent_id = $2 AND parent_reply_id IS NULL', [message.id, w.task.agentId])).rows.length) {
@@ -737,6 +789,10 @@ export class PostgresChat {
           if (!queued.rowCount) throw new Refusal(L('core.index.thatRoutineNoLongerExists'))
         } else await w.gate.written(c, message)
         const events = to.shown.map((q): ChatDelivery => ({ to: q.id, event: { type: 'message', message } }))
+        if (message.threadId !== undefined) {
+          const onlyBefore = w.by === 'agent' ? w.gate.keepArchivedSince : undefined
+          events.push(...await markThread(c, conv, audience, limit, message.threadId, null, onlyBefore))
+        }
         // Someone's count went up: everyone it is shown to gets the conversation with their own count.
         if (w.by === 'routine') {
           for (const p of w.shared ? to.shown : [w.person]) events.push({ to: p.id, event: { type: 'routines_changed' } })
@@ -814,25 +870,6 @@ async function revoke(c: PoolClient, log: RevocationLog, revocation: Revocation)
     await c.query('INSERT INTO channel_revocations (id, conversation_id, at) VALUES ($1, $2, $3)', [revocation.id, revocation.conversationId, revocation.at])
   }
   log.record(revocation)
-}
-
-// The people with access now and the conversation, its row locked first so what follows reads it as it is
-// once no other change to it is in progress. The caller, and whose DM it is, come with all they see; the others only with
-// whether they see this conversation and which agents pinned in it (access_in in 0053_teams.sql): a send asks nothing else.
-export async function place(c: PoolClient, personId: string, conversationId: string, lock: Lock): Promise<Place> {
-  const conversation = await conversationAt(c, conversationId, lock)
-  const everyone = (await c.query<{ id: string; name: string; role: Role; about: string; access: PersonAccess | null }>(`SELECT id, name, role, about, CASE WHEN id = ANY($1) THEN effective_access(id, access) ELSE access_in(id, access, $2) END AS access FROM people WHERE active`, [[personId, conversation?.owner ?? ''], conversationId])).rows.map(
-    (r): Person => ({ id: r.id, name: r.name, role: r.role, about: r.about, ...(r.access ? { access: r.access } : {}) })
-  )
-  const person = everyone.find((q) => q.id === personId)
-  return { ...(person ? { person } : {}), everyone, ownerId: everyone.find((q) => q.role === 'owner')?.id ?? '', ...(conversation ? { conversation } : {}) }
-}
-
-export async function conversationAt(c: PoolClient, id: string, lock?: Lock): Promise<Conversation | undefined> {
-  const row = (await c.query<Omit<ConversationRow, 'people'>>(`SELECT ${CONVERSATION_COLUMNS} FROM conversations WHERE id = $1 ${lock ?? ''}`, [id])).rows[0]
-  if (!row) return undefined
-  const people = (await c.query<ChannelPerson>('SELECT person_id AS id, joined_at AS since FROM conversation_people WHERE conversation_id = $1 ORDER BY joined_at, person_id', [id])).rows
-  return toConversation({ ...row, people })
 }
 
 // The caller, while they have access.

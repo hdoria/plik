@@ -36,6 +36,10 @@ const KEYS: ReadonlyMap<string, Key> = new Map([
   ["tab", named("Tab", 9)],
 ]);
 
+// A rejected key must not count as the first gesture after taking control.
+export const isKey = (value: unknown): value is string =>
+  typeof value === "string" && KEYS.has(value);
+
 const mouse = async (
   tab: Tab,
   type: string,

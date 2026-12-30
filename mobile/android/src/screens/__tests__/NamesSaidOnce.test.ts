@@ -124,7 +124,7 @@ vi.mock("../OpenRoutine", () => ({
 }));
 vi.mock("../Paused", () => named("AgentsPaused", "PausedNow", "PausedOver"));
 vi.mock("../Proposals", () => named("ChatProposal"));
-vi.mock("../Replies", () => named("GoingReplies", "NoNews", "ReplyAttempts"));
+vi.mock("../Replies", () => named("FinishedWork", "GoingReplies", "NoNews", "ReplyAttempts"));
 vi.mock("../RoutineEditor", () => named("RoutineEditor"));
 vi.mock("../TalkComposer", () => named("Composer"));
 vi.mock("../TalkText", async () => {
@@ -141,11 +141,19 @@ vi.mock("../TeamKit", () => ({
   MenuChoice: () => null,
   Refreshable: ({ children }: { children: unknown }) =>
     typeof children === "function" ? children(null) : children,
-  rememberHaptics: () => ({}),
+  rememberHaptics: () => ({ selection: () => null }),
 }));
-vi.mock("../TeamPending", () =>
-  named("TeamMeeting", "TeamWikiAdd", "TeamWikiPart")
-);
+vi.mock("expo-document-picker", () => ({}));
+vi.mock("expo-file-system", () => ({}));
+vi.mock("../StartFirstAgent", () => ({}));
+vi.mock("../TeamPending", async (original) => ({
+  ...(await original<object>()),
+  ...named("TeamMeeting", "TeamWikiPart"),
+}));
+vi.mock("../YouForms", () => ({
+  ...named("YouBarIcon", "YouDivider", "YouField", "YouSection"),
+  rememberYouSuccess: () => () => undefined,
+}));
 
 const team = ["Caio", "Lia"].map((name) =>
   Agent.decode({ handle: name, id: name, name, role: `Papel de ${name}` })
@@ -227,6 +235,53 @@ it("my own, on the row whose label says what it does in place of it", () => {
     "Mudar seu nome",
     "Ana Prado",
   ]);
+});
+
+it("makes room for the wiki search while typing, even with agents paused", () => {
+  phone.store.has = (area: string) => area === "wiki";
+  phone.store.paused = true;
+  const screen = (keyboardShown: boolean) =>
+    onScreen(createElement(TeamScreen, { keyboardShown }));
+  expect(screen(true).map(({ type }) => type)).toContain("AgentsPaused");
+  const track = screen(false).find(({ type }) => type === "SegmentedTrack");
+  (track?.props as { onSelect: (part: number) => void }).onSelect(2);
+
+  for (const phase of ["live", "offline"]) {
+    phone.store.phase = phase;
+    const pieces = screen(true);
+    expect(pieces.some(({ type }) => type === "TeamWikiPart")).toBe(true);
+    expect(pieces.some(({ type }) => type === "AgentsPaused")).toBe(false);
+    expect(pieces.some(({ type }) => type === "SegmentedTrack")).toBe(false);
+    expect(spoken(pieces)).not.toContain("Time");
+  }
+  expect(screen(false).map(({ type }) => type)).toContain("AgentsPaused");
+  expect(screen(false).map(({ type }) => type)).toContain("TeamWikiPart");
+});
+
+it.each([
+  ["Nota", "O que vale guardar", "Colheita"],
+  ["Link", "https://", "https://example.org/"],
+])("keeps the %s draft while the keyboard opens and closes", (item, placeholder, draft) => {
+  phone.store.has = (area: string) => area === "wiki";
+  const screen = (keyboardShown: boolean) =>
+    onScreen(createElement(TeamScreen, { keyboardShown }));
+  const track = screen(false).find(({ type }) => type === "SegmentedTrack");
+  (track?.props as { onSelect: (part: number) => void }).onSelect(2);
+  const add = screen(false).find(({ type }) => type === "YouBarIcon");
+  const box = add?.within.at(-1)?.props as { ref: { current: object } };
+  box.ref.current = {
+    measureInWindow: (measured: (...values: number[]) => void) =>
+      measured(20, 20, 40, 40),
+  };
+  add?.props.onClick?.();
+  const entry = screen(false).find(({ props }) => props.children === item);
+  entry?.within.at(-1)?.props.onPress?.();
+  const field = (keyboard: boolean) =>
+    screen(keyboard).find(({ props }) => props.placeholder === placeholder)?.props;
+  const input = field(false) as { onChange: (value: string) => void };
+  input.onChange(draft);
+  expect(field(true)?.value).toBe(draft);
+  expect(field(false)?.value).toBe(draft);
 });
 
 describe("a name that isn't written beside the face is said by it", () => {

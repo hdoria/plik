@@ -486,6 +486,114 @@ describe('the copy on the phone, as messages are taken back', () => {
   })
 })
 
+describe('history sent in parts', () => {
+  const first = { messages: [message('m1', 'c', 3)], since: 3, next: 'm1' }
+  const second = { messages: [message('m2', 'c', 3)], since: 2 }
+  beforeEach(async () => {
+    state.postgres = { methods: ['olderMessages', 'threadMessages'], historyPages: true }
+    await store.reload()
+  })
+
+  test('keeps the original request and shows nothing until the final boundary comes', async () => {
+    const replies = held('olderMessages')
+    const read = store.loadOlder('c', 'm1')
+    replies[0]!(first)
+    await settled()
+    const page = { conversationId: 'c', before: 10, through: 'm1' }
+    expect(asked('olderMessages')).toEqual([{ ...page, cursor: '' }, { ...page, cursor: 'm1' }])
+    expect(texts()).toEqual(['c1', 'c2', 'd1'])
+    replies[1]!(second)
+    expect(await read).toBe(true)
+    expect(store.timeline('c').map((m) => m.id)).toEqual(['m1', 'm2', 'c1'])
+    const more = store.loadOlder('c')
+    expect(asked('olderMessages').at(-1)).toEqual({ conversationId: 'c', before: 2, cursor: '' })
+    replies[2]!({ messages: [], since: 0 })
+    await more
+    expect(store.wholeHistory.has('c')).toBe(true)
+  })
+
+  test.each([
+    ['a cycle', { ...second, next: 'm1' }],
+    ['an empty cursor', { ...second, next: '' }],
+    ['a bad cursor', { ...second, next: 2 }],
+    ['an oversized cursor', { ...second, next: 'x'.repeat(1001) }],
+    ['a broken message', { messages: [{ id: 'm2', conversationId: 'c' }], since: 0 }],
+    ['a missing boundary', { messages: second.messages }],
+    ['an empty continuation', { messages: [], since: 0 }],
+    ['a different conversation', { messages: [message('x', 'd', 4)], since: 0 }],
+    ['a refusal', null],
+  ] as const)('discards the first part on %s and starts again at the same place', async (_, last) => {
+    const others = line.call
+    line.call = (method, params) => {
+      const answer = others(method, params)
+      if (method !== 'olderMessages' || asked(method).length > 2) return answer
+      if (asked(method).length === 1) return first
+      if (!last) throw new Error('refused')
+      return last
+    }
+    expect(await store.loadOlder('c')).toBe(false)
+    expect([texts(), asked('olderMessages').length]).toEqual([['c1', 'c2', 'd1'], 2])
+    await store.loadOlder('c')
+    expect(asked('olderMessages').at(-1)).toEqual({ conversationId: 'c', before: 10, cursor: '' })
+  })
+
+  test.each([
+    ['a new opening', () => store.reload()],
+    ['a change of server', () => store.close()],
+  ] as const)('%s cancels a continuation before the next request', async (_, leave) => {
+    const replies = held('olderMessages')
+    const read = store.loadOlder('c')
+    replies[0]!(first)
+    await settled()
+    expect(replies).toHaveLength(2)
+    await leave()
+    replies[1]!({ ...second, next: 'm2' })
+    await settled()
+    expect(replies).toHaveLength(2)
+    expect([await read, texts(), store.problem]).toEqual([false, ['c1', 'c2', 'd1'], null])
+  })
+
+  test('a thread only appears with all replies, including those with the same time as its root', async () => {
+    const replies = held('threadMessages')
+    const look = store.lookForThread('c', 'root')
+    replies[0]!({ messages: [message('root', 'c', 1)], next: 'root' })
+    await settled()
+    expect(asked('threadMessages')).toEqual([{ rootId: 'root', cursor: '' }, { rootId: 'root', cursor: 'root' }])
+    expect(store.messageById('root')).toBeNull()
+    replies[1]!({ messages: [message('reply', 'c', 1, { threadId: 'root' })] })
+    expect(await look).toBe('here')
+    expect(store.rows('c', 'root').map((m) => m.id)).toEqual(['root', 'reply'])
+  })
+
+  test('a failed continuation leaves the root in doubt, never gone', async () => {
+    const replies = held('threadMessages')
+    const look = store.lookForThread('c', 'root')
+    replies[0]!({ messages: [message('root', 'c', 1)], next: 'root' })
+    await settled()
+    expect(replies).toHaveLength(2)
+    replies[1]!([])
+    expect(await look).toBe('unsure')
+    expect(store.messageById('root')).toBeNull()
+  })
+
+  test('a legacy reply from another conversation does not mean this thread is gone', async () => {
+    delete state.postgres
+    await store.reload()
+    const replies = held('threadMessages')
+    const look = store.lookForThread('c', 'root')
+    replies[0]!([message('root', 'd', 1)])
+    expect(await look).toBe('unsure')
+    expect(asked('threadMessages')).toEqual([{ rootId: 'root' }])
+  })
+
+  test('an older opening withdraws the capability, even when the field is truthy', async () => {
+    state.postgres = { historyPages: 'true', methods: ['olderMessages'] }
+    await store.reload()
+    await store.loadOlder('c')
+    expect(asked('olderMessages')).toEqual([{ conversationId: 'c', before: 10 }])
+  })
+})
+
 describe('older messages', () => {
   const page = { messages: [message('c0', 'c', 5)], since: 0 }
 
@@ -821,6 +929,20 @@ describe('without managing agents any more', () => {
     expect(offline()?.agents.map((a) => a.id)).toEqual(['a'])
     expect(offline()?.conversations.map((c) => c.id)).toEqual(['c', 'da'])
     expect(written()).not.toMatch(/Teo|words of t1/)
+  })
+
+  test('the changes proposed to the wiki go at once from who may no longer decide them, and never to the phone’s copy', async () => {
+    const wiki = { total: 3, newest: [{ id: 'w1', at: 1, pages: ['Salaries'], source: 'Payroll' }] }
+    state = { ...state, inbox: { approvals: [], questions: [], wiki } }
+    await store.reload()
+    expect([store.waitingCount, store.needs.map((n) => n.kind)]).toEqual([3, ['wiki']])
+    const answers = held('inbox')
+    await news(access(false))
+    expect([store.waitingCount, store.needs]).toEqual([0, []])
+    answers[0]!({ approvals: [], questions: [] })
+    await settled()
+    expect(store.waitingCount).toBe(0)
+    expect(written()).not.toMatch(/Salaries|Payroll/)
   })
 
   test('what an agent in test asked goes at once, with what it counted, even while the server is still to say', async () => {

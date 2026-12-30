@@ -301,6 +301,15 @@ public enum Look: String, Sendable {
 /// The account's language, when the app has its words. Nil: the phone's.
 public enum AppLanguage: String, Sendable, CaseIterable {
     case pt, en
+
+    /// How dates, numbers and lists are written in it on this `phone`: the phone's own way when it speaks it too. The
+    /// hour stays as the phone shows it, of 12 or of 24, whatever the language.
+    public func locale(on phone: Locale) -> Locale {
+        guard phone.language.languageCode?.identifier != rawValue else { return phone }
+        var parts = Locale.Components(identifier: self == .pt ? "pt_BR" : "en_US")
+        parts.hourCycle = phone.hourCycle
+        return Locale(components: parts)
+    }
 }
 
 extension Settings {

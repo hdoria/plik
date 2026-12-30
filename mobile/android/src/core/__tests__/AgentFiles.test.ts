@@ -95,6 +95,14 @@ describe('the agents a message calls', () => {
 describe('the option to send the files', () => {
   const offers = (files: { data: string; size: number }[], computes = none, text = 'read', called = [lia]) => fileOffer(text, files, called, computes)
 
+  test('offers ZIP contents separately from other documents, within the same limits', () => {
+    const zip = { ...NOTES, name: 'one.ZIP' }
+    const leave = offers([zip, NOTES])?.leave
+    expect(leaveParams(leave ?? null)).toEqual({ shareFiles: true, shareFilesWith: ['lia'], shareZip: true })
+    expect(offers([zip, PDF, PDF, PDF], every)).toMatchObject({ over: 'count', leave: null })
+    expect(offers([{ ...zip, size: 5 * MB + 1 }])).toMatchObject({ over: 'size', leave: null })
+  })
+
   test('is there for a picture or a PDF, by what is in the file', () => {
     for (const f of [PDF, PNG, JPEG, GIF, WEBP]) expect(offers([f])?.leave).toEqual({ any: false, to: ['lia'] })
     expect(offers([NOTES, PDF], none, 'read', [bob, lia])).toMatchObject({ over: null, leave: { any: false, to: ['bob', 'lia'] } })

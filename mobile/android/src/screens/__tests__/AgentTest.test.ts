@@ -2,6 +2,7 @@ import { createElement as h, type ReactElement } from 'react'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { type AgentFields, type AgentLine, JobDraft, type Known, Overwrite, agentFields, overwritten } from '../../core/AgentForm'
 import { Agent, Conversation } from '../../core/Models'
+import { t } from '../../ui/L10n'
 import { AgentEditor } from '../AgentEditor'
 import { AgentInTestOnPage, TestBadge } from '../AgentTest'
 import { AgentTemplate, FirstAgentFlow } from '../StartFirstAgent'
@@ -26,7 +27,7 @@ vi.mock('expo-image', () => named('Image'))
 vi.mock('../../app/Store', () => ({ NameTaken: phone.NameTaken, Refusal: phone.Refusal, useStore: () => phone.store, useStoreRef: () => phone.store }))
 vi.mock('../../ui/Avatars', () => named('LiveAvatar', 'StillAvatar'))
 vi.mock('../../ui/Design', () => ({ ...named('BigButton', 'Field', 'Icon', 'QuietButton'), Icons: { AutoMirrored: { Rounded: {} } } }))
-vi.mock('../../ui/L10n', () => ({ t: (x: string) => x }))
+vi.mock('../../ui/L10n', () => ({ t: vi.fn((x: string) => x) }))
 vi.mock('../../ui/Scaffolds', () => named('Confirm', 'Notice', 'Sheet', 'WholeTitle'))
 vi.mock('../../ui/Theme', () => ({
   alpha: () => '', body: () => ({}), display: () => ({}), lerp: () => '', Theme: { agent: () => '', hex: () => '' }, useTheme: () => ({ agent: () => '', agentSoft: () => '', agentText: () => '' }),
@@ -440,6 +441,31 @@ describe('the form of an agent', () => {
     expect(channel(making()).enabled).toBe(true)
     clearScreen()
     expect([agent({ testing: true }), agent()].map((a) => { clearScreen(); return channel(changing(a)).enabled })).toEqual([false, true])
+  })
+
+  test('removing the agent from a channel it leads warns by name without blocking save, until undone', () => {
+    const sales = new Conversation({ id: 'c', name: 'vendas', members: ['a', 'b'], answers: 'lead', lead: 'a' })
+    Object.assign(phone.store, { onPostgres: true, conversations: [sales], editsChannel: () => true, serves: (method: string) => method === 'setChannelMembers' })
+    const screen = () => onScreen(changing(agent()))
+    const turn = (on: boolean) => find(screen(), 'FormToggle', '# vendas')!.onChange!(on)
+    const notices = () => screen().filter((p) => p.props.accessibilityLiveRegion === 'polite').map((p) => p.props.children)
+    const warning = 'Depois de salvar, nenhum agente responde em %@ sem um @.'
+    expect(notices()).toEqual([])
+    turn(false)
+    expect(notices()).toEqual([warning])
+    expect(t).toHaveBeenCalledWith(warning, '#vendas')
+    expect(find(screen(), 'FormSheet')!.confirmEnabled).toBe(true)
+    turn(true)
+    expect(notices()).toEqual([])
+    turn(false)
+    // Someone archived it while the form was open. It no longer answers.
+    team = [agent({ archived: true })]
+    expect(notices()).toEqual([])
+    team = [agent()]
+    phone.store.conversations = [sales.copy({ members: ['b'] })]
+    expect(notices()).toEqual([])
+    phone.store.conversations = [sales.copy({ lead: 'b' })]
+    expect(notices()).toEqual([])
   })
 
   test('its channels show where someone else puts it or takes it out of, and keep what the person turned', async () => {

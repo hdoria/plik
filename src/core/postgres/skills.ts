@@ -6,13 +6,15 @@ import { and, arrayOverlaps, asc, desc, eq, exists, inArray, isNull, ne, or, sql
 import type { Pool, PoolClient } from 'pg'
 import { seesAgent } from '../../shared/access'
 import { L } from '../../shared/lang'
+import { batchContent, inspectSkill, isUpload, skillName, SKILL_BATCH_BYTES, SKILL_BATCH_COUNT, uploadSize } from '../../shared/skill-import'
+import type { SkillBatch, SkillOutcome } from '../../shared/skill-import'
 import { MAX_SKILL_BODY_LENGTH, tooLongSkill } from '../../shared/skills'
 import type { Person, Skill, SkillInput, SkillVersion } from '../../shared/types'
 import { isAdmin } from '../policy-people'
 import { shareAdministration } from './administration'
 import { presentPerson } from './agents'
 import { drizzleOn, type Tx } from './drizzle'
-import { madeBefore, recordMade } from './made-once'
+import { alreadyMade, madeBefore, recordMade } from './made-once'
 import { Refusal } from './refusal'
 import { agents } from './schema'
 import { skills, skillVersions } from './skills-schema'
@@ -35,8 +37,7 @@ function invalid(): never {
 const text = (v: unknown): v is string => typeof v === 'string' && !v.includes('\0')
 const validId = (v: unknown): v is string => text(v) && !!v.trim() && v.length <= 128
 
-export const skillName = (s: string): string =>
-  s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40)
+export { skillName } from '../../shared/skill-import'
 
 // A skill as it may be kept, or a refusal.
 export function skillRecipe(input: SkillInput) {
@@ -179,6 +180,65 @@ export class PostgresSkills {
       this.changed?.()
     }
     return skill
+  }
+
+  // Keep one position per file in the receipt. Empty positions were refused.
+  // A lookup waits for a concurrent import under the same lock, and never creates.
+  async importBatch(actor: string, batch: SkillBatch): Promise<SkillOutcome[] | null> {
+    const { results: outcomes, notify } = await this.locked(actor, async (db, c) => {
+      const { files, agents: selection, clientId, check } = batch
+      if (!Array.isArray(files) || !files.length || files.length > SKILL_BATCH_COUNT ||
+          files.reduce((size, file) => size + (isUpload(file) ? uploadSize(file.data) : 0), 0) > SKILL_BATCH_BYTES) {
+        throw new Refusal(L('shared.skills.batchLimit'))
+      }
+      if (!Array.isArray(selection) || !selection.every(validId) || typeof check !== 'boolean') {
+        invalid()
+      }
+      const ids = [...new Set(selection)]
+      const at = Date.now()
+      const request = { clientId, method: 'importSkills' as const, personId: actor }
+      const content = batchContent(files, ids)
+      const made = check ? await alreadyMade(c, request, content) : await madeBefore(c, request, content, at)
+      if (check && made === undefined) {
+        return { results: null, notify: false }
+      }
+      const inspected = files.map(inspectSkill)
+      if (made !== undefined) {
+        const results = inspected.map((item, i): SkillOutcome => {
+          if ('error' in item) {
+            return item.error
+          }
+          return (made[i] ?? '') === '' ? 'duplicate' : 'imported'
+        })
+        return { results, notify: false }
+      }
+      await checkAssignments(db, ids)
+      const names = inspected.flatMap(item => 'recipe' in item ? [item.recipe.name] : [])
+      const existing = await db.select({ name: skills.name }).from(skills).where(and(active, inArray(skills.name, names)))
+      const used = new Set(existing.map(row => row.name))
+      const created: Row[] = []
+      const receipt: string[] = []
+      const results = inspected.map((item): SkillOutcome => {
+        if ('error' in item || used.has(item.recipe.name)) {
+          receipt.push('')
+          return 'error' in item ? item.error : 'duplicate'
+        }
+        used.add(item.recipe.name)
+        const id = randomUUID()
+        created.push({ ...item.recipe, agents: ids, id, state: 'active', createdAt: at, updatedAt: at })
+        receipt.push(id)
+        return 'imported'
+      })
+      if (created.length > 0) {
+        await db.insert(skills).values(created)
+      }
+      await recordMade(c, request, receipt)
+      return { results, notify: created.length > 0 }
+    })
+    if (notify) {
+      this.changed?.()
+    }
+    return outcomes
   }
 
   archive(actor: string, id: string, archived: boolean, expectedAt: number): Promise<Skill> {

@@ -22,6 +22,100 @@ private struct ReplyWords: View {
     }
 }
 
+private func stageName(_ kind: String) -> String {
+    switch kind {
+    case "wiki": String(localized: "Lendo a wiki")
+    case "file": String(localized: "Escrevendo o arquivo")
+    case "computer": String(localized: "Executando código")
+    case "documents": String(localized: "Lendo documentos")
+    case "memories": String(localized: "Consultando memórias")
+    case "search": String(localized: "Pesquisando na web")
+    case "web": String(localized: "Lendo uma página")
+    case "threads": String(localized: "Lendo threads anteriores")
+    case "skills": String(localized: "Lendo uma skill")
+    case "service": String(localized: "Usando um serviço conectado")
+    default: String(localized: "Pensando…")
+    }
+}
+
+private func stageTitle(_ stage: ReplyWork.Stage?) -> String {
+    guard let kinds = stage?.kinds, !kinds.isEmpty else { return stageName("") }
+    return kinds.map(stageName).joined(separator: " · ")
+}
+
+struct FinishedWork: View {
+    let message: Message
+    @Environment(Store.self) private var store
+
+    var body: some View {
+        let crew = store.replyWork(message.conversationId, requestId: message.id)
+        if !message.deleted && !crew.isEmpty && crew.allSatisfy({ !$0.going && $0.work?.end != nil }) {
+            WorkCard(crew: crew, now: 0)
+        }
+    }
+}
+
+private struct WorkCard: View {
+    let crew: [AgentReply]
+    let now: Int64
+    var inChannel = false
+    var stopping: Set<String> = []
+    var stop: ((AgentReply) -> Void)?
+    @Environment(Store.self) private var store
+    @State private var open = false
+
+    private func current(_ reply: AgentReply) -> String {
+        if reply.status == "pending" { return String(localized: "Na fila") }
+        if reply.status == "done" { return String(localized: "Concluído") }
+        if reply.status == "cancelled" || reply.reason == "interrupted" { return String(localized: "Interrompido") }
+        if !reply.going { return String(localized: "Não terminou") }
+        if reply.draft?.isEmpty == false { return String(localized: "Escrevendo…") }
+        return stageName(reply.work?.current ?? "")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Button { open.toggle() } label: {
+                HStack {
+                    Text("Trabalho").font(.headline).foregroundStyle(Theme.text)
+                    Spacer()
+                    Text(open ? String(localized: "Recolher") : String(localized: "Ver etapas")).font(.subheadline).foregroundStyle(Theme.actionText)
+                }.frame(minHeight: 44).contentShape(Rectangle())
+            }.buttonStyle(.plain)
+            ForEach(crew) { reply in
+                if let work = reply.work {
+                    HStack {
+                        AgentFace(agent: store.agent(reply.agentId), size: 24, working: reply.going)
+                        Text(verbatim: "\(store.name(of: reply)) · \(current(reply)) · \(work.elapsed(at: now))")
+                            .font(.subheadline).foregroundStyle(Theme.text).frame(maxWidth: .infinity, alignment: .leading)
+                        if reply.going, let stop, store.serves("cancelAgentReply") {
+                            ReplyPill(title: "Parar", icon: "stop.fill", fill: Theme.chip, text: Theme.text) { stop(reply) }
+                                .accessibilityLabel(String(localized: "Parar a resposta de \(store.name(of: reply))"))
+                                .disabled(stopping.contains(reply.id))
+                        }
+                    }
+                    if reply.going && (!inChannel || reply.threadId == nil) { ReplyWords(live: store.live(reply)) }
+                    if open {
+                        ForEach(work.stages.indices, id: \.self) { i in
+                            Text(verbatim: "\(stageTitle(work.stages[i])) · \(work.elapsed(at: now, stage: i))")
+                                .font(.footnote).foregroundStyle(Theme.text2)
+                        }
+                        if let answer = reply.answerId {
+                            let files = store.artifacts(of: answer)
+                            if !files.isEmpty { ArtifactStrip(artifacts: files) }
+                        }
+                    }
+                }
+            }
+            if inChannel, let first = crew.first, let root = first.threadId {
+                ReplyPill(title: "Abrir a thread", icon: "bubble.left.and.bubble.right", fill: Theme.accentSoft, text: Theme.actionText) { store.go(.thread(first.conversationId, root)) }
+            }
+        }
+        .padding(14).background(Theme.panel, in: RoundedRectangle(cornerRadius: 14))
+        .padding(.horizontal, 16).padding(.top, 12)
+    }
+}
+
 /// What is waiting or being written, each with its Stop.
 struct GoingReplies: View {
     let conversationId: String
@@ -33,32 +127,49 @@ struct GoingReplies: View {
     var body: some View {
         let inChannel = thread == nil && store.conversation(conversationId)?.isChannel == true
         let going = store.goingReplies(conversationId, thread: thread)
-        ForEach(going) { reply in
-            HStack(alignment: .top, spacing: 10) {
-                if !reply.choosing { AgentFace(agent: store.agent(reply.agentId), size: 32, working: true) }
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 8) {
-                        WorkingDots()
-                        Text(text(reply)).textStyle(.body).foregroundStyle(Theme.text2)
-                    }
-                    .frame(minHeight: 32)
-                    // In a channel, an answer that goes to a thread is read there.
-                    if !inChannel || reply.threadId == nil { ReplyWords(live: store.live(reply)) }
-                    HStack(spacing: 8) {
-                        if store.serves("cancelAgentReply") {
-                            ReplyPill(title: "Parar", icon: "stop.fill", fill: Theme.chip, text: Theme.text) { stop(reply, of: going) }
-                                .accessibilityLabel(reply.choosing ? String(localized: "Parar a escolha de quem responde") : String(localized: "Parar a resposta de \(store.name(of: reply))"))
-                                .disabled(stopping.contains(reply.id))
+        if !going.isEmpty {
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                let now = Int64(context.date.timeIntervalSince1970 * 1000)
+                ForEach(going) { reply in
+                    if reply.work?.visible(at: now) == true {
+                        if going.first(where: { $0.requestId == reply.requestId })?.id == reply.id {
+                            WorkCard(crew: store.replyWork(conversationId, requestId: reply.requestId),
+                                     now: now, inChannel: inChannel, stopping: stopping,
+                                     stop: { stop($0, of: going) })
                         }
-                        if inChannel, let root = reply.threadId {
-                            ReplyPill(title: "Abrir a thread", icon: "bubble.left.and.bubble.right", fill: Theme.accentSoft, text: Theme.actionText) { store.go(.thread(conversationId, root)) }
-                        }
+                    } else {
+                        line(reply, going: going, inChannel: inChannel)
                     }
                 }
-                Spacer(minLength: 0)
             }
-            .padding(.horizontal, 16).padding(.top, 12)
         }
+    }
+
+    private func line(_ reply: AgentReply, going: [AgentReply], inChannel: Bool) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            if !reply.choosing { AgentFace(agent: store.agent(reply.agentId), size: 32, working: true) }
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    WorkingDots()
+                    Text(text(reply)).textStyle(.body).foregroundStyle(Theme.text2)
+                }
+                .frame(minHeight: 32)
+                // In a channel, an answer that goes to a thread is read there.
+                if !inChannel || reply.threadId == nil { ReplyWords(live: store.live(reply)) }
+                HStack(spacing: 8) {
+                    if store.serves("cancelAgentReply") {
+                        ReplyPill(title: "Parar", icon: "stop.fill", fill: Theme.chip, text: Theme.text) { stop(reply, of: going) }
+                            .accessibilityLabel(reply.choosing ? String(localized: "Parar a escolha de quem responde") : String(localized: "Parar a resposta de \(store.name(of: reply))"))
+                            .disabled(stopping.contains(reply.id))
+                    }
+                    if inChannel, let root = reply.threadId {
+                        ReplyPill(title: "Abrir a thread", icon: "bubble.left.and.bubble.right", fill: Theme.accentSoft, text: Theme.actionText) { store.go(.thread(conversationId, root)) }
+                    }
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 16).padding(.top, 12)
     }
 
     private func text(_ reply: AgentReply) -> String {
@@ -163,8 +274,7 @@ private struct AttemptSheet: View {
                 .padding(20)
             }
             .background(Theme.bg)
-            .navigationTitle(goesOn ? "Continuar" : "Tentar de novo")
-            .navigationBarTitleDisplayMode(.inline)
+            .sheetTitle(goesOn ? String(localized: "Continuar") : String(localized: "Tentar de novo"))
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancelar") { dismiss() }.disabled(busy) }
                 ToolbarItem(placement: .confirmationAction) { SavingButton(goesOn ? "Continuar" : "Tentar de novo", busy: busy, disabled: gone) { send() } }

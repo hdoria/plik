@@ -21,7 +21,15 @@ import { pipeline } from "node:stream/promises";
 
 import { chromium } from "playwright";
 import type { Browser, Locator, Page } from "playwright";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+} from "vitest";
 
 import en from "../locales/en.json";
 import pt from "../locales/pt.json";
@@ -35,7 +43,7 @@ import { builtServer, builtServerReady } from "./helpers/built-server";
 import type { BuiltServer } from "./helpers/built-server";
 import { packageOf } from "./helpers/fake-box";
 import { FakeDesk } from "./helpers/fake-desk";
-import { firstNavigation } from "./helpers/first-navigation";
+import { firstNavigation, reloadToPrepare } from "./helpers/first-navigation";
 import { withoutFirstSetup } from "./helpers/first-setup";
 import { makeAgent } from "./helpers/make-agent";
 import { pageErrors } from "./helpers/page-errors";
@@ -250,8 +258,9 @@ describe.skipIf(!ready)("the files of a desktop, in the browser", () => {
 
   const goes = async (hash: string, tab?: Key): Promise<void> => {
     await all(async ({ lang, page }) => {
+      // Only what comes after the # changes: nothing is asked for until the reload.
       await page.goto(`${server.url}/${hash}`);
-      await page.reload();
+      await reloadToPrepare(page);
       if (tab !== undefined) {
         const name = said(lang, tab);
         await page.getByRole("tab", { exact: true, name }).waitFor();
@@ -356,6 +365,22 @@ describe.skipIf(!ready)("the files of a desktop, in the browser", () => {
     ({ key } = await computers.add(owner.id, MACHINE));
     connect();
   }, 300_000);
+
+  // One story, told in order: there is one machine, with room for one desktop,
+  // and each case goes on from what the one before left in it. After one that
+  // fails, the others would only say again that it did.
+  let failed = "";
+  beforeEach(({ skip, task }) => {
+    skip(
+      failed !== "" && failed !== task.name,
+      `goes on from "${failed}", which failed`
+    );
+  });
+  afterEach(({ task }) => {
+    if (task.result?.state === "fail") {
+      failed = task.name;
+    }
+  });
 
   afterAll(async () => {
     await disconnect();
@@ -537,7 +562,7 @@ describe.skipIf(!ready)("the files of a desktop, in the browser", () => {
       );
       const caio: Someone = { lang: "en", page };
       await page.goto(`${server.url}/#/agent/${idOf("Teo")}`);
-      await page.reload();
+      await reloadToPrepare(page);
       const tab = said("en", "ui.desk.title");
       await page.getByRole("tab", { exact: true, name: tab }).click();
       await opens(caio);

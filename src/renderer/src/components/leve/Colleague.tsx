@@ -11,7 +11,7 @@ import { L } from '../../../../shared/lang'
 import { autonomyChosen, storedAutonomy } from '../../../../shared/onboarding'
 import { ENGINES, customModel, modelInfo, type EngineId } from '../../../../shared/types'
 import { amAdmin, browserProfiles, navigate, openDm, patchAgent, setAgentModels, teamMode, useStore, type View } from '../../store'
-import { stopHeldKey } from '../../held-key'
+import { pressOnce, stopHeldKey } from '../../held-key'
 import { radioKeys } from '../../radio-keys'
 import { AutonomyPick } from '../AutonomyPick'
 import { usableEngines, useEngineModels } from '../Harness'
@@ -23,6 +23,7 @@ import { useDone } from './hooks'
 import { dayStart, firstLine, rulesOf } from './leve-data'
 import { Back } from './Leve'
 import { startWithTuca } from './Home'
+import { useNextFocus } from './use-next-focus'
 import { KeeperCard, OkRulesCard } from './team/KeeperCards'
 import { guardOf } from '../../../../shared/actions'
 import { computerOfRule, kindOfRule } from '../../../../shared/always'
@@ -297,7 +298,9 @@ function BrainRow({ agentId, modelId, name, admin }: { agentId: string; modelId:
   const [custom, setCustom] = useState('')
   // Its field opens with what was typed before: the Enter that opened it may still be down.
   const pressedOn = useRef(new Map<string, EventTarget>())
+  // While it saves, `use` takes no other, and the options keep the keyboard. Then the choices go, and it goes to "Change".
   const [busy, setBusy] = useState('')
+  const next = useNextFocus()
   const [error, setError] = useState('')
   const shown = engine && usable.includes(engine) ? engine : usable[0]
   const { options, loading } = useEngineModels(open ? shown : undefined)
@@ -335,14 +338,14 @@ function BrainRow({ agentId, modelId, name, admin }: { agentId: string; modelId:
             <span>{m ? ENGINES[m.engine].label : L('ui.leve.colleague.pickOneToStart')}</span>
           </span>
           {admin && (
-            <button className="lv-btn lv-btn--small lv-btn--white" onClick={() => { setEngine(m?.engine); setOpen(true) }}>
+            <button ref={next} className="lv-btn lv-btn--small lv-btn--white" onKeyDown={pressOnce} onClick={() => { setEngine(m?.engine); setOpen(true) }}>
               {L('ui.leve.colleague.change')}
             </button>
           )}
         </div>
       )}
       {open && (
-        <div className="lv-brain__pick">
+        <div ref={next} className="lv-brain__pick">
           {usable.length > 1 && (
             <div className="lv-chips" role="radiogroup" {...radioKeys('picks')} aria-label={L('ui.leve.colleague.program')}>
               {usable.map((e) => (
@@ -362,7 +365,7 @@ function BrainRow({ agentId, modelId, name, admin }: { agentId: string; modelId:
               {list.map((o) => {
                 const on = o.value === modelId
                 return (
-                  <button key={o.value} role="radio" aria-checked={on} className={`lv-brain__opt ${on ? 'is-on' : ''}`} disabled={!!busy} onClick={() => void use(o.value)}>
+                  <button key={o.value} role="radio" aria-checked={on} className={`lv-brain__opt ${on ? 'is-on' : ''}`} aria-disabled={!!busy || undefined} onClick={() => void use(o.value)}>
                     <span className="lv-brain__text">
                       <b>{o.label}</b>
                       {o.hint && <span>{o.hint}</span>}
@@ -372,7 +375,7 @@ function BrainRow({ agentId, modelId, name, admin }: { agentId: string; modelId:
                 )
               })}
               {!typing ? (
-                <button className="lv-brain__opt lv-brain__opt--other" onClick={() => setTyping(true)}>
+                <button className="lv-brain__opt lv-brain__opt--other" onKeyDown={pressOnce} onClick={() => setTyping(true)}>
                   <span className="lv-brain__text">
                     <b>{L('ui.leve.colleague.otherModel')}</b>
                   </span>
@@ -380,7 +383,7 @@ function BrainRow({ agentId, modelId, name, admin }: { agentId: string; modelId:
               ) : (
                 <form className="lv-brain__custom" onKeyDownCapture={(e) => { stopHeldKey(e, pressedOn.current) }} onSubmit={(e) => { e.preventDefault(); if (custom.trim()) void use(customModel(shown, custom)) }}>
                   <input autoFocus value={custom} spellCheck={false} placeholder={L('ui.leve.colleague.exactModelName')} onChange={(e) => setCustom(e.target.value)} />
-                  <button className="lv-btn lv-btn--go lv-btn--small" disabled={!custom.trim() || !!busy}>
+                  <button className="lv-btn lv-btn--go lv-btn--small" disabled={!custom.trim()} aria-disabled={!!busy || undefined}>
                     {L('ui.leve.colleague.use')}
                   </button>
                 </form>
@@ -389,7 +392,7 @@ function BrainRow({ agentId, modelId, name, admin }: { agentId: string; modelId:
           )}
           {shown && m && shown !== m.engine && <p className="lv-muted lv-small">{L('ui.leve.colleague.switchingProgramsNameUses', { name })}</p>}
           {error && <p className="lv-brain__error lv-small">{error}</p>}
-          <button className="lv-link lv-brain__close" onClick={close}>
+          <button className="lv-link lv-brain__close" onKeyDown={pressOnce} onClick={close}>
             {L('ui.leve.colleague.notNow')}
           </button>
         </div>

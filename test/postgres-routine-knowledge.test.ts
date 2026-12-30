@@ -73,6 +73,9 @@ const lookup =
     text,
     tokens: 10,
   });
+const listFolder = (folder: string) => lookup("docs_list", { folder });
+const searchFolder = (folder: string, query = "calls") =>
+  lookup("docs_search", { folder, query });
 const open = lookup("wiki_read", { page: PAGE });
 const files = (query: string): Step =>
   lookup("docs_search", { folder: null, query });
@@ -89,6 +92,12 @@ const cut: Step = () => ({
   cut: true,
   ok: true,
   text: "The first half",
+  tokens: 1,
+});
+const nothingNew: Step = () => ({
+  cut: false,
+  ok: true,
+  text: "Nothing new.",
   tokens: 1,
 });
 // What a run says that called for a to-do, and asked for none.
@@ -109,9 +118,12 @@ const during =
 const data = (text: string): string => Buffer.from(text).toString("base64");
 const tools = (request?: ReplyRequest): string[] =>
   (request?.tools ?? []).map((t) => t.name).toSorted();
-// What the messages it was given say, without who wrote each.
+// What the conversation messages and current request say, without who wrote
+// each. The previous publication is a separate reference.
 const given = (request?: ReplyRequest): (string | undefined)[] =>
-  (request?.input ?? []).map(({ text }) => text.split(": ").at(-1));
+  (request?.input ?? [])
+    .filter(({ text }) => !text.startsWith("Previous routine publication ("))
+    .map(({ text }) => text.split(": ").at(-1));
 
 describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
   "what a routine looks up, on PostgreSQL",
@@ -313,6 +325,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         due,
         enabled,
         folder,
+        // What the provider does next.
+        next: (...more: Step[]) => {
+          steps.push(...more);
+        },
         replies,
         run,
         save,
@@ -403,6 +419,130 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(reply?.text).toContain("Harbour in their-thread");
       expect(JSON.stringify(d.sent)).not.toContain("another-dm");
     }, 60_000);
+
+    it("clears an ambiguous folder only for the same lookup by a matching id", async () => {
+      const actor = await join("member");
+      const d = await setup();
+      const dm = await d.agents.openDm(actor, d.agent.id);
+      const twin = async (name: string) => {
+        const parent = await docs.saveFolder(owner, {
+          name,
+          parentId: null,
+          rule: "",
+        });
+        const { value } = await docs.saveFolder(owner, {
+          access: {
+            ...noAccess(),
+            agents: { [d.agent.id]: "read" },
+            people: { [actor]: "view" },
+          },
+          name: "Público",
+          parentId: parent.value.id,
+          rule: "",
+        });
+        return value.id;
+      };
+      const first = await twin("North");
+      const second = await twin("South");
+      const other = await d.folder("elsewhere", actor);
+      const routine = await d.save(actor, dm.id);
+      const check = async (ask: Step, retry: Step, text: string | null) => {
+        d.next(ask, retry, nothingNew);
+        await expect(d.run(actor, routine.id)).resolves.toMatchObject({
+          status: "done",
+          text,
+        });
+      };
+      await check(listFolder("Público"), listFolder(other.id), "Nothing new.");
+      await check(
+        searchFolder("Público"),
+        searchFolder(first, "other"),
+        "Nothing new."
+      );
+      await check(listFolder("Público"), searchFolder(first), "Nothing new.");
+      await check(listFolder("Público"), listFolder(first), null);
+      await check(searchFolder("publico"), searchFolder(second), null);
+    }, 120_000);
+
+    it("ends with nothing new only when the documents or the threads it looked through came whole", async () => {
+      const actor = await join("member");
+      const d = await setup();
+      const dm = await d.agents.openDm(actor, d.agent.id);
+      const folder = await d.folder("orchard calls", actor);
+      const routine = await d.save(actor, dm.id);
+      const add = async (name: string) => {
+        await docs.add(owner, {
+          data: data("orchard calls"),
+          folderId: folder.id,
+          name,
+        });
+      };
+      // Whether the run said something, though the agent answers only the phrase.
+      const speaks = async (step: Step): Promise<boolean> => {
+        d.next(step, nothingNew);
+        const reply = await d.run(actor, routine.id);
+        expect(reply).toMatchObject({ reason: null, status: "done" });
+        return reply?.text === "Nothing new.";
+      };
+      const list = lookup("docs_list", { folder: folder.id });
+      const search = files("orchard");
+      for (let i = 1; i < 16; i += 1) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- the documents take one change at a time
+        await add(`calls-${i}.txt`);
+      }
+      // Sixteen files are all shown. One more isn't, and may be the new one.
+      await expect(speaks(list)).resolves.toBeFalsy();
+      await expect(speaks(search)).resolves.toBeFalsy();
+      await add("newest.txt");
+      await expect(speaks(list)).resolves.toBeTruthy();
+      await expect(speaks(search)).resolves.toBeTruthy();
+      expect(JSON.stringify(d.sent.at(-1)?.reads)).not.toContain("newest.txt");
+
+      const threads = lookup("search_threads", { query: "harbour" });
+      for (const id of ["one", "two", "three", "four", "five"]) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- one message after the other
+        await discussed(dm.id, actor, `calls-${id}`);
+      }
+      await expect(speaks(threads)).resolves.toBeFalsy();
+      await discussed(dm.id, actor, "calls-six");
+      await expect(speaks(threads)).resolves.toBeTruthy();
+      // The thread that was left out goes before the run ends: it sent nothing
+      // of it, so what it says still counts.
+      d.next(
+        threads,
+        during(
+          async () =>
+            await pool.query("DELETE FROM messages WHERE id = ANY($1)", [
+              ["calls-one", "calls-one-answer"],
+            ]),
+          nothingNew
+        )
+      );
+      await expect(d.run(actor, routine.id)).resolves.toMatchObject({
+        reason: null,
+        status: "done",
+        text: "Nothing new.",
+      });
+
+      const parent = await d.folder("orchard folders", actor);
+      const inside = lookup("docs_list", { folder: parent.id });
+      const nest = async (name: string) => {
+        await docs.saveFolder(owner, {
+          access: null,
+          name,
+          needsApproval: false,
+          parentId: parent.id,
+          rule: "",
+        });
+      };
+      for (let i = 0; i < 16; i += 1) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- the documents take one change at a time
+        await nest(`Orchard ${i}`);
+      }
+      await expect(speaks(inside)).resolves.toBeFalsy();
+      await nest("Orchard 16");
+      await expect(speaks(inside)).resolves.toBeTruthy();
+    }, 120_000);
 
     it("looks nothing up in a new attempt, but for the wiki after a page it had read was edited", async () => {
       const d = await setup(

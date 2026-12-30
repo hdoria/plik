@@ -13,10 +13,14 @@ let methods: ReadonlySet<Method> | null = null
 let voiced = false
 export const agentsSpeak = (): boolean => voiced
 
+let paged = false
+export const historyPages = (): boolean => paged
+
 export function setServed(snap: Pick<Snapshot, 'postgres'>): void {
   zone = snap.postgres ? (snap.postgres.timeZone ?? 'UTC') : undefined
   methods = snap.postgres ? new Set(snap.postgres.methods) : null
   voiced = snap.postgres?.agentVoice === true
+  paged = snap.postgres?.historyPages === true
 }
 
 // Whether every one of these methods answers here.

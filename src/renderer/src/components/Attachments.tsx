@@ -5,6 +5,8 @@ import { withMessage } from '../../../shared/attach'
 import { decodedLength, MESSAGE_ATTACHMENTS } from '../../../shared/message-attachments'
 import type { ChosenLeave } from '../conversation-files'
 import type { FilesLeave } from '../files-choice'
+import { choiceNames, choicesOf, NO_CHOICES, stillLost } from '../message-choices'
+import type { MessageChoice } from '../message-choices'
 import { onPostgres } from '../served'
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type SetStateAction, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
@@ -110,9 +112,11 @@ function appendAttachment(items: Attached[], item: Attached, limits?: typeof MES
 // lets a completion update its original conversation even after the field has been unmounted.
 // `refusal`: why the server refused the choice of who gets these files, until the person chooses again or changes them.
 // `lost`: how many attachments the page's last reload took from it, until the person attaches something, sends it,
-// erases what was written or closes the notice.
-type DraftState = { text: string; items: Attached[]; pending: number; note: string; refusal: string; lost: number; sending: boolean }
-const empty = (): DraftState => ({ text: '', items: [], pending: 0, note: '', refusal: '', lost: 0, sending: false })
+// erases what was written or closes the notice. `lostChoices`: which choices for this message alone it took, the same way,
+// until each one is ticked again. Attaching something makes none of them.
+type DraftState = { text: string; items: Attached[]; pending: number; note: string; refusal: string; lost: number; lostChoices: readonly MessageChoice[]; sending: boolean }
+const NOTHING_LOST = { lost: 0, lostChoices: NO_CHOICES }
+const empty = (): DraftState => ({ text: '', items: [], pending: 0, note: '', refusal: '', ...NOTHING_LOST, sending: false })
 // Remember a send across a reconnect without persisting the names or bytes of the files.
 // Reselecting the same files may produce new objects and blob URLs.
 // `personalDocs`: the attempt carried the person's leave to read their personal Documents, so the same request asked
@@ -120,16 +124,17 @@ const empty = (): DraftState => ({ text: '', items: [], pending: 0, note: '', re
 // letting them open files of the conversation, which files and which agents, by their ids.
 type Asked = { text: string; clientId?: string; uploadHash?: string; personalDocs?: true; searchWeb?: true; chosen?: string }
 type Attempt = Asked & { clientId: string }
-// `lost`: how many attachments go with the page, for the field to say so when it comes back. Never part of the request.
-export type KeptDraft = Asked & { lost?: number }
+// `lost` and `lostChoices`: how many attachments and which choices go with the page, for the field to say so when it comes
+// back. Never part of the request.
+export type KeptDraft = Asked & { lost?: number; lostChoices?: readonly MessageChoice[] }
 interface Choices { chosen: ChosenLeave | undefined; personalDocs: boolean; searchWeb: boolean }
 const requestOf = (text: string, hash: string | undefined, { chosen, personalDocs, searchWeb }: Choices): Asked =>
-  ({ text, ...(hash ? { uploadHash: hash } : {}), ...(personalDocs ? { personalDocs } : {}), ...(searchWeb ? { searchWeb } : {}), ...(chosen ? { chosen: JSON.stringify([chosen.files, chosen.to]) } : {}) })
+  ({ text, ...(hash ? { uploadHash: hash } : {}), ...(personalDocs ? { personalDocs } : {}), ...(searchWeb ? { searchWeb } : {}), ...(chosen ? { chosen: JSON.stringify([chosen.files, chosen.to, ...(chosen.zip === true ? [true] : [])]) } : {}) })
 const sameRequest = (a: Asked, b: Asked): boolean =>
   a.text === b.text && a.uploadHash === b.uploadHash && a.personalDocs === b.personalDocs && a.searchWeb === b.searchWeb && a.chosen === b.chosen
 
 async function uploadHash(uploads: ReturnType<typeof uploadsOf>, leave: FilesLeave | undefined): Promise<string> {
-  const bytes = new TextEncoder().encode(JSON.stringify(leave === undefined ? uploads : { ...uploads, shareFiles: { any: leave.any, to: leave.to } }))
+  const bytes = new TextEncoder().encode(JSON.stringify(leave === undefined ? uploads : { ...uploads, shareFiles: { any: leave.any, to: leave.to, ...(leave.zip === true ? { zip: true } : {}) } }))
   const hash = await crypto.subtle.digest('SHA-256', bytes)
   return Array.from(new Uint8Array(hash), (n) => n.toString(16).padStart(2, '0')).join('')
 }
@@ -144,6 +149,8 @@ export class MessageDraft {
   private attempt: Attempt | undefined
   // Files being read, or on their way to the server's disk: in no list yet, and a reload takes them too.
   private readonly arriving = new Set<File>()
+  // The choices for this message alone that are ticked in the field now (message-choices.ts): a reload takes them.
+  private ticked = NO_CHOICES
   read = (): DraftState => this.state
   // The person changed a choice that travels with the send (their personal Documents): whatever follows is a new
   // request, with an id of its own, even if they change it back.
@@ -159,7 +166,7 @@ export class MessageDraft {
   setText = (to: SetStateAction<string>): void => {
     const was = this.state.text
     const text = typeof to === 'function' ? to(was) : to
-    this.update({ text, ...(was.trim() && !text.trim() ? { lost: 0 } : {}) })
+    this.update({ text, ...(was.trim() && !text.trim() ? NOTHING_LOST : {}) })
   }
   setItems = (to: SetStateAction<Attached[]>): void => {
     const was = this.state.items
@@ -167,6 +174,14 @@ export class MessageDraft {
     this.update({ items, refusal: '', ...(items.length > was.length ? { lost: 0 } : {}) })
   }
   setLost = (lost: number): void => this.update({ lost })
+  forgetLost = (): void => { this.update(NOTHING_LOST) }
+  setTicked = (ticked: readonly MessageChoice[]): void => {
+    this.ticked = ticked
+    const lostChoices = stillLost(this.state.lostChoices, ticked)
+    if (lostChoices.length < this.state.lostChoices.length) {
+      this.update({ lostChoices })
+    }
+  }
   setNote = (note: string): void => this.update({ note })
   // Whether a field shows this draft now, to say it there.
   setRefusal = (refusal: string): boolean => {
@@ -178,6 +193,7 @@ export class MessageDraft {
     const { text, items, pending, sending } = this.state
     if (pending || sending || (!text.trim() && !items.length)) return false
     this.update({ sending: true })
+    const { ticked } = this
     try {
       const uploads = uploadsOf(items)
       const hash = items.length ? await uploadHash(uploads, leave) : undefined
@@ -187,12 +203,16 @@ export class MessageDraft {
       this.attempt = attempt
       if (!(await deliver(text, uploads, attempt.clientId))) return false
       if (this.attempt === attempt) this.attempt = undefined
+      // They went with it, a moment before the field shows them gone. One made meanwhile is for the next message.
+      if (this.ticked === ticked) {
+        this.ticked = NO_CHOICES
+      }
       // Preserve edits made while the acknowledgement was in flight.
       this.update({
         text: this.state.text === text ? '' : this.state.text,
         items: this.state.items.filter((a) => !items.includes(a)),
         refusal: '',
-        lost: 0,
+        ...NOTHING_LOST,
         ...(this.state.pending ? {} : { note: '' })
       })
       return true
@@ -205,12 +225,13 @@ export class MessageDraft {
     const { text, items } = this.state
     // What an earlier reload took still counts while the field says so.
     const lost = Math.max(this.state.lost, items.length + this.arriving.size)
-    return { ...(this.attempt?.text === text ? this.attempt : { text }), ...(lost > 0 ? { lost } : {}) }
+    const lostChoices = choicesOf([...this.state.lostChoices, ...this.ticked])
+    return { ...(this.attempt?.text === text ? this.attempt : { text }), ...(lost > 0 ? { lost } : {}), ...(lostChoices.length > 0 ? { lostChoices } : {}) }
   }
 
-  restore({ lost = 0, ...request }: KeptDraft): void {
+  restore({ lost = 0, lostChoices = NO_CHOICES, ...request }: KeptDraft): void {
     this.attempt = request.clientId ? { ...request, clientId: request.clientId } : undefined
-    this.update({ text: request.text, lost })
+    this.update({ text: request.text, lost, lostChoices })
   }
 
   private arrived(files: File[], except: File[] = []): void {
@@ -301,7 +322,7 @@ export function useAttachments(focus: () => void, draft: MessageDraft) {
   }, [draft, focus])
   return {
     ...state, note: state.pending ? L('ui.attachments.preparing') : state.note,
-    setText: draft.setText, setItems: draft.setItems, setNote: draft.setNote, setLost: draft.setLost, add,
+    setText: draft.setText, setItems: draft.setItems, setNote: draft.setNote, forgetLost: draft.forgetLost, add,
     uploading: state.pending > 0 || state.sending
   }
 }
@@ -414,10 +435,12 @@ export function AttachedList({ items, onRemove }: { items: Attached[]; onRemove:
   )
 }
 
-// Where the attachments were, that a reload took them: said there until the person does something about it. The words
-// come a moment after the place they are in, or a screen reader says nothing of what it finds already written, and only
-// with the tab in front: a server often restarts while the person is in another one, where nobody would hear them.
-export function LostAttachments({ count, onClose }: { count: number; onClose: () => void }): ReactNode {
+// Where the attachments were, that a reload took them, or a choice made for this message alone: said there until the
+// person does something about it, and what is left of it once they do a part. All in one place, or a screen reader would
+// talk over itself. The words come a moment after the place they are in, or a screen reader says nothing of what it finds
+// already written, and only with the tab in front: a server often restarts while the person is in another one, where
+// nobody would hear them.
+export function LostOnReload({ attachments, choices, onClose }: { attachments: number; choices: readonly MessageChoice[]; onClose: () => void }): ReactNode {
   const [said, setSaid] = useState(false)
   useEffect(() => {
     let soon: ReturnType<typeof setTimeout> | undefined
@@ -432,9 +455,16 @@ export function LostAttachments({ count, onClose }: { count: number; onClose: ()
       document.removeEventListener('visibilitychange', say)
     }
   }, [])
+  const words: string[] = []
+  if (attachments > 0) {
+    words.push(L('ui.attachments.lostOnReload', { count: attachments }))
+  }
+  if (choices.length > 0) {
+    words.push(L(attachments > 0 ? 'ui.attachments.choicesLostToo' : 'ui.attachments.choicesLostOnReload', { choices: choiceNames(choices) }))
+  }
   return (
     <div className="composer__lost">
-      <p role="status">{said && L('ui.attachments.lostOnReload', { count })}</p>
+      <p role="status">{said && words.join(' ')}</p>
       <button type="button" className="icon-btn" title={L('ui.docs.docUi.closeNotice')} onClick={onClose}>
         <Icon name="x" size={12} />
       </button>

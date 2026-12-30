@@ -279,6 +279,7 @@ export const messages = pgTable(
     text: text('text').notNull(),
     at: int8('at').notNull(),
     threadId: text('thread_id'),
+    threadArchivedAt: int8('thread_archived_at'),
     // 0035: the summary on a thread's root, its version and the last message it covers.
     threadSummary: text('thread_summary'),
     threadSummaryAt: int8('thread_summary_at'),
@@ -308,6 +309,7 @@ export const messages = pgTable(
     check('messages_picked_why_check', PICKED_WHY_CHECK),
     check('messages_web_pages_check', sql.raw(`((web_pages IS NULL) OR ((author_kind = 'agent'::text) AND (cardinality(web_pages) >= 1) AND (cardinality(web_pages) <= 12)))`)),
     check('messages_web_searches_check', sql.raw(`((web_searches IS NULL) OR ((author_kind = 'agent'::text) AND (cardinality(web_searches) >= 1) AND (cardinality(web_searches) <= 12)))`)),
+    check('messages_thread_archive', sql.raw('((thread_archived_at IS NULL) OR (thread_id IS NULL))')),
     check('messages_thread_summary', sql.raw('(((thread_summary IS NULL) AND (thread_summary_at IS NULL) AND (thread_summary_until IS NULL)) OR ((thread_id IS NULL) AND (thread_summary IS NOT NULL) AND (thread_summary_at IS NOT NULL) AND (thread_summary_until IS NOT NULL) AND (length(thread_summary) <= 20000)))')),
     index('messages_by_conversation').on(t.conversationId, t.at),
     // 0003: what a chat's opening reads.
@@ -540,11 +542,14 @@ export const agentReplies = pgTable(
     status: text('status', { enum: REPLY_STATUSES }).notNull().default('pending'),
     reason: text('reason', { enum: REPLY_REASONS }),
     answerId: text('answer_id').references(() => messages.id, { onDelete: 'set null' }),
+    workStages: jsonb('work_stages'),
     // 0010: whether the calling message's pictures and PDFs go with it (src/shared/agent-files.ts).
     sharesFiles: boolean('shares_files').notNull().default(false),
     // 0094: whether every file of it does, to the agent's computer (docs/agent-computers.md) or, without one, as text the
     // server read (reply-documents.ts).
     sharesAnyFile: boolean('shares_any_file').notNull().default(false),
+    // 0116: permission to send ZIP contents as text, separately from other documents.
+    sharesZip: boolean('shares_zip').notNull().default(false),
     // 0113: files of earlier messages that the person chose for it, and the message each came with (chosen-files.ts).
     chosenFiles: text('chosen_files').array(),
     chosenFrom: text('chosen_from').array(),
@@ -563,6 +568,7 @@ export const agentReplies = pgTable(
     // 0108: whose limit ended it, when not the installation's (ai-limit.ts).
     limitOf: text('limit_of', { enum: ['agent', 'person'] }),
     createdAt: int8('created_at').notNull(),
+    threadArchiveOrder: int8('thread_archive_order'),
     startedAt: int8('started_at'),
     finishedAt: int8('finished_at')
   },
@@ -1244,3 +1250,19 @@ export { skills, skillVersions } from './skills-schema'
 export { teamCardComments, teamCards, teamColumns } from './team-board-schema'
 export { browserSessionTeams, inviteTeams, sharedInviteTeams, teams, teamPeople, teamAgents, teamChannels } from './teams-schema'
 export { whatsappNumbers, whatsappChats, whatsappAccess, whatsappMessages, whatsappEvents } from './whatsapp-schema'
+
+// 0117: one standing instruction per channel and the messages it may still read.
+export const wikiCaptures = pgTable('wiki_captures', {
+  conversationId: text('conversation_id').primaryKey().references(() => conversations.id, { onDelete: 'cascade' }),
+  authorizedBy: text('authorized_by').notNull().references(() => people.id, { onDelete: 'cascade' }),
+  retryAt: int8('retry_at').notNull().default(0)
+})
+
+export const wikiReadings = pgTable('wiki_readings', {
+  messageId: text('message_id').primaryKey().references(() => messages.id, { onDelete: 'cascade' }),
+  conversationId: text('conversation_id').notNull().references(() => wikiCaptures.conversationId, { onDelete: 'cascade' }),
+  queuedAt: int8('queued_at').notNull(),
+  batch: text('batch'),
+  dispatched: boolean('dispatched').notNull().default(false),
+  retried: boolean('retried').notNull().default(false)
+}, (t) => [index('wiki_readings_by_channel').on(t.conversationId, t.batch, t.queuedAt)])

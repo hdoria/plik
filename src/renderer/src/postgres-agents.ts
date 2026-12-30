@@ -94,8 +94,8 @@ export function addProgress(progress: BoardReplyProgress[]): void {
   wake()
 }
 
-const stepsOf = (list: AgentReplyView[]): string => JSON.stringify(list.map((r) => [r.step, r.draft]))
-const restOf = (list: AgentReplyView[]): string => JSON.stringify(list.map(({ step: _step, draft: _draft, ...rest }) => rest))
+const stepsOf = (list: AgentReplyView[]): string => JSON.stringify(list.map((r) => [r.step, r.draft, r.work]))
+const restOf = (list: AgentReplyView[]): string => JSON.stringify(list.map(({ step: _step, draft: _draft, work: _work, ...rest }) => rest))
 
 // Whether all this news says is what a reply went to read or wrote so far. Asked before agentNews takes it in.
 export function onlyStepsMoved(e: Extract<CoreEvent, { type: 'agent_replies' }>): boolean {
@@ -155,8 +155,11 @@ export function useAgentBusy(id: string): boolean {
   return useSyncExternalStore(subscribe, read, read)
 }
 
+// None of a conversation this page didn't read.
+export const agentRepliesIn = (conversationId: string): AgentReplyView[] => replies.get(conversationId) ?? NONE
+
 export function useAgentReplies(conversationId: string): AgentReplyView[] {
-  const read = useCallback(() => replies.get(conversationId) ?? NONE, [conversationId])
+  const read = useCallback(() => agentRepliesIn(conversationId), [conversationId])
   return useSyncExternalStore(subscribe, read, read)
 }
 

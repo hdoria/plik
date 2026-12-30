@@ -1,9 +1,11 @@
 import { createHash } from 'node:crypto'
 import { type IncomingMessage, type Server, type ServerResponse, createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { afterEach, describe, expect, test } from 'vitest'
-import { fetchHttp } from '../Http'
+import { afterEach, describe, expect, test, vi } from 'vitest'
+import { readHistory } from '../History'
+import { type Http, fetchHttp, phoneHttp, xhrHttp } from '../Http'
 import { delay, L } from '../L'
+import { LineWait } from '../LineWait'
 import { Channel, Link } from '../Link'
 import { Artifact, type JSON, Skill, Snapshot, encodeJSON, obj, parseJSON, plain } from '../Models'
 import { Pin } from '../Pin'
@@ -333,6 +335,125 @@ describe('LinkTests', { timeout: 30_000 }, () => {
       ['c2', '{"conversationId":"conv-1"}'],
       ['c2', '{"conversationId":null}'],
     ])
+    l.stop()
+    events.cancel()
+  })
+
+  test('three large history parts use one phone event stream, even beyond the XHR rotation limit', async () => {
+    const s = await server()
+    // XHR retains the entire responseText. A new hello between calls would replace the snapshot that began this read.
+    const xhr = vi.spyOn(xhrHttp, 'stream').mockImplementation(async (req) => {
+      const stream = await fetchHttp.stream(req)
+      let held = 0
+      return { ...stream, held: () => held, read: async () => {
+        const chunk = await stream.read()
+        held += chunk?.length ?? 0
+        return chunk
+      } }
+    })
+    const http: Http = { ...phoneHttp(fetch), request: fetchHttp.request }
+    const l = new Link(s.origin, s.token, null, Link.OPENING, http)
+    const events = l.incoming()
+    try {
+      expect(await next(events)).toEqual({ kind: 'hello', client: 'c1' })
+      const text = 'x'.repeat(4 * 1024 * 1024)
+      let part = 0
+      s.answer = () => {
+        const id = String(++part)
+        const row = { conversationId: 'c', id, text, author: { kind: 'system' }, at: part }
+        return '"result":' + JSON.stringify({ messages: [row], since: 0, ...(part < 3 && { next: id }) })
+      }
+      const page = { conversationId: 'c', before: 10, asked: 1 }
+      const read = await readHistory(page, true, () => s.opens === 1,
+        (cursor) => l.call('olderMessages', { conversationId: 'c', before: 10, ...cursor }))
+      expect(read.messages.map((m) => m.id)).toEqual(['1', '2', '3'])
+      expect(s.calls.map(([client]) => client)).toEqual(['c1', 'c1', 'c1'])
+    } finally {
+      xhr.mockRestore()
+      l.stop()
+      events.cancel()
+    }
+  })
+
+  test('a line the platform keeps whole is opened again past the limit, where nothing is cut', async () => {
+    const s = await server()
+    // React Native's side: how much of the line it says it still holds.
+    let held = 0
+    const keeping: Http = { ...fetchHttp, stream: async (r) => ({ ...(await fetchHttp.stream(r)), held: () => held }) }
+    const l = new Link(s.origin, s.token, null, Link.OPENING, keeping)
+    const events = l.incoming()
+    expect(await next(events)).toEqual({ kind: 'hello', client: 'c1' })
+    // The snapshot a line starts with is bigger than the limit by itself: the line stays.
+    held = Link.HELD + 1
+    expect(await l.call('snapshot')).toEqual({ ok: true })
+    expect(await next(events)).toEqual({ kind: 'synced' })
+    s.push('c1', 'event: ping\ndata: \n\n')
+    expect(await next(events)).toEqual({ kind: 'ping' })
+    // Past the limit since then, with an answer still to come: the line stays.
+    s.answer = () => null
+    const pulled = l.call('snapshot')
+    while (s.calls.length < 2) await delay(10)
+    held += Link.HELD + 1
+    s.push('c1', 'event: ping\ndata: \n\n')
+    expect(await next(events)).toEqual({ kind: 'ping' })
+    // The answer came whole, with the start of the next event behind it: the line still stays.
+    s.push('c1', 'data: {"id":2,"result":{"ok":true}}\n\nevent: pi')
+    expect(await pulled).toEqual({ ok: true })
+    expect(await next(events)).toEqual({ kind: 'synced' })
+    s.push('c1', 'ng\n')
+    await delay(50)
+    // That event ended too: only now the line ends, and another opens. At once, as the line lasted (LineWait).
+    await delay(LineWait.SHORTEST * 1000 + 100)
+    s.push('c1', 'data: \n\n')
+    expect(await next(events)).toEqual({ kind: 'ping' })
+    expect(await next(events)).toEqual({ kind: 'hello', client: 'c2' })
+    expect(s.opens).toBe(2)
+    l.stop()
+    events.cancel()
+  })
+
+  test('what is asked as the line ends goes on the next one', async () => {
+    const s = await server()
+    let held = 0
+    const keeping: Http = { ...fetchHttp, stream: async (r) => ({ ...(await fetchHttp.stream(r)), held: () => held }) }
+    const l = new Link(s.origin, s.token, null, Link.OPENING, keeping)
+    // Asked at once by whoever hears what ended the line.
+    let asked: Promise<JSON | null> | undefined
+    const stop = l.incoming((i) => {
+      if (i.kind === 'hello' && i.client === 'c1') {
+        held = Link.HELD + 1
+        s.push('c1', 'event: ping\ndata: \n\n')
+      }
+      if (i.kind === 'ping') {
+        held = 0
+        asked = l.call('markRead')
+      }
+    })
+    while (asked === undefined) await delay(10)
+    expect(await asked).toEqual({ ok: true })
+    expect(s.calls.map(([c]) => c)).toEqual(['c2'])
+    stop()
+  })
+
+  test('only a state that came counts as the start of a line', async () => {
+    const s = await server()
+    let held = 0
+    const keeping: Http = { ...fetchHttp, stream: async (r) => ({ ...(await fetchHttp.stream(r)), held: () => held }) }
+    const l = new Link(s.origin, s.token, null, Link.OPENING, keeping)
+    const events = l.incoming()
+    expect(await next(events)).toEqual({ kind: 'hello', client: 'c1' })
+    s.answer = () => '"error":"busy"'
+    expect(await failure(l.call('snapshot'))).toBeInstanceOf(Link.Failure.Refused)
+    expect(await next(events)).toEqual({ kind: 'synced' })
+    s.answer = () => '"result":{"ok":true}'
+    held = Link.HELD + 1
+    expect(await l.call('snapshot')).toEqual({ ok: true })
+    expect(await next(events)).toEqual({ kind: 'synced' })
+    s.push('c1', 'event: ping\ndata: \n\n')
+    expect(await next(events)).toEqual({ kind: 'ping' })
+    s.push('c1', 'event: ping\ndata: \n\n')
+    expect(await next(events)).toEqual({ kind: 'ping' })
+    expect(s.opens).toBe(1)
     l.stop()
     events.cancel()
   })

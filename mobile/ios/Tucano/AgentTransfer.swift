@@ -52,7 +52,7 @@ struct AgentExport: View {
                 }
             }
             .scrollContentBackground(.hidden).background(Theme.bg)
-            .navigationTitle("Exportar agentes").navigationBarTitleDisplayMode(.inline)
+            .sheetTitle(String(localized: "Exportar agentes"))
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancelar") { dismiss() } } }
         }
         .tint(Theme.accent)
@@ -165,7 +165,7 @@ struct AgentImport: View {
         NavigationStack {
             Form { if store.importsAgents { form } }
                 .scrollContentBackground(.hidden).background(Theme.bg)
-                .navigationTitle("Importar agentes").navigationBarTitleDisplayMode(.inline)
+                .sheetTitle(String(localized: "Importar agentes"))
                 .discardGuard(dirty: false, busy: desk.sending)
         }
         .tint(Theme.accent)
@@ -337,6 +337,7 @@ private struct Whole: View {
         NavigationStack {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
+                    WholeTitle().padding(.bottom, 12)
                     ForEach(parts.indices, id: \.self) { i in
                         Text(verbatim: parts[i].hasSuffix("\n") ? String(parts[i].dropLast()) : parts[i]).textStyle(.detail).foregroundStyle(Theme.text).textSelection(.enabled)
                     }
@@ -344,7 +345,7 @@ private struct Whole: View {
                 .padding(20)
             }
             .background(Theme.bg)
-            .navigationTitle(Text(verbatim: oneLine(title))).navigationBarTitleDisplayMode(.inline)
+            .formTitle(oneLine(title))
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Voltar") { dismiss() } } }
         }
         .tint(Theme.accent)

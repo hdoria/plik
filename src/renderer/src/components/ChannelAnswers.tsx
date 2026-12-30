@@ -12,13 +12,14 @@ import type {
 } from "../../../shared/types";
 import { radioKeys } from "../radio-keys";
 import { call } from "../rpc";
-import { serves } from "../served";
+import { onPostgres, serves } from "../served";
 import {
   agentById,
   isReleased,
   mentionsOnly,
   messagesIn,
   repliesOf,
+  reportAdmin,
   useStore,
 } from "../store";
 import type { State } from "../store";
@@ -55,6 +56,56 @@ export const answeringIn = (
   return only && others.length === 0 && !mentionsOnly(s)
     ? { agentId: only.id, answers: "lead" }
     : { answers: "mention" };
+};
+
+// Compare the saved channel with the whole selection, including agents added in the same edit.
+const losesResponder = (
+  s: Pick<State, "agents" | "people" | "you">,
+  conv: Channel,
+  has: (id: string) => boolean
+): boolean => {
+  const now = answeringIn(s, conv);
+  if (now.answers === "auto") {
+    // Only the owner and administrators can be sure they see every candidate.
+    return (
+      reportAdmin(s) &&
+      leads(s, conv).length > 0 &&
+      !s.agents.some((a) => isReleased(a) && has(a.id))
+    );
+  }
+  if (now.answers !== "lead" || now.agentId === undefined || has(now.agentId)) {
+    return false;
+  }
+  // An explicit lead is never replaced. For someone alone a new sole agent can take over by default.
+  return conv.answers === "lead"
+    ? leads(s, conv).some((a) => a.id === now.agentId)
+    : s.agents.filter((a) => isReleased(a) && has(a.id)).length !== 1;
+};
+
+export const answersAlone = (
+  s: Pick<State, "agents" | "people" | "you">,
+  conv: Channel,
+  agentId: string
+): boolean =>
+  losesResponder(s, conv, (id) => id !== agentId && conv.members.includes(id));
+
+export const ChannelAnswerWarning = ({
+  conv,
+  has,
+}: {
+  conv: Conversation;
+  has: (id: string) => boolean;
+}): ReactNode => {
+  const warn = useStore((s) => onPostgres() && losesResponder(s, conv, has));
+  // Keep the live region mounted before its words arrive.
+  return (
+    <p
+      className={warn ? "channel-answers__warning small" : "sr-only"}
+      role="status"
+    >
+      {warn && L("ui.agentPage.nobodyAnswers", { channel: `#${conv.name}` })}
+    </p>
+  );
 };
 
 // After the window's other changes. Sent when it isn't the channel's choice yet, even if it is what happens there by
