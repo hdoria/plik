@@ -176,7 +176,7 @@ describe.skipIf(!browser)("what goes to a service, from the keyboard", () => {
   it("is on Tab's way when it is longer than its box, and the arrows go through it", async () => {
     await visit(async (page) => {
       await show(page, asks("long", lines(40)));
-      await expect(asked(page)).resolves.toBeTruthy();
+      await expect.poll(async () => await asked(page)).toBeTruthy();
       await expect(stops(page)).resolves.toStrictEqual([SENT, APPROVE, REFUSE]);
 
       const box = boxOf(page);
@@ -215,7 +215,7 @@ describe.skipIf(!browser)("what goes to a service, from the keyboard", () => {
         asks("other", lines(8))
       );
       // The other one first, whole, and the one that ran under it.
-      await expect(asked(page)).resolves.toBeTruthy();
+      await expect.poll(async () => await asked(page)).toBeTruthy();
       await expect(stops(page)).resolves.toStrictEqual([
         APPROVE,
         REFUSE,
