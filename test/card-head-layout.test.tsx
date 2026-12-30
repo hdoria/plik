@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 
 import { parseHTML } from "linkedom";
 import { chromium } from "playwright";
-import type { Browser } from "playwright";
+import type { Browser, Page as Tab } from "playwright";
 import type { ReactNode } from "react";
 import { afterAll, describe, expect, it, vi } from "vitest";
 
@@ -13,6 +13,8 @@ import { inLang, L, LANGS } from "../src/shared/lang";
 import type { Lang } from "../src/shared/lang";
 import type { Method } from "../src/shared/rpc";
 import type { Person } from "../src/shared/types";
+import { ALL_CHATS } from "../src/shared/whatsapp";
+import type { WhatsAppNumber } from "../src/shared/whatsapp";
 
 // Where the app's components are drawn, to be measured in the browser as they come out.
 const dom = parseHTML("<!doctype html><html><body></body></html>");
@@ -61,6 +63,8 @@ const { PostgresAgentPage } =
 const { SettingsSubjectTitle } =
   await import("../src/renderer/src/components/SettingsLayout");
 const { Icon } = await import("../src/renderer/src/components/ui");
+const { AccessCard } =
+  await import("../src/renderer/src/components/WhatsAppParts");
 const { setAgentAccess } = await import("../src/renderer/src/postgres-agents");
 const { setServed } = await import("../src/renderer/src/served");
 const { setTab } = await import("../src/renderer/src/store");
@@ -225,7 +229,7 @@ interface Head {
   title: Box;
 }
 
-const headsOf = async (main: string, screen: number): Promise<Head[]> => {
+const shown = async (main: string, screen: number): Promise<Tab> => {
   const phone = screen < 700;
   const view = await browser?.newPage({
     hasTouch: phone,
@@ -242,6 +246,11 @@ const headsOf = async (main: string, screen: number): Promise<Head[]> => {
   await view.evaluate(async () => {
     await document.fonts.ready;
   });
+  return view;
+};
+
+const headsOf = async (main: string, screen: number): Promise<Head[]> => {
+  const view = await shown(main, screen);
   const heads = await view.evaluate(() =>
     [
       ...document.querySelectorAll(
@@ -322,6 +331,94 @@ describe.skipIf(!browser)("the button at the top of a card", () => {
         overTheTitle: [],
         underWithRoomBeside: [],
       });
+    }
+  );
+});
+
+// Who can use a number on WhatsApp: there, what is at the end of the line is a box to choose the next agent from.
+const NUMBER: WhatsAppNumber = {
+  access: [{ agentId: LIA.id, chat: ALL_CHATS, level: "read", send: "ask" }],
+  chats: [],
+  createdAt: 1,
+  description: "",
+  id: "n1",
+  kind: "qr",
+  name: "Support",
+  newToday: 0,
+  sentToday: 0,
+  settings: {
+    dailyLimit: 100,
+    inbound: "store",
+    markRead: false,
+    newChatsLimit: 10,
+    pauseOnHumanMin: 0,
+  },
+  status: "connected",
+};
+const whoCanUseIt = (lang: Lang): string =>
+  drawn(lang, () => (
+    <Page title="Lia">
+      <AccessCard
+        agents={[LIA, { ...LIA, handle: "bia", id: "bia", name: "Bia" }]}
+        confirm={async () => await Promise.resolve(false)}
+        n={NUMBER}
+        onAccess={vi.fn<() => void>()}
+        onPick={vi.fn<() => void>()}
+        onRevoke={vi.fn<() => void>()}
+      />
+    </Page>
+  ));
+
+// Where the box is, beside the words of the title, and how many lines they take.
+const choiceOf = async (
+  lang: Lang,
+  screen: number
+): Promise<{ box: Box; line: Box; lines: number; title: Box }> => {
+  const view = await shown(whoCanUseIt(lang), screen);
+  const found = await view
+    .locator(".card__head > .row--between")
+    .evaluate((line) => {
+      const range = document.createRange();
+      range.selectNodeContents(line.querySelector("h2")!);
+      const [along, box, written] = [
+        line,
+        line.querySelector(".wa-select")!,
+        range,
+      ].map((el): Box => {
+        const { bottom, left, right, top } = el.getBoundingClientRect();
+        return { bottom, left, right, top };
+      });
+      return {
+        box: box!,
+        line: along!,
+        lines: range.getClientRects().length,
+        title: written!,
+      };
+    });
+  await view.close();
+  return found;
+};
+
+describe.skipIf(!browser)("the box to choose from at the top of a card", () => {
+  // At 320 the two don't fit as they are. There a button goes under the title, and the box gets narrower instead.
+  it.each(
+    LANGS.flatMap((lang) => SCREENS.map((screen) => [lang, screen] as const))
+  )("stays beside the title, in %s at %i", async (lang, screen) => {
+    const { box, line, title } = await choiceOf(lang, screen);
+    expect({
+      atTheEnd: near(box.right, line.right),
+      beside: near(middle(box), middle(title)),
+    }).toStrictEqual({ atTheEnd: true, beside: true });
+  });
+
+  it.each(LANGS)(
+    "takes only the room that the title leaves, in %s on a phone",
+    async (lang) => {
+      const { box, lines, title } = await choiceOf(lang, 390);
+      expect({
+        lines,
+        nextToIt: near(box.left - title.right, 8),
+      }).toStrictEqual({ lines: 1, nextToIt: true });
     }
   );
 });

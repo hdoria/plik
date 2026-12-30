@@ -462,3 +462,102 @@ describe.skipIf(!browser)(
     });
   }
 );
+
+// Each reason the page gives for an agent that wasn't saved. It may take more lines, and then it is over the face.
+const reasons = (): Record<string, ReactNode> => {
+  const { "a field to put right": field, "a long reason": long } = beside();
+  return {
+    "a field to put right": field,
+    "a long reason": long,
+    "a new agent": (
+      <span className="field__error" role="alert">
+        {REASON}
+      </span>
+    ),
+  };
+};
+
+describe.skipIf(!browser)("why an agent wasn't saved, over its face", () => {
+  // Each of them on a phone, with something else of the page laid over the whole top.
+  const drawn = `<!doctype html><html><style>${css}</style>
+    ${renderToStaticMarkup(
+      Object.entries(reasons()).map(([what, saying]) => (
+        <div
+          data-case={what}
+          key={what}
+          style={{ position: "relative", width: 358 }}
+        >
+          <AgentHero
+            agent={LIA}
+            back={{ label: wayBack(LIA.name), onClick: nothing }}
+            edits
+            handleError={null}
+            isNew={false}
+            look={null}
+            onLeave={nothing}
+            onMore={nothing}
+            onType={nothing}
+            saying={saying}
+          />
+          <div data-over style={{ inset: 0, position: "absolute" }} />
+        </div>
+      ))
+    )}</html>`;
+  const REASONS = Object.keys(reasons());
+
+  it("goes over nothing outside the top of the page", async () => {
+    const view = await browser?.newPage({
+      viewport: { height: 900, width: 390 },
+    });
+    await view?.setContent(drawn);
+    const found = await view
+      ?.locator("[data-case]")
+      .evaluateAll((all: HTMLElement[]) =>
+        all.map((one) => {
+          one.scrollIntoView();
+          const why = one.querySelector(".save-state, .field__error");
+          const over = one.querySelector<HTMLElement>("[data-over]");
+          if (!why || !over) {
+            throw new Error("no reason");
+          }
+          const { bottom, left } = why.getBoundingClientRect();
+          const covered =
+            document.elementFromPoint(left + 12, bottom - 10) === over;
+          over.remove();
+          // With nothing laid over it, it is the reason that is there.
+          const there = why.contains(
+            document.elementFromPoint(left + 12, bottom - 10)
+          );
+          return { covered, there };
+        })
+      );
+    await view?.close();
+    expect(found).toStrictEqual(
+      REASONS.map(() => ({ covered: true, there: true }))
+    );
+  });
+
+  it.each(["light", "dark"] as const)(
+    "lets nothing of the face through, in the %s",
+    async (colorScheme) => {
+      const view = await browser?.newPage({ colorScheme });
+      await view?.setContent(drawn);
+      const opaque = await view
+        ?.locator(":is(.save-state, .field__error)")
+        .evaluateAll((all) =>
+          all.map((why) => {
+            // Whatever the notation of the color, a canvas says how much of what is behind it shows.
+            const paper = document.createElement("canvas").getContext("2d");
+            if (!paper) {
+              throw new Error("no canvas");
+            }
+            paper.fillStyle = getComputedStyle(why).backgroundColor;
+            paper.fillRect(0, 0, 1, 1);
+            return paper.getImageData(0, 0, 1, 1).data[3] === 255;
+          })
+        );
+      await view?.close();
+      expect(opaque).toStrictEqual(REASONS.map(() => true));
+    }
+  );
+});

@@ -51,6 +51,15 @@ describe.each([
     }
   });
 
+  // Two days that are from 24 to 26 hours apart, and one that is from 46 to 48.
+  it.each([-1, 0, 1])("counts midnights, not hours, from day %i", (day) => {
+    process.env.TZ = tz;
+    expect((at(1) - at(0)) / HOUR).toBe(hours);
+
+    expect(ago(at(day, 23, 30), at(day + 2, 0, 30))).toBe("há 2 dias");
+    expect(ago(at(day, 0, 30), at(day + 1, 23, 30))).toBe("ontem");
+  });
+
   it("says yesterday only of the day before", () => {
     process.env.TZ = tz;
     expect((at(1) - at(0)) / HOUR).toBe(hours);
