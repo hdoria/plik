@@ -18,7 +18,7 @@ The page and the phone apps give each new recipe an id of their own (`clientId`)
 
 Every change to an existing recipe requires the revision the editor saw in `expectedAt`. Editing or restoring saves the previous text in history. Restoring keeps current assignments. If a different active recipe has taken the historical name, the restored recipe keeps its current name. Only administrators and the owner can view older versions. Deletion also deletes those versions.
 
-A recipe being written comes back in its form after the page starts over, [as a routine does](postgres-routines.md#when-the-page-starts-over). When someone changed the recipe meanwhile, the form says so and then saves over the revision that is there, whose text stays in the history. One that was archived or deleted meanwhile is refused on saving, with the words still in the form. Whoever is no longer an administrator doesn't get the form back.
+A recipe being written comes back in its form after the page starts over, [as a routine does](postgres-routines.md#when-the-page-starts-over). When someone changed the recipe meanwhile, the form says so and then saves over the revision that is there, whose text stays in the history. One that was archived or deleted meanwhile is refused on saving, with the words still in the form. What the save of a new one made is asked with `skillMade`, by the id it went with, so a recipe that another administrator made with the same words is never taken for it. Whoever is no longer an administrator doesn't get the form back.
 
 ## Agent access
 

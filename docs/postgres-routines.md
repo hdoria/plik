@@ -36,9 +36,11 @@ The page reloads by itself when its line to the server comes back: the server re
 
 - **Nothing left to save:** the form stays closed. The routine was saved and only the answer was lost, or nothing had been typed. If a new one in a channel was to tell this person of its runs, the page asks for that now.
 - **A new one that was made, with more typed since:** the form opens on the routine that was made, so saving changes it and makes no other.
-- **A new one that never got there:** the form opens with it, and saving sends the same id as before.
+- **A new one that never got there:** the form opens with it as a new one, and saving sends the same id as before.
 - **Someone changed it meanwhile:** the form opens with what this person wrote and says that the routine changed. Only their own save goes over it.
 - **It was deleted, or this person can't see it any more:** nothing opens, as when that happens with the form open.
+
+Another routine with the same words is never taken for the one this form made: someone else, or another tab, may have made it. The page asks `routineMade` for each id that the form was saved with. The server answers from the receipt that the save left, only to the person who sent it, with the id of the routine that it made, or with nothing when it made none or they can't see it any more. It makes nothing and waits for no save under way. Without an answer in ten seconds, or from a server that doesn't have this question yet, the form opens as a new one. Saving the same words again still makes no other, by the id. The form opens once the answer is there, or once the person closes another one they opened meanwhile.
 
 Nothing is saved again by itself. The tab keeps only what the form has.
 

@@ -50,7 +50,7 @@ function Skills({ admin, at }: { admin: boolean; at: string | undefined }): Reac
     skills: s.skills, selected: s.selectedSkills, phase: s.skillArchive?.phase
   }))
   const [place, setPlace] = useState<Place>(at === undefined ? { kind: 'list' } : { kind: 'skill', id: at })
-  const [draft, setDraft] = useFormDraft('skill', admin)
+  const [draft, setDraft] = useFormDraft('skill')
   const [adding, setAdding] = useState(false)
   const [showArchived, setShowArchived] = useState(false)
   const [stats, setStats] = useState<SkillReport[]>([])
@@ -118,7 +118,7 @@ function Skills({ admin, at }: { admin: boolean; at: string | undefined }): Reac
     if (ok && reportAdmin(getState()) && serves('removeSkill')) removeSkill(k.id, pg ? k.updatedAt : undefined)
   }
 
-  const form = draft && (
+  const form = admin && draft && (
     <Modal usage="skill" title={draft.input.id ? L('ui.skills.editSkill') : L('ui.skills.newSkill')} variant="form" onClose={() => setDraft(null)}>
       <SkillForm
         key={draft.input.id ?? 'new'}

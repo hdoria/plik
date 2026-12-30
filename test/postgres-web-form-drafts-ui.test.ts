@@ -206,7 +206,14 @@ describe.skipIf(!builtServerReady || !existsSync(chromium.executablePath()))(
       await expect.poll(got).toBeTruthy();
       // They went on writing while they waited.
       await words(page).fill("Diga o que está seco e onde.");
-      await restart();
+      // Another tab made one just like it, after this one.
+      await restart(
+        async () =>
+          await server.admin.query(
+            `INSERT INTO routines SELECT (jsonb_populate_record(r, jsonb_build_object(
+               'id', 'of-another-tab', 'created_at', r.created_at + 1))).* FROM routines r`
+          )
+      );
       await form(page).waitFor();
       await expect(words(page).inputValue()).resolves.toBe(
         "Diga o que está seco e onde."
@@ -233,6 +240,7 @@ describe.skipIf(!builtServerReady || !existsSync(chromium.executablePath()))(
       await closed(page);
       await expect(kept("routines", "prompt")).resolves.toStrictEqual([
         "Diga o que está seco e onde.",
+        "Diga o que floriu.",
       ]);
       await expect(
         page.evaluate(() => sessionStorage.getItem("tucano-form-drafts"))

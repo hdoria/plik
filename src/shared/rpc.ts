@@ -353,12 +353,17 @@ export interface Api {
   folderAction(p: { agentId: string; name: string; action: 'read_only' | 'read_write' | 'return' }): void
   openExternal(p: { url: string }): void
   listRoutines(): Routine[]
+  // The id of the one that this person's saveRoutine with that clientId made, for a page that lost the answer: null when
+  // it made none, or when they can't see it any more. Nothing is made.
+  routineMade: (p: { clientId: string }) => string | null
   // What one can look up by itself, asked when it opens.
   routineSources: (p: { id: string }) => RoutineSources
   // Runs from `from` until `before`, newest first when they don't all fit. `since`: from when they are whole. Without
   // `before`, each routine's last ones come too, however old.
   routineRuns: (p: { from: number; before?: number }) => RoutineRuns
   listSkills(): Skill[]
+  // The same, of saveSkill.
+  skillMade: (p: { clientId: string }) => string | null
   // clientId: on PostgreSQL, the page's own id for a new routine, as in sendMessage. Asked again with the same id and the
   // same routine, it answers with the one the first made, as it is now, and makes nothing (src/core/postgres/made-once.ts).
   // Deleted since, it is refused with the code 'not-found'. A change to a routine takes none.

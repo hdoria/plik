@@ -14,7 +14,7 @@ import { skillRecipe } from "../src/core/postgres/skills";
 import { postgresSnapshot } from "../src/server/postgres-chat";
 import { toAgent } from "../src/shared/agents";
 import { L, setLang } from "../src/shared/lang";
-import type { Method } from "../src/shared/rpc";
+import type { CoreEvent, Method } from "../src/shared/rpc";
 import type {
   Conversation,
   Person,
@@ -160,6 +160,12 @@ interface Asked {
 let asked: [string, Asked][] = [];
 // What happens to a save whose answer never comes: it gets there or not.
 let lost: "done" | "never" | undefined;
+// How it says what a save made: at once, once `say` is called, never, or not at
+// all, as one from before that question.
+let says: "later" | "never" | "not yet" | "now" = "now";
+let say: () => void = noop;
+// What the server tells the page that is open.
+let hears: (event: CoreEvent) => void = noop;
 
 const tick = (): number => {
   clock += 1;
@@ -238,12 +244,25 @@ const saveRoutine = (
   }
   return routines.find((r) => r.id === made.get(clientId)?.id);
 };
+// Only the id of what is still there for this person.
+const madeOf = (method: string, clientId = ""): string | null => {
+  const id = made.get(clientId)?.id;
+  if (method === "routineMade") {
+    return routines.find((r) => r.id === id)?.id ?? null;
+  }
+  if (role !== "admin") {
+    throw new Error("Only an administrator");
+  }
+  return skills.find((k) => k.id === id)?.id ?? null;
+};
 const METHODS: Method[] = [
   "listRoutines",
   "listSkills",
   "openDm",
+  "routineMade",
   "saveRoutine",
   "saveSkill",
+  "skillMade",
   "snapshot",
   "watchRoutine",
 ];
@@ -282,6 +301,9 @@ const answer = (method: string, params: Asked): unknown => {
   if (method === "listRoutines") {
     return routines;
   }
+  if (method.endsWith("Made")) {
+    return madeOf(method, clientId);
+  }
   if (skill !== undefined) {
     return saveSkill(skill, expectedAt, clientId);
   }
@@ -301,17 +323,38 @@ const call = async (method: string, params: Asked = {}): Promise<unknown> => {
   return answer(method, params);
 };
 const callWithTimeout = async (
-  _ms: number,
+  ms: number | undefined,
   method: string,
   params?: Asked
-): Promise<unknown> => await call(method, params);
+): Promise<unknown> => {
+  if (method.endsWith("Made") && says !== "now") {
+    if (says === "not yet") {
+      throw new Error("Not on this server yet");
+    }
+    if (says === "later") {
+      await new Promise<void>((resolve) => {
+        const before = say;
+        say = () => {
+          before();
+          resolve();
+        };
+      });
+    } else if (ms === undefined) {
+      await new Promise(noop);
+    } else {
+      throw new Error("No answer");
+    }
+  }
+  return await call(method, params);
+};
 vi.mock(import("../src/renderer/src/rpc"), () => ({
   // oxlint-disable-next-line no-unsafe-type-assertion -- the test's own server answers for every method
   call: call as never,
   // oxlint-disable-next-line no-unsafe-type-assertion -- the same server
   callWithTimeout: callWithTimeout as never,
-  connect: async () => {
+  connect: async (apply: (event: CoreEvent) => void) => {
     await Promise.resolve();
+    hears = apply;
   },
   disconnect: noop,
 }));
@@ -380,6 +423,7 @@ const leave = async (): Promise<void> => {
     tab.set(key, value);
   }
   lost = undefined;
+  say = noop;
 };
 const reload = async (meanwhile: () => void = noop): Promise<void> => {
   await leave();
@@ -490,6 +534,7 @@ beforeEach(() => {
   tab.clear();
   isFull = false;
   lost = undefined;
+  says = "now";
   you = "fern";
   role = "admin";
   skills = [WEEKLY];
@@ -646,6 +691,134 @@ describe("a skill being written as the page starts over", () => {
     await createSkill();
     expect(form()).toBeNull();
     expect(skills.map((k) => k.name)).toStrictEqual(["weekly", "monthly"]);
+  });
+
+  it("is never taken for one just like it that another administrator made", async () => {
+    await writeSkill();
+    lost = "never";
+    await createSkill();
+    await type("textarea", "List the decisions and the doubts.");
+    const theirs = last()!.skill!;
+    await reload(() => {
+      saveSkill(theirs, undefined, "from-their-page");
+    });
+    expect(formText()).toContain("New skill");
+    expect(fields()[2]).toBe("List the decisions and the doubts.");
+    await createSkill();
+    expect(formText()).toContain("There is one with this name");
+    await type(".grid2 .field:nth-child(1) input", "Our notes");
+    await createSkill();
+    expect(form()).toBeNull();
+    expect(skills.map((k) => k.body)).toStrictEqual([
+      WEEKLY.body,
+      "List the decisions.",
+      "List the decisions and the doubts.",
+    ]);
+  });
+
+  it.each(["never", "not yet"] as const)(
+    "comes back as a new one when the server says %s what its save made",
+    async (then) => {
+      says = then;
+      await writeSkill();
+      lost = "done";
+      await createSkill();
+      await reload();
+      expect(fields()).toStrictEqual(NEW_SKILL);
+      // The same words go with the same id, and make nothing.
+      await createSkill();
+      expect(form()).toBeNull();
+      expect(skills).toHaveLength(2);
+    }
+  );
+
+  it("waits to know what its save made, through another reload too", async () => {
+    says = "later";
+    await writeSkill();
+    lost = "done";
+    await createSkill();
+    await type("textarea", "List only the doubts.");
+    await reload();
+    expect(form()).toBeNull();
+    await reload();
+    expect(form()).toBeNull();
+    await settle(say);
+    expect(formText()).toContain("Edit Meeting notes");
+    expect(fields()[2]).toBe("List only the doubts.");
+    await saveOpenSkill();
+    expect(form()).toBeNull();
+    expect(skills.map((k) => k.body)).toStrictEqual([
+      WEEKLY.body,
+      "List only the doubts.",
+    ]);
+  });
+
+  it("waits for the page to have what its save made", async () => {
+    says = "later";
+    await writeSkill();
+    lost = "never";
+    await createSkill();
+    const { clientId, skill } = last()!;
+    await type("textarea", "List only the doubts.");
+    await reload();
+    // It gets there after the page read what there was.
+    saveSkill(skill!, undefined, clientId);
+    await settle(say);
+    expect(form()).toBeNull();
+    await settle(() => {
+      hears({ type: "skills_changed" });
+    });
+    expect(formText()).toContain("Edit Meeting notes");
+    await saveOpenSkill();
+    expect(form()).toBeNull();
+    expect(skills.map((k) => k.body)).toStrictEqual([
+      WEEKLY.body,
+      "List only the doubts.",
+    ]);
+  });
+
+  it("waits for the window that was opened meanwhile to close", async () => {
+    says = "later";
+    await writeSkill();
+    lost = "never";
+    await createSkill();
+    await reload();
+    await openSkill("List what is late.");
+    await settle(say);
+    expect(fields()[2]).toBe("List what is late.");
+    await saveOpenSkill();
+    expect(skills.map((k) => k.body)).toStrictEqual(["List what is late."]);
+    expect(formText()).toContain("New skill");
+    expect(fields()).toStrictEqual(NEW_SKILL);
+    // Closed, it is gone.
+    await click(L("ui.skills.skillForm.cancel"));
+    expect(form()).toBeNull();
+    await go("routines");
+    await go("skills");
+    expect(form()).toBeNull();
+  });
+
+  it("isn't shown to who came, or once signed out, before what its save made is known", async () => {
+    says = "later";
+    await writeSkill();
+    lost = "never";
+    await createSkill();
+    await reload();
+    you = "ivy";
+    await act(store.start);
+    await settle(say);
+    expect(form()).toBeNull();
+    you = "fern";
+    await act(store.start);
+    await settle();
+    expect(fields()).toStrictEqual(NEW_SKILL);
+    lost = "never";
+    await createSkill();
+    await reload();
+    await hear("tucano:signed-out");
+    await settle(say);
+    await hear("pagehide");
+    expect(tab.has(KEY)).toBeFalsy();
   });
 
   it("says that someone else changed it meanwhile, and only then goes over it", async () => {
@@ -934,6 +1107,46 @@ describe("a routine being written as the page starts over", () => {
     ]);
   });
 
+  it("is never taken for a newer one just like it that another tab made", async () => {
+    await writeRoutine();
+    lost = "done";
+    await createRoutine();
+    await type("textarea", "Say what is dry, and where.");
+    const same = last()!.routine!;
+    await reload(() => {
+      saveRoutine(same, "from-the-other-tab");
+    });
+    expect(formText()).not.toContain(ROUTINE_CHANGED);
+    await click(L("ui.routines.save"));
+    expect(form()).toBeNull();
+    expect(routines.map((r) => r.prompt)).toStrictEqual([
+      SEEDS.prompt,
+      "Say what is dry, and where.",
+      "Say what is dry.",
+    ]);
+
+    await writeRoutine();
+    await click(L("ui.routines.channels"));
+    await click(L("ui.routines.letMeKnow"));
+    lost = "never";
+    await createRoutine();
+    await type("textarea", "Say what is wet.");
+    const channels = last()!.routine!;
+    asked = [];
+    await reload(() => {
+      saveRoutine(channels, "from-the-other-tab-again");
+    });
+    expect(asked).toStrictEqual([]);
+    expect(formText()).toContain(L("ui.routines.createRoutine"));
+    await createRoutine();
+    expect(form()).toBeNull();
+    expect(routines.slice(3).map((r) => r.prompt)).toStrictEqual([
+      "Say what is dry.",
+      "Say what is wet.",
+    ]);
+    expect(last()).toStrictEqual({ id: routines[4]?.id, on: true });
+  });
+
   it("asks to be told of its runs when only that was left of a save", async () => {
     await writeRoutine();
     await click(L("ui.routines.channels"));
@@ -1010,7 +1223,6 @@ describe("a routine being written as the page starts over", () => {
       await settle(() => {
         write({
           input: trigger === undefined ? input : { ...input, trigger },
-          newest: 0,
           sent: new Map(),
           was: "",
         });

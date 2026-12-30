@@ -47,12 +47,16 @@ const receiptOf = ({ clientId, method, personId }: MadeRequest) =>
     eq(madeReceipts.clientId, clientId)
   );
 
-const digestOf = ({ clientId }: MadeRequest, content: string): string => {
+const checkId = ({ clientId }: MadeRequest): void => {
   if (!isClientId(clientId)) {
     throw new Refusal(
       L("shared.rpcShapes.invalidRequestField", { field: "clientId" })
     );
   }
+};
+
+const digestOf = (request: MadeRequest, content: string): string => {
+  checkId(request);
   return createHash("sha256").update(content).digest("hex");
 };
 
@@ -73,6 +77,21 @@ export async function alreadyMade(
     throw new Refusal(L("core.madeOnce.conflict"));
   }
   return before?.made;
+}
+
+// What this request made, for a page that lost the answer and only asks, by the
+// id alone: nothing is made, and one still being written isn't waited for. The
+// caller has checked that the person may ask, and says only what they still see.
+export async function madeBy(
+  c: PoolClient,
+  request: MadeRequest
+): Promise<string[]> {
+  checkId(request);
+  const [receipt] = await drizzleOn(c)
+    .select({ made: madeReceipts.made })
+    .from(madeReceipts)
+    .where(receiptOf(request));
+  return receipt?.made ?? [];
 }
 
 // The ids of what this request made before, or nothing when it is the first, and

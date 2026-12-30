@@ -7,7 +7,9 @@
 // proposal is (proposal-drafts.ts), and the window opens again with them, for
 // the same account only. The answer to a save may have been lost with the line,
 // so what comes back is compared first with what the server has by then
-// (`settledSkill`, `settledRoutine`). Nothing is sent again by itself.
+// (`settledSkill`, `settledRoutine`). What the save of a new one made is asked
+// by the id it went with, since one just like it may be someone else's or of
+// another tab. Nothing is sent again by itself.
 import { useLayoutEffect, useState } from "react";
 
 import { skillName } from "../../shared/skill-import";
@@ -19,9 +21,16 @@ import type {
   Schedule,
   SkillInput,
 } from "../../shared/types";
+import { callWithTimeout } from "./rpc";
 import { onPostgres } from "./served";
 import { sessionScope } from "./session";
-import { getState, useStore, watchRoutine } from "./store";
+import {
+  getState,
+  reportAdmin,
+  subscribe,
+  useStore,
+  watchRoutine,
+} from "./store";
 
 // The words of each save asked from the window, with the id that a new one went
 // with. The same one sent again, after an answer that got lost, has the same id,
@@ -33,9 +42,6 @@ interface Draft<Input> {
   // as saving goes over that.
   changed?: boolean;
   input: Input;
-  // When the newest one that the server had as the window opened was made: one
-  // from before is not what was sent from here, even with the same words.
-  newest: number;
   sent: Sent;
   // Its words as the window opened.
   was: string;
@@ -54,6 +60,16 @@ export interface RoutineDraft extends Draft<RoutineAsked> {
 interface FormDrafts {
   routine: RoutineDraft | null;
   skill: SkillDraft | null;
+}
+// What came back and has no window yet: the page is asking what its saves made,
+// and `open` comes with the answer, or another window was opened meanwhile.
+interface Late {
+  // As the tab had it, for a reload that comes first.
+  kept: unknown;
+  open?: () => void;
+}
+interface Held extends FormDrafts {
+  late: Map<keyof FormDrafts, Late>;
 }
 
 const KEY = TAB_TEXTS.formDrafts;
@@ -103,8 +119,6 @@ export const wordsOfRoutine = ({
     scheduleWords(schedule),
   ]);
 
-const newestOf = (made: readonly { createdAt: number }[]): number =>
-  Math.max(0, ...made.map(({ createdAt }) => createdAt));
 // The window opens with this written in it.
 export const openedSkill = (
   input: SkillInput,
@@ -112,13 +126,11 @@ export const openedSkill = (
 ): SkillDraft => ({
   expectedAt,
   input,
-  newest: newestOf(getState().skills),
   sent: new Map(),
   was: wordsOfSkill(input),
 });
 export const openedRoutine = (input: RoutineAsked): RoutineDraft => ({
   input,
-  newest: newestOf(getState().routines),
   sent: new Map(),
   was: wordsOfRoutine(input),
 });
@@ -154,18 +166,27 @@ const leftOf = <T extends Draft<unknown>>(
   return { ...draft, changed: isTheirs };
 };
 
-// A new one that was made before its answer got lost is there: what was typed
-// since is a change to it. One that was archived, or that is gone, keeps the
-// revision they read, and the server refuses the save, as in an open window.
-function settledSkill(draft: SkillDraft): SkillDraft | null {
-  const { input, newest, sent } = draft;
-  const there = getState().skills.find(
-    (k) =>
-      k.state === "active" &&
-      (input.id === undefined
-        ? k.createdAt > newest && sent.has(wordsOfSkill(k))
-        : k.id === input.id)
-  );
+// Where a draft would be saved: the one it changes or, for a new one, the last
+// that its own saves made (`made`), as what was typed since is a change to it.
+const placeOf = <T extends { id: string }>(
+  { id }: { id?: string },
+  made: readonly string[],
+  all: readonly T[]
+): T | undefined =>
+  (id === undefined ? made : [id])
+    .map((one) => all.find((there) => there.id === one))
+    .findLast((there) => there !== undefined);
+
+// One that was archived, or that is gone, keeps the revision they read, and the
+// server refuses the save, as in an open window. Whoever can't write skills any
+// more has none.
+function settledSkill(draft: SkillDraft, made: string[]): SkillDraft | null {
+  if (!reportAdmin(getState())) {
+    return null;
+  }
+  const { input } = draft;
+  const active = getState().skills.filter((k) => k.state === "active");
+  const there = placeOf(input, made, active);
   const left = leftOf(draft, wordsOfSkill(input), there && wordsOfSkill(there));
   return left && there
     ? {
@@ -176,33 +197,27 @@ function settledSkill(draft: SkillDraft): SkillDraft | null {
     : left;
 }
 
-// The new routines made before their answer got lost whose runs this person
-// asked to be told of, which goes in a request of its own.
-let unwatched: string[] = [];
-
-function settledRoutine(draft: RoutineDraft): RoutineDraft | null {
+function settledRoutine(
+  draft: RoutineDraft,
+  made: string[]
+): RoutineDraft | null {
   const { conversations, routines, you } = getState();
-  const { input, newest, sent } = draft;
-  const isNew = input.id === undefined;
+  const { input } = draft;
   const source = input.id ?? input.copiedFrom;
   // The same as for an open window (RoutinesPage).
   if (source !== undefined && !routines.some((r) => r.id === source)) {
     return null;
   }
-  const [there] = routines
-    .filter((r) =>
-      isNew
-        ? r.createdAt > newest && sent.has(wordsOfRoutine(r))
-        : r.id === input.id
-    )
-    .toSorted((a, b) => b.createdAt - a.createdAt);
+  const there = placeOf(input, made, routines);
+  // To be told of the runs of a new one goes in a request of its own, after the
+  // answer that got lost.
   if (
-    isNew &&
+    input.id === undefined &&
     draft.watch === true &&
     there?.scope === "channel" &&
     there.watchers?.includes(you) !== true
   ) {
-    unwatched.push(there.id);
+    watchRoutine(there.id, true);
   }
   const conversationId =
     input.conversationId === ""
@@ -257,7 +272,6 @@ const readRest = (
     }
   }
   return {
-    newest: typeof v.newest === "number" ? v.newest : 0,
     sent,
     was: typeof v.was === "string" ? v.was : "",
   };
@@ -371,18 +385,90 @@ const writtenRoutine = (draft: RoutineDraft) => {
   };
 };
 
-const accountNow = (): string =>
-  JSON.stringify([sessionScope(), getState().you]);
+const accountOf = (you: string): string =>
+  JSON.stringify([sessionScope(), you]);
 
-const noDrafts = (): FormDrafts => ({ routine: null, skill: null });
+const noDrafts = (): Held => ({ late: new Map(), routine: null, skill: null });
 // By account: another one in this window starts with none of these.
-const drafts = new Map<string, FormDrafts>();
+const drafts = new Map<string, Held>();
+const heldBy = (you: string): Held => {
+  const account = accountOf(you);
+  const held = drafts.get(account) ?? noDrafts();
+  drafts.set(account, held);
+  return held;
+};
 let stashed = true;
+// The page that is open, to be told of a window that opens late.
+const pages = new Set<() => void>();
+
+// With no answer in this long, what a save made isn't known.
+const ANSWER_MS = 10_000;
+// The ids of what the saves of a new one made, by the receipt that each left
+// (made-once.ts). None when the server doesn't say, as one from before this
+// question: then it comes back as a new one.
+const madeBy = async (
+  method: "routineMade" | "skillMade",
+  { sent }: Draft<unknown>
+): Promise<string[]> => {
+  const asked = [...sent.values()].filter((clientId) => clientId !== undefined);
+  const answers = await Promise.allSettled(
+    asked.map(
+      async (clientId) => await callWithTimeout(ANSWER_MS, method, { clientId })
+    )
+  );
+  return answers.flatMap((answer) =>
+    answer.status === "fulfilled" && answer.value !== null ? [answer.value] : []
+  );
+};
+
+// The page's list may come a moment after what the server says, and an edit is
+// only of one that is there.
+const untilListed = async (
+  form: keyof FormDrafts,
+  made: string[]
+): Promise<void> => {
+  const isListed = (): boolean =>
+    made.length === 0 ||
+    getState()[`${form}s`].some(({ id }) => made.includes(id));
+  if (isListed()) {
+    return;
+  }
+  // oxlint-disable-next-line promise/avoid-new -- the store has only a callback
+  await new Promise<void>((resolve) => {
+    const stop = (): void => {
+      forget();
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(stop, ANSWER_MS);
+    const forget = subscribe(() => {
+      if (isListed()) {
+        stop();
+      }
+    });
+  });
+};
+
+// Opens what came back, unless another window is open: then, once it closes.
+// Not while another account has the page.
+function openLate(form: keyof FormDrafts, you: string): void {
+  const held = heldBy(you);
+  const open = held.late.get(form)?.open;
+  if (getState().you !== you || held[form] !== null || open === undefined) {
+    return;
+  }
+  held.late.delete(form);
+  open();
+  for (const tell of pages) {
+    tell();
+  }
+}
 
 // What the last reload kept, once the page knows who it is, and with it what the
 // server has. Someone else's goes unread.
 function restore(): void {
-  if (!stashed || getState().you === "") {
+  const { you } = getState();
+  if (!stashed || you === "") {
     return;
   }
   stashed = false;
@@ -390,12 +476,40 @@ function restore(): void {
     const raw = sessionStorage.getItem(KEY);
     sessionStorage.removeItem(KEY);
     const kept: unknown = JSON.parse(raw ?? "null");
-    if (isObject(kept) && kept.account === accountNow()) {
-      const skill = readSkill(kept.skill);
-      const routine = readRoutine(kept.routine);
-      drafts.set(accountNow(), {
-        routine: routine && settledRoutine(routine),
-        skill: skill && settledSkill(skill),
+    if (!isObject(kept) || kept.account !== accountOf(you)) {
+      return;
+    }
+    const held = heldBy(you);
+    const comeBack = (
+      form: keyof FormDrafts,
+      draft: Draft<{ id?: string }>,
+      open: (made: string[]) => void
+    ): void => {
+      if (draft.input.id !== undefined || draft.sent.size === 0) {
+        open([]);
+        return;
+      }
+      const late: Late = { kept: kept[form] };
+      held.late.set(form, late);
+      void (async () => {
+        const made = await madeBy(`${form}Made`, draft);
+        await untilListed(form, made);
+        late.open = () => {
+          open(made);
+        };
+        openLate(form, you);
+      })();
+    };
+    const skill = readSkill(kept.skill);
+    if (skill) {
+      comeBack("skill", skill, (made) => {
+        held.skill = settledSkill(skill, made);
+      });
+    }
+    const routine = readRoutine(kept.routine);
+    if (routine) {
+      comeBack("routine", routine, (made) => {
+        held.routine = settledRoutine(routine, made);
       });
     }
   } catch {
@@ -403,46 +517,49 @@ function restore(): void {
   }
 }
 
-function mine(): FormDrafts {
+function mine(): Held {
   restore();
-  const account = accountNow();
-  const held = drafts.get(account) ?? noDrafts();
-  drafts.set(account, held);
-  return held;
+  return heldBy(getState().you);
 }
 
 // The draft of a page's window, kept while that window is open, and how to
-// change it: null closes it. `may`: whoever can't write them any more has none.
+// change it: null closes it.
 export function useFormDraft<Form extends keyof FormDrafts>(
-  form: Form,
-  may = true
+  form: Form
 ): [FormDrafts[Form], (draft: FormDrafts[Form]) => void] {
   const you = useStore((s) => s.you);
   const [whose, setWhose] = useState(you);
-  const kept = (): FormDrafts[Form] => (may ? mine() : noDrafts())[form];
+  const kept = (): FormDrafts[Form] => mine()[form];
   const [draft, setDraft] = useState(kept);
   if (whose !== you) {
     setWhose(you);
     setDraft(kept);
   }
   useLayoutEffect(() => {
+    const tell = (): void => {
+      const late = mine()[form];
+      setDraft((now) => now ?? late);
+    };
+    pages.add(tell);
+    return () => {
+      pages.delete(tell);
+    };
+  }, [form]);
+  useLayoutEffect(() => {
     const held = mine();
     held[form] = draft;
+    if (draft === null) {
+      openLate(form, you);
+    }
     return () => {
       held[form] = noDrafts()[form];
     };
-  }, [draft, form]);
+  }, [draft, form, you]);
   return [draft, setDraft];
 }
 
 // Once the page knows who it is (App.tsx), on whatever screen it opens.
-export function restoreFormDrafts(): void {
-  restore();
-  for (const id of unwatched) {
-    watchRoutine(id, true);
-  }
-  unwatched = [];
-}
+export const restoreFormDrafts = restore;
 
 // Before the page reloads: this account's only. The desktop app, which has no
 // PostgreSQL, has no line that comes back and starts it over.
@@ -450,18 +567,18 @@ export function stashFormDrafts(): void {
   if (getState().you === "" || !onPostgres()) {
     return;
   }
-  const { routine, skill } = mine();
+  const { late, routine, skill } = mine();
   const kept = {
-    routine: routine && writtenRoutine(routine),
-    skill: skill && written(skill),
+    routine: routine ? writtenRoutine(routine) : late.get("routine")?.kept,
+    skill: skill ? written(skill) : late.get("skill")?.kept,
   };
   try {
-    if (kept.routine === null && kept.skill === null) {
+    if (kept.routine === undefined && kept.skill === undefined) {
       sessionStorage.removeItem(KEY);
     } else {
       sessionStorage.setItem(
         KEY,
-        JSON.stringify({ account: accountNow(), ...kept })
+        JSON.stringify({ account: accountOf(getState().you), ...kept })
       );
     }
   } catch {
@@ -472,7 +589,6 @@ export function stashFormDrafts(): void {
 // This device was signed out: nothing they wrote stays in it.
 export function forgetFormDrafts(): void {
   stashed = false;
-  unwatched = [];
   drafts.clear();
   try {
     sessionStorage.removeItem(KEY);
