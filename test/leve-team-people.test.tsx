@@ -62,7 +62,7 @@ describe('Pessoas, for whoever looks after the Tucano', () => {
     const roles = [...html.matchAll(/<button type="button" role="radio" aria-checked="(true|false)"( disabled="")? class="lvt-prole[^"]*"><strong>([^<]+)<\/strong>/g)].map((m) => [m[3], m[1], !!m[2]])
     expect(roles).toEqual([
       ['Dono', 'false', true],
-      ['Cuida do Tucano', 'true', true],
+      ['Cuida do Tucano', 'true', false],
       ['Trabalha aqui', 'false', false]
     ])
     expect(html).toContain('Quem cuida do Tucano sempre vê todas as áreas e todos os colegas.')
