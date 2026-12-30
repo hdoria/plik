@@ -200,6 +200,8 @@ const SOURCES: Pick<WikiSource, "changes" | "kind" | "status">[] = [
 
 type Tab = "pending" | "review" | "sources";
 interface Shown {
+  /** With its letters twice as large, and nothing else. */
+  large?: boolean;
   /** How many proposals wait. */
   many?: number;
   /** After all it was asked to do with a file was refused. */
@@ -314,6 +316,8 @@ interface Source {
 interface Panel {
   /** Words of the pane that go on in a second line. */
   broken: string[];
+  /** The two in the corner. */
+  buttons: Box[];
   /** What the head does: "Approve all", or a new review. */
   action: Box | undefined;
   corner: Box;
@@ -375,6 +379,7 @@ const measured = (panel: Element): Panel => {
   return {
     action: action ? box(action) : undefined,
     broken,
+    buttons: [...panel.querySelectorAll(".wk-panel__btn")].map(box),
     corner: box(one(".wk-panel__tools")),
     errors: [...pane.querySelectorAll(".field__error")].map(
       (error) => error.textContent ?? ""
@@ -409,12 +414,24 @@ const measured = (panel: Element): Panel => {
     }),
   };
 };
+// What a browser does to a page when only its text is at 200%.
+const enlarge = (panel: Element): void => {
+  const letters = [...panel.querySelectorAll<HTMLElement>("*")].map(
+    (thing) => [thing, getComputedStyle(thing).fontSize] as const
+  );
+  for (const [thing, size] of letters) {
+    thing.style.fontSize = `calc(${size} * 2)`;
+  }
+};
 const show = async (width: number, lang: Lang, shown: Shown): Promise<void> => {
   const html = await drawn(lang, shown);
   await view.setViewportSize({ height: 700, width });
   await view.locator("main").evaluate((main, inside) => {
     main.innerHTML = inside;
   }, html);
+  if (shown.large ?? false) {
+    await view.locator(".wk-panel").evaluate(enlarge);
+  }
 };
 const panelOf = async (
   width: number,
@@ -573,6 +590,41 @@ describe.skipIf(!browser)("the panes of the wiki", () => {
       expect(under).toStrictEqual([]);
       expect(at.lost).toStrictEqual([]);
       expect(at.said.top).toBe(at.icon.top);
+    }
+  );
+
+  // A button that says how many wait is the widest there is in a pane.
+  const heads: [Tab, number][] = [
+    ["pending", 1],
+    ["pending", 4],
+    ["pending", MOST],
+    ["review", 1],
+    ["sources", 1],
+  ];
+  const large = across([320, 360, 390]).flatMap(([width, lang]) =>
+    heads.map(([tab, many]) => [width, lang, tab, many] as const)
+  );
+
+  it.each(large)(
+    "at %i, in %s, with letters twice as large, keep their title off the corner's buttons, in %s (%i)",
+    async (width, lang, tab, many) => {
+      const at = await panelOf(width, lang, { large: true, many, tab });
+      const under = [...at.lines, ...(at.action ? [at.action] : [])].filter(
+        (thing) => !apart(thing, at.corner)
+      );
+      expect(under).toStrictEqual([]);
+    }
+  );
+
+  const corners = [320, 390, 760, 1280].flatMap((width) =>
+    [false, true].map((larger) => [width, larger] as const)
+  );
+
+  it.each(corners)(
+    "at %i, have two buttons in their corner that a finger can press (large letters: %s)",
+    async (width, larger) => {
+      const { buttons } = await panelOf(width, "pt", { large: larger });
+      expect(buttons.map(widthOf)).toStrictEqual([30, 30]);
     }
   );
 });
