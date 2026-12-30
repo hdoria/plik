@@ -751,6 +751,26 @@ describe.skipIf(process.platform === "win32")("the alerts of a host", () => {
     }
   );
 
+  it("a problem that comes back after the answer to its end was lost is told again", async () => {
+    await settle();
+    await run(DOWN);
+    await run(DOWN);
+    await run(WELL);
+    smtp.hangUp(true);
+    await run(WELL);
+    smtp.hangUp(false);
+    expect(subjects()).toStrictEqual([
+      "PopOS: problem: acme (server)",
+      "PopOS: over: acme (server)",
+    ]);
+    await run(DOWN);
+    await run(DOWN);
+    expect(subjects()).toStrictEqual(["PopOS: problem: acme (server)"]);
+    await run(WELL);
+    await run(WELL);
+    expect(subjects()).toStrictEqual(["PopOS: over: acme (server)"]);
+  });
+
   it("an email that was going when the run was killed doesn't wait when its problem comes back", async () => {
     await settle();
     await run(DOWN);

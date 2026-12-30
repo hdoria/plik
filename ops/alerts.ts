@@ -668,6 +668,12 @@ export async function alert(
         (slug) => !news.gone.some((one) => one.slug === slug)
       );
     }
+    if (went === "perhaps") {
+      // Whoever may have read that it is over is told if it comes back.
+      entries = entries.map((one) =>
+        news.over.includes(one) ? { ...one, stage: "due" } : one
+      );
+    }
     const telling = went === "perhaps" ? (last.telling ?? now) : undefined;
     if (files.every((where) => keep(where, entries, telling) !== undefined)) {
       d.say("How this email ended can't be kept, so it may come again");
