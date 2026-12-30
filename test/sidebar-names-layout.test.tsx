@@ -7,7 +7,15 @@ import { parseHTML } from "linkedom";
 import { chromium } from "playwright";
 import type { Browser, Page as View } from "playwright";
 import { act } from "react";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 
 import {
   SIDEBAR_DEFAULT,
@@ -96,11 +104,46 @@ const launch = async (): Promise<Browser | undefined> => {
 const browser = await launch();
 vi.setConfig({ hookTimeout: 30_000, testTimeout: 30_000 });
 
+const pageOf = (drawn: string, width: number, density: string): string =>
+  `<!doctype html><html data-skin="desktop" style='--font: "Inter Variable"; --i-display: var(--font)'>
+    <style>${fonts}${css} * { animation: none !important }</style>
+    <div id="root"><div class="app" data-density="${density}" style="--sidebar-w: ${width}px">${drawn}<main class="main"></main></div></div>`;
+
 let view: View;
 beforeAll(async () => {
-  if (browser) {
-    view = await browser.newPage({ viewport: { height: 700, width: 1280 } });
+  if (!browser) {
+    return;
   }
+  const began = performance.now();
+  view = await browser.newPage({ viewport: { height: 700, width: 1280 } });
+  // The first case once ran out of its 30 s on a busy Windows, and where isn't known. So the first page, with letters in
+  // it, comes in here, where nothing is measured, in what is left of this hook's time. One still on its way after that
+  // goes on beside the first case, which has all of its own.
+  const left = 25_000 - (performance.now() - began);
+  try {
+    await view.setContent(pageOf(SHORT, SIDEBAR_DEFAULT, "normal"), {
+      timeout: Math.max(1, left),
+    });
+  } catch (error) {
+    process.stderr.write(`The first page isn't in yet: ${String(error)}\n`);
+  }
+});
+
+// What the case is at, and how far into it that began. One that runs out of time says both.
+let stage = "";
+let caseBegan = 0;
+const reached = (step: string): void => {
+  const seconds = (performance.now() - caseBegan) / 1000;
+  stage = `${step}, since ${seconds.toFixed(1)} s into the case`;
+};
+beforeEach(({ onTestFailed }) => {
+  stage = "";
+  caseBegan = performance.now();
+  onTestFailed(({ task }) => {
+    process.stderr.write(
+      `"${task.name}" was last at: ${stage || "its start"}\n`
+    );
+  });
 });
 
 afterAll(async () => {
@@ -113,6 +156,7 @@ const LONG = "Maria Fernanda de Albuquerque Cavalcanti Vasconcelos";
 const NOW = Date.now();
 
 const sidebarOf = async (lang: Lang, said: Partial<State>): Promise<string> => {
+  reached("drawing the sidebar");
   setLang(lang);
   const now = getState();
   state = {
@@ -138,12 +182,13 @@ const open = async (
   width: number,
   density = "normal"
 ): Promise<void> => {
-  await view.setContent(`<!doctype html><html data-skin="desktop" style='--font: "Inter Variable"; --i-display: var(--font)'>
-    <style>${fonts}${css} * { animation: none !important }</style>
-    <div id="root"><div class="app" data-density="${density}" style="--sidebar-w: ${width}px">${drawn}<main class="main"></main></div></div>`);
+  reached("the page taking it in");
+  await view.setContent(pageOf(drawn, width, density));
+  reached("the page getting its letters");
   await view.evaluate(async () => {
     await document.fonts.ready;
   });
+  reached("measuring the page");
 };
 
 // The same name four times: nothing said of the person, they just joined, their role, and an invite not used yet.
