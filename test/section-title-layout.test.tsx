@@ -1,6 +1,6 @@
 // The title of a section, and the "?" that explains it, need a browser: where they go is the stylesheets' alone. On a
-// phone, an agent whose name is one long word took "What … does" past the edge of the page, and the "?" with it, where
-// no finger reaches.
+// phone, an agent whose name is one long word took "What … does" past the edge of the page, and the "?" with it, out of
+// sight.
 import { existsSync, readFileSync } from "node:fs";
 
 import { parseHTML } from "linkedom";
