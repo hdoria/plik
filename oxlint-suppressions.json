@@ -52629,7 +52629,7 @@
       "count": 1
     },
     "vitest/prefer-expect-resolves": {
-      "count": 18
+      "count": 16
     },
     "vitest/prefer-strict-equal": {
       "count": 1
