@@ -117,6 +117,7 @@ describe("what a page shows when its test fails", () => {
 
 // Files whose setups fail on purpose, in a Vitest of their own: which hook runs
 // first is the runner's to say.
+const RUN_MS = 45_000;
 const run = (file: string): { said: string; tests: unknown } => {
   const root = path.join(import.meta.dirname, "..");
   const { stderr, stdout } = spawnSync(
@@ -128,15 +129,19 @@ const run = (file: string): { said: string; tests: unknown } => {
       "--reporter=json",
       file,
     ],
-    { cwd: root, encoding: "utf-8" }
+    { cwd: root, encoding: "utf-8", timeout: RUN_MS }
   );
+  if (stdout === "") {
+    throw new Error(`Vitest ended without its report: ${stderr}`);
+  }
   return {
-    said: stderr.replaceAll(/^\d+\.\d s/gmu, "0.0 s"),
+    // From the setup's own start: nothing in these files waits.
+    said: stderr.replaceAll(/^\d\.\d s/gmu, "0.0 s"),
     tests: JSON.parse(stdout),
   };
 };
 
-describe("a group of tests whose setup fails", () => {
+describe("a group of tests whose setup fails", { timeout: 60_000 }, () => {
   it("says what its pages lost and showed, and one that passes says nothing", () => {
     const { said, tests } = run("in-groups.ts");
     expect(said).toBe(
