@@ -42,7 +42,7 @@ export function RoutineSources({ routine, choice = null }: { routine: Routine; c
 /** For whoever sees a routine and can't change it: what it can look up, and nothing to save. */
 export function RoutineSourcesSheet({ routine, onDismiss }: { routine: Routine; onDismiss: () => void }) {
   return (
-    <FormSheet onDismiss={onDismiss} title={routine.name} dirty={false}>
+    <FormSheet onDismiss={onDismiss} title={routine.name} titleScrolls dirty={false}>
       <FormColumn>
         <WholeTitle />
         <RoutineSources routine={routine} />

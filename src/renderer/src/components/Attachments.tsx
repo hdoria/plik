@@ -129,12 +129,12 @@ type Attempt = Asked & { clientId: string }
 export type KeptDraft = Asked & { lost?: number; lostChoices?: readonly MessageChoice[] }
 interface Choices { chosen: ChosenLeave | undefined; personalDocs: boolean; searchWeb: boolean }
 const requestOf = (text: string, hash: string | undefined, { chosen, personalDocs, searchWeb }: Choices): Asked =>
-  ({ text, ...(hash ? { uploadHash: hash } : {}), ...(personalDocs ? { personalDocs } : {}), ...(searchWeb ? { searchWeb } : {}), ...(chosen ? { chosen: JSON.stringify([chosen.files, chosen.to]) } : {}) })
+  ({ text, ...(hash ? { uploadHash: hash } : {}), ...(personalDocs ? { personalDocs } : {}), ...(searchWeb ? { searchWeb } : {}), ...(chosen ? { chosen: JSON.stringify([chosen.files, chosen.to, ...(chosen.zip === true ? [true] : [])]) } : {}) })
 const sameRequest = (a: Asked, b: Asked): boolean =>
   a.text === b.text && a.uploadHash === b.uploadHash && a.personalDocs === b.personalDocs && a.searchWeb === b.searchWeb && a.chosen === b.chosen
 
 async function uploadHash(uploads: ReturnType<typeof uploadsOf>, leave: FilesLeave | undefined): Promise<string> {
-  const bytes = new TextEncoder().encode(JSON.stringify(leave === undefined ? uploads : { ...uploads, shareFiles: { any: leave.any, to: leave.to } }))
+  const bytes = new TextEncoder().encode(JSON.stringify(leave === undefined ? uploads : { ...uploads, shareFiles: { any: leave.any, to: leave.to, ...(leave.zip === true ? { zip: true } : {}) } }))
   const hash = await crypto.subtle.digest('SHA-256', bytes)
   return Array.from(new Uint8Array(hash), (n) => n.toString(16).padStart(2, '0')).join('')
 }

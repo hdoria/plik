@@ -2428,6 +2428,13 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           text: "Nothing new.",
         });
       }
+      // Nor does one that said more than an answer takes, with what is new past
+      // the cut.
+      fake.answers[READ.name] = () => text(`${"No pears. ".repeat(900)}A pear`);
+      await expect(run(runs)).resolves.toMatchObject({
+        status: "done",
+        text: "Nothing new.",
+      });
       // It asked for the same again and got it. Another one that worked doesn't
       // make up for the one that didn't.
       const again = { q: "plum" };

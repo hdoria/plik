@@ -53,6 +53,8 @@ O agente escreve um script, que roda sem ninguém aprovar. Pedir aprovação par
 
 **Os arquivos só vão se quem escreveu marcar a opção naquela mensagem.** Com computador, ela vale para qualquer tipo de arquivo. O servidor os lê de novo do banco quando o computador abre, com as mesmas conferências.
 
+**Atualização para a [#1318](https://github.com/hdoria/popos/issues/1318).** Quando a opção informa que o serviço de IA recebe o [conteúdo dos ZIPs](../postgres-agents.md#zip-attachments), o servidor entrega a lista e o texto após as verificações. O arquivo compactado fica fora do computador. Entregá-lo também ao script permitiria contornar os limites da leitura e abrir entradas recusadas. A opção anterior dos clientes antigos continua autorizando a transferência ao computador, sem autorizar a leitura pelo servidor.
+
 O computador abre no primeiro script e termina com a resposta. Rotina, nova tentativa e resposta que ninguém pediu não rodam código. A exceção é a tentativa que a aprovação da rede cria.
 
 **Cada pessoa tem um computador aberto por vez.** Sem isso, duas respostas da mesma pessoa ocupariam as duas caixas da instalação padrão. Deixar sempre uma caixa livre para os outros daria no mesmo com duas caixas e, com mais, ainda deixaria uma pessoa ficar com quase todas. O agente que fica sem computador ouve só que ele está em uso, não que é o da mesma pessoa: num canal, a resposta contaria aos outros que ela tem outra conversa em andamento.

@@ -106,7 +106,6 @@
     border-radius: 9px;
     background: color-mix(in srgb, var(--panel) 86%, transparent);
     backdrop-filter: blur(10px);
-    -webkit-app-region: no-drag;
   }
   :root[data-os='mac'] .app.is-focused .desk-corner {
     top: 15px;
@@ -130,34 +129,12 @@
   .app.is-focused .bd-top {
     padding-top: 50px;
   }
-  /* On a Mac that room moves the window, as the sidebar's head does out of focus. The window goes by the order of the
-     document, not by what is drawn on top: the corner's buttons and the sidebar come before the board, so the strip
-     starts beside the first and is gone while the other is over it. */
+  /* On a Mac that room moves the window, as the sidebar's head does out of focus, and while the sidebar isn't over it. */
   :root[data-os='mac'] .app.is-focused:not(.is-peeking) .bd-drag {
     position: absolute;
-    inset: 0 0 auto calc(var(--buttons-w) + 56px);
+    inset: 0 0 auto;
     height: 50px;
     -webkit-app-region: drag;
-  }
-  /* What opens over the board comes after it, and has to say that its presses are its own. */
-  :root[data-os='mac']:has(.app.is-focused .bd-drag)
-    :is(
-      .agent-card,
-      .bd-pop,
-      .bd-scrim,
-      .bd-side,
-      .call-ring,
-      .coach__card,
-      .core-down,
-      .image-menu,
-      .joined-card,
-      .lightbox,
-      .menu,
-      .modal,
-      .notices,
-      .select__menu
-    ) {
-    -webkit-app-region: no-drag;
   }
 
   /* ---------- peeking sidebar drawer ---------- */
@@ -448,6 +425,69 @@
   flex: none;
   pointer-events: none;
   overflow-anchor: none;
+}
+
+/* ---------- the strips that move a Mac's window, and what is over them ----------
+   The window takes the presses on a page's strip before the page hears them. It doesn't see what is drawn on top: it goes
+   by the order of the document, and at each point the last thing there that says "drag" or "no-drag" decides. So the
+   page's strip wins over what comes before the page, whatever that says, and over what comes after and says nothing. */
+
+/* What comes before the page and stays over its top, the corner's buttons in focus and the menu's in a narrow window:
+   the last thing in the page (App.tsx) lies right where they are, and says it for them. */
+.desk-corner,
+.mobile-nav {
+  anchor-name: --before-page;
+}
+.desk-hold {
+  position: fixed;
+  position-anchor: --before-page;
+  inset: anchor(top) anchor(right) anchor(bottom) anchor(left);
+  /* It doesn't come up with the page (styles.css): the buttons don't. */
+  animation: none;
+  pointer-events: none;
+  -webkit-app-region: no-drag;
+}
+/* A document in the whole window covers them, and its bar moves the window from side to side. */
+.main:has(.dc-full) > .desk-hold {
+  display: none;
+}
+/* The sidebar comes before the page too. Open over it, it moves the window by its own head, and the page says nothing
+   ("none" would be a "no-drag"). */
+@media (min-width: 761px) {
+  .app.is-peeking .main :is(.hub__drag, .lj__drag, .page__drag, .topbar) {
+    -webkit-app-region: initial;
+  }
+}
+@media (max-width: 760px) {
+  .app.is-nav-open .main :is(.hub__drag, .lj__drag, .page__drag, .topbar) {
+    -webkit-app-region: initial;
+  }
+}
+/* What opens over the page comes after it, and has to say that its presses are its own. Whatever is new and fixed over
+   the page goes in here (test/window-strips-browser.test.ts finds the one that is missing). Of a dialog it's only the
+   card: around it the window still moves, and a press that starts there doesn't close it. */
+.agent-card,
+.bd-pop,
+.bd-side,
+.cal-pop,
+.call-rings,
+.coach__card,
+.core-down,
+.image-menu,
+.joined-card,
+.lightbox,
+.menu,
+.modal > *,
+.notices,
+.pill-pick__menu,
+.select__menu,
+.toasts,
+.usage-invite,
+/* It covers the sidebar too, whose head moves the window out of focus. */
+.app.is-focused .bd-scrim,
+/* These two fill a narrow window: only what is pressed in them, for the rest of their top to go on moving it. */
+:is(.in-room, .side-panel) :is(a, button, input, select, textarea) {
+  -webkit-app-region: no-drag;
 }
 
 /* A server's page covers the window (src/main/servers.ts), but the window still takes this page's

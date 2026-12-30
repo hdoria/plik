@@ -145,12 +145,13 @@ struct WikiChangeScreen: View {
             } else if let error {
                 ContentUnavailableView("Não consegui abrir", systemImage: "doc.questionmark", description: Text(error))
             } else {
-                ProgressView().padding(.top, 80)
+                ProgressView().frame(maxWidth: .infinity).padding(.top, 80)
             }
         }
         .background(Theme.bg)
         .navigationTitle(change?.pages.first ?? String(localized: "Mudança"))
         .navigationBarTitleDisplayMode(.inline)
+        .lineNotice(at: .bottom)
         .safeAreaInset(edge: .bottom) {
             if change?.state == "pending" {
                 HStack(spacing: 12) {

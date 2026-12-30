@@ -130,7 +130,7 @@ private func dayWords(_ date: String) -> String {
     var style = Date.FormatStyle.dateTime.weekday(.wide).day().month(.wide).year()
     style.timeZone = .gmt
     style.calendar = calendar
-    return day.formatted(style)
+    return day.said(style)
 }
 
 private extension RoutineTimes {
@@ -140,7 +140,7 @@ private extension RoutineTimes {
         case .everyDay: String(localized: "Todo dia")
         case .weekdays: String(localized: "Seg a sex")
         case .weekends: String(localized: "Fim de semana")
-        case .days(let all): all.map { Calendar.current.weekdaySymbols[$0] }.joined(separator: ", ")
+        case .days(let all): all.map { Spoken.shared.calendar.weekdaySymbols[$0] }.joined(separator: ", ")
         case .monthDay(let day): String(localized: "Todo dia \(day) do mês")
         case .date(let date): String(localized: "Uma vez, \(dayWords(date))")
         }
@@ -339,7 +339,7 @@ private struct WordsEditor: View {
                 }
             }
             .scrollContentBackground(.hidden).background(Theme.bg)
-            .navigationTitle("Editar o texto").navigationBarTitleDisplayMode(.inline)
+            .sheetTitle(String(localized: "Editar o texto"))
             .discardGuard(dirty: fields.contains { f in typed[f.at].map { $0 != started[f.at] ?? f.text } ?? false }) { store.typedWords[proposal.id] = nil }
             .toolbar { ToolbarItem(placement: .confirmationAction) { SavingButton("Usar", busy: false, action: use) } }
         }

@@ -82,13 +82,12 @@ export function Home({ servers }: { servers: Servers }) {
   const [pasteAfterScan, setPasteAfterScan] = useState(false) // or "Colar um link" there
   const [problem, setProblem] = useState<HomeProblem | null>(null)
   const [inviting, setInviting] = useState<Pairing | null>(null) // an invite: a name first, then in
-  const [pending, setPending] = useState<Pairing | null>(null) // a link that came from outside: asked about first, by its address
   const [arrived, setArrived] = useState<string | null>(null) // a link from outside while a cover was up: read once it's closed
   const [returned, setReturned] = useState<SignInReturn | null>(null) // back from a service's sign-in, for the open Tucano to finish
   const [busy, setBusy] = useState(false) // a code being traded at the server
   const busyNow = useRef(false) // the same, at once (two taps in one frame)
   const [, redraw] = useState(0)
-  const [desk] = useState(() => new LinkDesk(() => redraw((n) => n + 1))) // the link from outside, once the person agreed to its address
+  const [desk] = useState(() => new LinkDesk(() => redraw((n) => n + 1))) // a link that came from outside: asked about first, by its address
   const underWay = busy || desk.busy
 
   const active = list.find((s) => s.id === current) ?? (list.length === 1 ? list[0] : null)
@@ -100,7 +99,9 @@ export function Home({ servers }: { servers: Servers }) {
     setBusy(true)
     void (async () => {
       try {
-        open((await servers.add(p)).id)
+        const { id } = await servers.add(p)
+        desk.connected(p.origin)
+        open(id)
         setPicking(false)
       } catch (e) {
         setProblem(HomeProblem(e instanceof Error ? redeemErrorWords(e) : String(e)))
@@ -144,10 +145,17 @@ export function Home({ servers }: { servers: Servers }) {
     })()
   }
 
-  /** A link from outside. Over the camera or an invite, that closes first, and the link is read after. */
+  /**
+   * A link from outside. Over the camera or an invite, that closes first, and the link is read after. The question about an
+   * earlier one closes only by its answer: the person may be about to tap it.
+   */
   const opened = (url: string) => {
-    const when = whenRead(url, { pairing: busyNow.current || desk.busy, covered: scanning || inviting != null })
+    const when = whenRead(url, { pairing: busyNow.current || desk.busy, asking: desk.question !== null, covered: scanning || inviting != null })
     if (when === 'never') return
+    if (when === 'next') {
+      desk.waits(url)
+      return
+    }
     if (when === 'after') {
       setArrived(url)
       setScanning(false)
@@ -166,7 +174,7 @@ export function Home({ servers }: { servers: Servers }) {
       return
     }
     if (p.invite != null) setInviting(p)
-    else setPending(p)
+    else desk.asks(p)
   }
 
   /** Back from a service's sign-in in the browser: the Tucano it was started on opens and finishes it with its own key. Any page can send one, so nothing else changes the one that is open. */
@@ -248,6 +256,12 @@ export function Home({ servers }: { servers: Servers }) {
   useEffect(() => {
     if (!underWay) openArrived()
   }, [underWay]) // eslint-disable-line react-hooks/exhaustive-deps
+  // The link that waited for an answer: after it, and after what is said about how that one ended.
+  const clear = !underWay && desk.question === null && problem == null && !scanning && inviting == null && arrived == null
+  useEffect(() => {
+    const url = clear ? desk.turn() : null
+    if (url != null) opened(url)
+  }, [clear]) // eslint-disable-line react-hooks/exhaustive-deps
   // A server added or forgotten: with none open, the newest opens.
   const seen = useRef(list)
   useEffect(() => {
@@ -273,6 +287,7 @@ export function Home({ servers }: { servers: Servers }) {
     }
   }, [openingServer]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  const asked = desk.question
   const named = desk.asking
   const s = active
   const token = s != null ? servers.token(s) : null
@@ -335,13 +350,14 @@ export function Home({ servers }: { servers: Servers }) {
           <Connecting />
         </Appear>
       </View>
-      {pending != null ? (
+      {asked != null ? (
         <Confirm
-          title={t('Conectar ao servidor em %@?', pending.name)}
+          key={asked.id}
+          title={t('Conectar ao servidor em %@?', asked.link.name)}
           message={t('Esse link dá acesso a um servidor: quem tem o link controla os agentes de lá. Conecte só se foi você quem criou esse servidor ou se confia em quem mandou.')}
           action={t('Conectar')}
-          onDismiss={() => setPending(null)}
-          onConfirm={() => void desk.agreed(pending, pair)}
+          onDismiss={() => desk.closed()}
+          onConfirm={() => void desk.agreed(asked.link, pair)}
         />
       ) : null}
       {named != null ? (

@@ -245,6 +245,7 @@ export function AgentEditor({
       <FormSheet
         onDismiss={onDismiss}
         title={existing === null ? t('Novo agente') : t('Editar %@', existing.name)}
+        titleScrolls
         dirty={!deepEqual(f, was) || job !== said}
         busy={busy}
         confirm={existing === null ? t('Criar') : t('Salvar')}

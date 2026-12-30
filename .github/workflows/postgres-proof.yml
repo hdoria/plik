@@ -6,6 +6,7 @@ name: PostgreSQL proof
 
 on:
   workflow_dispatch:
+  workflow_call:
   pull_request:
     paths: &paths
       - 'db/migrations/**'
@@ -29,6 +30,7 @@ on:
       - 'test/agent-card.test.ts'
       - 'test/board-stuck-row.test.ts'
       - 'test/rail-layout.test.ts'
+      - 'test/routine-list-layout.test.tsx'
       - 'test/sidebar-layout.test.ts'
       - 'test/steer-field-width.test.ts'
       - 'test/thinking-scroll.test.ts'
@@ -138,7 +140,7 @@ jobs:
       # Opening a browser can take longer than vitest's 5 s, as the other layout tests allow for.
       - name: Screen layout tests that need a browser
         if: matrix.shard == 1
-        run: npx vitest run test/agent-card.test.ts test/board-stuck-row.test.ts test/rail-layout.test.ts test/sidebar-layout.test.ts test/steer-field-width.test.ts test/thinking-scroll.test.ts test/thought-boundary.test.ts test/thought-line.test.ts --maxWorkers=2 --testTimeout=30000
+        run: npx vitest run test/agent-card.test.ts test/board-stuck-row.test.ts test/rail-layout.test.ts test/routine-list-layout.test.tsx test/sidebar-layout.test.ts test/steer-field-width.test.ts test/thinking-scroll.test.ts test/thought-boundary.test.ts test/thought-line.test.ts --maxWorkers=2 --testTimeout=30000
       - name: Start each installation and check isolation
         if: matrix.shard == 1
         run: $PROOF verify

@@ -135,6 +135,13 @@ const drained = async (
 const WAITING = `FROM pg_locks l JOIN pg_class c ON c.oid = l.relation
   WHERE c.relname = 'message_reactions' AND NOT l.granted`;
 
+// The page of a conversation, up to its latest message.
+const pageOf = (conversationId: string, through?: string) => ({
+  before: Number.MAX_SAFE_INTEGER,
+  conversationId,
+  ...(through === undefined ? {} : { through }),
+});
+
 describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
   "openings read a few at a time on PostgreSQL",
   () => {
@@ -261,6 +268,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
             taken: () => taken,
           };
         },
+        chat: pages.chat,
+        peopleChanged: pages.peopleChanged.bind(pages),
         logged: () => logged,
         // One more method its pages may call.
         register: (method: Method, answer: PostgresMethod): void => {
@@ -393,7 +402,28 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           ]
         );
       }
+      // A few messages that are a large page where a call counts for little
+      // (PAGES), and a conversation that is not.
+      await sql.query(
+        "INSERT INTO conversations (id, kind, name, closed, created_by, created_at) VALUES ('conversation-long', 'channel', 'long', false, $1, $2), ('conversation-short', 'channel', 'short', false, $1, $2)",
+        [owner.id, now]
+      );
+      await sql.query(
+        `INSERT INTO messages (id, conversation_id, author_kind, author_id, text, at, thread_id) VALUES
+         ('long-1', 'conversation-long', 'person', $1, repeat('a', 3000), $2, NULL),
+         ('long-2', 'conversation-long', 'person', $1, repeat('b', 3000), $2 + 1, 'long-1'),
+         ('long-3', 'conversation-long', 'person', $1, repeat('c', 3000), $2 + 2, NULL),
+         ('short-1', 'conversation-short', 'person', $1, 'oi', $2, NULL)`,
+        [owner.id, now]
+      );
     }, 300_000);
+
+    // Room where the pages of conversation-long are large.
+    const PAGES = { callBytes: 2000 };
+    const AGAIN = {
+      code: FAILED,
+      message: L("server.postgresChat.couldntAnswerTryAgain"),
+    };
 
     afterEach(async () => {
       for (const open of letGo.splice(0)) {
@@ -559,6 +589,85 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(s.read()).rejects.toThrow(
         L("core.postgresDocuments.readersBusy")
       );
+    }, 180_000);
+
+    it("counts each of two people with a sleeping line for their own share", async () => {
+      // A share is 8 MB: one person's lines are under the readers' limit,
+      // however many, and two people's are over it.
+      const s = await server({
+        atOnce: 1,
+        room: {
+          readerWaitMs: 2000,
+          readersAloneBelowBytes: 1024 * MB,
+          readersBelowBytes: 12 * MB,
+          softBytes: 64 * MB,
+        },
+      });
+      await sql.query(
+        "INSERT INTO conversation_people (conversation_id, person_id, joined_at) VALUES ('conversation-large', $1, $2)",
+        [caio.id, Date.now()]
+      );
+      try {
+        const page = await s.page(dora, true);
+        for (let nth = 0; nth < 2; nth += 1) {
+          await s.sleeper(eva);
+          // Hers comes once theirs is ready, one at a time.
+          await page.call<Snapshot>("snapshot", {});
+        }
+        await expect(s.read()).resolves.toBe("");
+
+        await s.sleeper(caio);
+        await page.call<Snapshot>("snapshot", {});
+        await expect(s.read()).rejects.toThrow(
+          L("core.postgresDocuments.readersBusy")
+        );
+      } finally {
+        await sql.query(
+          "DELETE FROM conversation_people WHERE conversation_id = 'conversation-large' AND person_id = $1",
+          [caio.id]
+        );
+      }
+    }, 180_000);
+
+    it("reads no file beside another reader while a sleeping line holds more than the readers' limit", async () => {
+      const s = await server({
+        atOnce: 1,
+        room: {
+          readerWaitMs: 2000,
+          readersAloneBelowBytes: 1024 * MB,
+          readersBelowBytes: 10 * MB,
+          softBytes: 64 * MB,
+        },
+      });
+      const dir = mkdtempSync(path.join(tmpdir(), "pg-beside-"));
+      const reader = path.join(dir, "reader.mjs");
+      // Its site never answers. It says that it was asked.
+      writeFileSync(
+        reader,
+        `import { writeFileSync } from "node:fs";
+process.once("message", ({ url }) => writeFileSync(${JSON.stringify(dir)} + new URL(url).pathname, ""));
+process.once("disconnect", () => process.exit());`
+      );
+      const asker = new AbortController();
+      const link = linkReader(reader, 120_000)(
+        "https://example.com/first",
+        ANY_DESTINATION,
+        asker.signal
+      );
+      await waitFor("the site to be asked", () =>
+        existsSync(path.join(dir, "first"))
+      );
+      await s.sleeper(eva);
+      const page = await s.page(dora, true);
+      await page.call<Snapshot>("snapshot", {});
+      await expect(s.read()).rejects.toThrow(
+        L("core.postgresDocuments.readersBusy")
+      );
+
+      asker.abort();
+      await expect(link).resolves.toBeUndefined();
+      // Alone now, and hers counts for her share.
+      await expect(s.read()).resolves.toBe("");
     }, 180_000);
 
     it("gives a reading one of the turns the openings take", async () => {
@@ -765,6 +874,90 @@ process.once("disconnect", () => process.exit());`
       } finally {
         answered.mockRestore();
       }
+    }, 60_000);
+
+    it("lets the next call of a line run after one that was refused, one that failed and one whose answer can't be written", async () => {
+      // One call at a time: whatever keeps its place has the next one wait.
+      const s = await server({
+        room: { callBytes: MB, lineBytes: MB, lineWaitMs: 1000 },
+      });
+      s.register("wikiSchema", async () => {
+        throw new Refusal("Not yours to see.");
+      });
+      s.register("wikiSources", async () => {
+        throw new Error("The database went away.");
+      });
+      // JSON has no way to write it.
+      s.register("wikiGitStatus", async () => ({ words: 1n }));
+      s.register("wikiChanges", async () => "Its words");
+      const page = await s.page(dora);
+      const failed = {
+        code: FAILED,
+        message: L("server.postgresChat.couldntAnswerTryAgain"),
+      };
+
+      const refused = await failureOf(page.call("wikiSchema"));
+      expect(refused).toHaveProperty("message", "Not yours to see.");
+      await expect(page.call("wikiChanges")).resolves.toBe("Its words");
+      await expect(page.call("wikiSources")).rejects.toMatchObject(failed);
+      await expect(page.call("wikiChanges")).resolves.toBe("Its words");
+      await expect(page.call("wikiGitStatus")).rejects.toMatchObject(failed);
+      await expect(page.call("wikiChanges")).resolves.toBe("Its words");
+      expect(s.logged()).toStrictEqual([
+        "[server] postgres wikiSources failed: Error",
+        "[server] postgres wikiGitStatus failed: TypeError",
+      ]);
+    }, 60_000);
+
+    it("lets the next call of a line run once one the database doesn't answer ran long enough, and still answers that one", async () => {
+      const s = await server({
+        room: { callBytes: MB, callMs: 1000, lineBytes: MB },
+      });
+      const page = await s.page(owner);
+      s.register("wikiChanges", async () => "Its words");
+      const open = await hold();
+      let came = false;
+      const stuck = page
+        .call("olderMessages", {
+          before: Date.now() + 60_000,
+          conversationId: FIXTURE.general,
+        })
+        .finally(() => {
+          came = true;
+        });
+      await reads(1);
+      await expect(page.call("wikiChanges")).resolves.toBe("Its words");
+      expect(came).toBeFalsy();
+
+      await open();
+      await expect(stuck).resolves.toHaveProperty("messages");
+    }, 60_000);
+
+    it("lets no other call of a line run before the answer of one that ran is counted", async () => {
+      // One call at a time, and an answer far over what the system takes for a
+      // line nobody reads.
+      const s = await server({
+        room: { callBytes: MB, lineBytes: MB },
+      });
+      const large = randomBytes(12 * MB).toString("base64");
+      const begun: string[] = [];
+      s.register("wikiSchema", async () => {
+        begun.push("large");
+        return large;
+      });
+      s.register("wikiChanges", async () => {
+        begun.push("next");
+        return "Its words";
+      });
+      const asleep = await s.sleeper(dora);
+      await asleep.call("wikiSchema");
+      await asleep.call("wikiChanges");
+      await waitFor("the large answer", () => begun.includes("large"));
+      await wait(3000);
+      expect(begun).toStrictEqual(["large"]);
+
+      void asleep.wake();
+      await waitFor("the call that waited", () => begun.includes("next"));
     }, 60_000);
 
     it("never answers a call that waited when its line closes", async () => {
@@ -1125,6 +1318,26 @@ process.once("disconnect", () => process.exit());`
       expect(s.logged()).toStrictEqual([]);
     }, 60_000);
 
+    it("sends the answer of a call that ran longer than it counts when the server stops", async () => {
+      const s = await server({ room: { callMs: 100 } });
+      const goOn = new EventTarget();
+      let begun = false;
+      s.register("wikiSchema", async () => {
+        begun = true;
+        await once(goOn, "soon");
+        return "Its words";
+      });
+      const page = await s.page(member);
+      const answer = page.call("wikiSchema");
+      await waitFor("the call", () => begun);
+      await wait(500);
+
+      const stopped = s.stop();
+      goOn.dispatchEvent(new Event("soon"));
+      await expect(answer).resolves.toBe("Its words");
+      await stopped;
+    }, 60_000);
+
     it("sends no opening on a line kept for an answer when the server stops", async () => {
       const s = await server();
       const goOn = new EventTarget();
@@ -1239,6 +1452,310 @@ process.once("disconnect", () => process.exit());`
       expect(opening.you).toBe(member.id);
       expect(opening.conversations.map((c) => c.id)).not.toContain(room);
       expect(JSON.stringify(opening)).not.toContain(words);
+    }, 60_000);
+
+    it("reads one large page or thread at a time, whoever asks, with a turn left for the openings, and each comes whole", async () => {
+      const s = await server({ room: PAGES });
+      const lines = [
+        await s.page(dora),
+        await s.page(caio),
+        await s.page(member),
+      ] as const;
+      const opens = await s.page(owner, true);
+      const { chat } = s;
+      const whole = [
+        await chat.olderMessages(dora, pageOf("conversation-long")),
+        await chat.threadMessages(caio, { rootId: "long-1" }),
+        await chat.olderMessages(member, pageOf("conversation-long", "long-2")),
+      ];
+      const open = await hold();
+      const asked = [
+        lines[0].call("olderMessages", pageOf("conversation-long")),
+        lines[1].call("threadMessages", { rootId: "long-1" }),
+        lines[2].call("olderMessages", pageOf("conversation-long", "long-2")),
+      ];
+      await reads(1);
+      await expect(mostRead()).resolves.toBe(1);
+      const opening = opens.call<Snapshot>("snapshot", {});
+      await reads(2);
+
+      await open();
+      await expect(Promise.all(asked)).resolves.toStrictEqual(whole);
+      await expect(opening).resolves.toHaveProperty("you", owner.id);
+      expect(s.logged()).toStrictEqual([]);
+    }, 60_000);
+
+    it("reads an ordinary page at once while a large one has its turn", async () => {
+      const s = await server({ room: PAGES });
+      const large = await s.page(dora);
+      const other = await s.page(caio);
+      const open = await hold();
+      const first = large.call("olderMessages", pageOf("conversation-long"));
+      await reads(1);
+      const second = other.call("olderMessages", pageOf("conversation-short"));
+      await reads(2);
+      await open();
+      await expect(first).resolves.toHaveProperty("messages.length", 3);
+      await expect(second).resolves.toHaveProperty("messages.length", 1);
+    }, 60_000);
+
+    it("gives another person a turn before more pages from the current reader", async () => {
+      const s = await server({ room: PAGES });
+      const first = await s.page(dora);
+      const second = await s.page(dora);
+      const third = await s.page(caio);
+      const queued: string[] = [];
+      const admitted: string[] = [];
+      const original = s.chat.olderMessages.bind(s.chat);
+      const spy = vi.spyOn(s.chat, "olderMessages");
+      spy.mockImplementation(async (who, params, large) => {
+        if (large === undefined) {
+          return await original(who, params);
+        }
+        return await original(who, params, {
+          ...large,
+          wait: async (bytes) => {
+            queued.push(who.id);
+            await large.wait(bytes);
+            admitted.push(who.id);
+          },
+        });
+      });
+      try {
+        const open = await hold();
+        const params = pageOf("conversation-long");
+        const holding = first.call("olderMessages", params);
+        await reads(1);
+        const same = second.call("olderMessages", params);
+        await expect.poll(() => queued).toStrictEqual([dora.id, dora.id]);
+        const other = third.call("olderMessages", params);
+        await expect
+          .poll(() => queued)
+          .toStrictEqual([dora.id, dora.id, caio.id]);
+        await open();
+        await Promise.all([holding, same, other]);
+        expect(admitted).toStrictEqual([dora.id, caio.id, dora.id]);
+      } finally {
+        spy.mockRestore();
+      }
+    }, 60_000);
+
+    it("reads no file beside a large page", async () => {
+      const s = await server({ room: { ...PAGES, readerWaitMs: 1000 } });
+      const page = await s.page(dora);
+      const open = await hold();
+      const large = page.call("olderMessages", pageOf("conversation-long"));
+      await reads(1);
+      await expect(s.read()).rejects.toThrow(
+        L("core.postgresDocuments.readersBusy")
+      );
+      await open();
+      await large;
+      // As above: no text, and not refused.
+      await expect(s.read()).resolves.toBe("");
+    }, 60_000);
+
+    it("tells whoever waited too long for a large page to try again, counted from when they asked, and reads it the next time", async () => {
+      // One call at a time on a line: the page first waits for that.
+      const s = await server({
+        room: { ...PAGES, lineBytes: 2000, lineWaitMs: 5000 },
+      });
+      s.register("wikiChanges", async () => {
+        await wait(4000);
+        return "Its words";
+      });
+      const first = await s.page(dora);
+      const second = await s.page(caio);
+      const open = await hold();
+      const large = first.call("olderMessages", pageOf("conversation-long"));
+      await reads(1);
+      const began = Date.now();
+      const slow = second.call("wikiChanges");
+      const late = await failureOf(
+        second.call("threadMessages", { rootId: "long-1" })
+      );
+      const took = Date.now() - began;
+      expect(late).toMatchObject(AGAIN);
+      expect(took).toBeGreaterThan(4500);
+      expect(took).toBeLessThan(8000);
+      await expect(slow).resolves.toBe("Its words");
+      expect(s.logged()).toStrictEqual([
+        "[server] postgres threadMessages failed: Error",
+      ]);
+
+      await open();
+      await large;
+      await expect(
+        second.call("threadMessages", { rootId: "long-1" })
+      ).resolves.toHaveLength(2);
+    }, 60_000);
+
+    it("reads no large page while more than the readers' limit is unsent, and ordinary ones as ever", async () => {
+      // Nothing is unsent, which is already at this limit.
+      const s = await server({
+        room: { ...PAGES, lineWaitMs: 500, readersBelowBytes: 0 },
+      });
+      const page = await s.page(dora);
+      await expect(
+        page.call("olderMessages", pageOf("conversation-long"))
+      ).rejects.toMatchObject(AGAIN);
+      await expect(
+        page.call("olderMessages", pageOf("conversation-short"))
+      ).resolves.toHaveProperty("messages.length", 1);
+    }, 60_000);
+
+    it("lets the next large page in when one keeps its turn too long, and passes over whoever left", async () => {
+      const s = await server({ room: PAGES, turnMs: 3000 });
+      const [first, leaves, next] = [
+        await s.page(dora),
+        await s.page(caio),
+        await s.page(member),
+      ];
+      const open = await hold();
+      const params = pageOf("conversation-long");
+      const stuck = first.call("olderMessages", params);
+      await reads(1);
+      void said(leaves.call("olderMessages", params));
+      await wait(300);
+      leaves.close();
+      await wait(300);
+      const asked = next.call("olderMessages", params);
+      await expect(mostRead()).resolves.toBe(1);
+      // The first is still being read. Only one joins it.
+      await reads(2);
+      await expect(mostRead()).resolves.toBe(2);
+
+      await open();
+      await expect(stuck).resolves.toHaveProperty("messages.length", 3);
+      await expect(asked).resolves.toHaveProperty("messages.length", 3);
+      expect(s.logged()).toStrictEqual([]);
+    }, 60_000);
+
+    it("never shows a large page of a channel its person was taken out of while it waited", async () => {
+      const s = await server({ room: PAGES });
+      const boss = await s.page(owner);
+      const room = await boss.call<string>("createChannel", {
+        name: "pages",
+        people: [owner.id, member.id],
+      });
+      await boss.call("sendMessage", {
+        conversationId: room,
+        text: "only for whoever is in the room ".repeat(100),
+      });
+      const ahead = await s.page(dora);
+      const theirs = await s.page(member);
+      const open = await hold();
+      const first = ahead.call("olderMessages", pageOf("conversation-long"));
+      await reads(1);
+      const asked = failureOf(theirs.call("olderMessages", pageOf(room)));
+      // It weighed the page while they were still in.
+      await wait(500);
+      await boss.call("setChannelPeople", { id: room, people: [owner.id] });
+      await open();
+      await first;
+      const refused = await asked;
+      expect(refused).toHaveProperty(
+        "message",
+        L("core.people.thatConversationBelongsTo")
+      );
+      expect(refused).not.toHaveProperty("code");
+    }, 60_000);
+
+    it("keeps a small page readable when its reader leaves another channel", async () => {
+      const s = await server({ room: PAGES });
+      const boss = await s.page(owner);
+      const room = await boss.call<string>("createChannel", {
+        name: "other channel",
+        people: [owner.id, member.id],
+      });
+      const page = await s.page(member);
+      const open = await hold();
+      const asked = page.call("olderMessages", pageOf("conversation-short"));
+      await reads(1);
+      await boss.call("setChannelPeople", { id: room, people: [owner.id] });
+      await open();
+      await expect(asked).resolves.toMatchObject({
+        messages: [{ id: "short-1" }],
+        since: 0,
+      });
+    }, 60_000);
+
+    it("keeps a large thread readable across a roster refresh and returns its turn", async () => {
+      const s = await server({ room: PAGES });
+      const page = await s.page(member);
+      const open = await hold();
+      const asked = page.call("threadMessages", { rootId: "long-1" });
+      await reads(1);
+      await s.peopleChanged();
+      await open();
+      await expect(asked).resolves.toMatchObject([
+        { id: "long-1" },
+        { id: "long-2" },
+      ]);
+      await expect(s.read()).resolves.toBe("");
+    }, 60_000);
+
+    it("stops rereading history when the roster keeps changing", async () => {
+      const s = await server({ room: PAGES });
+      const page = await s.page(member);
+      const read = s.chat.olderMessages.bind(s.chat);
+      const spy = vi.spyOn(s.chat, "olderMessages");
+      spy.mockImplementation(async (...args) => {
+        const result = await read(...args);
+        if (spy.mock.calls.length <= 5) {
+          await s.peopleChanged();
+        }
+        return result;
+      });
+      try {
+        await expect(
+          page.call("olderMessages", pageOf("conversation-short"))
+        ).rejects.toMatchObject(AGAIN);
+        expect(spy).toHaveBeenCalledTimes(5);
+      } finally {
+        spy.mockRestore();
+      }
+    }, 60_000);
+
+    it("lets no history answer out if access changed after its read started", async () => {
+      const s = await server({ room: PAGES });
+      const boss = await s.page(owner);
+      const room = await boss.call<string>("createChannel", {
+        name: "history access",
+        people: [owner.id, member.id],
+      });
+      await boss.call("sendMessage", {
+        conversationId: room,
+        text: "examples for the channel ".repeat(100),
+      });
+      const theirs = await s.page(member);
+      const open = await hold();
+      const asked = failureOf(theirs.call("olderMessages", pageOf(room)));
+      await reads(1);
+      await boss.call("setChannelPeople", { id: room, people: [owner.id] });
+      await open();
+      await expect(asked).resolves.toMatchObject(AGAIN);
+      expect(s.logged()).toStrictEqual([]);
+    }, 60_000);
+
+    it("does not keep a server that stops waiting for a large page's turn", async () => {
+      const s = await server({ room: PAGES });
+      const first = await s.page(dora);
+      const second = await s.page(caio);
+      const open = await hold();
+      const large = first.call("olderMessages", pageOf("conversation-long"));
+      await reads(1);
+      const waiting = failureOf(
+        second.call("olderMessages", pageOf("conversation-long"))
+      );
+      await wait(500);
+      const began = Date.now();
+      const stopping = s.stop();
+      await expect(waiting).resolves.toMatchObject(AGAIN);
+      expect(Date.now() - began).toBeLessThan(5000);
+      await open();
+      await large;
+      await stopping;
     }, 60_000);
   }
 );

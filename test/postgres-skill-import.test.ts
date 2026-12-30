@@ -1,4 +1,5 @@
-import { expect, it } from 'vitest'
+import { expect, it, test } from 'vitest'
+import { inspectSkill } from '../src/shared/skill-import'
 import { uploadedSkill } from '../src/server/postgres-skills'
 import { MAX_SERVER_SKILL_BYTES } from '../src/shared/skills'
 
@@ -17,4 +18,21 @@ it('rejects paths, archives, malformed base64, non-text files and oversized uplo
     { name, data: Buffer.from([0]).toString('base64') },
     { name, data: Buffer.alloc(MAX_SERVER_SKILL_BYTES + 1, 97).toString('base64') }
   ]) expect(() => uploadedSkill(file)).toThrow()
+})
+
+test.each([
+  ['name', 'missing name'],
+  ['description', '---\nname: test\n---\nContent'],
+  ['body', '---\nname: test\ndescription: When testing\n---\n  '],
+  ['invalid', '\0']
+])('gives the reason %s for a bad recipe', (reason, source) => {
+  expect(inspectSkill({ name, data: Buffer.from(source).toString('base64') })).toStrictEqual({ error: reason })
+})
+
+test('rejects malformed entries and reads only the normalized Markdown fields', () => {
+  expect(inspectSkill(null)).toStrictEqual({ error: 'invalid' })
+  expect(inspectSkill({ data: 12, name })).toStrictEqual({ error: 'invalid' })
+  expect(inspectSkill({ name, data, agents: ['other'], source: '/secret' })).toStrictEqual({
+    recipe: { name: 'editing', description: 'When writing an outline', body: 'Text' }
+  })
 })

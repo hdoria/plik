@@ -19,6 +19,8 @@ import { isRepeat, ownClick } from '../repeat-click'
 import { cardAt, useBoardFocus } from '../use-board-focus'
 import { PRESS_SLACK, useCardPress } from '../use-card-press'
 import { useRequestFocus } from '../use-request-focus'
+import { useToDoWords } from '../use-to-do-words'
+import type { Change } from '../use-to-do-words'
 import { answerDecision, cancelQuestion, continueRun, getState, isTeam, loadTasks, navigate, openThread, personName, retryRun, sendMessage, stopRun, submitDecisions, toast, useStore, useWholeSteps, type Agent, type Conversation, type State } from '../store'
 import { onPostgres, serves } from '../served'
 import { useAgentsOff } from '../agents-off'
@@ -27,6 +29,7 @@ import { ApprovalCard, QuestionCard, ReplyText, StepsLoading } from './Conversat
 import { ArtifactCard } from './Panel'
 import { ago, AgentAvatar, tokens as tokenWords } from './ui'
 import { BeforeChange } from './BeforeChange'
+import { KeepCaret } from './KeepCaret'
 import { DelegationActions } from './DelegationActions'
 import { DocBoardLine } from './docs/DocBoardLine'
 import { BoardPicker } from './BoardPicker'
@@ -342,33 +345,30 @@ export function BoardPage(): ReactNode {
 
   // ---------- to-dos ----------
   // What is on its way to the server for each to-do. One goes at a time: every save takes the title along, and two sent
-  // together may get there in any order, with the older one staying.
+  // together may get there in any order, with the older one staying. Each is made when its turn comes, with the title the
+  // to-do has by then: the one before may have changed it, and so may another device.
   const sending = useRef(new Map<string, Promise<Task>>())
-  const send = async (task: Partial<Task> & { title: string }): Promise<Task> => {
-    const { id } = task
-    if (id === undefined) {
-      return await saveTaskOnce(task)
-    }
-    const before = sending.current.get(id)
+  const send = async (t: Task, to: Change): Promise<Task> => {
+    const before = sending.current.get(t.id)
     const turn = (async () => {
       if (before) {
         await Promise.allSettled([before])
       }
-      return await saveTaskOnce(task)
+      const kept = await saveTaskOnce(to(latest(t)))
+      saved(kept)
+      return kept
     })()
-    sending.current.set(id, turn)
+    sending.current.set(t.id, turn)
     await Promise.allSettled([turn])
-    if (sending.current.get(id) === turn) {
-      sending.current.delete(id)
+    if (sending.current.get(t.id) === turn) {
+      sending.current.delete(t.id)
     }
     return await turn
   }
-  const save = async (task: Partial<Task> & { title: string }): Promise<Task | undefined> => {
+  const keep = async (ask: () => Promise<Task>): Promise<Task | undefined> => {
     if (!canSave) return undefined
     try {
-      const kept = await send(task)
-      saved(kept)
-      return kept
+      return await ask()
     } catch (e) {
       // Leaving a field saves it, and so does the click that left it: refused twice, it is said once.
       const why = e instanceof Error ? e.message : L('ui.board.couldntSaveTheTask')
@@ -378,6 +378,8 @@ export function BoardPage(): ReactNode {
       return undefined
     }
   }
+  const add = async (task: Partial<Task> & { title: string }): Promise<Task | undefined> => await keep(async () => await saveTaskOnce(task))
+  const save = async (t: Task, to: Change): Promise<Task | undefined> => await keep(async () => await send(t, to))
   // An open to-do keeps what was written in it: it closes, gives way to another card or lets a to-do start once its
   // words are saved, and stays open, with them, when they couldn't be.
   const leaveTask = useRef<Leave | null>(null)
@@ -387,12 +389,12 @@ export function BoardPage(): ReactNode {
   const changes = useRef(new Map<string, Promise<{ kept: Task | undefined; went: boolean }>>())
   // A change is saved with the to-do's title. In the open one it waits for the words written there, and changes nothing
   // when they couldn't be saved. The changes of a to-do go one at a time, so the last is the one that stays.
-  const change = async (t: Task, to: (now: Task) => Partial<Task> & { title: string }): Promise<Task | undefined> => {
+  const change = async (t: Task, to: Change): Promise<Task | undefined> => {
     const before = changes.current.get(t.id)
     const turn = (async () => {
       const last = await before
       const left = leaveTask.current?.id === t.id ? await leftAs(t) : latest(t)
-      const kept = left && (await save(to(left)))
+      const kept = left && (await save(left, to))
       return { kept, went: last?.went !== false && kept !== undefined }
     })()
     changes.current.set(t.id, turn)
@@ -419,7 +421,7 @@ export function BoardPage(): ReactNode {
         return
       }
       const kept = await leftAs(asked)
-      const t = kept && who !== undefined ? await save({ id: kept.id, title: kept.title, agentId: who }) : kept
+      const t = kept && who !== undefined ? await save(kept, ({ id, title }) => ({ id, title, agentId: who })) : kept
       if (!t || !canStart) return
       if (!t.agentId || !agents.has(t.agentId)) {
         if (!candidates(t).length) {
@@ -464,7 +466,7 @@ export function BoardPage(): ReactNode {
       .replace(/\s+/g, ' ')
       .trim()
     if (!title) return false
-    const t = await save({ title: title.charAt(0).toLocaleUpperCase(locale()) + title.slice(1), ...(agentId ? { agentId } : {}) })
+    const t = await add({ title: title.charAt(0).toLocaleUpperCase(locale()) + title.slice(1), ...(agentId ? { agentId } : {}) })
     return !!t
   }
 
@@ -878,13 +880,13 @@ export function BoardPage(): ReactNode {
       </div>
 
       {openC && <CardPanel key={openC.id} c={openC} ctx={ctx} onNav={setOpen} onClose={() => setOpen(null)} onAgain={canSave && canStart && agents.has(openC.agentId) && (convs.get(openC.conversationId)?.kind !== 'channel' || !!convs.get(openC.conversationId)?.members.includes(openC.agentId)) ? async (c) => {
-        const t = await save({ title: c.title, agentId: c.agentId, ...(convs.get(c.conversationId)?.kind === 'channel' ? { conversationId: c.conversationId } : {}) })
+        const t = await add({ title: c.title, agentId: c.agentId, ...(convs.get(c.conversationId)?.kind === 'channel' ? { conversationId: c.conversationId } : {}) })
         if (t) {
           setOpen(null)
           void start(t)
         }
       } : undefined} />}
-      {openTask && <TaskPanel key={openTask.id} t={openTask} team={team} conversations={conversations} leave={leaveTask} canSave={canSave} canStart={canStart} {...(agentsOff === undefined ? {} : { agentsOff })} starting={starting.has(openTask.id)} onClose={() => setOpen(null)} save={save} change={(to) => void change(openTask, to)} onStart={(t) => void start(t)} onRemove={serves('removeTask') ? async (t) => {
+      {openTask && <TaskPanel key={openTask.id} t={openTask} team={team} conversations={conversations} leave={leaveTask} canSave={canSave} canStart={canStart} {...(agentsOff === undefined ? {} : { agentsOff })} starting={starting.has(openTask.id)} onClose={() => setOpen(null)} save={async (to) => await save(openTask, to)} change={(to) => void change(openTask, to)} onStart={(t) => void start(t)} onRemove={serves('removeTask') ? async (t) => {
         setOpen(null)
         await call('removeTask', { id: t.id }).catch((e: unknown) => toast(e instanceof Error && e.message ? e.message : L('ui.board.couldntDeleteTheTask')))
       } : undefined} />}
@@ -1376,15 +1378,14 @@ function CardPanel({ c, ctx, onNav, onClose, onAgain }: { c: BoardCard; ctx: Ctx
 
 // ---------- a to-do, being written ----------
 
-// How the board leaves the open one: `words` saves what was written in it, and answers nothing when it couldn't.
+// How the board leaves the open one: `words` saves what was written in it, and says whether it could.
 interface Leave {
   id: string
-  words: () => Promise<Task | undefined>
+  words: () => Promise<boolean>
 }
 
-function TaskPanel({ t, team, conversations, leave, canSave, canStart, agentsOff, starting, onClose, save, change, onStart, onRemove }: { t: Task; team: Agent[]; conversations: Conversation[]; leave: RefObject<Leave | null>; canSave: boolean; canStart: boolean; agentsOff?: string; starting: boolean; onClose: () => void; save: (t: Partial<Task> & { title: string }) => Promise<Task | undefined>; change: (to: (now: Task) => Partial<Task> & { title: string }) => void; onStart: (t: Task) => void; onRemove?: (t: Task) => void }): ReactNode {
-  const [title, setTitle] = useState(t.title)
-  const [notes, setNotes] = useState(t.notes ?? '')
+function TaskPanel({ t, team, conversations, leave, canSave, canStart, agentsOff, starting, onClose, save, change, onStart, onRemove }: { t: Task; team: Agent[]; conversations: Conversation[]; leave: RefObject<Leave | null>; canSave: boolean; canStart: boolean; agentsOff?: string; starting: boolean; onClose: () => void; save: (to: Change) => Promise<Task | undefined>; change: (to: Change) => void; onStart: (t: Task) => void; onRemove?: (t: Task) => void }): ReactNode {
+  const { leave: words, leaveField, notes, notesRef, title, titleRef, write } = useToDoWords(t, save)
   // As it is, while it starts or when nothing can be saved.
   const fixed = !canSave || starting
   const a = t.agentId ? team.find((x) => x.id === t.agentId) : undefined
@@ -1393,38 +1394,8 @@ function TaskPanel({ t, team, conversations, leave, canSave, canStart, agentsOff
   const lost = !!t.conversationId && !places.some((c) => c.id === t.conversationId)
   const due = t.dueAt ? new Date(t.dueAt) : undefined
   const dueValue = due ? `${due.getFullYear()}-${String(due.getMonth() + 1).padStart(2, '0')}-${String(due.getDate()).padStart(2, '0')}` : ''
-  // The words as last saved, and the save on its way: a blur and a close right after it save them once.
-  const kept = useRef({ title: t.title, notes: t.notes ?? '' })
-  const saving = useRef<{ title: string; notes: string; done: Promise<Task | undefined> } | null>(null)
-  const words = async (): Promise<Task | undefined> => {
-    // An empty title keeps the saved one, or the one on its way.
-    const tt = title.trim() || (saving.current ?? kept.current).title
-    // Words that went back to the saved ones are saved again when others are on their way.
-    if (!saving.current && tt === kept.current.title && notes === kept.current.notes) return t
-    if (!canSave) return undefined
-    if (saving.current && saving.current.title === tt && saving.current.notes === notes) return saving.current.done
-    const done = save({ id: t.id, title: tt, notes }).then((x) => {
-      if (x) {
-        kept.current = { title: tt, notes }
-      }
-      if (saving.current?.done === done) saving.current = null
-      return x
-    })
-    saving.current = { title: tt, notes, done }
-    return done
-  }
-  // How the board leaves this to-do: only with its words saved, also the ones written while others were on their way.
-  const newest = useRef(words)
-  const left = async (): Promise<Task | undefined> => {
-    const saveWords = newest.current
-    const saved = await saveWords()
-    return saved && newest.current !== saveWords ? await left() : saved
-  }
-  useLayoutEffect(() => {
-    newest.current = words
-  })
-  useImperativeHandle(leave, () => ({ id: t.id, words: left }))
-  const close = (): void => void words().then((x) => x && onClose())
+  useImperativeHandle(leave, () => ({ id: t.id, words }))
+  const close = (): void => void words().then((ok) => ok && onClose())
   return (
     <aside className="bd-side" role="dialog" aria-label={t.title}>
       <div className="bd-side-body">
@@ -1436,10 +1407,11 @@ function TaskPanel({ t, team, conversations, leave, canSave, canStart, agentsOff
           <button className="bd-icon-btn" onClick={close} aria-label={L('ui.board.close')}>✕</button>
         </div>
         <div className="bd-form">
-          <input className="title-in" value={title} maxLength={MAX_TASK_TITLE} readOnly={fixed} onChange={(e) => setTitle(e.target.value)} onBlur={() => void words()} aria-label={L('ui.board.title')} />
+          <KeepCaret fields={[titleRef, notesRef]} />
+          <input ref={titleRef} className="title-in" value={title} maxLength={MAX_TASK_TITLE} readOnly={fixed} onChange={(e) => { write('title', e.target.value) }} onBlur={() => void leaveField()} aria-label={L('ui.board.title')} />
           <label>
             {L('ui.board.detailsForTheAgent')}
-            <textarea value={notes} maxLength={MAX_TASK_NOTES} readOnly={fixed} onChange={(e) => setNotes(e.target.value)} onBlur={() => void words()} placeholder={L('ui.board.includeContextCompletion')} />
+            <textarea ref={notesRef} value={notes} maxLength={MAX_TASK_NOTES} readOnly={fixed} onChange={(e) => { write('notes', e.target.value) }} onBlur={() => void leaveField()} placeholder={L('ui.board.includeContextCompletion')} />
           </label>
           <label>
             {L('ui.board.whoDoesIt2')}
@@ -1477,7 +1449,7 @@ function TaskPanel({ t, team, conversations, leave, canSave, canStart, agentsOff
       <div className="bd-side-foot">
         <span className="cost">{agentsOff ?? L('ui.board.createdAgo', { ago: ago(t.createdAt) })}</span>
         {onRemove && <button className="bd-btn quiet danger" onClick={() => onRemove(t)}>{L('ui.board.delete')}</button>}
-        {canStart && <button className="bd-btn ink" disabled={starting} onClick={() => void words().then((x) => x && onStart(x))}>{L('ui.board.start')}</button>}
+        {canStart && <button className="bd-btn ink" disabled={starting} onClick={() => void words().then((ok) => ok && onStart(t))}>{L('ui.board.start')}</button>}
       </div>
     </aside>
   )

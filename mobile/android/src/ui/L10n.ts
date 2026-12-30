@@ -1,4 +1,4 @@
-import { getLocales } from 'expo-localization';
+import { getCalendars, getLocales } from 'expo-localization';
 import catalog from '../generated/strings.json';
 import { L } from '../core/L';
 
@@ -81,6 +81,12 @@ export const L10n = {
     const p = phone();
     if (override == null || override === p.language) return p.tag;
     return override === 'pt' ? 'pt-BR' : 'en-US';
+  },
+
+  /** The phone's clock setting, independent of the language the account uses. */
+  get hour12(): boolean | undefined {
+    const uses24Hours = getCalendars()[0]?.uses24hourClock;
+    return uses24Hours == null ? undefined : !uses24Hours;
   },
 
   /** The app's own language over the phone's: 'pt', 'en', or null to follow the phone again. */

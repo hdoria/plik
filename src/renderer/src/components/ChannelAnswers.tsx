@@ -19,6 +19,7 @@ import {
   mentionsOnly,
   messagesIn,
   repliesOf,
+  reportAdmin,
   useStore,
 } from "../store";
 import type { State } from "../store";
@@ -55,6 +56,20 @@ export const answeringIn = (
   return only && others.length === 0 && !mentionsOnly(s)
     ? { agentId: only.id, answers: "lead" }
     : { answers: "mention" };
+};
+
+// Whether no agent answers there without an @ once this one is taken out. Without its lead a channel goes back to only
+// who is mentioned (setChannelMembers in src/core/postgres/channels.ts). Where the AI chooses, another one may be there
+// that only the owner and administrators are sure to see, so only they are told.
+export const answersAlone = (
+  s: Pick<State, "agents" | "people" | "you">,
+  conv: Channel,
+  agentId: string
+): boolean => {
+  const now = answeringIn(s, conv);
+  return now.answers === "auto"
+    ? reportAdmin(s) && leads(s, conv).every((a) => a.id === agentId)
+    : now.agentId === agentId;
 };
 
 // After the window's other changes. Sent when it isn't the channel's choice yet, even if it is what happens there by

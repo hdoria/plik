@@ -290,11 +290,12 @@ Migration `0105_agent_asks_network.sql` keeps on the reply that it had the inter
 
 While it answers, the agent may write a bash script and get back what it printed. It uses this to add up a spreadsheet, read a document or check something by running it. No one approves a script: unless the person [approved the internet](#ask-for-the-internet), it runs in a place with no network, and nothing leaves it but what the agent reads and the files it attaches to its answer.
 
-- **The files it gets.** Whoever writes the message ticks **Send the files to {name}**, for that message only. The option says what it covers. When every agent the message calls has a computer, that is any kind of file, up to what a message carries: 6 files, 5 MB each, 10 MB in all. They go to `/work`, under their own names. Pictures and PDFs also go to the AI provider itself, under [the rules they already had](postgres-agents.md#files-sent-to-an-agent). Of the others, the provider gets the names and what the script prints. With more than one such agent called, the option also says that only one at a time runs code, and that another answers without it meanwhile. When what they can open changes before the message goes, one of them is archived or taken out of the channel, or another that the message names is restored, the tick goes with it, on the screen and at the moment of sending, and a screen reader says why. Files already in the conversation go there too, once the person [chooses them](postgres-agents.md#a-file-already-in-the-conversation).
-- **When one of those agents has no computer,** it depends on what is attached. With a document, the option says that the agents with a computer get every file there, and the others get pictures, PDFs and [the text of documents](postgres-agents.md#documents-sent-to-an-agent). With only pictures and PDFs to send, nothing goes to a computer. The agents are told what they can't open.
+- **The files it gets.** Whoever writes the message ticks **Send the files to {name}**, for that message only. The option says what it covers. When every agent the message calls has a computer, the computer takes files of any kind except ZIPs shared as text. A message carries up to 6 files of 5 MiB each and 10 MiB in all. With ZIP reading enabled, the archives, pictures and PDFs together must also fit the inline limits of 3 files and 8 MiB. They go to `/work`, under their own names. Pictures and PDFs also go to the AI provider itself, under [the rules they already had](postgres-agents.md#files-sent-to-an-agent). Of the others, the provider gets the names and what the script prints. With more than one such agent called, the option also says that only one at a time runs code, and that another answers without it meanwhile. When what they can open changes before the message goes, one of them is archived or taken out of the channel, or another that the message names is restored, the tick goes with it, on the screen and at the moment of sending, and a screen reader says why. Files already in the conversation go there too, once the person [chooses them](postgres-agents.md#a-file-already-in-the-conversation).
+- **When one of those agents has no computer,** it depends on what is attached. With a document, the option says that the agents with a computer get every file there except ZIPs shared as text, and the others get pictures, PDFs and [the text of documents](postgres-agents.md#documents-sent-to-an-agent). With only pictures and PDFs to send, nothing goes to a computer. The agents are told what they can't open.
 - **How long it lasts.** The computer opens with the first script and ends with the answer. The next script of the same answer finds what the last one left. The next answer starts with an empty one, so to go on with a file, [choose it from the conversation](postgres-agents.md#a-file-already-in-the-conversation) or send it again.
 - **The files it gives back.** With a script, the agent names the files to attach to its answer. The server takes them once the script ends well, and writes them with the message. An answer that never goes out leaves none. When a later script names the same file, the one before is dropped, even if the script fails or the new one can't be taken: the agent hears that it isn't attached, and it isn't. Whoever reads the message opens them, as with [any file an agent makes](postgres-agents.md#files-the-agent-makes), and they go when the conversation is deleted. When they don't all fit in [the room for files](server.md#sending-files-and-retrying-a-message), none goes, and the answer says so.
-- **What can be attached.** Pictures (PNG, JPEG, GIF, WebP), PDFs, text (txt, md, csv, tsv, json, yaml, log) and Office files (docx, xlsx, pptx), when the bytes are what the name says. Web pages, programs and archives are refused under their own names. An Office file goes only when every part it lists, and what each is tied to, is one the server knows. So macros, controls, embedded objects and attached templates are refused, and so is a part it doesn't know. The agent is told why.
+- **ZIPs sent by a person.** With [permission to share ZIP contents](postgres-agents.md#zip-attachments), the server gives the agent a list of names, sizes and readable text. The archive stays off the computer. This permission applies only to incoming files.
+- **What can be attached.** Pictures (PNG, JPEG, GIF, WebP), PDFs, text (txt, md, csv, tsv, json, yaml, log) and Office files (docx, xlsx, pptx), when the bytes are what the name says. Web pages, programs and archives are refused under their own names. An Office file goes only when every part it lists, and what each is tied to, is one the server knows. So macros, controls, embedded objects and attached templates are refused, and so is a part it doesn't know. A file with two parts of the same name is refused too, since each program would open its own. The agent is told why.
 - **What isn't checked.** The server reads those lists, not what is inside. An Office file is an archive too: a part it doesn't list goes with it, and only comes out if someone unpacks it. A spreadsheet made there keeps its formulas and its links to other files and addresses, unlike one the agent writes without a computer. Open it with the care you would give a file from someone else.
 - **What ends it before.** The person stops the answer, the answer runs out of time, the server stops, or [someone may no longer use it](#who-may-use-it).
 - **One source.** An answer that ran a script reads no [connected service](postgres-connectors.md#in-an-answer) and no [web page](postgres-agents.md#reading-a-web-page), and one that read either runs nothing. A script goes with the wiki, documents and skills, never with a search of the person's notes or of earlier threads. An answer that starts over, because a page it had read was edited, forgets what it ran and counts as new. This keeps text from outside from choosing what runs, and what is in a file from going to a service.
@@ -328,7 +329,7 @@ A [restored copy](postgres-restore.md#connecting-the-agents-computer-again) has 
 
 A step is a question with one answer. What goes on by itself, as the screen of [an agent's desktop](adr/0021-area-de-trabalho-dos-agentes.md) does, needs a line that stays open, with bytes both ways. The server asks for one with the step `attach`, and gets a stream.
 
-> Only [the desktop](#the-desktop) has something to have a line to: `screen` and `hands`. A box for code says `missing`.
+> Only [the desktop](#the-desktop) has something to have a line to: `screen`, `hands` and `agent`. A box for code says `missing`.
 
 1. The server gives the link the step, with the environment and the name of what it wants a line to: lowercase letters, digits and hyphens, up to 32.
 2. The link asks the box. When the box says yes, its connection is the line from then on. When it says no, the link answers the step as it does any other.
@@ -358,7 +359,7 @@ A link from an earlier version doesn't know the step. Build the images again fro
 
 `desk-1` holds a screen with a few programs: files, documents, spreadsheets, slides, text, PDF and pictures. A person uses it, and later an agent will too, in turns. The [decision](adr/0021-area-de-trabalho-dos-agentes.md) explains why, and what each part of it still needs.
 
-> No agent uses it yet: only people do, on [the agent's page](#on-the-agents-page).
+> No agent uses it yet: only people do, on [the agent's page](#on-the-agents-page). The box can already [read and act in words](#read-and-used-in-words), and nothing on the server asks it to.
 >
 > **Starting one gives a desktop to every agent an administrator already let use a computer.** There is no separate choice. If the server is behind nginx, [its settings](#connect-it-to-a-server) need the part for `/runner/live` first.
 
@@ -396,6 +397,29 @@ Everything is lost when the environment ends, the folder too, unless the server 
 - **`bring`** puts them back, before anybody has the desktop: whoever asks for it meanwhile waits. What doesn't match its digest, or doesn't fit, ends the environment: nobody gets half of the files.
 
 Only the files and folders of step 3 go in, and the same rule goes over them again when they come back, because the box that packed them may have been taken over. A file keeps the day it was changed, and no other property.
+
+### Read and used in words
+
+An agent sees no picture. The line `agent` gives it what the windows have, in words, and takes what it does with that (`src/runner/desk/agent.ts`). Each request has the turn, and every answer comes with what is there after it.
+
+| Request | What it does |
+| --- | --- |
+| `look` | Nothing: only says what is there |
+| `files` | Says the names, sizes and days of what is in the person's folder, and nothing that is in a file |
+| `open` | A program of the bar, or a file of that folder in the program for its kind |
+| `front` | Puts another window in front |
+| `click`, `scroll` | On an item it was told of |
+| `type`, `key` | Where the keyboard goes. The keys are a closed list, with no letters |
+
+What is there is the window in front, item by item, with the menu that is open over it: what each is, its name, its text and where it is. Of the other windows, the program and the title. It has at most 900 items and 24,000 characters, 4,000 of one text, and says when something is, or may be, missing.
+
+- **The programs say it themselves,** by the interface that readers for blind people use (AT-SPI). Its bus is the screen's: the programs can't end it, take its name or start what came with it. The text of a PDF or a picture isn't there.
+- **Another process reads it,** as the screen's user, which can do nothing to the program that holds the box. It takes at most 2 seconds of a program that doesn't answer, and is ended at 5.
+- **It acts with the person's hands.** Before a click the box reads the window again, takes the pointer there, and asks the screen whose window is under it. If anything isn't as the agent read it, it does nothing and answers `changed`.
+- **Of a password field only the name is said,** and always the same word for what is in it, so its length doesn't leave the box either. It takes no text and no key from an agent there, also when the field is out of view: the answer is `secret`.
+- **It waits for the program,** until it has nothing left to do, up to 1.5 seconds, or 5 when it opens.
+
+The other answers are `focus`, when there is nowhere to type, a menu has the keys, or a part of the window couldn't be read and nothing sure says where they go, `lines`, when the field takes only one, and `missing`, when there is no such file or no program for it.
 
 ### Its files
 
@@ -447,6 +471,8 @@ Taking it is stricter than asking the agent for work, because the desktop may ha
 It closes after 15 minutes with nobody using or watching it, and after 12 hours in any case. The limits are in `src/shared/desks.ts` and `src/runner/protocol.ts`. After the server restarts there is none open, and nothing asked of one from before counts for the next.
 
 The page asks for one picture at a time, at `GET /desk/<agent>/picture`, and the answer waits up to 20 seconds for something to change. However many people watch, the box makes each picture once, and is asked for at most ten a second. One that shows what somebody just did may come sooner, so while a person acts there may be up to twice that. What a person does goes to `POST /desk/<agent>/hands`. A click without an answer is never done again, and what already waited behind one that failed isn't done either: a password would go wherever the keyboard was before that click.
+
+An agent's list of desktop files can be cut short. Opening a supported file checks its name directly in the desktop folder, even if the list left it out. It only opens regular files and refuses links, including links in the path to a file.
 
 ### On the agent's page
 
@@ -534,7 +560,7 @@ Don't change `security_opt` to a seccomp profile that allows more than Docker's 
 RUNNER_PROOF=1 npx vitest run test/runner-docker.test.ts
 ```
 
-`test/runner-desk-docker.test.ts` does it for [the desktop](#the-desktop), in CI on the same two kernels: it opens and saves a document by hand, keeps the files and brings them back, also after the link is stopped and made again, hands the screen over with a program that refuses to close, looks for anything else its user could run, opens a document with a macro, fills the memory and ends the screen in the middle. Who may see it and take it is in `test/postgres-desks.test.ts`, and what becomes of its files in `test/postgres-desk-files.test.ts`, with the database, and the page in `test/postgres-web-desks-ui.test.ts`, in a browser.
+`test/runner-desk-docker.test.ts` does it for [the desktop](#the-desktop), in CI on the same two kernels: it opens and saves a document by hand, keeps the files and brings them back, also after the link is stopped and made again, hands the screen over with a program that refuses to close, looks for anything else its user could run, opens a document with a macro, fills the memory and ends the screen in the middle. It also reads and uses the programs in words, saves with a password in LibreOffice, and holds a program still while it is read. Who may see it and take it is in `test/postgres-desks.test.ts`, and what becomes of its files in `test/postgres-desk-files.test.ts`, with the database, and the page in `test/postgres-web-desks-ui.test.ts`, in a browser.
 
 `test/runner-proxies-docker.test.ts` puts the published link behind Caddy, with the site that [`new-client`](new-client.md) writes, and behind nginx, with the settings [above](#connect-it-to-a-server), over `https`. It sees that a [live line](#live-lines) passes each word at once and 8 MB whole, stays open for 75 seconds with nothing to say and beside others that nobody reads, and gives all that came before an end. It sees too that neither lets a visitor say where they are. It also adds a site to Caddy, has both read their settings again, kills both, and has a new line each time. What answers there is a box made for the proof, not the desktop.
 
@@ -545,6 +571,9 @@ RUNNER_PROOF=1 npx vitest run test/runner-docker.test.ts
 | `src/runner/holder.ts` | Holds any box: how it is opened, whose it is and how it ends |
 | `src/runner/box.ts` | A box for code: runs what the link asks, as another user |
 | `src/runner/desk/` | The desktop: its programs, the screen and the hands, and who has the turn |
+| `src/runner/desk/agent.ts` | What an agent may do there, and what is looked at before |
+| `src/runner/desk/reader.ts`, `tree.ts`, `sight.ts`, `look.ts` | Reads the windows, and what is said of them |
+| `src/runner/desk/bus.ts`, `bus-wire.ts`, `windows.ts` | How the programs and the screen are asked |
 | `src/runner/boxes.ts` | The link's side: `open`, `run`, `put`, `get`, `out`, `attach`, `pass`, `keep`, `bring`, `close` |
 | `src/runner/serve.ts` | The link's side with the server |
 | `src/runner/store.ts`, `keeper.ts` | The desktops' files on the runner's disk, and when they are kept |
@@ -581,4 +610,4 @@ On the server:
 | `src/core/postgres/runner-internet.ts` | Whether the internet of a runner is out, and who hears of it |
 | `src/core/postgres/computer-use.ts` | The computer of one answer: when it opens, what the model is told, when it closes |
 
-`test/runner-way-out.test.ts` has the two sides of the network with sites of the machine itself, and `test/runner-outs.test.ts` a way out that keeps to no rule, and what ends it. `test/runner-ending.test.ts` has how it tells what is left. `test/runner-line.test.ts` has the real link and the server's door talk to each other, `test/runner-files.test.ts` keeps the files of a desktop, and `test/runner-live.test.ts` has the live lines. `test/postgres-computers.test.ts` adds the database, and `test/postgres-computer-use.test.ts` an agent that answers.
+`test/runner-way-out.test.ts` has the two sides of the network with sites of the machine itself, and `test/runner-outs.test.ts` a way out that keeps to no rule, and what ends it. `test/runner-ending.test.ts` has how it tells what is left. `test/runner-line.test.ts` has the real link and the server's door talk to each other, `test/runner-files.test.ts` keeps the files of a desktop, `test/desk-look.test.ts` and `test/desk-agent.test.ts` have what an agent is told of one and what it may do, and `test/runner-live.test.ts` has the live lines. `test/postgres-computers.test.ts` adds the database, and `test/postgres-computer-use.test.ts` an agent that answers.

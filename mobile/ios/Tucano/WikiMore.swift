@@ -26,7 +26,7 @@ struct WikiAddSheet: View {
                 if let error { Text(error).foregroundStyle(Theme.danger) }
             }
             .scrollContentBackground(.hidden).background(Theme.bg)
-            .navigationTitle(kind == .note ? "Nota pra wiki" : "Link pra wiki").navigationBarTitleDisplayMode(.inline)
+            .sheetTitle(kind == .note ? String(localized: "Nota pra wiki") : String(localized: "Link pra wiki"))
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancelar") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
@@ -80,8 +80,14 @@ struct WikiSourcesScreen: View {
         .task(id: "\(store.wikiRevision)\(store.phase == .live)") { guard store.phase == .live else { return }; sources = ((try? await store.request(.wikiSources, as: [WikiSource].self)) ?? []).sorted { ($0.addedAt ?? 0) > ($1.addedAt ?? 0) } }
         .sheet(isPresented: Binding(get: { reading != nil }, set: { if !$0 { reading = nil } })) {
             NavigationStack {
-                ScrollView { MarkdownView(text: reading?.text ?? "", style: .body).padding(20) }.background(Theme.bg)
-                    .navigationTitle(reading?.title ?? "").navigationBarTitleDisplayMode(.inline)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        WholeTitle()
+                        MarkdownView(text: reading?.text ?? "", style: .body)
+                    }.padding(20).frame(maxWidth: .infinity, alignment: .leading)
+                }
+                    .background(Theme.bg)
+                    .formTitle(reading?.title ?? "")
                     .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fechar") { reading = nil } } }
             }
         }
@@ -243,7 +249,7 @@ struct WikiHistoryScreen: View {
     }
 
     private func by(_ who: String?) -> String {
-        switch who { case "me": String(localized: "Você"); case "outside": String(localized: "Em outro app"); case "auto": String(localized: "O curador"); case let id?: store.agent(id)?.name ?? String(localized: "Um agente"); default: "" }
+        switch who { case "me": String(localized: "Você"); case "outside": String(localized: "Em outro app"); case "auto": String(localized: "O curador"); case "review": String(localized: "A revisão"); case "import": String(localized: "Veio do Obsidian"); case let id? where store.person(id) != nil: store.name(ofPerson: id); case let id?: store.agent(id)?.name ?? String(localized: "Um agente"); default: "" }
     }
 }
 
@@ -263,9 +269,9 @@ struct WikiVersionSheet: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView { MarkdownView(text: version.after ?? String(localized: "(apagada)"), style: .body).padding(20) }.background(Theme.bg)
+            ScrollView { MarkdownView(text: version.after ?? String(localized: "(apagada)"), style: .body).padding(20).frame(maxWidth: .infinity, alignment: .leading) }.background(Theme.bg)
                 .safeAreaInset(edge: .top) { if let error { Text(error).font(.footnote).foregroundStyle(Theme.danger).padding(8).frame(maxWidth: .infinity).background(Theme.bg) } }
-                .navigationTitle(When.ago(version.at)).navigationBarTitleDisplayMode(.inline)
+                .sheetTitle(When.ago(version.at))
                 .toolbar {
                     if version.after != nil {
                         ToolbarItem(placement: .confirmationAction) {

@@ -110,6 +110,7 @@ export interface PhoneMessage {
   /** A routine's request whose run found nothing new. */
   noNews: boolean;
   text: string;
+  threadArchivedAt: number | null;
   /** The first message of its thread, for a reply. */
   threadId: string | null;
 }
@@ -326,6 +327,9 @@ export interface PhoneStore {
   /** Why no agent answers now: what the routines, the arrival and the @ say. */
   agentsOff: "paused" | "service" | null;
   allowComputer: (agentId: string, allowed: boolean) => Promise<boolean>;
+  archiveThread: (root: PhoneMessage, archived: boolean) => Promise<void>;
+  openHit: (conversationId: string, id: string) => Promise<void>;
+  readonly route: unknown;
   arrival: { agentIds: string[]; byId: string | null } | null;
   /** The questions in Today that wait for this person. */
   asked: PhoneQuestion[];

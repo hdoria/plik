@@ -1,6 +1,7 @@
 {
   "sourceLanguage": "pt-BR",
   "strings": {
+    "A IA lê as mensagens deste canal para propor mudanças na wiki.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "AI reads messages in this channel to suggest wiki changes."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "A IA lê as mensagens deste canal para propor mudanças na wiki."}}}},
     "%@ aceitou a chave.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "%@ accepted the key."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "%@ aceitou a chave."}}}},
     "%@ de %@": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "%2$@'s %1$@"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "%@ de %@"}}}},
     "A %@ não deu um código para entrar. Tente de novo em alguns minutos. Se continuar, o servidor pode não estar alcançando a %@.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "%@ didn't give a code to sign in with. Try again in a few minutes. If it goes on, the server may not be reaching %@."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "A %@ não deu um código para entrar. Tente de novo em alguns minutos. Se continuar, o servidor pode não estar alcançando a %@."}}}},
@@ -78,6 +79,10 @@
     "Não deu para saber se a skill foi salva. Salve de novo: antes de enviar, o app confere o que ficou no servidor.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "There was no way to tell whether the skill was saved. Save again: before sending, the app checks what the server has."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Não deu para saber se a skill foi salva. Salve de novo: antes de enviar, o app confere o que ficou no servidor."}}}},
     "Não deu para saber se a versão voltou. Confira a página antes de tentar de novo.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "There was no way to tell whether the version came back. Check the page before trying again."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Não deu para saber se a versão voltou. Confira a página antes de tentar de novo."}}}},
     "Não deu para saber se deu certo. Confira a lista antes de tentar de novo.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "There was no way to tell whether it worked. Check the list before trying again."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Não deu para saber se deu certo. Confira a lista antes de tentar de novo."}}}},
+    "Arquivar thread": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Archive thread"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Arquivar thread"}}}},
+    "Desarquivar thread": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Unarchive thread"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Desarquivar thread"}}}},
+    "Thread arquivada": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Archived thread"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Thread arquivada"}}}},
+    "Não deu para confirmar a alteração na thread.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Could not confirm the change to the thread."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Não deu para confirmar a alteração na thread."}}}},
     "Não deu para saber se deu certo. Confira antes de tentar de novo.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "There was no way to tell whether it worked. Check before trying again."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Não deu para saber se deu certo. Confira antes de tentar de novo."}}}},
     "Não deu para saber se deu certo. Veja como está o conector antes de tentar de novo.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "There was no way to tell whether it worked. Look at the connector before trying again."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Não deu para saber se deu certo. Veja como está o conector antes de tentar de novo."}}}},
     "Não deu para saber se o perfil foi salvo. Confira antes de tentar de novo.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "There was no way to tell whether your profile was saved. Check before trying again."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Não deu para saber se o perfil foi salvo. Confira antes de tentar de novo."}}}},
@@ -555,6 +560,22 @@
     "Abrir a página de entrada": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Open the sign-in page"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Abrir a página de entrada"}}}},
     "Agentes com acesso: %lld": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Agents with access: %lld"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Agentes com acesso: %lld"}}}},
     "Aguardando conferência": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Waiting for a check"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Aguardando conferência"}}}},
+    "A revisão": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The review"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A revisão"
+          }
+        }
+      }
+    },
     "a wiki": {
       "localizations": {
         "en": {
@@ -1366,6 +1387,11 @@
     "As imagens e os PDFs enviados ao agente somam no máximo %lld MB.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "The pictures and PDFs sent to the agent add up to at most %lld MB."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "As imagens e os PDFs enviados ao agente somam no máximo %lld MB."}}}},
     "Até %lld imagens e PDFs por mensagem vão para o agente.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Up to %lld pictures and PDFs per message go to the agent."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Até %lld imagens e PDFs por mensagem vão para o agente."}}}},
     "Cada imagem ou PDF enviado ao agente pode ter até %lld MB.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Each picture or PDF sent to the agent can have up to %lld MB."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Cada imagem ou PDF enviado ao agente pode ter até %lld MB."}}}},
+    "Só com esta mensagem, o serviço de IA recebe os nomes, os tamanhos e o conteúdo em texto dos arquivos legíveis do ZIP. O ZIP fica fora do computador do agente.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "With this message only, the AI service receives names, sizes and the text of readable files in the ZIP. The ZIP stays off the agent’s computer."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Só com esta mensagem, o serviço de IA recebe os nomes, os tamanhos e o conteúdo em texto dos arquivos legíveis do ZIP. O ZIP fica fora do computador do agente."}}}},
+    "Os demais anexos vão para o computador do agente. O serviço de IA também recebe as imagens, os PDFs e o que o agente ler nesses arquivos.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "The other attachments go to the agent’s computer. The AI service also receives pictures, PDFs and what the agent reads in those files."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Os demais anexos vão para o computador do agente. O serviço de IA também recebe as imagens, os PDFs e o que o agente ler nesses arquivos."}}}},
+    "O serviço de IA também recebe as imagens e os PDFs anexados.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "The AI service also receives the attached pictures and PDFs."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "O serviço de IA também recebe as imagens e os PDFs anexados."}}}},
+    "Enviar imagens, PDFs e o conteúdo dos ZIPs para %@": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Send pictures, PDFs and ZIP contents to %@"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Enviar imagens, PDFs e o conteúdo dos ZIPs para %@"}}}},
+    "Com ZIP, envie até %lld arquivos de no máximo %lld MB cada e %lld MB no total.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "With a ZIP, send up to %lld files of up to %lld MB each and %lld MB in total."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Com ZIP, envie até %lld arquivos de no máximo %lld MB cada e %lld MB no total."}}}},
     "Enviar imagens e PDFs para %@": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Send pictures and PDFs to %@"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Enviar imagens e PDFs para %@"}}}},
     "Enviar os arquivos para %@": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Send the files to %@"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Enviar os arquivos para %@"}}}},
     "Vão para o computador do agente só com esta mensagem. O serviço de IA recebe as imagens, os PDFs e o que o agente ler nos outros arquivos.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "They go to the agent's computer with this message only. The AI service gets the pictures and PDFs, and what the agent reads in the other files."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Vão para o computador do agente só com esta mensagem. O serviço de IA recebe as imagens, os PDFs e o que o agente ler nos outros arquivos."}}}},
@@ -13658,6 +13684,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Valem em todos os seus aparelhos e na página. O Preto OLED é só deste aparelho."
+          }
+        }
+      }
+    },
+    "Veio do Obsidian": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Came from Obsidian"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Veio do Obsidian"
           }
         }
       }

@@ -30,6 +30,8 @@ import {
 import { isScreen } from "../src/core/runners/desk-screen";
 import { ACT_LIMITS } from "../src/runner/desk/act-limits.ts";
 import { LETTERS } from "../src/runner/desk/letters.ts";
+import { HIDDEN, lookOf } from "../src/runner/desk/look.ts";
+import type { Item, Kind, Look } from "../src/runner/desk/look.ts";
 import { PASSING } from "../src/runner/desk/passing.ts";
 import { SIZE } from "../src/runner/desk/picture.ts";
 import {
@@ -245,6 +247,7 @@ const does = {
     }
   },
   pass: async ({ fresh, turn }) => { await box.pass(env, turn, fresh); },
+  agent: async (what) => await asked("agent", what),
   hands: async (what) => await asked("hands", what),
   screen: async (what) => await asked("screen", what),
   // As the link does, but in its memory.
@@ -301,12 +304,91 @@ for await (const said of createInterface({ input: process.stdin })) {
   console.log(JSON.stringify({ ...answer, took: Date.now() - from }));
 }`;
 
+// One of the desktop's programs that goes by the name of the text editor on the
+// bus, and answers whatever it is asked with more than the reader takes. It says
+// what it heard of its try to start programs as the screen's user, and ends.
+const TOO_MUCH = `(async () => {
+  const { sizeOf } = await import("/opt/runner/desk/bus-wire.ts");
+  const gap = (of, to) => Buffer.alloc((to - (of.length % to)) % to);
+  const four = (v) => { const all = Buffer.alloc(4); all.writeUInt32LE(v); return all; };
+  const text = (v) => Buffer.concat([four(v.length), Buffer.from(v + "\\0")]);
+  const types = (v) => Buffer.from([v.length, ...Buffer.from(v), 0]);
+  let serial = 0;
+  const says = (type, fields, body) => {
+    let all = Buffer.concat([Buffer.from(["l".charCodeAt(0), type, 0, 1]),
+      four(body.length), four((serial += 1)), four(0)]);
+    for (const [code, of, v] of fields) {
+      all = Buffer.concat([all, gap(all, 8), Buffer.from([code]), types(of), v]);
+    }
+    all.writeUInt32LE(all.length - 16, 12);
+    link.write(Buffer.concat([all, gap(all, 8), body]));
+    return serial;
+  };
+  const asks = (to, path, of, member, words, body) => says(1, [
+    [1, "o", text(path)], [2, "s", text(of)], [3, "s", text(member)],
+    [6, "s", text(to)], ...(words ? [[8, "g", types(words)]] : []),
+  ], body);
+  const BUS = ["org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus"];
+  const ROOT = "/org/a11y/atspi/accessible/root";
+  process.title = "mousepad";
+  const link = require("node:net").connect({ path: "\\0popos-windows" });
+  link.write("\\0AUTH EXTERNAL " + Buffer.from(String(process.getuid())).toString("hex")
+    + "\\r\\nBEGIN\\r\\n");
+  asks(...BUS, "Hello", "", Buffer.alloc(0));
+  let had = Buffer.alloc(0), isIn = false, own, starts, embeds;
+  link.on("data", (part) => {
+    had = Buffer.concat([had, part]);
+    if (!isIn) { had = had.subarray(had.indexOf("\\r\\n") + 2); isIn = true; }
+    for (let size; (size = sizeOf(had)) !== undefined && had.length >= size; had = had.subarray(size)) {
+      const said = had.toString("latin1", 0, size);
+      const names = said.match(/:1\\.\\d+/g) ?? [];
+      if (had[1] === 1) {
+        says(2, [[5, "u", four(had.readUInt32LE(8))],
+          [6, "s", text(names.find((one) => one !== own))], [8, "g", types("s")]],
+          text("x".repeat(600_000)));
+      } else if (own === undefined) {
+        own = names[0];
+        const pair = Buffer.concat([text("A"), Buffer.alloc(2), text("b")]);
+        starts = asks(...BUS, "UpdateActivationEnvironment", "a{ss}",
+          Buffer.concat([four(pair.length), four(0), pair]));
+        const at = text(own);
+        embeds = asks("org.a11y.atspi.Registry", ROOT, "org.a11y.atspi.Socket", "Embed", "(so)",
+          Buffer.concat([at, gap(at, 4), text(ROOT)]));
+      } else if (said.includes("AccessDenied")) {
+        console.log("refused");
+      } else if (had[1] === 2) {
+        console.log("in");
+      }
+    }
+  });
+})();`;
+
 interface Answer {
+  // Of an agent's, whose look or files are in place of a picture.
+  did: unknown;
   error: unknown;
   jpeg: Buffer;
   seq: number;
   took: number;
 }
+
+const NONE: Look = { front: undefined, items: [], whole: false, windows: [] };
+const LOOK = { do: "look" };
+const itemIn = (look: Look, kind: Kind, name: RegExp | string): Item => {
+  const found = look.items.find(
+    (one) =>
+      one.kind === kind &&
+      (typeof name === "string" ? one.name === name : name.test(one.name))
+  );
+  if (found === undefined) {
+    throw new Error(
+      `No ${kind} ${String(name)} in ${JSON.stringify(look.items.map((one) => [one.kind, one.name]))}`
+    );
+  }
+  return found;
+};
+const focused = ({ items }: Look): Item | undefined =>
+  items.find(({ is }) => is.includes("focused") && is.includes("writable"));
 
 class Link {
   private readonly child: ChildProcessByStdio<Writable, Readable, null>;
@@ -329,13 +411,51 @@ class Link {
     if (!isRecord(said)) {
       throw new Error("No answer");
     }
-    const { error, jpeg } = said;
+    const { did, error, jpeg } = said;
     return {
+      did,
       error,
       jpeg: Buffer.from(typeof jpeg === "string" ? jpeg : "", "base64"),
       seq: Number(said.seq),
       took: Number(said.took),
     };
+  }
+
+  // What an agent does, with what is there after it.
+  async agent(
+    turn: number,
+    what: Record<string, unknown>
+  ): Promise<{ did: unknown; error: unknown; look: Look; took: number }> {
+    const { did, error, jpeg, took } = await this.ask("agent", {
+      turn,
+      ...what,
+    });
+    const inside: unknown = JSON.parse(jpeg.toString() || "{}");
+    const look = lookOf(isRecord(inside) ? inside.look : undefined) ?? NONE;
+    return { did, error, look, took };
+  }
+
+  // Of one that has to be done: what is there after it.
+  async sees(
+    turn: number,
+    what: Record<string, unknown> = LOOK
+  ): Promise<Look> {
+    const { did, error, look } = await this.agent(turn, what);
+    if (did !== "yes") {
+      throw new Error(`The agent heard: ${JSON.stringify(did ?? error)}`);
+    }
+    return look;
+  }
+
+  // On what was read, as an agent does.
+  async clicks(
+    turn: number,
+    look: Look,
+    kind: Kind,
+    name: RegExp | string
+  ): Promise<Look> {
+    const item = itemIn(look, kind, name);
+    return await this.sees(turn, { do: "click", item, window: look.front });
   }
 
   // An act that has to be done.
@@ -1107,6 +1227,251 @@ describe.runIf(process.env.RUNNER_PROOF === "1")("an agent's desktop", () => {
     await link.does({ do: "click", times: 2, turn: 1, x: 0.162, y: 0.15 });
     await shows("mousepad", "pcmanfm");
     expect(windows()).not.toContain("qpdfview");
+  }, 120_000);
+
+  // ---------- in words, for an agent ----------
+
+  it("opens a file beyond the list and refuses missing files and links", async () => {
+    await opened();
+    await link.ask("pass", { fresh: true, turn: 1 });
+    asUser(`
+      for (let n = 0; n < 500; n++) fs.writeFileSync("${FILES}/a" + n + ".txt", "");
+      fs.mkdirSync("${FILES}/notes");
+      fs.writeFileSync("${FILES}/notes/z.txt", "Beyond the list");
+      fs.symlinkSync("notes", "${FILES}/alias");
+      fs.symlinkSync("notes/z.txt", "${FILES}/alias.txt");
+    `);
+    const { did, error, jpeg } = await link.ask("agent", {
+      do: "files",
+      turn: 1,
+    });
+    expect({ did, error }).toStrictEqual({ did: "yes", error: undefined });
+    expect(JSON.parse(jpeg.toString())).toMatchObject({
+      files: { whole: false },
+    });
+    for (const name of ["notes/missing.txt", "alias/z.txt", "alias.txt"]) {
+      // oxlint-disable-next-line no-await-in-loop -- one request on the line at a time
+      await expect(
+        link.agent(1, { do: "open", file: name })
+      ).resolves.toMatchObject({ did: "missing" });
+    }
+    const looked = await link.sees(1, { do: "open", file: "notes/z.txt" });
+    expect(focused(looked)?.text).toBe("Beyond the list");
+  });
+
+  it("says what its windows have, and does what is asked of what it said", async () => {
+    await opened();
+    await link.ask("pass", { fresh: true, turn: 1 });
+    write("nota.txt", "Olá");
+    await expect(link.sees(1)).resolves.toStrictEqual({
+      front: undefined,
+      items: [],
+      whole: true,
+      windows: [],
+    });
+    const { jpeg } = await link.ask("agent", { do: "files", turn: 1 });
+    expect(JSON.parse(jpeg.toString())).toMatchObject({
+      files: {
+        files: [{ isFolder: false, name: "nota.txt", size: 4 }],
+        whole: true,
+      },
+    });
+
+    const first = await link.sees(1, { do: "open", file: "nota.txt" });
+    expect(first).toMatchObject({ front: { program: "text" }, whole: true });
+    expect(focused(first)?.text).toBe("Olá");
+    const window = first.front;
+    const end = await link.agent(1, { do: "key", key: "ctrl+end", window });
+    expect(end.did).toBe("yes");
+    // It is over when the program is, and not after all the time there is.
+    expect(end.took).toBeLessThan(1500);
+    const typed = await link.sees(1, { do: "type", text: " mundo", window });
+    expect(focused(typed)?.text).toBe("Olá mundo");
+
+    // Its title says now that it wasn't saved: what was read isn't there.
+    const save = { do: "key", key: "ctrl+s" };
+    const old = await link.agent(1, { ...save, window });
+    expect(old.did).toBe("changed");
+    const menu = await link.clicks(1, typed, "menu", "File");
+    const saved = await link.clicks(1, menu, "menu item", /^Save$/u);
+    expect(contents("nota.txt")).toBe("Olá mundo");
+
+    // A menu left open has the letters, also with another program in front.
+    const item = focused(saved);
+    const right = { button: "right", do: "click", item, window: saved.front };
+    await link.sees(1, right);
+    const both = await link.sees(1, { do: "open", program: "files" });
+    expect(both.front?.program).toBe("files");
+    expect(itemIn(both, "menu item", "Undo").over).toBeTruthy();
+    await link.sees(1, { do: "key", key: "escape", window: both.front });
+    const back = await link.sees(1, { do: "front", window: saved.front });
+    expect(back.items.some(({ over }) => over)).toBeFalsy();
+    expect(focused(back)?.text).toBe("Olá mundo");
+
+    // Taken over, and then empty.
+    await link.ask("pass", { fresh: false, turn: 2 });
+    const over = await link.agent(1, { ...save, window: back.front });
+    expect(over).toMatchObject({ did: undefined, error: "turn" });
+    await expect(link.sees(2)).resolves.toMatchObject({ front: back.front });
+    await link.ask("pass", { fresh: true, turn: 3 });
+    await expect(link.sees(3)).resolves.toMatchObject({ front: undefined });
+  }, 120_000);
+
+  it("clicks where things really are in Writer, and says no password", async () => {
+    await opened();
+    await link.ask("pass", { fresh: true, turn: 1 });
+    const page = await link.sees(1, { do: "open", program: "documents" });
+    const window = page.front;
+    const typed = await link.sees(1, { do: "type", text: "One\nTwo", window });
+    expect(
+      typed.items
+        .filter(({ kind }) => kind === "paragraph")
+        .map(({ text }) => text)
+    ).toStrictEqual(["One", "Two"]);
+    const bold = await link.clicks(1, typed, "toggle", "Bold");
+    expect(itemIn(bold, "toggle", "Bold").is).toContain("on");
+    const list = await link.clicks(1, bold, "combo box", "Paragraph style");
+    const title = await link.clicks(1, list, "cell", "Title");
+    expect(itemIn(title, "field", "Paragraph style").text).toBe("Title");
+
+    const saving = await link.sees(1, { do: "key", key: "ctrl+s", window });
+    const { front: dialog } = saving;
+    // The name, which is selected, takes one line.
+    const lines = { do: "type", text: "a\nb", window: dialog };
+    await expect(link.agent(1, lines)).resolves.toMatchObject({ did: "lines" });
+    const asks = await link.clicks(
+      1,
+      saving,
+      "check box",
+      "Save with password"
+    );
+    const secret = await link.clicks(1, asks, "button", "Save");
+    const field = itemIn(secret, "password", "Enter password to open");
+    expect(field).toMatchObject({ text: HIDDEN });
+    expect(field.is).toContain("focused");
+    // A person writes it, and the agent hears the same as before.
+    await link.types(1, "segredo");
+    await settles();
+    const after = await link.sees(1);
+    expect(itemIn(after, "password", field.name)).toStrictEqual(field);
+    expect(JSON.stringify(after)).not.toMatch(/segredo|[•●*]{2}|\b7\b/u);
+    expect(after.items.some(({ name }) => /show/iu.test(name))).toBeFalsy();
+    for (const what of [
+      { do: "type", text: "x" },
+      { do: "key", key: "backspace" },
+      { do: "key", key: "ctrl+v" },
+    ]) {
+      // oxlint-disable-next-line no-await-in-loop -- one after the other
+      const no = await link.agent(1, { ...what, window: after.front });
+      expect(no.did).toBe("secret");
+    }
+  }, 120_000);
+
+  it("is read in time also while a program stands still", async () => {
+    await opened();
+    await link.ask("pass", { fresh: true, turn: 1 });
+    write("nota.txt", "Olá");
+    const { front: window } = await link.sees(1, {
+      do: "open",
+      file: "nota.txt",
+    });
+    holds(9000);
+    const held = await link.agent(1, LOOK);
+    expect(held.look).toStrictEqual({
+      front: window,
+      items: [],
+      whole: false,
+      windows: [],
+    });
+    expect(held.took).toBeLessThan(PASSING.eyesMs);
+    const typed = await link.agent(1, { do: "type", text: "x", window });
+    expect(typed.did).toBe("focus");
+    await vi.waitFor(async () => {
+      const look = await link.sees(1);
+      expect(focused(look)?.text).toBe("Olá");
+    }, 20_000);
+  }, 60_000);
+
+  it("says that a part is missing when a program breaks the reading, and reads again", async () => {
+    await opened();
+    await link.ask("pass", { fresh: true, turn: 1 });
+    const { front: window } = await link.sees(1, {
+      do: "open",
+      program: "text",
+    });
+    const program = `const child = require("node:child_process").spawn(
+      process.execPath, ["-e", ${JSON.stringify(TOO_MUCH)}],
+      { detached: true, stdio: ["ignore", "pipe", "ignore"] });
+    let said = "";
+    child.stdout.on("data", (part) => {
+      said += part;
+      if (said.split("\\n").length > 2) { console.log(child.pid + " " + said.trim().split("\\n")); process.exit(); }
+    });`;
+    const [pid, said] = asUser(program).trim().split(" ");
+    // Nor can it say what the screen's user starts programs with.
+    expect(said).toBe("refused,in");
+    for (const what of [
+      { do: "key", key: "enter", window },
+      { do: "type", text: "x", window },
+    ]) {
+      // oxlint-disable-next-line no-await-in-loop -- one after the other
+      const { did, look } = await link.agent(1, what);
+      expect({ did, whole: look.whole }).toStrictEqual({
+        did: "focus",
+        whole: false,
+      });
+    }
+    asUser(`process.kill(${pid}, "SIGKILL")`);
+    await vi.waitFor(async () => {
+      const look = await link.sees(1);
+      expect(look.whole).toBeTruthy();
+      expect(focused(look)?.text).toBe("");
+    }, 5000);
+  }, 60_000);
+
+  it("lets no program of the desktop's end the bus, or pass for its list", async () => {
+    await opened();
+    await link.ask("pass", { fresh: true, turn: 1 });
+    await link.sees(1, { do: "open", program: "text" });
+    const own: unknown = JSON.parse(
+      asUser(`(async () => {
+        const { Bus, ITSELF } = await import("/opt/runner/desk/bus.ts");
+        const bus = await Bus.open();
+        const said = {};
+        for (const name of ["org.a11y.atspi.Registry", "org.example.Mine"]) {
+          // Also in the place of who has it.
+          said[name] = await bus.ask({ ...ITSELF, member: "RequestName",
+            words: [["s", name], ["u", 6]] }).catch((error) => error.message);
+        }
+        const kill = (of) => { try {
+          process.kill(fs.readdirSync("/proc").find((pid) => { try {
+            return fs.readFileSync("/proc/" + pid + "/comm", "utf8").startsWith(of);
+          } catch {} })); } catch (error) { return error.code; } };
+        said.kills = ["dbus-daemon", "at-spi2-registr"].map(kill);
+        bus.end();
+        console.log(JSON.stringify(said));
+      })();`)
+    );
+    expect(own).toStrictEqual({
+      kills: ["EPERM", "EPERM"],
+      "org.a11y.atspi.Registry": "Refused",
+      "org.example.Mine": "Refused",
+    });
+    await expect(link.sees(1)).resolves.toMatchObject({
+      front: { program: "text" },
+    });
+    // Of all that came with it, that user runs nothing.
+    const came = must([
+      "exec",
+      DESK,
+      "sh",
+      "-c",
+      'dpkg -L at-spi2-core dbus-daemon | while read -r f; do [ -f "$f" ] && [ -x "$f" ] && echo "$f"; done; true',
+    ]).split("\n");
+    expect(came).toContain("/usr/libexec/at-spi-bus-launcher");
+    const runs = asUser(`console.log(JSON.stringify(${JSON.stringify(came)}
+      .filter((one) => { try { fs.accessSync(one, fs.constants.X_OK); return true; } catch { return false; } })))`);
+    expect(JSON.parse(runs)).toStrictEqual([]);
   }, 120_000);
 
   it("runs nothing that isn't on its list, wherever it comes from", async () => {

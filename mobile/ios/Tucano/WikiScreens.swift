@@ -221,7 +221,7 @@ struct WikiPageScreen: View {
                         .card()
                     }
                 }
-                .padding(20)
+                .padding(20).frame(maxWidth: .infinity, alignment: .leading)
             } else if missing {
                 ContentUnavailableView("Essa página ainda não existe", systemImage: "doc.questionmark", description: Text("Ela é citada, mas ninguém escreveu ainda."))
             } else if let failed {
@@ -231,7 +231,7 @@ struct WikiPageScreen: View {
                     Button("Tentar de novo") { Task { await load() } }.buttonStyle(.borderedProminent).tint(Theme.accent)
                 }
             } else {
-                ProgressView().padding(.top, 80)
+                ProgressView().frame(maxWidth: .infinity).padding(.top, 80)
             }
         }
         .background(Theme.bg)
