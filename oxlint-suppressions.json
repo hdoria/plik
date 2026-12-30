@@ -66138,7 +66138,7 @@
       "count": 1
     },
     "no-promise-executor-return": {
-      "count": 4
+      "count": 3
     },
     "no-sequences": {
       "count": 14
@@ -66153,7 +66153,7 @@
       "count": 1
     },
     "promise/param-names": {
-      "count": 5
+      "count": 4
     },
     "require-unicode-regexp": {
       "count": 4
@@ -66186,7 +66186,7 @@
       "count": 2
     },
     "typescript/strict-void-return": {
-      "count": 4
+      "count": 3
     },
     "unicorn/consistent-function-scoping": {
       "count": 3
