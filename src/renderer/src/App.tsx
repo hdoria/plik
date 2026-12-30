@@ -36,6 +36,7 @@ import { AgentCardLayer } from './components/AgentCard'
 import { LooksWindow } from './components/Looks'
 import { WhatsNew } from './components/Update'
 import { UsageInvite } from './components/UsageSetting'
+import { leaveOnReturn } from './call-room'
 import { startUsage } from './usage'
 import { CoreDown, Toasts } from './components/Toast'
 import { BOOT_SLOW_MS, bootScreen } from '../../shared/boot-screen'
@@ -108,6 +109,7 @@ export function App(): ReactNode {
   const leve = useStore(isLeve)
   const layout = useLayout(!!view && !intro && !leve, mac)
   useEffect(startUsage, [])
+  useEffect(leaveOnReturn, [])
   useEffect(() => { layout.hide() }, [view])
   // Save once per tab, even if the person moved to another screen before the reload.
   useEffect(() => {

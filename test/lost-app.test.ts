@@ -603,7 +603,14 @@ describe("the message", () => {
 // the page was loaded by a reload (takeKept in src/renderer/src/call-room.ts).
 // To the browser, each load that the page does by itself is one.
 describe("the call that the tab was in", () => {
-  const CALL = "tucano.inCall";
+  // Where the app keeps it, in its own words.
+  const [, CALL = ""] =
+    /^const KEPT = "(?<key>[^"]+)";$/mu.exec(
+      readFileSync(
+        path.join(import.meta.dirname, "../src/renderer/src/call-room.ts"),
+        "utf-8"
+      )
+    ) ?? [];
   const DRAFTS = "tucano-drafts";
 
   // The page opens after the network lost one of its files so many times.
