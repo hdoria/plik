@@ -196,12 +196,16 @@ describe.skipIf(!ready)("coming back to a conversation on a server", () => {
     async () => {
       const ana = await idOf("SELECT id FROM people WHERE role = 'owner'");
       const page = await newPage(mine);
-      const asked: string[] = [];
+      const asked: { through: string; cursor: string | undefined }[] = [];
       page.on("request", (request) => {
         if (new URL(request.url()).pathname === "/rpc") {
           const body = request.postData() ?? "";
           const through = /"through":"(?<id>[^"]+)"/u.exec(body)?.groups?.id;
-          asked.push(...(through === undefined ? [] : [through]));
+          if (through !== undefined) {
+            const cursor = /"cursor":"(?<value>[^"]*)"/u.exec(body)?.groups
+              ?.value;
+            asked.push({ through, cursor });
+          }
         }
       });
       await firstNavigation(
@@ -220,7 +224,12 @@ describe.skipIf(!ready)("coming back to a conversation on a server", () => {
       await expect
         .poll(async () => await where(page))
         .toMatchObject({ offset: -10, row: "said-60" });
-      expect(asked).toStrictEqual(["said-60"]);
+      // One jump spans two parts. A second jump would start with an empty cursor again.
+      const start = { through: "said-60", cursor: "" };
+      expect(asked).toHaveLength(2);
+      expect(asked[0]).toStrictEqual(start);
+      expect(asked[1]?.through).toBe("said-60");
+      expect(asked[1]?.cursor).toMatch(/.+/u);
       const places = await kept(page);
       expect(Object.keys(places)).toStrictEqual([
         `popos.places./ ${ana}.reading`,
@@ -248,9 +257,11 @@ describe.skipIf(!ready)("coming back to a conversation on a server", () => {
       await expect
         .poll(async () => await where(page))
         .toMatchObject({ end: true });
-      expect(asked.slice(before)).toStrictEqual(["said-60"]);
+      expect(asked.slice(before)).toStrictEqual([start]);
       await page.reload();
-      await expect.poll(() => asked.length).toBe(before + 2);
+      await expect
+        .poll(() => asked.slice(before))
+        .toStrictEqual([start, start]);
       await expect
         .poll(async () => await where(page))
         .toMatchObject({ end: true });

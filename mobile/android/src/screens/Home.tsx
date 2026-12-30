@@ -19,21 +19,23 @@ import {
 } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import * as Clipboard from 'expo-clipboard'
-import { brand } from '../app/Brand'
+import { brand, spaceName } from '../app/Brand'
 import { Help } from '../app/Help'
 import { Links, useArrived } from '../app/Links'
 import { useOpening } from '../app/Notifications'
 import { RootView } from '../app/Root'
 import { redeemErrorWords, useServers, type Server, type Servers } from '../app/Servers'
+import { CloudSignIn } from '../core/CloudSignIn'
 import { SignInReturn, whenRead, whereToFinish } from '../core/Connections'
 import { LinkDesk } from '../core/LinkDesk'
 import { Agent } from '../core/Models'
 import { Pairing } from '../core/Pairing'
 import { AgentFace } from '../ui/Components'
 import { BigButton, Headline, Icon, IconTile, Icons, QuietButton, SoftButton, type IconName } from '../ui/Design'
-import { t } from '../ui/L10n'
+import { L10n, t } from '../ui/L10n'
 import { BarAction, Confirm, Notice, Sheet, TopBar } from '../ui/Scaffolds'
 import { alpha, body, display, Theme, useTheme, type Color } from '../ui/Theme'
+import { CloudScreen } from './CloudScreen'
 import { InviteSheet } from './Join'
 import { StartScanner } from './StartScanner'
 import { pullUp, reduceMotion, ProductOnBlob, ProductTile } from './StartPieces'
@@ -77,6 +79,7 @@ export function Home({ servers }: { servers: Servers }) {
   }, [])
 
   const [picking, setPicking] = useState(false)
+  const [cloud, setCloud] = useState<CloudSignIn | null>(null)
   const [scanning, setScanning] = useState(false)
   const [scanned, setScanned] = useState<string | null>(null) // what the scanner read, connected once it's closed
   const [pasteAfterScan, setPasteAfterScan] = useState(false) // or "Colar um link" there
@@ -91,6 +94,34 @@ export function Home({ servers }: { servers: Servers }) {
   const underWay = busy || desk.busy
 
   const active = list.find((s) => s.id === current) ?? (list.length === 1 ? list[0] : null)
+
+  const pasteTurn = useRef(0)
+  const leaveCloud = () => {
+    pasteTurn.current++
+    cloud?.close()
+    setCloud(null)
+  }
+  useEffect(() => () => cloud?.close(), [cloud])
+  const startCloud = () => {
+    if (cloud || busyNow.current || desk.busy || desk.question || inviting || scanning || problem) return
+    pasteTurn.current++
+    const attempt = new CloudSignIn({
+      device: servers.deviceName,
+      lang: () => (L10n.isEnglish ? 'en' : 'pt'),
+      saved: (origin) => servers.at(origin) != null,
+      save: (space, key, current) => servers.addSpace(space, key, current),
+      open: (origin) => {
+        const saved = servers.at(origin)
+        if (!saved) return
+        attempt.close()
+        setCloud(null)
+        open(saved.id)
+        setPicking(false)
+      },
+    }, () => redraw((n) => n + 1))
+    setPicking(true)
+    setCloud(attempt)
+  }
 
   /** The code traded for this phone's key, once at a time: a second scan of the same code would be refused as used. */
   const pair = (p: Pairing) => {
@@ -127,11 +158,13 @@ export function Home({ servers }: { servers: Servers }) {
   }
 
   const paste = () => {
+    const turn = ++pasteTurn.current
     void (async () => {
       let has = false
       try {
         has = await Clipboard.hasStringAsync()
       } catch {}
+      if (turn !== pasteTurn.current) return
       // Nothing copied: say what to copy, without reading it.
       if (!has) {
         setProblem(HomeProblem(t('Copie o link do convite que te mandaram (ou o de conexão do seu servidor) e toque aqui de novo.')))
@@ -141,7 +174,7 @@ export function Home({ servers }: { servers: Servers }) {
       try {
         text = await Clipboard.getStringAsync()
       } catch {}
-      connect(text)
+      if (turn === pasteTurn.current) connect(text)
     })()
   }
 
@@ -150,6 +183,7 @@ export function Home({ servers }: { servers: Servers }) {
    * earlier one closes only by its answer: the person may be about to tap it.
    */
   const opened = (url: string) => {
+    leaveCloud()
     const when = whenRead(url, { pairing: busyNow.current || desk.busy, asking: desk.question !== null, covered: scanning || inviting != null })
     if (when === 'never') return
     if (when === 'next') {
@@ -267,7 +301,7 @@ export function Home({ servers }: { servers: Servers }) {
   useEffect(() => {
     if (list === seen.current) return
     seen.current = list
-    if (active == null) {
+    if (active == null && !cloud) {
       const last = list[list.length - 1]
       if (last != null) {
         open(last.id)
@@ -281,7 +315,8 @@ export function Home({ servers }: { servers: Servers }) {
   useEffect(() => {
     const id = openingServer
     if (id == null) return
-    if (list.some((s) => s.id === id) && id !== current) {
+    if (list.some((s) => s.id === id) && (id !== current || cloud)) {
+      leaveCloud()
       open(id)
       setPicking(false)
     }
@@ -294,15 +329,18 @@ export function Home({ servers }: { servers: Servers }) {
   let content: ReactNode
   if (current == null) {
     content = null // the one open last, still being read
+  } else if (cloud) {
+    content = <CloudScreen desk={cloud} servers={servers} leave={leaveCloud} />
   } else if (s != null && token != null && !picking) {
     // A new key for the same Tucano (connected again) starts it over, with the new key.
     content = <RootView key={`${s.id}\n${s.originText}\n${token}`} server={s} token={token} switchServer={() => setPicking(true)} returned={returned} onReturned={() => setReturned(null)} />
   } else if (list.length === 0) {
-    content = <Welcome scan={() => setScanning(true)} paste={paste} />
+    content = <Welcome signIn={startCloud} scan={() => setScanning(true)} paste={paste} />
   } else {
     content = (
       <Picker
         servers={list}
+        signIn={startCloud}
         active={active}
         choose={(c) => {
           open(c.id)
@@ -444,6 +482,7 @@ function Connecting() {
 /** Several Tucanos on this phone: which one. Swipe one away to forget it here. */
 function Picker({
   servers,
+  signIn,
   active,
   choose,
   close,
@@ -452,6 +491,7 @@ function Picker({
   forget,
 }: {
   servers: readonly Server[]
+  signIn: () => void
   active: Server | null
   choose: (s: Server) => void
   close: () => void
@@ -473,16 +513,18 @@ function Picker({
     <View style={{ flex: 1, backgroundColor: T.bg }}>
       <TopBar onBack={null} actions={active != null ? <BarAction title={t('Fechar')} onClick={close} /> : null} />
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingLeft: 16, paddingRight: 16, paddingBottom: 24 + insets.bottom }}>
-        <Text style={[display(34, 'black'), { color: T.text, paddingLeft: 4, paddingBottom: 14 }]}>{t('Seus servidores')}</Text>
+        <Text style={[display(34, 'black'), { color: T.text, paddingLeft: 4, paddingBottom: 14 }]}>{t('Espaços')}</Text>
         <View style={{ alignSelf: 'stretch', borderRadius: 22, overflow: 'hidden', backgroundColor: T.panel }}>
           {servers.map((s) => (
             <PickerRow key={s.id} s={s} open={s.id === active?.id} choose={() => choose(s)} forget={() => forget(s)} />
           ))}
         </View>
         <Text style={[body(13), { color: T.text3, paddingHorizontal: 16, paddingVertical: 8 }]}>
-          {t('Deslize pra esquerda pra esquecer um servidor neste celular. Ele continua no ar, com tudo.')}
+          {t('Deslize para a esquerda para esquecer um espaço neste celular. Os dados do espaço continuam lá.')}
         </Text>
         <View style={{ paddingTop: 18, gap: 10 }}>
+          <Text style={[body(17, 'bold'), { color: T.text }]}>{t('Adicionar espaço')}</Text>
+          <BigButton title={t('Entrar com e-mail')} onClick={signIn} />
           <SoftButton title={t('Ler QR code')} style={{ alignSelf: 'stretch' }} icon={Icons.QrCodeScanner} onClick={scan} />
           <SoftButton title={t('Colar link')} style={{ alignSelf: 'stretch' }} icon={Icons.Link} onClick={paste} />
         </View>
@@ -494,6 +536,7 @@ function Picker({
 /** Material's SwipeToDismissBox, end to start only: past 56 (or flung), the row goes and is forgotten. */
 function PickerRow({ s, open, choose, forget }: { s: Server; open: boolean; choose: () => void; forget: () => void }) {
   const T = useTheme()
+  const label = spaceName(s.id)
   const x = useRef(new Animated.Value(0)).current
   const width = useRef(0)
   const latest = useRef(forget)
@@ -529,9 +572,10 @@ function PickerRow({ s, open, choose, forget }: { s: Server; open: boolean; choo
           style={{ alignSelf: 'stretch', backgroundColor: T.panel, paddingHorizontal: 16, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', gap: 14 }}
         >
           <ProductTile size={44} corner={14} />
-          <Text numberOfLines={1} ellipsizeMode="tail" style={[body(16, 'semibold'), { color: T.text, flex: 1 }]}>
-            {s.name}
-          </Text>
+          <View style={{ flex: 1, gap: 3 }}>
+            <Text style={[body(16, 'semibold'), { color: T.text }]}>{label ?? s.name}</Text>
+            {label ? <Text style={[body(13), { color: T.text2 }]}>{s.name}</Text> : null}
+          </View>
           {open ? <Icon name={Icons.CheckCircle} size={22} color={T.actionText} accessibilityLabel={t('Aberto agora')} /> : null}
         </Pressable>
       </Animated.View>
@@ -542,7 +586,7 @@ function PickerRow({ s, open, choose, forget }: { s: Server; open: boolean; choo
 // MARK: the very first screen
 
 /** The very first screen: the product icon and the team, and the ways in (a QR code, an invite, a link already copied). */
-function Welcome({ scan, paste }: { scan: () => void; paste: () => void }) {
+function Welcome({ signIn, scan, paste }: { signIn: () => void; scan: () => void; paste: () => void }) {
   const T = useTheme()
   const insets = useSafeAreaInsets()
   const { width, height } = useWindowDimensions()
@@ -569,12 +613,12 @@ function Welcome({ scan, paste }: { scan: () => void; paste: () => void }) {
 
   const maxWidth = width - insets.left - insets.right
   const maxHeight = height - insets.top - insets.bottom
-  const scale = Math.min(1, (maxWidth - 48) / 342, Math.max(0.6, (maxHeight - (copiedLink ? 474 : 400)) / 330))
+  const scale = Math.min(1, (maxWidth - 48) / 342, Math.max(0.6, (maxHeight - (copiedLink ? 538 : 464)) / 330))
   const label = t('Ler o QR code de conexão')
 
   return (
     <View style={{ flex: 1, backgroundColor: T.bg, paddingTop: insets.top, paddingBottom: insets.bottom, paddingLeft: insets.left, paddingRight: insets.right }}>
-      <View style={{ flex: 1, paddingHorizontal: 24, paddingTop: 10, paddingBottom: 8 }}>
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1, paddingHorizontal: 24, paddingTop: 10, paddingBottom: 8 }}>
         <View style={{ flexDirection: 'row' }}>
           <View style={{ flex: 1 }} />
           <Pressable
@@ -611,9 +655,10 @@ function Welcome({ scan, paste }: { scan: () => void; paste: () => void }) {
         <RiseIn visible={copiedLink}>
           <ClipboardCard paste={paste} style={{ marginBottom: 14 }} />
         </RiseIn>
-        <BigButton title={t('Tenho um convite')} onClick={paste} />
+        <BigButton title={t('Entrar com e-mail')} onClick={signIn} />
+        <SoftButton title={t('Tenho um convite ou link')} style={{ marginTop: 10 }} onClick={paste} />
         <QuietButton title={t('Ainda não tenho %@', brand.product)} style={{ minHeight: 52, marginTop: 6 }} color={T.text} onClick={() => setNoTucano(true)} />
-      </View>
+      </ScrollView>
       {noTucano ? <NoTucanoSheet onDismiss={() => setNoTucano(false)} /> : null}
     </View>
   )
@@ -790,8 +835,15 @@ function NoTucanoSheet({ onDismiss }: { onDismiss: () => void }) {
             <Icon name={Icons.Close} size={18} color={T.text2} />
           </Pressable>
         </View>
-        <Headline title={t('Ainda não tem %@?', brand.product)} subtitle={t('O app conecta num servidor que já existe. Ele pode vir de dois lugares.')} size={30} style={{ marginTop: 4 }} />
+        <Headline title={t('Ainda não tem %@?', brand.product)} subtitle={t('Escolha como acessar um espaço que já existe.')} size={30} style={{ marginTop: 4 }} />
         <View style={{ paddingTop: 26, gap: 18 }}>
+          <WayRow
+            icon={Icons.Layers}
+            tint={T.actionText}
+            fill={T.accentSoft}
+            title={t('Na nuvem')}
+            text={t('Toque em Entrar com e-mail e use o endereço confirmado no seu espaço.')}
+          />
           <WayRow
             icon={Icons.MailOutline}
             tint={T.actionText}
@@ -848,7 +900,7 @@ export function AccessGoneBanner({ server, reconnect }: { server: Server; reconn
     <View style={{ marginTop: 4, backgroundColor: alpha(T.panel, 0.96), borderRadius: 22, paddingHorizontal: 16, paddingVertical: 10, alignItems: 'center', gap: 8 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
         <Icon name={Icons.KeyOff} size={16} color={T.danger} />
-        <Text style={[body(13, 'semibold'), { color: T.danger }]}>{t('O acesso a este servidor não vale mais')}</Text>
+        <Text style={[body(13, 'semibold'), { color: T.danger, flexShrink: 1 }]}>{t('Este acesso não vale mais. Esqueça o espaço e entre de novo.')}</Text>
       </View>
       <View style={{ flexDirection: 'row', gap: 8 }}>
         <SmallBordered title={t('Conectar de novo')} tint={T.actionText} onClick={reconnect} />

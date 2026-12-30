@@ -5,7 +5,7 @@ import { createContext, useContext, useSyncExternalStore } from 'react'
 import { delay } from '../core/L'
 import { Link } from '../core/Link'
 import { comesBack, contentOf, conversationOf, filesWithout, foundWithout, revives, withoutManaging } from '../core/Access'
-import { History, type OlderPage } from '../core/History'
+import { History, type OlderPage, readHistory } from '../core/History'
 import { pushHandle } from '../core/Push'
 import { OneWrite } from '../core/OneWrite'
 import type { OpenFile } from '../core/OpenFile'
@@ -36,7 +36,6 @@ import {
   WikiHit,
   WikiIndex,
   WikiPage,
-  num,
   obj,
   plain,
   str,
@@ -1182,8 +1181,8 @@ export class Store {
 
   /** The last messages the server has of a conversation, back to `thread`. Only to look at: what comes in goes through loadOlder or a snapshot. */
   private async readLast(conversationId: string, thread: string | null): Promise<Message[]> {
-    const o = obj(await this.link.call('olderMessages', { conversationId, before: Number.MAX_SAFE_INTEGER, ...(thread !== null && { through: thread }) }))
-    return Array.isArray(o?.messages) ? Message.list(o.messages) : []
+    const page = { conversationId, before: Number.MAX_SAFE_INTEGER, asked: this.history.asking() }
+    return (await this.readPage(page, thread ?? undefined)).messages
   }
 
   private calledBy(text: string, conversationId: string): Agent[] {
@@ -1216,13 +1215,13 @@ export class Store {
     const over = (): 'stale' | 'lost' => (this.closed || this.phase === 'signedOut' || this.history.gone(conversationId) ? 'lost' : 'stale')
     try {
       const page = await this.readPage(asked, through)
-      if (!this.history.counts(asked)) return over()
+      if (!this.historyCurrent(asked)) return over()
       this.history.join(asked, page.messages, page.since)
       this.bumpRevision()
       return page.messages.length > 0 ? 'came' : 'none'
     } catch (e) {
       if (isCancel(e)) throw e
-      if (!this.history.counts(asked)) return over()
+      if (!this.historyCurrent(asked)) return over()
       this.problem = t('Não consegui trazer as mensagens anteriores.')
       return 'lost'
     }
@@ -1249,19 +1248,16 @@ export class Store {
         return
       }
       const reading = this.history.asking()
-      const rows = await this.link.call('threadMessages', { rootId }).catch(() => null)
+      const messages = await this.readThread(conversationId, rootId, reading).catch(() => null)
       if (!current()) return
       if (!this.history.counts({ conversationId, asked: reading })) {
         // A newer opening has precedence over the page we just read.
         const latest = this.messageById(rootId)
         if (latest?.conversationId === conversationId && (latest.threadArchivedAt != null) === archived) return
-      } else if (Array.isArray(rows)) {
-        const messages = Message.list(rows)
-        if (messages.some(m => m.id === rootId && m.conversationId === conversationId)) {
-          this.history.joinThread(conversationId, rootId, reading, messages)
-          this.bumpRevision()
-          if ((this.messageById(rootId)?.threadArchivedAt != null) === archived) return
-        }
+      } else if (messages?.some(m => m.id === rootId && m.conversationId === conversationId)) {
+        this.history.joinThread(conversationId, rootId, reading, messages)
+        this.bumpRevision()
+        if ((this.messageById(rootId)?.threadArchivedAt != null) === archived) return
       }
       this.problem = t('Não deu para confirmar a alteração na thread.')
     } finally {
@@ -1281,11 +1277,10 @@ export class Store {
   async lookForThread(conversationId: string, rootId: string): Promise<ThreadStanding> {
     const look = this.threadRoots.look(rootId, async () => {
       const asked = this.history.asking()
-      const counts = (): boolean => this.history.counts({ conversationId, asked })
+      const counts = (): boolean => this.historyCurrent({ conversationId, asked })
       try {
-        const thread = await this.link.call('threadMessages', { rootId })
-        if (!Array.isArray(thread)) throw new Error('Invalid thread')
-        if (counts()) return this.history.joinThread(conversationId, rootId, asked, Message.list(thread)) ? 'here' : 'gone'
+        const thread = await this.readThread(conversationId, rootId, asked)
+        if (counts()) return this.history.joinThread(conversationId, rootId, asked, thread) ? 'here' : 'gone'
       } catch (e) {
         if (counts()) throw e
       }
@@ -1297,10 +1292,21 @@ export class Store {
     return this.threadStanding(conversationId, rootId)
   }
 
-  private async readPage(page: OlderPage, through = page.through): Promise<{ messages: Message[]; since: number | null }> {
-    const o = obj(await this.link.call('olderMessages', { conversationId: page.conversationId, before: page.before, ...(through ? { through } : {}) }))
-    if (!Array.isArray(o?.messages)) throw new Error('Invalid history')
-    return { messages: Message.list(o.messages), since: num(o.since) ?? null }
+  private historyCurrent(page: Pick<OlderPage, 'conversationId' | 'asked'>): boolean {
+    return !this.closed && this.phase !== 'signedOut' && !this.history.gone(page.conversationId) && this.history.counts(page)
+  }
+
+  private readPage(page: OlderPage, through = page.through): Promise<{ messages: Message[]; since: number | null }> {
+    const params = { conversationId: page.conversationId, before: page.before, ...(through ? { through } : {}) }
+    return readHistory(page, this.s.served.historyPages, () => this.historyCurrent(page),
+      (cursor) => this.link.call('olderMessages', { ...params, ...cursor }))
+  }
+
+  private async readThread(conversationId: string, rootId: string, asked: number): Promise<Message[]> {
+    const page = { conversationId, rootId, asked }
+    const thread = await readHistory(page, this.s.served.historyPages, () => this.historyCurrent(page),
+      (cursor) => this.link.call('threadMessages', { rootId, ...cursor }))
+    return thread.messages
   }
 
   private renewals = 0

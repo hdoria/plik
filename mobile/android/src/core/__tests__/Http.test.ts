@@ -176,12 +176,33 @@ describe('phoneHttp', () => {
     expect(FakeXHR.last).toBeNull()
   })
 
-  test('the rest goes as before', async () => {
+  test('ordinary requests still go through XMLHttpRequest', async () => {
     g.XMLHttpRequest = FakeXHR
     const [before, r] = [asked.length, http.request({ url: 'https://x/rpc' })]
     FakeXHR.last!.status = 200
     FakeXHR.last!.done()
     expect([(await r).status, asked.length]).toEqual([200, before])
-    expect(http.stream).toBe(xhrHttp.stream)
+  })
+
+  test('phone events use a streaming fetch, preserve UTF-8 across chunks and stop on disconnect', async () => {
+    const headers = { Cookie: 'tucano=k', Accept: 'text/event-stream' }
+    const phone = phoneHttp(async (url, init) => {
+      expect(url).toBe('https://x/events')
+      expect(init).toMatchObject({ method: 'GET', headers, redirect: 'follow' })
+      return new Response(new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(Uint8Array.of(0xc3))
+          controller.enqueue(Uint8Array.of(0xa9))
+          init.signal.addEventListener('abort', () => controller.error(new Error('aborted')))
+        },
+      }))
+    })
+    const connection = new AbortController()
+    const stream = await phone.stream({ url: 'https://x/events', headers, signal: connection.signal })
+    expect(await stream.read()).toBe('é')
+    const waiting = stream.read()
+    connection.abort()
+    await expect(waiting).rejects.toThrow('aborted')
+    stream.close()
   })
 })

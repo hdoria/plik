@@ -5,7 +5,7 @@
  * - `xhrHttp`: React Native. XMLHttpRequest for both: RN's fetch can't read a body as it comes,
  *   but its XHR grows `responseText` as the bytes arrive (onprogress / readyState 3), which is how
  *   a stream is read there. Certificate pinning is below it, in the native OkHttp (Pin).
- * - `phoneHttp`: the app's: xhrHttp, and for a request that stays at its address the fetch that can (Expo's).
+ * - `phoneHttp`: the app's: xhrHttp for ordinary requests, Expo's fetch for streams and requests with limits.
  * - `fetchHttp`: node (the tests): fetch, and the body's ReadableStream for the stream.
  *
  * `Http.default` is the one a Link or a Pairing uses when it isn't given one: the app sets it at
@@ -62,7 +62,7 @@ export interface HttpStream {
   read(): Promise<string | null>
   /** Done with it: the connection closes. */
   close(): void
-  /** How much of the body the platform still holds, in characters: React Native keeps all that came. Absent when it keeps none. */
+  /** How much of the body the platform still holds, in characters: XMLHttpRequest keeps all that came. Absent when it keeps none. */
   held?(): number
 }
 
@@ -250,18 +250,16 @@ const requestBy =
     }
   }
 
-/** Node (and any platform with a streaming fetch): fetch, and the body's reader for the stream. */
-export const fetchHttp: Http = {
-  request: requestBy((url, init) => fetch(url, init)),
-
-  async stream(req) {
+const streamBy =
+  (fetch: Fetch): Http['stream'] =>
+  async (req) => {
     const controller = new AbortController()
     const onAbort = () => controller.abort()
     req.signal?.addEventListener('abort', onAbort, { once: true })
     if (req.signal?.aborted) controller.abort()
-    let r: Response
+    let r: Awaited<ReturnType<Fetch>>
     try {
-      r = await fetch(req.url, { method: 'GET', headers: req.headers, signal: controller.signal })
+      r = await fetch(req.url, { method: 'GET', headers: req.headers, signal: controller.signal, redirect: 'follow' })
     } catch (e) {
       req.signal?.removeEventListener('abort', onAbort)
       throw e
@@ -291,7 +289,12 @@ export const fetchHttp: Http = {
         reader?.cancel().catch(() => {})
       },
     }
-  },
+  }
+
+/** Node (and any platform with a streaming fetch): fetch, and the body's reader for the stream. */
+export const fetchHttp: Http = {
+  request: requestBy((url, init) => fetch(url, init)),
+  stream: streamBy((url, init) => fetch(url, init)),
 }
 
 /** Whether it asks for what XMLHttpRequest can't do here. */
@@ -403,14 +406,15 @@ export const xhrHttp: Http = {
 }
 
 /**
- * The app's: XMLHttpRequest for everything but what stays at its address, goes without cookies or has a limit, which goes
- * by `fetch`. It has to be Expo's: its native side stops OkHttp at the redirect, on a client made as the others are, pins
+ * Read events with Expo's fetch: it lets go of each chunk. Keeping them all would force Link to
+ * reopen the stream between history pages, invalidating the read. Requests that must stay at their
+ * address, go without cookies or have a limit also use Expo's fetch: its native side stops OkHttp at the redirect, on a client made as the others are, pins
  * and all, and hands the body over as it comes. RN's own fetch is XMLHttpRequest underneath, and lets the options pass unheard.
  */
 export const phoneHttp = (fetch: Fetch): Http => {
   const byFetch = requestBy(fetch)
   return {
-    ...xhrHttp,
+    stream: streamBy(fetch),
     request(req) {
       const by = onlyByFetch(req) ? byFetch : xhrHttp.request
       return by(req)
