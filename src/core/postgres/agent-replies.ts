@@ -710,9 +710,10 @@ function needsAnotherRound(state?: Reading): boolean {
   return state?.edited === true || state?.redirected === true
 }
 
-async function publicationRead(c: PoolClient, row: ReplyRow, status: 'done' | 'failed', state?: Reading, history?: RoutineHistory): Promise<Asked | undefined> {
+async function publicationRead(c: PoolClient, row: ReplyRow, state?: Reading, history?: RoutineHistory, failedRound?: Reading): Promise<Asked | undefined> {
   const allowed = await stillRead(c, row, state, history)
-  if (allowed && status === 'done' && state && !(await directionsCurrent(c, row, state))) {
+  const round = state ?? failedRound
+  if (allowed && round && !(await directionsCurrent(c, row, round))) {
     return undefined
   }
   return allowed
@@ -2283,9 +2284,11 @@ export class AgentReplies implements ChatAgents {
         return
       }
       if (!outcome.ok) {
+        // A direction accepted before publication can still supersede a failed round when there is time to use it.
+        const failedRound = call.signal.aborted || this.spent(state) ? undefined : state
         // Turned back over a proposal, it may have nothing more to say.
         // oxlint-disable-next-line eslint/no-await-in-loop -- the end of it, unless it starts over
-        await (state.refused && !onlyMemory(state.refused) && !state.file && outcome.reason === 'empty' ? this.refuseProposal(row, state, notDone(row, state.refused, state)) : this.fail(row, outcome.reason, undefined, { ...outcome, history: state.routineHistory }))
+        await (state.refused && !onlyMemory(state.refused) && !state.file && outcome.reason === 'empty' ? this.refuseProposal(row, state, notDone(row, state.refused, state)) : this.fail(row, outcome.reason, undefined, { ...outcome, history: state.routineHistory, failedRound }))
         if (state.redirected === true) {
           state.next = undefined
           continue
@@ -2494,11 +2497,11 @@ export class AgentReplies implements ChatAgents {
 
   // The agent's note in place of an answer, or nothing where it may no longer go. One nobody mentioned leaves none: only
   // whoever wrote is told, over their field.
-  private fail(row: ReplyRow, reason: Exclude<ReplyFailure, 'revoked'>, now = Date.now(), { limitOf, until, history }: { limitOf?: LimitOf; until?: number; history?: RoutineHistory | undefined } = {}): Promise<void> {
+  private fail(row: ReplyRow, reason: Exclude<ReplyFailure, 'revoked'>, now = Date.now(), { limitOf, until, history, failedRound }: { limitOf?: LimitOf; until?: number; history?: RoutineHistory | undefined; failedRound?: Reading | undefined } = {}): Promise<void> {
     if (row.picked) {
       return this.end(row, 'failed', reason, now, limitOf)
     }
-    return this.answer(row, (row.by_routine ? routineFailureNote : failureNote)(reason, until, limitOf), 'failed', reason, now, { limitOf, history })
+    return this.answer(row, (row.by_routine ? routineFailureNote : failureNote)(reason, until, limitOf), 'failed', reason, now, { limitOf, history, failedRound })
   }
 
   // Writes the agent's message where the reply was asked, if it may still go there; ends the reply either way. With a
@@ -2506,7 +2509,7 @@ export class AgentReplies implements ChatAgents {
   // With a question, only in their DM, and the question is written with the message. With its `state`, an answer that only
   // an edited wiki page keeps from going out says so there and goes on, for startOver. A `quiet` one passes the same
   // checks and ends without the message.
-  private async answer(row: ReplyRow, text: string, status: 'done' | 'failed', reason?: ReplyFailure, now = Date.now(), carries: { file?: NewAttachment | undefined; limitOf?: LimitOf | undefined; withoutFiles?: string; inFile?: string; named?: readonly string[] | undefined; proposal?: Proposal; question?: Question; reads?: KnowledgeRead[]; recalled?: readonly Recalled[]; uses?: ServiceUse[]; state?: Reading; history?: RoutineHistory | undefined; truncated?: boolean; quiet?: boolean; reportsReads?: boolean } = {}): Promise<void> {
+  private async answer(row: ReplyRow, text: string, status: 'done' | 'failed', reason?: ReplyFailure, now = Date.now(), carries: { file?: NewAttachment | undefined; limitOf?: LimitOf | undefined; withoutFiles?: string; inFile?: string; named?: readonly string[] | undefined; proposal?: Proposal; question?: Question; reads?: KnowledgeRead[]; recalled?: readonly Recalled[]; uses?: ServiceUse[]; state?: Reading; history?: RoutineHistory | undefined; failedRound?: Reading | undefined; truncated?: boolean; quiet?: boolean; reportsReads?: boolean } = {}): Promise<void> {
     const { proposal, question, state } = carries
     // It starts over once they approve the internet, and makes them then.
     const made = proposal?.tool === 'use_network' ? [] : state?.computer?.attached ?? []
@@ -2524,7 +2527,7 @@ export class AgentReplies implements ChatAgents {
       ...archiveTiming(row, question, proposal),
       allowed: async (c) => {
         const open = (await c.query<{ status: ReplyStatus }>('SELECT status FROM agent_replies WHERE id = $1 FOR UPDATE', [row.id])).rows[0]
-        const a = open?.status === 'running' ? await publicationRead(c, row, status, state, carries.history) : undefined
+        const a = open?.status === 'running' ? await publicationRead(c, row, state, carries.history, carries.failedRound) : undefined
         if (!a) return false
         if (a.routine) {
           routine = a.routine.id
@@ -2562,7 +2565,7 @@ export class AgentReplies implements ChatAgents {
     const written = carries.quiet === true
       ? await endQuietly(chat, { conversationId: row.conversation_id, requestId: row.request_id }, gate, async (c) => { await ended(c, null) })
       : (await chat.agentMessage({ conversationId: row.conversation_id, agentId: row.agent_id, text, attachments, withoutFiles: unkept(carries, text, this.limits.answer), ...(row.thread_id ? { threadId: row.thread_id } : {}), ...(row.picked === null || row.picked === 'choosing' ? {} : { picked: row.picked }), ...(row.picked_why === null ? {} : { pickedWhy: row.picked_why }), failed: status === 'failed', asked: question !== undefined }, gate, now)) !== undefined
-    if (!written && needsAnotherRound(state)) {
+    if (!written && needsAnotherRound(state ?? carries.failedRound)) {
       return
     }
     if (!written) await this.end(row, 'refused', 'revoked', now)

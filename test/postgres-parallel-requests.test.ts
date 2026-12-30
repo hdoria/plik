@@ -328,6 +328,76 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       }
     }, 60_000);
 
+    it("uses a direction that arrived before a failed provider round ended", async () => {
+      await server.replies.stop();
+      let finishFirst: (() => void) | undefined;
+      const first = new Promise<void>((resolve) => {
+        finishFirst = resolve;
+      });
+      const inputs: string[][] = [];
+      const fresh = agentChat(pool, {
+        revocations: revocationsOf(installation),
+        service: {
+          efforts: AGENT_EFFORTS,
+          model: "directed-after-failure",
+          reply: async (request) => {
+            inputs.push(request.input.map((turn) => turn.text));
+            if (inputs.length === 1) {
+              await first;
+              return { ok: false, reason: "unavailable" };
+            }
+            return {
+              cut: false,
+              ok: true,
+              text: "The revised poster is ready.",
+            };
+          },
+        },
+      });
+      try {
+        const agent = await fresh.agents.create(owner, {
+          handle: "revised",
+          name: "Eva",
+        });
+        const { id } = await fresh.agents.openDm(member, agent.id);
+        await fresh.replies.start();
+        await answerRpc(fresh.chat, { id: member }, "sendMessage", {
+          conversationId: id,
+          text: "Make a poster",
+        });
+        await vi.waitFor(() => {
+          expect(inputs).toStrictEqual([["Make a poster"]]);
+        });
+        const [reply] = await fresh.replies.replies(member, id);
+        await answerRpc(fresh.chat, { id: member }, "sendMessage", {
+          clientId: "revised-direction",
+          conversationId: id,
+          mode: "steer",
+          steerTo: reply?.id,
+          text: "Use a blue background",
+        });
+        finishFirst?.();
+        await fresh.replies.idle();
+        expect(inputs).toStrictEqual([
+          ["Make a poster"],
+          ["Make a poster", "Use a blue background"],
+        ]);
+        await expect(fresh.replies.replies(member, id)).resolves.toMatchObject([
+          { id: reply?.id, status: "done" },
+        ]);
+        const out = await pool.query<{ text: string }>(
+          "SELECT text FROM messages WHERE conversation_id = $1 AND author_kind = 'agent'",
+          [id]
+        );
+        expect(out.rows).toStrictEqual([
+          { text: "The revised poster is ready." },
+        ]);
+      } finally {
+        finishFirst?.();
+        await fresh.replies.stop();
+      }
+    }, 60_000);
+
     it("never supplies a summary of parallel work to a request that already waits", async () => {
       await server.replies.stop();
       const prompts: ReplyRequest[] = [];
