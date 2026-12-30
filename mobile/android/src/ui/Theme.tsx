@@ -120,7 +120,9 @@ export interface Palette {
   readonly text3: Color;
   readonly accent: Color;
   readonly accentSoft: Color;
+  /** Went well, or goes in. Small words too, also inside a tag: on the light paper it's deep enough to read. */
   readonly good: Color;
+  /** Asks for care. Small words too, as `good`. */
   readonly warn: Color;
   readonly danger: Color;
   // The 2026 redesign: fewer boxes, soft fills instead of hairlines.
@@ -161,8 +163,8 @@ function palette(dark: boolean): Palette {
     text3: pick(0x69635a, 0x99938a),
     accent: pick(0xd9581a, 0xff8a3d),
     accentSoft: pick(0xfbe9de, 0x3a2316),
-    good: pick(0x1f9d55, 0x3ccb7f),
-    warn: pick(0xc27803, 0xf2b84b),
+    good: pick(0x166d3b, 0x3ccb7f),
+    warn: pick(0x88570a, 0xf2b84b),
     danger: pick(0xd23b3b, 0xff6b6b),
     action: pick(0xc84e12, 0xe8692a),
     actionText: pick(0xb8460f, 0xff9a55),
