@@ -3,11 +3,13 @@
 /// Tucano of a computer at home, sends no list: it answers everything but `listedOnly`.
 public struct Served: Equatable, Sendable {
     public let methods: Set<String>?
+    private(set) var historyPages = false
 
     public init(_ methods: Set<String>? = nil) { self.methods = methods }
 
     /// What the snapshot's `postgres` says. There with no list that can be read, nothing is answered.
     init(_ postgres: JSON) {
+        historyPages = postgres["historyPages"] == .bool(true)
         guard case .object(let o) = postgres, case .array(let list)? = o["methods"] else { methods = []; return }
         methods = Set(list.compactMap { if case .string(let name) = $0 { name } else { nil } })
     }
