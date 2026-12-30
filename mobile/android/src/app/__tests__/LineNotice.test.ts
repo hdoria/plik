@@ -134,7 +134,7 @@ test.each([
   // The two answers to the change.
   [
     "Wiki.tsx",
-    /\{shown\}<LineNotice edge="bottom" \/><\/View>\s+\{c\?\.state === 'pending' \? \(/u,
+    /\{shown\}<LineNotice edge="bottom" \/><\/View>\s+\{WikiChange\.stillWaiting\(c\) !== null \? \(/u,
   ],
 ])("%s says it itself, over what it has at its bottom", (screen, where) => {
   expect(read(`screens/${screen}`)).toMatch(where);
