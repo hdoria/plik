@@ -126,6 +126,9 @@ describe('whose each file is', () => {
     const r = await read()
     expect(touchedBy(run('rm gone.txt', Date.now()), r, Date.now())).toEqual(['gone.txt'])
     expect(touchedBy(run('cat gone.txt', Date.now()), r, Date.now())).toEqual([])
+    // With its folder, by one that had read it.
+    expect(touchedBy(run('cat gone.txt; rm -r .', Date.now()), r, Date.now())).toStrictEqual(['gone.txt'])
+    expect(touchedBy({ run: { status: 'done', steps: [...run('cat gone.txt', Date.now()).run.steps, ...run('rm -r .', Date.now()).run.steps] } }, r, Date.now())).toStrictEqual(['gone.txt'])
   })
 })
 
@@ -148,7 +151,61 @@ describe('whose a file is when the place is slow to tell', () => {
     expect(toldLate(ranStep('bash', 'make', 99_900), [ranStep('bash', 'echo x > src/b.txt', 101_000)])).toStrictEqual([])
   })
 
-  it('one a step of its own names may have been written over since the look was due, and no other', () => {
+  it.each([
+    { command: 'npm test', files: [] },
+    { command: 'git diff src/b.txt; make', files: [] },
+    { command: 'git show main:src/b.txt > src/b.txt', files: FILE }
+  ])('nor of one that read it and then ran $command, while somebody else wrote it, unless that says it writes it', ({ command, files }) => {
+    const readThen: Worked = { run: { status: 'done', steps: [...ranStep('bash', 'cat src/b.txt', 50_000).run!.steps, ...ranStep('bash', command, 99_900).run!.steps] } }
+    expect(toldLate(readThen)).toStrictEqual(FILE)
+    expect(toldLate(readThen, [ranStep('write_file', 'src/b.txt', 101_000)])).toStrictEqual(files)
+  })
+
+  it.each(['npx vitest run src/b.txt', 'npx eslint src/b.txt', 'cat src/b.txt && npm test', 'timeout 120 npx vitest run src/b.txt > /tmp/out.log 2>&1; tail /tmp/out.log', 'npx jest src/b.txt | tee /tmp/out.log', "git add -A && git commit -m 'Fix it\n\n- b.txt reads twice'"])('nor of one that at most tested, linted or saved it then: %s', (command) => {
+    const tried = ranStep('bash', command, 99_900)
+    expect(toldLate(tried, [ranStep('write_file', 'src/b.txt', 101_000)])).toStrictEqual([])
+    // Nor does that take it from whoever ran something else, whatever it was.
+    const looked = ranStep('bash', 'cat src/b.txt', 50_000).run!.steps
+    expect(toldLate({ run: { status: 'done', steps: [...looked, ...ranStep('bash', 'python3 fix.py', 99_900).run!.steps] } }, [tried])).toStrictEqual(FILE)
+    // With nobody nearer, it has what was written meanwhile, as always.
+    expect(toldLate(tried)).toStrictEqual(FILE)
+    expect(toldLate(tried, [ranStep('bash', 'cd ~/dev/other && npm run build', 99_900)])).toStrictEqual(FILE)
+  })
+
+  it.each([
+    ['nohup ./codegen.sh > /tmp/log 2>&1 &', 'sleep 30; tail /tmp/log'],
+    ['npm run dev &', 'sleep 15 && cat src/b.txt']
+  ])('of one that left something at work and only waits for it: %s', (start, wait) => {
+    const waiting: Worked = { run: { status: 'done', steps: [...ranStep('bash', start, 50_000).run!.steps, ...ranStep('bash', wait, 95_000, { ms: 8000 }).run!.steps] } }
+    expect(toldLate(waiting)).toStrictEqual(FILE)
+    expect(toldLate(waiting, [ranStep('write_file', 'src/b.txt', 101_000)])).toStrictEqual([])
+    // What it did after only reading says nothing of what was written before.
+    const after: Worked = { run: { status: 'done', steps: [...ranStep('bash', wait, 95_000, { ms: 8000 }).run!.steps, ...ranStep('bash', start, 110_000).run!.steps] } }
+    expect(toldLate(after)).toStrictEqual([])
+  })
+
+  it.each(['npx prettier --write src', 'python3 fix.py', "sed -i '' s/a/b/ src/*.ts"])('of one that read it and then ran %s, not of who never named it', (command) => {
+    const steps = [...ranStep('bash', 'cat src/b.txt', 50_000).run!.steps, ...ranStep('bash', command, 99_900).run!.steps]
+    const fixed: Worked = { run: { status: 'done', steps } }
+    const others = ['npm test', 'npm run build', 'git commit -am x'].map((other) => ranStep('bash', other, 99_900))
+    expect(others.map((other) => toldLate(other, [fixed]))).toStrictEqual([[], [], []])
+    expect(others.map((other) => toldLate(fixed, [other]))).toStrictEqual([FILE, FILE, FILE])
+    // Nor does one that names it take it, without saying that it writes it.
+    expect(toldLate(fixed, [ranStep('bash', 'cat src/b.txt && npm run build', 99_900)])).toStrictEqual(FILE)
+    // Shown there already, it isn't of one that was testing it as it was written.
+    expect(toldLate(ranStep('bash', 'npx vitest run src/b.txt', 95_000, { ms: 10_000 }), [], shownAt(100_000, fixed))).toStrictEqual([])
+  })
+
+  it('of one that sent there what its tests printed', () => {
+    expect(toldLate(ranStep('bash', 'npx eslint . > src/b.txt', 99_900), [ranStep('write_file', 'src/b.txt', 101_000)])).toStrictEqual(FILE)
+  })
+
+  it('of one that wrote it and is testing it, though somebody else wrote it again', () => {
+    const steps = [...ranStep('write_file', 'src/b.txt', 50_000).run!.steps, ...ranStep('bash', 'npx vitest run src/b.txt', 99_900).run!.steps]
+    expect(toldLate({ run: { status: 'done', steps } }, [ranStep('write_file', 'src/b.txt', 101_000)])).toStrictEqual(FILE)
+  })
+
+  it('one that a step of its own says it writes may have been written over since the look was due, and no other', () => {
     // Over by 93 s, with the look due at 95: without that, only what ran from 97 on counts.
     const wrote = ranStep('bash', 'echo x >> src/b.txt', 93_000)
     expect(toldLate(wrote)).toStrictEqual([])
@@ -157,8 +214,19 @@ describe('whose a file is when the place is slow to tell', () => {
     expect(toldLate(ranStep('bash', 'make', 93_000), [], [], 95_000)).toStrictEqual([])
     expect(toldLate(ranStep('bash', 'cat src/b.txt', 93_000), [], [], 95_000)).toStrictEqual([])
     expect(toldLate(ranStep('bash', 'git add src/b.txt', 93_000), [], [], 95_000)).toStrictEqual([])
+    expect(toldLate(ranStep('edit_file', 'src/b.txt', 93_000), [], [], 95_000)).toStrictEqual(FILE)
+    expect(toldLate(ranStep('edit_file', '/x/loja/src/b.txt', 93_000), [], [], 95_000)).toStrictEqual(FILE)
+    expect(toldLate(ranStep('edit_file', 'lib/b.txt', 93_000), [], [], 95_000)).toStrictEqual([])
     // Nor does a colleague who was over by then take it from this one.
     expect(toldLate(ranStep('bash', 'make', 98_000), [wrote], [], 95_000)).toStrictEqual(FILE)
+  })
+
+  it.each(['npx eslint src/b.txt', 'npx vitest run src/b.txt && make', 'cp src/a.txt src/c.txt; wc src/b.txt', 'cp src/b.txt /tmp/bak', 'cp src/b.txt /tmp/b.txt', 'git show HEAD:src/b.txt > /tmp/b.txt', 'echo x > src/ab.txt', 'echo x > lib/b.txt', 'echo x > src/b.txt.bak', 'rm -f src/b.txt.log', 'make 2>&1 | tee /tmp/out-b.txt', 'sed -n 1,9p up-files/src/b.txt; make'])('not when it only looked, or wrote elsewhere: %s', (command) => {
+    expect(toldLate(ranStep('bash', command, 93_000), [], [], 95_000)).toStrictEqual([])
+  })
+
+  it.each(["sed -i '' s/x/y/ src/b.txt", 'cp src/a.txt src/b.txt', 'make | tee src/b.txt', 'git checkout main -- src/b.txt', 'mv src/a.txt src/b.txt', "sed -i -e 's|a;b|c|' src/b.txt", 'cp src/a.txt src/b.txt 2>/dev/null', 'cp lib/b.txt src/', 'do=1; for f in a; do perl -pi -e s/a/b/ src/b.txt; done', 'npx prettier --write src/b.txt', 'echo x >| "src/b.txt"', 'cp a ~/dev/loja/src/b.txt'])('when it says it writes it: %s', (command) => {
+    expect(toldLate(ranStep('bash', command, 93_000), [], [], 95_000)).toStrictEqual(FILE)
   })
 
   it('one stopped halfway may have written, though it is kept as a look', () => {
@@ -167,7 +235,7 @@ describe('whose a file is when the place is slow to tell', () => {
     expect(toldLate(ranStep('write_file', 'src/b.txt', 99_900, stopped))).toStrictEqual(FILE)
     expect(toldLate(ranStep('bash', 'cat src/b.txt', 99_900, stopped))).toStrictEqual([])
     // Cut off long before, with its reply, it isn't still at it: whoever came next has what it wrote.
-    const cut = ranStep('bash', 'npx vitest run src/b.txt', 50_000, stopped)
+    const cut = ranStep('bash', 'node fix.mjs src/b.txt', 50_000, stopped)
     const make = ranStep('bash', 'make', 99_900)
     expect(toldLate(make, [cut])).toStrictEqual(FILE)
     expect(toldLate(make, [{ run: { ...cut.run!, endedAt: 60_000 } }])).toStrictEqual(FILE)
