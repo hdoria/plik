@@ -763,21 +763,42 @@ describe.skipIf(!browser)("the card that the person is on", () => {
           })
         ).resolves.toBeLessThan(STILL);
         await expect(lanesAt(page)).resolves.toBeGreaterThan(100);
-        // The keyboard is in the lane that gets taller, which nothing takes down.
-        await page.locator(cardOf("t:buy")).evaluate((card) => {
-          card.scrollIntoView({ block: "center" });
-        });
+        // And the other way around, with the mouse in the lane that gets taller.
+        await page.locator(".bd-field input").focus();
+        await leaveBoard(page);
+        await isAsItWas(page);
+        await pointAt(page, "t:buy");
+        await page.locator(cardOf("t:water")).focus();
         await page.keyboard.press("Shift");
-        const before = await lanesAt(page);
         await expect(
-          farthest(page, "t:buy", async () => {
+          farthest(page, "t:water", async () => {
             await add(page, ["more", "still"], 50);
           })
         ).resolves.toBeLessThan(STILL);
-        await expect(lanesAt(page)).resolves.toBe(before);
+        await expect(lanesAt(page)).resolves.toBeGreaterThan(100);
       },
-      TALL
+      TALLER
     );
+  });
+
+  it("is the field that adds a to-do too, until the keyboard leaves it", async () => {
+    await visit("long&pg", async (page) => {
+      const field = page.locator(".bd-add input");
+      await field.focus();
+      await page.keyboard.type("Buy");
+      const top = async (): Promise<number> =>
+        await field.evaluate((el) => el.getBoundingClientRect().top);
+      const before = await top();
+      await page.evaluate(() => {
+        window.board?.stops("job1");
+      });
+      await page.locator(".bd-stuck-row").first().waitFor();
+      await atRest(page);
+      await expect(top()).resolves.toBeCloseTo(before, 0);
+      await page.locator(".bd-field input").focus();
+      await isAsItWas(page);
+      await expect(top()).resolves.toBeGreaterThan(before + 40);
+    });
   });
 
   it("goes where the person takes it by choosing what to see", async () => {
