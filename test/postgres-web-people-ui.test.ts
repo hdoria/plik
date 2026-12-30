@@ -19,6 +19,7 @@ import { firstNavigation, joinByInvite, reloadToPrepare } from './helpers/first-
 import { keptFirstSetup, skipFirstSetup } from './helpers/first-setup'
 import { pageErrors } from './helpers/page-errors'
 import { pastTheEdge, stylesCame } from './helpers/past-the-edge'
+import { pickLanguage } from './helpers/pick-language'
 import { cleanProof, connection, discardRevocations, ensureRoot, ensureServer, freePort, proofInstallation, type ProofInstallation } from './helpers/postgres-proof'
 
 const PROOF = process.env['POSTGRES_PROOF'] === '1'
@@ -571,7 +572,7 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     }
     expect(await language(member, 'Português').getAttribute('aria-checked')).toBe('true')
     await general(member).waitFor()
-    await language(member, 'English').click()
+    await pickLanguage(member, 'English', async () => { await card(member, 'Your access').waitFor() })
     await english()
     for (const page of [owner, member, second]) await showsPicture(page)
     for (const page of [member, second]) expect(await channels(page, 'Channels').getAttribute('aria-expanded')).toBe('true')
@@ -606,8 +607,7 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     await channels(second, 'Channels').click()
     await general(member).waitFor()
     expect(secondWatch.methods).toContain('setMyFold')
-    await language(member, 'Português').click()
-    await card(member, 'Seu acesso').waitFor()
+    await pickLanguage(member, 'Português', async () => { await card(member, 'Seu acesso').waitFor() })
     for (const page of [member, second]) expect(await channels(page, 'Canais').getAttribute('aria-expanded')).toBe('true')
     expect(await prefsOf('Bruno Ficticio')).toMatchObject({ language: 'pt', folded: [], theme: 'light' })
 
