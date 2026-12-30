@@ -1015,7 +1015,7 @@ export class Store {
   has(area: Area): boolean { return this.s.served.has(area) }
 
   /** On PostgreSQL: it lists what it answers, and says that some things changed without sending them. */
-  private get onPostgres(): boolean { return this.s.served.methods !== null }
+  get onPostgres(): boolean { return this.s.served.methods !== null }
 
   /** It says what a routine can look up. An older server lists nothing, and refuses to say. */
   get servesSources(): boolean { return this.onPostgres && this.serves('routineSources') }

@@ -68,6 +68,7 @@ vi.mock(import("../src/renderer/src/rpc"), async (original) => {
 
 const { createRoot } = await import("react-dom/client");
 const store = await import("../src/renderer/src/store");
+const { setServed } = await import("../src/renderer/src/served");
 const { Dialogs } = await import("../src/renderer/src/components/Dialogs");
 const { GroupTalk } =
   await import("../src/renderer/src/components/leve/team/Group");
@@ -207,6 +208,23 @@ const close = async (): Promise<void> => {
   });
 };
 
+const warning = (): string =>
+  L("ui.agentPage.nobodyAnswers", { channel: "#sales" });
+const status = (): Element | null =>
+  document.querySelector('[role="dialog"] [role="status"]');
+const update = async (
+  conversation: Conversation,
+  roster = people
+): Promise<void> => {
+  await settle(() => {
+    emit({ people: roster, type: "people" });
+    emit({ conversation, type: "conversation" });
+  });
+};
+
+const asRole = (role: Person["role"]): Person[] =>
+  people.map((p) => (p.id === "ana" ? { ...p, role } : p));
+
 describe.each([inWindow, inGroup])("the agents picked in $name", (place) => {
   beforeAll(start);
 
@@ -220,6 +238,92 @@ describe.each([inWindow, inGroup])("the agents picked in $name", (place) => {
   });
 
   afterEach(close);
+
+  describe("who answers without a mention", () => {
+    beforeEach(() => {
+      setServed({
+        postgres: { methods: ["setChannelAnswers", "setChannelMembers"] },
+      });
+    });
+    afterEach(async () => {
+      setServed({});
+      await update(channel(["lia"]));
+    });
+
+    it("announces taking out the lead even with another agent left, until undone, and lets the save go", async () => {
+      const led = {
+        ...channel(["lia", "nina"]),
+        answers: "lead",
+        lead: "lia",
+      } as const;
+      await update({ ...led, members: ["nina"] });
+      expect(status()?.textContent).toBe("");
+      await update(led, asRole("member"));
+      const live = status();
+      expect(live?.textContent).toBe("");
+      await click("Agent lia");
+      expect(status()).toBe(live);
+      expect(live?.textContent).toBe(warning());
+      await click("Agent lia");
+      expect(live?.textContent).toBe("");
+      await click("Agent lia");
+      await settle(() => {
+        emit({ agent: { ...agentOf("lia"), archived: true }, type: "agent" });
+      });
+      const archived = live?.textContent;
+      await settle(() => {
+        emit({ agent: agentOf("lia"), type: "agent" });
+      });
+      expect(archived).toBe("");
+      expect(live?.textContent).toBe(warning());
+      await update({ ...led, lead: "nina" });
+      expect(live?.textContent).toBe("");
+      await update(led);
+      expect(live?.textContent).toBe(warning());
+      expect(sent()).toStrictEqual([]);
+      expect(place.button().disabled).toBeFalsy();
+      await place.save();
+      expect(sent()).toStrictEqual([{ id: "sales", remove: ["lia"] }]);
+    });
+
+    it("counts all pending changes in automatic choice and only tells an owner or administrator", async () => {
+      const auto = { ...channel(["lia", "nina"]), answers: "auto" } as const;
+      await update(auto);
+      await click("Agent lia");
+      expect(status()?.textContent).toBe("");
+      await click("Agent nina");
+      expect(status()?.textContent).toBe(warning());
+      await click("Agent rafa");
+      expect(status()?.textContent).toBe("");
+      await click("Agent rafa");
+      await update(auto, asRole("admin"));
+      expect(status()?.textContent).toBe(warning());
+      await update(auto, asRole("member"));
+      expect(status()?.textContent).toBe("");
+      await update({ ...auto, members: [] });
+      expect(status()?.textContent).toBe("");
+    });
+
+    it("warns only for the sole default responder of someone alone, unless replaced", async () => {
+      const alone = people.slice(0, 1);
+      await update(channel(["lia"]));
+      await click("Agent lia");
+      expect(status()?.textContent).toBe("");
+      await update(channel(["lia"]), alone);
+      expect(status()?.textContent).toBe(warning());
+      await click("Agent nina");
+      expect(status()?.textContent).toBe("");
+      await click("Agent rafa");
+      expect(status()?.textContent).toBe(warning());
+      await click("Agent rafa");
+      await click("Agent nina");
+      await update(channel(["lia", "nina"]), alone);
+      await click("Agent nina");
+      expect(status()?.textContent).toBe("");
+      await update({ ...channel(["lia"]), answers: "mention" }, alone);
+      expect(status()?.textContent).toBe("");
+    });
+  });
 
   it("sends only who comes in, and leaves who someone else put there", async () => {
     await click("Agent nina");

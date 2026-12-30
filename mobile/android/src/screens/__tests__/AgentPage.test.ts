@@ -1,6 +1,6 @@
 import { createElement as h, type ReactElement } from 'react'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
-import { Agent, Conversation, Routine } from '../../core/Models'
+import { Agent, Conversation, Person, Routine } from '../../core/Models'
 import { L10n } from '../../ui/L10n'
 import { followsFinger } from '../../ui/Standing'
 import { ChannelSettings, MemberPicker, NewChannelSheet } from '../Channels'
@@ -188,14 +188,82 @@ describe('who is in a channel', () => {
     const ask = (name: string, answer: unknown = null) => async (...args: unknown[]) => { asked.push([name, ...args]); return answer }
     team = ['Ana', 'Bia', 'Caio', 'Davi'].map((name) => agent({ id: name.toLowerCase(), name }))
     Object.assign(phone.store, {
-      launch: (work: () => Promise<unknown>) => void working.push(work()),
+      people: [], you: 'p', onPostgres: true, launch: (work: () => Promise<unknown>) => void working.push(work()),
       renameChannel: ask('rename'), setTopic: ask('topic'), setMembers: ask('list'), changeAgents: ask('change'), createChannel: ask('create', 'new'),
     })
   })
 
+  const settings = (): Piece[] => onScreen(h(ChannelSettings, { id: 'c', onDismiss: () => {} }))
+  const warns = () => settings().filter((p) => p.props.accessibilityLiveRegion === 'polite').map((p) => p.props.children)
+  const warning = 'Depois de salvar, nenhum agente responde em #vendas sem um @.'
+
+  test('taking out the lead warns even with another left, until undone, and still saves', async () => {
+    phone.store.conversation = () => new Conversation({ id: 'c', name: 'vendas', answers: 'lead', lead: 'ana', members: ['ana', 'bia'] })
+    expect(warns()).toEqual([])
+    tap(settings(), 'Ana')
+    expect(warns()).toEqual([warning])
+    tap(settings(), 'Ana')
+    expect(warns()).toEqual([])
+    tap(settings(), 'Bia')
+    expect(warns()).toEqual([])
+    tap(settings(), 'Ana')
+    expect(settings().find((p) => p.type === 'Sheet')!.props.confirmEnabled).toBe(true)
+    save(settings())
+    await Promise.all(working)
+    expect(asked).toEqual([['change', 'c', { add: [], remove: ['bia', 'ana'] }]])
+  })
+
+  test('automatic answers warn only a current owner or admin, counting all changes and who is there now', () => {
+    let members = ['ana', 'bia']
+    phone.store.conversation = () => new Conversation({ id: 'c', name: 'vendas', answers: 'auto', members })
+    phone.store.people = [new Person({ id: 'p', role: 'owner' })]
+    tap(settings(), 'Ana')
+    expect(warns()).toEqual([])
+    tap(settings(), 'Bia')
+    expect(warns()).toEqual([warning])
+    tap(settings(), 'Caio')
+    expect(warns()).toEqual([])
+    tap(settings(), 'Caio')
+    members = ['ana', 'bia', 'davi']
+    expect(warns()).toEqual([])
+    members = ['ana', 'bia']
+    phone.store.people = [new Person({ id: 'p', role: 'admin' })]
+    L10n.setLanguage('en')
+    expect(warns()).toEqual(['Once you save, no agent answers in #vendas without an @.'])
+    phone.store.people = [new Person({ id: 'p', role: 'member' })]
+    expect(warns()).toEqual([])
+    phone.store.people = []
+    expect(warns()).toEqual([])
+  })
+
+  test('alone, losing the sole released agent warns unless replaced or mentions are required', () => {
+    team.push(agent({ id: 'old', archived: true }), agent({ id: 'new', testing: true }))
+    let channel = new Conversation({ id: 'c', name: 'vendas', members: ['ana', 'old', 'new'] })
+    phone.store.conversation = () => channel
+    phone.store.people = [new Person({ id: 'p' })]
+    tap(settings(), 'Ana')
+    expect(warns()).toEqual([warning])
+    phone.store.onPostgres = false
+    expect(warns()).toEqual([])
+    phone.store.onPostgres = true
+    tap(settings(), 'Bia')
+    expect(warns()).toEqual([])
+    tap(settings(), 'Caio')
+    expect(warns()).toEqual([warning])
+    tap(settings(), 'Caio')
+    tap(settings(), 'Bia')
+    channel = channel.copy({ members: ['ana', 'bia'] })
+    tap(settings(), 'Bia')
+    expect(warns()).toEqual([])
+    channel = channel.copy({ members: ['ana'], answers: 'mention' })
+    expect(warns()).toEqual([])
+    channel = channel.copy({ answers: null })
+    phone.store.people = [new Person({ id: 'p' }), new Person({ id: 'q' })]
+    expect(warns()).toEqual([])
+  })
+
   test('its settings show who someone else puts in or takes out, and save only what the person turned', async () => {
     const holds = (...members: string[]): void => { phone.store.conversation = () => new Conversation({ id: 'c', name: 'team', members }) }
-    const settings = (): Piece[] => onScreen(h(ChannelSettings, { id: 'c', onDismiss: () => {} }))
     holds('ana', 'bia')
     expect(on(settings())).toEqual(['Ana', 'Bia'])
     tap(settings(), 'Caio')
@@ -211,7 +279,6 @@ describe('who is in a channel', () => {
 
   describe('the name and the topic in its settings', () => {
     const holds = (name: string, topic: string): void => { phone.store.conversation = () => new Conversation({ id: 'c', name, topic, members: ['ana'] }) }
-    const settings = (): Piece[] => onScreen(h(ChannelSettings, { id: 'c', onDismiss: () => {} }))
     const field = (placeholder: string): Piece => settings().find((p) => p.type === 'FormField' && p.props.placeholder === placeholder)!
     const [NAME, TOPIC] = ['nome', 'Do que se fala aqui']
     const fields = (): unknown[] => [NAME, TOPIC].map((name) => field(name).props.value)
