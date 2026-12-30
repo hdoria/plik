@@ -73,9 +73,9 @@ describe(
 
     // The page's own script runs in its head, and the server's answer may come while
     // the rest of the page is still on its way.
-    it("waits for the page to have a body, says it in the browser's language, and forgets at once what was written", () => {
+    it("waits for the page to have a body, says it in the page's language, and forgets at once what was written", () => {
       const { document, Event: PageEvent } = parseHTML(
-        "<html lang='en'><head></head><body><div id='root'></div></body></html>"
+        "<html lang='tr-TR'><head></head><body><div id='root'></div></body></html>"
       );
       const { body } = document;
       Object.defineProperties(document, {
@@ -102,10 +102,9 @@ describe(
         window: new EventTarget(),
       };
       // oxlint-disable-next-line typescript/no-implied-eval, eslint/no-new-func, typescript/no-unsafe-call -- runs the page's own script, as the browser does
-      new Function(
-        ...Object.keys(here),
-        `${ACCESS_SHIM}; access.unread = true; access.answer(401)`
-      )(...Object.values(here));
+      new Function(...Object.keys(here), `${ACCESS_SHIM}; access.answer(401)`)(
+        ...Object.values(here)
+      );
       expect(gone).toStrictEqual([
         ...Object.values(TAB_TEXTS),
         "popos.myEmail.ana.asked",
@@ -114,7 +113,7 @@ describe(
       expect(body.textContent).toBe("");
       Object.defineProperty(document, "body", { value: body });
       document.dispatchEvent(new PageEvent("readystatechange"));
-      expect(body.textContent).toContain("Este aparelho foi desconectado");
+      expect(body.textContent).toContain("oturumu kapatıldı");
       // What tells the app not to start.
       expect(here.window).toHaveProperty("__TUCANO_SIGNED_OUT__", true);
       expect(document.querySelector("#root")).toBeNull();

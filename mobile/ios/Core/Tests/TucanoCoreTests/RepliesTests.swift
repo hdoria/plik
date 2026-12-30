@@ -19,6 +19,30 @@ struct RepliesTests {
         try JSONDecoder().decode(Message.self, from: Data(#"{"id":"m9","conversationId":"c","author":{"kind":"agent","id":"\#(agent)"},"text":"\#(text)","at":9\#(more.isEmpty ? "" : "," + more)}"#.utf8))
     }
 
+    @Test("a request keeps every participant and loses its whole panel with access")
+    func following() throws {
+        let data = #""work":{"showAt":60001,"stages":[{"at":2001,"kinds":["wiki","skills"]}]}"#
+        let first = try reply("live", "running", data + #","step":{"kind":"wiki"}"#)
+        let second = try reply("over", "done", data + #","answerId":"files","finishedAt":65001"#)
+        let work = try #require(first.work)
+        #expect(work.current == "wiki")
+        #expect(second.work?.current == nil)
+        #expect(!work.visible(at: 60000))
+        #expect(work.visible(at: 60001))
+        #expect(work.stages.last?.kinds == ["wiki", "skills"])
+        #expect(work.elapsed(at: 60001, stage: 0) == "0:02")
+        #expect(second.work?.elapsed(at: 99000, stage: 1) == "1:03")
+        var b = book(first, second, try reply("short", "done"))
+        #expect(b.work("c", requestId: "m1").map(\.id) == ["live", "over"])
+        #expect(b.work("c", requestId: "m1").last?.answerId == "files")
+        #expect(b.going("c", thread: nil).map(\.id) == ["live"])
+        let since = b.reading()
+        b.forget("c")
+        let accepted = b.read("c", since: since, [first])
+        #expect(!accepted)
+        #expect(b.work("c", requestId: "m1").isEmpty)
+    }
+
     @Test("one waiting or being written can be stopped, the latest last; one that ended cannot")
     func going() throws {
         let b = book(try reply("r4", "pending"), try reply("r3", "running"), try reply("r2", "done"), try reply("r1", "cancelled"))

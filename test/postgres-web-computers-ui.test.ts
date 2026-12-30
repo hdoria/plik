@@ -95,7 +95,7 @@ describe.skipIf(!ready)("the agents' computer, in the browser", () => {
     server = await builtServer("Pomar");
     server.command("owner", "Ana Prado");
     await server.start({
-      NODE_OPTIONS: `--import ${pathToFileURL(FAKE_AI).href}`,
+      NODE_OPTIONS: `--no-experimental-sqlite --import ${pathToFileURL(FAKE_AI).href}`,
       TUCANO_OPENAI_API_KEY: "fixture-only-not-a-key",
     });
     await withoutFirstSetup(server.admin);
@@ -250,6 +250,39 @@ describe.skipIf(!ready)("the agents' computer, in the browser", () => {
         .boundingBox();
       expect(sent?.x).toBeGreaterThanOrEqual(0);
       await page.setViewportSize({ height: 860, width: 1280 });
+      // The same real delivery, aged past the single-stage threshold.
+      // Its panel must contain the result only, never the CSV sent to Lia.
+      await expect(page.locator(".reply-work").count()).resolves.toBe(0);
+      const updated = await server.admin.query<{ work_stages: unknown }>(
+        "UPDATE agent_replies SET created_at = created_at - 121000 WHERE answer_id IS NOT NULL RETURNING work_stages"
+      );
+      expect(updated.rows).toStrictEqual([
+        {
+          work_stages: [
+            { at: expect.any(Number) as unknown, kinds: ["computer"] },
+          ],
+        },
+      ]);
+      const runs = boxes.map((box) => box.ran.length);
+      await page.reload();
+      const work = page.locator(".reply-work");
+      await work.locator("button[aria-expanded]").click();
+      await work.getByText("Vendas por cidade.csv", { exact: true }).waitFor();
+      await expect
+        .poll(
+          async () =>
+            await work
+              .getByRole("img", { name: "Vendas por cidade.png" })
+              .evaluate(
+                (e) => e instanceof HTMLImageElement && e.naturalWidth > 0
+              )
+        )
+        .toBeTruthy();
+      await expect(work.textContent()).resolves.not.toMatch(
+        /vendas de março|somar.py|python3/u
+      );
+      await shoot(page, "work", work);
+      expect(boxes.map((box) => box.ran.length)).toStrictEqual(runs);
       await page.getByRole("button", { name: "Pessoas e papéis" }).click();
 
       await row.getByRole("button", { name: "Remover" }).click();

@@ -61685,13 +61685,13 @@
   },
   "test/team.test.ts": {
     "curly": {
-      "count": 5
+      "count": 4
     },
     "no-await-in-loop": {
-      "count": 2
+      "count": 1
     },
     "no-inline-comments": {
-      "count": 5
+      "count": 4
     },
     "no-loop-func": {
       "count": 1
@@ -61699,17 +61699,11 @@
     "no-plusplus": {
       "count": 6
     },
-    "no-promise-executor-return": {
-      "count": 2
-    },
     "no-sequences": {
       "count": 1
     },
     "no-unmodified-loop-condition": {
       "count": 1
-    },
-    "promise/param-names": {
-      "count": 2
     },
     "require-unicode-regexp": {
       "count": 2
@@ -61718,7 +61712,7 @@
       "count": 3
     },
     "typescript/strict-void-return": {
-      "count": 4
+      "count": 1
     },
     "unicorn/consistent-function-scoping": {
       "count": 3
