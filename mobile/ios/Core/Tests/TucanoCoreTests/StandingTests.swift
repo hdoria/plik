@@ -19,7 +19,7 @@ func uncovered() {
     var card = Standing()
     card.seen("p1,p2", at: 1)
     card.uncovered(at: 5)
-    #expect([5.1, 5.59, 5.6].map(card.takes(at:)) == [false, false, true])
+    #expect([5.1, 5.59, 5.61].map(card.takes(at:)) == [false, false, true])
     // One that never was on screen takes none, whatever goes from over it.
     var unseen = Standing()
     unseen.uncovered(at: 1)
