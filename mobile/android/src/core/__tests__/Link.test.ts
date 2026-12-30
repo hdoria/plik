@@ -607,6 +607,38 @@ describe('LinkTests', { timeout: 30_000 }, () => {
     expect(await failure(link(s.origin, 'wrong').fetch('artifact/a1/x'))).toBeInstanceOf(Link.Failure.SignedOut)
   })
 
+  /** A server that answers each file as the test says. */
+  const files = async (answer: (res: ServerResponse) => void): Promise<Link> => {
+    const s = createServer((_, res) => answer(res))
+    await new Promise<void>((done) => s.listen(0, '127.0.0.1', done))
+    closing.push({ close: () => { s.closeAllConnections(); s.close() } })
+    return link(`http://127.0.0.1:${(s.address() as AddressInfo).port}`, 'key', null, 200)
+  }
+
+  test.each([500, 502, 503, 504, 408, 425, 429])('a file the server can’t give just now (%i) was no refusal', async (status) => {
+    const l = await files((res) => res.writeHead(status).end('later'))
+    expect(await failure(l.fetch('artifact/a1/x.png'))).toBeInstanceOf(Link.Failure.Offline)
+  })
+
+  test.each([400, 403, 404, 410])('a file the server doesn’t give (%i) is refused', async (status) => {
+    const l = await files((res) => res.writeHead(status).end('no'))
+    expect(await failure(l.fetch('artifact/a1/x.png'))).toMatchObject({ why: `HTTP ${status}` })
+  })
+
+  test('a file whose bytes stop coming is lost to the network, and a slow one isn’t', async () => {
+    const stuck = await files((res) => res.writeHead(200, { 'Content-Length': 4 }).write('ab'))
+    expect(await failure(stuck.fetch('artifact/a1/x.png'))).toBeInstanceOf(Link.Failure.Offline)
+    const cut = await files((res) => { res.writeHead(200, { 'Content-Length': 4 }).write('ab'); setTimeout(() => res.destroy(), 50) })
+    expect(await failure(cut.fetch('artifact/a1/x.png'))).toBeInstanceOf(Link.Failure.Offline)
+    const slow = await files((res) => {
+      res.writeHead(200, { 'Content-Length': 6 })
+      for (let i = 0; i < 6; i++) setTimeout(() => res.write('a'), 100 * i)
+    })
+    expect(await slow.fetch('artifact/a1/x.png')).toHaveLength(6)
+    const nobody = link('http://127.0.0.1:1', 'key')
+    expect(await failure(nobody.fetch('artifact/a1/x.png'))).toBeInstanceOf(Link.Failure.Offline)
+  })
+
   // The Kotlin test also opens the line over https to a server with a self-signed certificate:
   // the pinned link is taken, a wrong pin and no pin say Down. That check is native here (the
   // OkHttp under React Native's networking, modules/tucano-pin), so it can't run under node; what
