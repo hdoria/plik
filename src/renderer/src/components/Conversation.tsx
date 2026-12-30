@@ -163,8 +163,9 @@ import { describeRoutine, when } from './Routines'
 import { Popover } from './Popover'
 import { LeveReactions, ReactionRow, ReactionTools, reactable } from './Reactions'
 import { useKeptLines } from '../routine-lines'
-import { onHand, useAskAgain, useLost, useReturn, useReturnOver, useStillHand } from '../return-place'
+import { isBare, onHand, useAskAgain, useLost, useReturn, useReturnOver, useStillHand } from '../return-place'
 import { useSought } from '../sought-message'
+import { useBareList } from '../bare-list'
 import { foundNothing, idsOf, lineRun, runId, shownMessages, spanOf, type RoutineRunPair, type Shown } from '../routine-runs'
 import { finished } from './routines-view'
 import { Proposals } from './Tuca'
@@ -649,6 +650,38 @@ const goToEnd = (list: HTMLElement, rest: RefObject<number>): void => {
   rest.current = list.scrollTop
 }
 
+// The list as it is, with what is on the screen in it (`row`), for that to stay there when older messages come above.
+interface AsItWas { height: number; top: number; row?: HTMLElement; y?: number }
+const asItIs = (list: HTMLElement, row: HTMLElement | undefined): AsItWas => ({ height: list.scrollHeight, top: list.scrollTop, row, y: row?.offsetHeight ? downIn(list, row) : undefined })
+
+// Puts a row that far down the list, and says how to let go of it. Chromium replaces content-visibility estimates a few
+// frames later: a row above that takes its real height pushes this one down, and scroll anchoring can move it too. Held
+// until they are done, or a hand moves it. `next`: the next frame that does.
+const holdAt = (list: HTMLElement, row: HTMLElement, offset: number, next: RefObject<number>): (() => void) => {
+  const restore = (): void => { list.scrollTop += downIn(list, row) - offset }
+  restore()
+  const done = new AbortController()
+  const letGo = (): void => {
+    cancelAnimationFrame(next.current)
+    done.abort()
+  }
+  let left = 10
+  const hold = (): void => {
+    if (row.isConnected) {
+      restore()
+      left -= 1
+      if (left > 0) {
+        next.current = requestAnimationFrame(hold)
+        return
+      }
+    }
+    done.abort()
+  }
+  next.current = requestAnimationFrame(hold)
+  onHand(list, done.signal, letGo)
+  return letGo
+}
+
 type MessageListProps = { bare?: boolean; rootId?: string; messages: Message[]; replies?: Map<string, Message[]>; older?: boolean; conversationId: string; empty?: boolean; focus?: string; focusKey?: number; further?: boolean; onMissed?: () => void; lead?: ReactNode; threadOpen?: string }
 
 export function MessageList(props: MessageListProps): ReactNode {
@@ -725,7 +758,7 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
   // stopped, until they move.
   const leftThere = useRef(false)
   const hand = useRef(false)
-  const before = useRef<{ height: number; top: number; row?: HTMLElement; y?: number } | null>(null) // the list as it was, while older messages come
+  const before = useRef<AsItWas | null>(null) // the list as it was, while older messages come
   // The next frame that keeps the list on the place it went back to.
   const holding = useRef(0)
   const [looking, setLooking] = useState(!!saved)
@@ -741,15 +774,31 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
       onMissed?.()
     }
   }, [missed, onMissed])
+  const { goes, whenDressed } = useBareList(ref, filled, (el, went) => {
+    if (went !== null) {
+      restored.current = true
+      stick.current = went === 'end'
+      if (went === 'end') {
+        goToEnd(el, rest)
+      } else {
+        holdAt(el, went.row, went.offset, holding)
+      }
+    }
+    if (before.current) {
+      before.current = asItIs(el, before.current.row)
+    }
+  })
   const toEnd = useCallback((): void => {
     leaveFocus()
     cancelAnimationFrame(holding.current)
+    goes('end')
+    restored.current = true
     stick.current = true
     before.current = null
     if (ref.current) {
       goToEnd(ref.current, rest)
     }
-  }, [leaveFocus])
+  }, [leaveFocus, goes])
   const over = useReturnOver(ref, { focus, looking, mine, name: place, toEnd })
   useLayoutEffect(() => {
     const el = ref.current
@@ -757,8 +806,9 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
     if (!el || !filled) return
     const remember = (): void => {
       const { conversations, you } = getState()
-      // Not back there yet: what is on the screen is not where they stopped. Nor is a conversation they lost theirs to keep.
-      if ((saved && !restored.current && !over) || !conversations.some((c) => c.id === conversationId)) {
+      // Not back there yet: what is on the screen is not where they stopped. Nor does a list that is still bare say where
+      // they are, and a conversation they lost is not theirs to keep.
+      if ((saved && !restored.current && !over) || isBare(el) || !conversations.some((c) => c.id === conversationId)) {
         return
       }
       if (leftThere.current && stick.current) {
@@ -838,56 +888,58 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
     const el = focusAt ? ref.current?.querySelector<HTMLElement>(`:scope > [data-id="${CSS.escape(focusAt)}"]`) : null
     if (!el) return
     stick.current = false
-    // Of a line of runs, the one someone came for: a line with a day of them can be taller than the screen. A long reply
-    // that waits on the person: to what it waits for, not to the middle of its text.
-    const run = el.querySelector('.no-news__run.is-open')
-    const asks = el.offsetHeight > (ref.current?.clientHeight ?? Infinity) * 0.8 ? el.querySelector<HTMLElement>('.ask--answer, .approval--pending, .access-ask') : null
-    const seen = run ?? asks ?? el
-    seen.scrollIntoView({ block: 'center' })
-    el.classList.add('is-flash')
-    const t = setTimeout(() => el.classList.remove('is-flash'), 1800)
-    return () => clearTimeout(t)
+    goes(null)
+    let t: ReturnType<typeof setTimeout> | undefined
+    const show = (): void => {
+      // Of a line of runs, the one someone came for: a line with a day of them can be taller than the screen. A long reply
+      // that waits on the person: to what it waits for, not to the middle of its text.
+      const run = el.querySelector('.no-news__run.is-open')
+      const asks = el.offsetHeight > (ref.current?.clientHeight ?? Infinity) * 0.8 ? el.querySelector<HTMLElement>('.ask--answer, .approval--pending, .access-ask') : null
+      const seen = run ?? asks ?? el
+      seen.scrollIntoView({ block: 'center' })
+      el.classList.add('is-flash')
+      clearTimeout(t)
+      t = setTimeout(() => el.classList.remove('is-flash'), 1800)
+    }
+    show()
+    // Before its styles, that took the page to it. The list goes, and it flashes, once they come.
+    whenDressed(() => {
+      restored.current = true
+      show()
+    })
+    return () => {
+      clearTimeout(t)
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focus, conversationId, focusAt, focusKey])
 
   useLayoutEffect(() => {
     const el = ref.current
     if (!back || !el || restored.current || focus) return
-    const row = back === 'end' ? null : el.querySelector<HTMLElement>(`:scope > [data-id="${CSS.escape(back.id)}"]`)
-    restored.current = true
     setLooking(false)
-    before.current = null
-    stick.current = !row
-    leftThere.current = unreached
-    if (!row || back === 'end') {
-      // None is near, or that one draws nothing: never a screen with no rows.
-      goToEnd(el, rest)
-      return
-    }
-    const restore = (): void => { el.scrollTop += downIn(el, row) - back.offset }
-    restore()
-    // Chromium replaces content-visibility estimates a few frames later: a row above that takes its real
-    // height pushes this one down, and scroll anchoring can move it too. Held until they are done.
-    let left = 10
-    const hold = (): void => {
-      if (!row.isConnected) {
-        return
+    let letGo: (() => void) | undefined
+    const goBack = (): void => {
+      const row = back === 'end' ? null : el.querySelector<HTMLElement>(`:scope > [data-id="${CSS.escape(back.id)}"]`)
+      restored.current = true
+      stick.current = !row
+      leftThere.current = unreached
+      if (!row || back === 'end') {
+        // None is near, or that one draws nothing: never a screen with no rows.
+        goToEnd(el, rest)
+      } else {
+        letGo = holdAt(el, row, back.offset, holding)
       }
-      restore()
-      left -= 1
-      if (left > 0) {
-        holding.current = requestAnimationFrame(hold)
+      if (before.current) {
+        before.current = asItIs(el, before.current.row)
       }
     }
-    holding.current = requestAnimationFrame(hold)
-    const cancel = (): void => cancelAnimationFrame(holding.current)
-    const done = new AbortController()
-    onHand(el, done.signal, cancel)
+    if (!whenDressed(goBack)) {
+      goBack()
+    }
     return () => {
-      cancel()
-      done.abort()
+      letGo?.()
     }
-  }, [back, unreached, shown, focus])
+  }, [back, unreached, shown, focus, whenDressed])
 
   // To the end when a message arrives or changes there; the rows growing on their own (a reply
   // streaming, an image loading) are watched below, so a word streamed doesn't lay the list out again.
@@ -943,7 +995,7 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
     const top = el.querySelector<HTMLElement>(':scope > [data-id]') ?? undefined
     // An open line grows from inside, above its first run.
     const row = top?.querySelector<HTMLElement>('.no-news__run') ?? top
-    before.current = { height: el.scrollHeight, top: el.scrollTop, row, y: row?.offsetHeight ? downIn(el, row) : undefined }
+    before.current = asItIs(el, row)
     if (start > 0) {
       setAnchor(rowKey(shown[Math.max(0, start - MESSAGE_BATCH)]!))
       return

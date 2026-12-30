@@ -17930,7 +17930,7 @@
       "count": 5
     },
     "typescript/no-confusing-void-expression": {
-      "count": 154
+      "count": 152
     },
     "typescript/no-floating-promises": {
       "count": 1

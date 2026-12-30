@@ -131,7 +131,13 @@ const middle = async (page: Page): Promise<{ x: number; y: number }> => {
   if (!box) {
     throw new Error("The list is not on the screen");
   }
-  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  // Of what is on the screen of it: without its styles, the list is taller than that.
+  const top = Math.max(0, box.y);
+  const bottom = Math.min(
+    box.y + box.height,
+    page.viewportSize()?.height ?? Infinity
+  );
+  return { x: box.x + box.width / 2, y: (top + bottom) / 2 };
 };
 const focusList = async (page: Page): Promise<void> => {
   await page.locator(".messages").evaluate((list: HTMLElement) => {
@@ -483,7 +489,7 @@ const MEANWHILE = {
 };
 // The page opens again and the network loses its styles, without which the list has nothing to scroll. The messages before
 // these are on their way.
-const openBare = async (page: Page): Promise<void> => {
+const openBare = async (page: Page, message?: string): Promise<void> => {
   await open(page, "other");
   await page.route(
     "**/*.css",
@@ -494,10 +500,14 @@ const openBare = async (page: Page): Promise<void> => {
   );
   await page.reload();
   await page.waitForFunction(() => window.talk !== undefined);
-  await page.evaluate(() => {
+  await page.evaluate((to) => {
     window.talk?.hold();
-  });
-  await open(page, "long");
+    window.talk?.open("long", to);
+  }, message);
+  await page.waitForSelector(".messages > [data-id]");
+};
+// The messages before these are on their way.
+const olderComing = async (page: Page): Promise<void> => {
   await page.waitForSelector(".messages__older", { state: "attached" });
 };
 // Its styles come, and in the same moment the messages before, or not yet.
@@ -514,6 +524,97 @@ const dress = async (page: Page, answered: boolean): Promise<void> => {
       window.talk?.answer();
     }
   }, answered);
+};
+const answer = async (page: Page): Promise<void> => {
+  await page.evaluate(() => {
+    window.talk?.answer();
+  });
+};
+// Other styles come first, as those of a part of the app that has its own.
+const dressOther = async (page: Page): Promise<void> => {
+  await page.evaluate(() => {
+    const style = document.createElement("style");
+    style.textContent = ".messages > [data-id] { padding-bottom: 6px }";
+    document.head.append(style);
+  });
+  await page.waitForTimeout(300);
+};
+// How far a message is below the top of the list, or of the page's window while it is the page that scrolls.
+const downTo = async (page: Page, id: string): Promise<number> =>
+  await page.evaluate((row) => {
+    const list = document.querySelector(".messages");
+    const top = list
+      ?.querySelector(`:scope > [data-id="${row}"]`)
+      ?.getBoundingClientRect().top;
+    const from = Math.max(0, list?.getBoundingClientRect().top ?? 0);
+    return (top ?? Number.NaN) - from;
+  }, id);
+// The page goes to a message by itself, with no hand on it, and is where the list ends up while it is bare.
+const pageTo = async (page: Page, id: string): Promise<void> => {
+  await page.evaluate((row) => {
+    document
+      .querySelector(`.messages > [data-id="${row}"]`)
+      ?.scrollIntoView({ block: "start" });
+  }, id);
+  await page.waitForTimeout(300);
+};
+// The first message on the screen of a page that scrolls.
+const firstOfPage = async (page: Page): Promise<string> =>
+  await page.evaluate(
+    () =>
+      [...document.querySelectorAll<HTMLElement>(".messages > [data-id]")].find(
+        (row) => row.getBoundingClientRect().bottom > 0
+      )?.dataset.id ?? ""
+  );
+const pageStopped = async (page: Page): Promise<void> => {
+  let last = Number.NaN;
+  await expect
+    .poll(
+      async () => {
+        const before = last;
+        last = await page.evaluate(() => window.scrollY);
+        return last === before;
+      },
+      { interval: 300 }
+    )
+    .toBe(true);
+};
+// A hand scrolls the list as soon as the page takes it anywhere, which it goes on doing for a few frames.
+const scrollAsItComesBack = async (page: Page): Promise<void> => {
+  await page.evaluate(() => {
+    const scroll = ({ target }: Event): void => {
+      if (target instanceof Element && target.matches(".messages")) {
+        window.removeEventListener("scroll", scroll, true);
+        target.dispatchEvent(
+          new WheelEvent("wheel", { bubbles: true, deltaY: -300 })
+        );
+        target.scrollBy(0, -300);
+      }
+    };
+    window.addEventListener("scroll", scroll, true);
+  });
+};
+// The ways there are to scroll a page whose list doesn't. A press on its scrollbar is one on the page itself; a browser
+// with no window draws none.
+const PAGE_HANDS = {
+  finger: HANDS.finger,
+  key: HANDS.key,
+  scrollbar: async (page: Page): Promise<void> => {
+    await page.evaluate(() => {
+      document.documentElement.dispatchEvent(
+        new PointerEvent("pointerdown", { bubbles: true })
+      );
+      window.scrollBy(0, -300);
+    });
+  },
+  wheel: HANDS.wheel,
+};
+const placeKept = async (page: Page): Promise<unknown> => {
+  const places = await kept(page);
+  const { [RAVEN]: mine } = places;
+  return typeof mine === "object" && mine !== null && "chat/long" in mine
+    ? mine["chat/long"]
+    : undefined;
 };
 // What is in the list grows after the next scroll in it, and before the browser tells the app of that scroll.
 const growAtScroll = async (page: Page): Promise<void> => {
@@ -2530,6 +2631,7 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
       async (mode) => {
         await visit(mode, async (page) => {
           await openBare(page);
+          await olderComing(page);
           await dress(page, true);
           await found(page, "long-100");
           await page.waitForTimeout(500);
@@ -2576,6 +2678,7 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
       async (_, goUp) => {
         await visit(some, async (page) => {
           await openBare(page);
+          await olderComing(page);
           await dress(page, false);
           await page.waitForTimeout(500);
           await expect
@@ -2621,5 +2724,245 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
         await expect(listTop(page)).resolves.toBe(before);
       });
     }, 180_000);
+
+    describe("on a place to go back to, or a message", () => {
+      const back = { offset: -10, row: "long-235" };
+
+      it.each([
+        ["web", true],
+        ["web", false],
+        ["web&leve&team", true],
+        ["web&leve&pair", false],
+      ])(
+        "goes back to where they stopped once its styles come (%s, with the messages before: %s)",
+        async (mode, together) => {
+          await visit(mode, async (page) => {
+            await readUpTo(page, "long-235");
+            await openBare(page);
+            await olderComing(page);
+            await dressOther(page);
+            await dress(page, together);
+            await expect
+              .poll(async () => await where(page))
+              .toMatchObject(back);
+            await answer(page);
+            await found(page, "long-100");
+            await comesNext(page);
+            await expect(where(page)).resolves.toMatchObject(back);
+          });
+        },
+        180_000
+      );
+
+      it("goes back to a place that was found further back before its styles came, whatever they write meanwhile", async () => {
+        await visit("web", async (page) => {
+          await readUpTo(page, "long-30");
+          await openBare(page);
+          await answer(page);
+          await found(page, "long-30");
+          await composer(page).pressSequentially("Hello there");
+          await page.waitForTimeout(500);
+          await dress(page, false);
+          await expect
+            .poll(async () => await where(page))
+            .toMatchObject({ offset: -10, row: "long-30" });
+        });
+      }, 180_000);
+
+      it("goes back in a thread too", async () => {
+        await visit("web&replies=90", async (page) => {
+          const openThread = async (): Promise<void> => {
+            await page.evaluate(() => {
+              window.talk?.thread("long-259");
+            });
+            await page.waitForSelector(".side-panel .messages > [data-id]");
+          };
+          await openThread();
+          await readUpTo(page, "reply-30");
+          await openBare(page);
+          await openThread();
+          await dress(page, false);
+          await expect
+            .poll(async () => await where(page))
+            .toMatchObject({ offset: -10, row: "reply-30" });
+        });
+      }, 180_000);
+
+      it.each(["web", "web&leve&team"])(
+        "comes to the message of a search or a link once its styles come, and flashes it then (%s)",
+        async (mode) => {
+          await visit(mode, async (page) => {
+            await openBare(page, "long-200");
+            await olderComing(page);
+            // For longer than it flashes.
+            await page.waitForTimeout(2000);
+            await dress(page, true);
+            await comesTo(page, "long-200");
+            await page.waitForTimeout(300);
+            const down = await downTo(page, "long-200");
+            expect(down).toBeGreaterThan(100);
+            await found(page, "long-100");
+            await comesNext(page);
+            await inView(page, "long-200");
+            await expect(downTo(page, "long-200")).resolves.toBeCloseTo(
+              down,
+              -1
+            );
+          });
+        },
+        180_000
+      );
+
+      it("comes to a message near the end, and to a reply of a thread", async () => {
+        await visit("web&replies=90", async (page) => {
+          await openBare(page, "long-257");
+          await page.evaluate(() => {
+            window.talk?.thread("long-259", "reply-20");
+          });
+          await page.waitForSelector(
+            '.side-panel .messages > [data-id="reply-20"]'
+          );
+          await dress(page, false);
+          await comesTo(page, "long-257");
+          await expect(downTo(page, "long-257")).resolves.toBeGreaterThan(100);
+          await page.waitForSelector(
+            '.side-panel .messages > .is-flash[data-id="reply-20"]'
+          );
+          await expect(where(page)).resolves.not.toMatchObject({
+            row: "long-259",
+          });
+        });
+      }, 180_000);
+
+      it.each([
+        ["wheel", PAGE_HANDS.wheel, undefined],
+        ["key", PAGE_HANDS.key, undefined],
+        ["finger", PAGE_HANDS.finger, undefined],
+        ["scrollbar", PAGE_HANDS.scrollbar, undefined],
+        ["wheel, for a message", PAGE_HANDS.wheel, "long-235"],
+      ])(
+        "leaves whoever scrolls before its styles come where they are (%s)",
+        async (_, goUp, message) => {
+          await visit("web", async (page) => {
+            await readUpTo(page, "long-235");
+            await openBare(page, message);
+            await olderComing(page);
+            await pageTo(page, "long-250");
+            await goUp(page, true);
+            await pageStopped(page);
+            const row = await firstOfPage(page);
+            const down = await downTo(page, row);
+            expect(Number(row.slice(5))).toBeGreaterThan(240);
+            expect(row).not.toBe("long-250");
+            await dress(page, false);
+            const stays = async (): Promise<void> => {
+              await expect
+                .poll(async () => Math.abs((await downTo(page, row)) - down))
+                .toBeLessThan(3);
+            };
+            await stays();
+            await answer(page);
+            await found(page, "long-100");
+            await comesNext(page);
+            await stays();
+          });
+        },
+        180_000
+      );
+
+      it("leaves whoever goes to the end of the page at the end", async () => {
+        await visit("web", async (page) => {
+          await readUpTo(page, "long-235");
+          await openBare(page);
+          await pageTo(page, "long-259");
+          await PAGE_HANDS.wheel(page, false);
+          await pageStopped(page);
+          await dress(page, true);
+          await found(page, "long-100");
+          await comesNext(page);
+          await expect(where(page)).resolves.toMatchObject({ end: 0 });
+        });
+      }, 180_000);
+
+      it("lets go of the place for whoever scrolls right after its styles come", async () => {
+        await visit("web", async (page) => {
+          await readUpTo(page, "long-235");
+          await openBare(page);
+          await olderComing(page);
+          await scrollAsItComesBack(page);
+          await dress(page, false);
+          await page.waitForTimeout(500);
+          await expect(downTo(page, "long-235")).resolves.toBeGreaterThan(200);
+        });
+      }, 180_000);
+
+      it.each([
+        ["with nothing touched", undefined, false],
+        ["after scrolling the page", undefined, true],
+        ["on a message", "long-200", false],
+      ])(
+        "keeps where they stopped for whoever leaves before its styles come (%s)",
+        async (_, message, scrolls) => {
+          await visit("web", async (page) => {
+            await readUpTo(page, "long-235");
+            await open(page, "other");
+            const place = await placeKept(page);
+            expect(place).toMatchObject({ id: "long-235" });
+            await openBare(page, message);
+            if (scrolls) {
+              await pageTo(page, "long-250");
+              await PAGE_HANDS.wheel(page, true);
+              await pageStopped(page);
+            }
+            await open(page, "other");
+            await expect(placeKept(page)).resolves.toStrictEqual(place);
+            await openBare(page, message);
+            await restart(page);
+            await expect(placeKept(page)).resolves.toStrictEqual(place);
+            await open(page, "long");
+            await expect
+              .poll(async () => await where(page))
+              .toMatchObject(back);
+          });
+        },
+        180_000
+      );
+
+      it("goes to its end when a notice says so before its styles come", async () => {
+        await visit("web", async (page) => {
+          await readUpTo(page, "long-235");
+          await openBare(page);
+          await page.evaluate(() => {
+            window.talk?.notice("long");
+          });
+          await comesNext(page);
+          await dress(page, true);
+          await found(page, "long-100");
+          await page.waitForTimeout(500);
+          await expect(where(page)).resolves.toMatchObject({ end: 0 });
+        });
+      }, 180_000);
+
+      it("is done with a conversation that has nothing to scroll once its styles come", async () => {
+        await visit("web", async (page) => {
+          await readUpTo(page, "long-235");
+          await open(page, "other");
+          await remove(
+            page,
+            Array.from({ length: 260 }, (_, n) => `long-${n}`).filter(
+              (id) => id !== "long-235" && id !== "long-236"
+            )
+          );
+          await openBare(page);
+          await dress(page, true);
+          await expect
+            .poll(async () => await where(page))
+            .toMatchObject({ end: 0, row: "long-235" });
+          await page.waitForTimeout(500);
+          await open(page, "other");
+          await expect(placeKept(page)).resolves.toBeUndefined();
+        });
+      }, 180_000);
+    });
   });
 });

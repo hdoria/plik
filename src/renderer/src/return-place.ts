@@ -211,6 +211,44 @@ export const onHand = (
   );
 };
 
+// Without its styles, which may still come (bare-list.ts): the list doesn't scroll, the page does.
+export const isBare = (list: HTMLElement): boolean =>
+  window.getComputedStyle?.(list).overflowY === "visible";
+
+// While a list is bare, each scroll of the page that follows a hand on it. The page moves by itself too: to the field that
+// takes the keyboard, or to a message someone came for.
+export const onPageScroll = (
+  list: HTMLElement,
+  signal: AbortSignal,
+  heard: () => void
+): void => {
+  if (!isBare(list)) {
+    return;
+  }
+  const page = document.documentElement;
+  let hand = false;
+  onHand(page, signal, () => {
+    hand = true;
+  });
+  // A press on something of the page scrolls nothing by itself. One on the page alone is on its scrollbar.
+  document.addEventListener(
+    "pointerdown",
+    ({ target }) => {
+      hand = target === page;
+    },
+    { signal }
+  );
+  document.addEventListener(
+    "scroll",
+    () => {
+      if (hand && isBare(list)) {
+        heard();
+      }
+    },
+    { signal }
+  );
+};
+
 // For what is asked for and gets no answer: asked for again when the network comes back.
 export function useAskAgain(): AskAgain {
   const again = useMemo(() => askAgain(), []);
@@ -298,6 +336,7 @@ export function useGone(
         },
         { signal }
       );
+      onPageScroll(el, signal, gone);
     }
     return () => {
       done.abort();
