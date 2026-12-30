@@ -183,6 +183,8 @@ import type { Draft } from './reply-drafts'
 import { ReplyDrafts } from './reply-drafts'
 import { ALONE, askedIn, asksRun, asksService, asksWeb, callsAgain, exchangeOf, madeIn, outOfTime, readsIn, type Round, roundOf } from './reply-lookups'
 import { visibleAt } from '../message-routing'
+import type { ReplyResult } from '../../shared/reply-result'
+import { DELIVERY, delivery, deliveryTool } from '../../shared/reply-result'
 import { followWork, recordStage, stagesOf } from './reply-work'
 import { ReplySteps, stepOf } from './reply-steps'
 import type { DeskReplyTurn, ReplyPlace } from '../desk-replies'
@@ -260,6 +262,8 @@ export interface AgentRepliesOptions {
 
 // What a call of its answer proposes, before it is tied to anything.
 type Called = NonNullable<ReturnType<typeof proposalOf>>
+
+const deliveryWords = (result?: ReplyResult): string[] => result ? [result.needs ?? '', result.unchecked ?? '', result.link ?? ''] : []
 
 interface Reading {
   contextAt: number
@@ -1507,7 +1511,9 @@ export class AgentReplies implements ChatAgents {
       const files = !again && !writing && !this.late(state) && !carries
       // With no other way for one to go either, it is told so, or it could say that a file is attached.
       const noFile = files || writing || carries || runs ? '' : NO_FILE_RULE
-      const tools = [...toolSpecs(offered, state.contextAt, undefined, { others: places.others || folders.length < places.paths.length, paths: folders }), ...(asks ? [QUESTION_SPEC] : []), ...reads.map(t => READ_TOOLS[t]), ...services.tools.map(t => SERVICE_TOOLS[t]), ...(runs ? [row.uses_network ? RUN_ONLINE_SPEC : RUN_SPEC] : []), ...webTools.map(t => WEB_TOOLS[t]), ...(files ? [FILE_SPEC] : [])]
+      // An approved network run has its own computer and fresh evidence. A retry has neither.
+      const mayDeliver = (!again || row.uses_network) && !writing && !state.refused
+      const tools = [...toolSpecs(offered, state.contextAt, undefined, { others: places.others || folders.length < places.paths.length, paths: folders }), ...(asks ? [QUESTION_SPEC] : []), ...reads.map(t => READ_TOOLS[t]), ...services.tools.map(t => SERVICE_TOOLS[t]), ...(runs ? [row.uses_network ? RUN_ONLINE_SPEC : RUN_SPEC] : []), ...webTools.map(t => WEB_TOOLS[t]), ...(files ? [FILE_SPEC] : []), ...(mayDeliver ? [deliveryTool()] : [])]
       const closing = state.last ? LAST_ROUND : ''
       const running = row.uses_network ? runOnlineRule(await networkReason(c, row)) : RUN_RULE + (online ? ASK_NETWORK_RULE : '') + (reach === 'offline' ? OFFLINE_RULE : '')
       const instructions = services.instructions + (webOn && (web || opened || untouched) ? webRule({ offered: webTools, opened, noSearch: noSearch === 'none' ? undefined : noSearch }) : '') + (state.asking && !writing ? askingRule(state.asking, kept.length > 0 || services.tools.includes('service_propose')) : '') + (a.routine && hasWeb ? ROUTINE_WEB_RULE : '') + (webOn && dm ? routineRule(dropped.map((s) => s.name)) : '') + (reads.length || state.results.length
@@ -2176,6 +2182,8 @@ export class AgentReplies implements ChatAgents {
       // Measure whether the proposed call passed validation. Executing an
       // approved action later is a separate event, outside the service round.
       const calls = outcome.ok ? outcome.calls : undefined
+      const delivering = calls?.some(t => t.name === DELIVERY) === true
+      const delivered = delivering && dispatched.tools.some(t => t.name === DELIVERY) ? delivery(calls, state.computer?.seen ?? { images: [] }) : undefined
       const called = calls ? proposalOf(calls, dispatched.offered) : undefined
       // oxlint-disable-next-line eslint/no-await-in-loop -- each round starts from the one before it
       const placed = called && await this.place(row, state, called)
@@ -2192,7 +2200,7 @@ export class AgentReplies implements ChatAgents {
         const { asks, files, offered, reads, runs, services, tools, web } = dispatched
         const asked = askedIn(calls ?? [], {
           offered: tools,
-          read: t => readCall([t], reads) ?? serviceCall([t], services) ?? (runs ? runCall([t]) : undefined) ?? proposalOf([t], offered)
+          read: t => t.name === DELIVERY ? delivered : readCall([t], reads) ?? serviceCall([t], services) ?? (runs ? runCall([t]) : undefined) ?? proposalOf([t], offered)
             ?? (asks ? questionOf([t], this.questionLimits) : undefined) ?? (files ? fileCall([t]) : undefined) ?? webCall([t], web)
         })
         try {
@@ -2225,8 +2233,13 @@ export class AgentReplies implements ChatAgents {
         }
         return
       }
+      if (delivering && (!delivered || outcome.cut || delivered.text.length > this.limits.answer)) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- the end of this answer
+        await this.fail(row, 'incomplete', undefined, { history: state.routineHistory })
+        return
+      }
       // A new attempt calls nothing. One that reads the wiki again (rereadsWiki) may look things up, as any answer does.
-      if (row.parent_reply_id && outcome.calls?.length && !(round && dispatched.tools.length)) return this.fail(row, 'incomplete')
+      if (row.parent_reply_id && outcome.calls?.length && !delivered && !(round && dispatched.tools.length)) return this.fail(row, 'incomplete')
       if (placed === 'edited') {
         // Its page was edited after it was read. The change is never sent without its place in the page as it is.
         state.edited = true
@@ -2237,9 +2250,10 @@ export class AgentReplies implements ChatAgents {
         return
       }
       // Only the database tells that a page's title is taken, or that the passage it changes isn't there.
+      const refusal = delivered ? undefined : proposalRefusal(outcome, { ...dispatched, looked: state.looked.length > 0 })
       const missedNow = called !== undefined && typeof placed === 'string'
         ? { called: [called.tool], why: placed }
-        : proposalRefusal(outcome, { ...dispatched, looked: state.looked.length > 0 })
+        : refusal
       // A memory goes along with what it says, which may call the rest done.
       const instead = question !== undefined || (proposal !== undefined && proposal.tool !== 'remember')
       const turnedBack = state.refused !== undefined
@@ -2296,8 +2310,9 @@ export class AgentReplies implements ChatAgents {
       // What it says next to a question may call done what it was turned back over.
       if (question) return this.answer(row, questionMessage(question, turnedBack ? '' : outcome.text, this.limits.answer), 'done', undefined, Date.now(), { question, named: state.named, recalled, state })
       // The silence of one nobody mentioned, only the first time: whoever asks for it again wants an answer.
-      const silent = unasked(row) && nothingToAdd(outcome.text)
-      if (silent || !outcome.text.trim()) return this.nothing(row, silent, state.routineHistory)
+      const answer = delivered?.text ?? outcome.text
+      const silent = unasked(row) && nothingToAdd(answer)
+      if (silent || !answer.trim()) return this.nothing(row, silent, state.routineHistory)
       if (state.file) {
         // oxlint-disable-next-line eslint/no-await-in-loop -- the end of it, unless it starts over
         const made = await madeFile(state.file, outcome.text, { cut: outcome.cut ?? false, limit: this.limits.answer - (missed === '' ? 0 : missed.length + 2) })
@@ -2308,9 +2323,9 @@ export class AgentReplies implements ChatAgents {
         // oxlint-disable-next-line eslint/no-await-in-loop -- the end of it, unless it starts over
         await this.answer(row, made.text + also, 'done', undefined, Date.now(), { reportsReads: true, file: made.file, withoutFiles: made.withoutFile + also, inFile: `${JSON.stringify(state.file)}\n${outcome.text}`, reads: state.results, recalled, uses: state.uses, state })
       } else {
-        const text = outcome.text.length > this.limits.answer ? `${cut(outcome.text, this.limits.answer - 1).text.trimEnd()}…` : outcome.text
+        const text = answer.length > this.limits.answer ? `${cut(answer, this.limits.answer - 1).text.trimEnd()}…` : answer
         // oxlint-disable-next-line eslint/no-await-in-loop -- the end of it, unless it starts over
-        await this.answer(row, text, 'done', undefined, Date.now(), { reads: state.results, recalled, uses: state.uses, reportsReads: true, state, truncated: outcome.cut || outcome.text.length > this.limits.answer, quiet: isQuiet(row, outcome, state.missed) })
+        await this.answer(row, text, 'done', undefined, Date.now(), { reads: state.results, recalled, uses: state.uses, reportsReads: true, state, result: delivered?.result, truncated: outcome.cut || answer.length > this.limits.answer, quiet: !delivered && isQuiet(row, outcome, state.missed) })
       }
       // oxlint-disable-next-line eslint/no-await-in-loop -- one try after the other
       if (state.edited !== true || !(await this.startOver(row, state))) {
@@ -2415,12 +2430,12 @@ export class AgentReplies implements ChatAgents {
   // With a question, only in their DM, and the question is written with the message. With its `state`, an answer that only
   // an edited wiki page keeps from going out says so there and goes on, for startOver. A `quiet` one passes the same
   // checks and ends without the message.
-  private async answer(row: ReplyRow, text: string, status: 'done' | 'failed', reason?: ReplyFailure, now = Date.now(), carries: { file?: NewAttachment | undefined; limitOf?: LimitOf | undefined; withoutFiles?: string; inFile?: string; named?: readonly string[] | undefined; proposal?: Proposal; question?: Question; reads?: KnowledgeRead[]; recalled?: readonly Recalled[]; uses?: ServiceUse[]; state?: Reading; history?: RoutineHistory | undefined; truncated?: boolean; quiet?: boolean; reportsReads?: boolean } = {}): Promise<void> {
+  private async answer(row: ReplyRow, text: string, status: 'done' | 'failed', reason?: ReplyFailure, now = Date.now(), carries: { result?: ReplyResult | undefined; file?: NewAttachment | undefined; limitOf?: LimitOf | undefined; withoutFiles?: string; inFile?: string; named?: readonly string[] | undefined; proposal?: Proposal; question?: Question; reads?: KnowledgeRead[]; recalled?: readonly Recalled[]; uses?: ServiceUse[]; state?: Reading; history?: RoutineHistory | undefined; truncated?: boolean; quiet?: boolean; reportsReads?: boolean } = {}): Promise<void> {
     const { proposal, question, state } = carries
     // It starts over once they approve the internet, and makes them then.
     const made = proposal?.tool === 'use_network' ? [] : state?.computer?.attached ?? []
     const attachments = carries.file ? [carries.file] : made
-    const told = { ...carries, named: carries.named ?? state?.named, words: [text, carries.inFile, ...attachments.map((file) => file.name), ...wordsOf(question), ...cardWords(proposal)].join('\n') }
+    const told = { ...carries, named: carries.named ?? state?.named, words: [text, ...deliveryWords(carries.result), carries.inFile, ...attachments.map((file) => file.name), ...wordsOf(question), ...cardWords(proposal)].join('\n') }
     const reply = { id: row.id, agentId: row.agent_id, conversationId: row.conversation_id, requestedBy: row.requested_by }
     let routine: string | undefined
     const ended = async (c: PoolClient, answerId: string | null): Promise<void> => {
@@ -2430,6 +2445,7 @@ export class AgentReplies implements ChatAgents {
       }
     }
     const gate: AgentGate = {
+      result: carries.result,
       ...archiveTiming(row, question, proposal),
       allowed: async (c) => {
         const open = (await c.query<{ status: ReplyStatus }>('SELECT status FROM agent_replies WHERE id = $1 FOR UPDATE', [row.id])).rows[0]
