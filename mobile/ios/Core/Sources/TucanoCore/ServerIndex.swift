@@ -4,7 +4,6 @@ import Foundation
 @MainActor
 public final class ServerIndex<Record: Codable & Identifiable> {
     public private(set) var list: [Record] = []
-    public var saved: [Record] { hidden + list }
     private let defaults: UserDefaults
     private let key = "servers"
     private var snapshot: NSObject?
@@ -38,10 +37,19 @@ public final class ServerIndex<Record: Codable & Identifiable> {
         }
     }
 
+    /// Current accounts may include a pairing whose last write failed.
+    public func accounts(including current: [Record]) -> [Record] {
+        current + retained(excluding: current)
+    }
+
+    private func retained(excluding current: [Record]) -> [Record] {
+        let ids = Set(current.map(\.id))
+        return hidden.filter { !ids.contains($0.id) }
+    }
+
     @discardableResult public func write(_ next: [Record]) -> Bool {
         guard (defaults.object(forKey: key) as? NSObject) == snapshot else { return false }
-        let ids = Set(next.map(\.id))
-        let retained = hidden.filter { !ids.contains($0.id) }
+        let retained = retained(excluding: next)
         guard let data = try? JSONEncoder().encode(retained + next) else { return false }
         if damaged, let snapshot {
             let archive = key + ".unreadable." + UUID().uuidString

@@ -58,7 +58,7 @@ final class Servers {
     /// gave it another), the QR read again updates the one here instead of adding a second.
     @discardableResult
     func keep(origin: URL, key: String, pin: String? = nil) -> Server {
-        let saved = index.saved
+        let saved = index.accounts(including: list)
         let known = saved.first { $0.origin == origin } ?? pin.flatMap { pin in saved.first { $0.pin == pin } }
         let server = Server(id: known?.id ?? UUID(), origin: origin, pin: pin)
         if let known, token(for: known) != key { Offline.erase(known.id) }
@@ -73,7 +73,7 @@ final class Servers {
 
     /// The directory knows no account already on this phone. Never change one of its keys.
     func addSpace(_ space: CloudSignIn.Space, key: String) -> Bool {
-        guard !index.saved.contains(where: { $0.origin == space.origin }) else { return false }
+        guard !index.accounts(including: list).contains(where: { $0.origin == space.origin }) else { return false }
         let server = Server(id: UUID(), origin: space.origin)
         Keychain.setToken(key, for: server.id)
         guard token(for: server) == key, index.write(list + [server]) else {

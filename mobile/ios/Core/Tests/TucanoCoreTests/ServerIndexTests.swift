@@ -18,13 +18,28 @@ struct ServerIndexTests {
         #expect(start.write([west, east]))
         let partial = ServerIndex<Space>(defaults: defaults, readable: { $0 != west })
         #expect(partial.list == [east])
-        #expect(partial.saved.contains(west))
+        #expect(partial.accounts(including: partial.list).contains(west))
         #expect(partial.write([east, north]))
         #expect(partial.write([north]))
 
         let reloaded = ServerIndex<Space>(defaults: defaults, readable: { _ in true })
         #expect(reloaded.list == [west, north])
         #expect(!start.write([east]))
+    }
+
+    @Test("duplicate checks include accounts whose write failed and accounts with unreadable keys")
+    func checksCurrentAccounts() throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let west = Space(id: "west"), east = Space(id: "east"), north = Space(id: "north")
+        let start = ServerIndex<Space>(defaults: defaults, readable: { _ in true })
+        #expect(start.write([west, east]))
+        let partial = ServerIndex<Space>(defaults: defaults, readable: { $0 != west })
+        defaults.removeObject(forKey: "servers")
+        #expect(!partial.write([east, north]))
+        #expect(partial.accounts(including: [east, north]) == [east, north, west])
+        #expect(partial.accounts(including: [west, north]) == [west, north])
     }
 
     @Test("keeps a copy of damaged data while saving usable records")

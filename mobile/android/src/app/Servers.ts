@@ -174,7 +174,7 @@ export class Servers {
   }
 
   private saved(): Server[] {
-    const hidden = this.hidden.map(Server.decode).filter((s): s is Server => s !== null);
+    const hidden = this.retained(this.list).map(Server.decode).filter((s): s is Server => s !== null);
     return [...this.list, ...hidden];
   }
 
@@ -193,7 +193,8 @@ export class Servers {
     const previous = this.snapshot;
     const server = new Server(randomUUID(), space.origin);
     const next = [...list, server];
-    const text = JSON.stringify([...this.hidden, ...next]);
+    const hidden = this.retained(next);
+    const text = JSON.stringify([...hidden, ...next]);
     let kept = false;
     try {
       Secrets.set(server.id, key);
@@ -209,6 +210,7 @@ export class Servers {
         return false;
       }
       this.snapshot = text;
+      this.hidden = hidden;
       kept = true;
       rememberSpace(server.id, space.name);
       this.list = next;
@@ -244,15 +246,19 @@ export class Servers {
     return true;
   }
 
+  private retained(list: readonly Server[]): unknown[] {
+    const ids = new Set(list.map((server) => server.id));
+    return this.hidden.filter((record) => {
+      const decoded = Server.decode(record);
+      return !decoded || !ids.has(decoded.id);
+    });
+  }
+
   private save(): void {
     const list = this.list;
     this.writes = this.writes.then(async () => {
       if (!(await this.readyToWrite())) return;
-      const ids = new Set(list.map((server) => server.id));
-      const hidden = this.hidden.filter((record) => {
-        const decoded = Server.decode(record);
-        return !decoded || !ids.has(decoded.id);
-      });
+      const hidden = this.retained(list);
       const text = JSON.stringify([...hidden, ...list]);
       await AsyncStorage.setItem(LIST, text);
       this.snapshot = text;

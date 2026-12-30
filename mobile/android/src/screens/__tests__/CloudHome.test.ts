@@ -284,6 +284,22 @@ it("can pair again with the space that lost its key", async () => {
   expect(restored.token(repaired)).toBe(first);
 });
 
+it("does not duplicate a restored account if its first write failed", async () => {
+  storage.set(index, prior);
+  const servers = await Servers.load();
+  const write = vi
+    .spyOn(AsyncStorage, "setItem")
+    .mockRejectedValueOnce(new Error("full"));
+  const repaired = servers.keep(west.origin, first);
+  expect(repaired.id).toBe(oldAccount.id);
+  expect(await servers.addSpace(east, second)).toBe(true);
+  expect(write.mock.calls.filter(([key]) => key === index)).toHaveLength(2);
+  expect((await Servers.load()).list.map((server) => server.origin)).toEqual([
+    west.origin,
+    east.origin,
+  ]);
+});
+
 it.each(["broken", "{}"])(
   "archives a corrupt index once and keeps new spaces after reload",
   async (text) => {
