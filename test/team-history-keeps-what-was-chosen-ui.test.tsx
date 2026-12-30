@@ -554,16 +554,55 @@ describe("until the server says who reads", () => {
     expect(said()).toStrictEqual([]);
   });
 
-  it("keeps the choice while no answer comes", async () => {
+  it("keeps the choice and its height while an answer may still come", async () => {
     await choose(KIND, "invite");
     fails.set("peopleAndRoles", "silent");
     await people();
     nothingOfIt();
-    // Nobody knows when it comes: the page doesn't stay as tall for it.
-    expect(height()).toBeFalsy();
+    expect(height()).toBe(`${HEIGHT}px`);
     fails.clear();
     await seconds(1);
     expect(chosen(KIND)).toBe(L("ui.people.invites"));
+    expect(height()).toBeFalsy();
+  });
+
+  it("lets its height go with the last try, and not before", async () => {
+    fails.set("peopleAndRoles", "silent");
+    asked = [];
+    await people();
+    for (const wait of [1, 3, 8.9]) {
+      nothingOfIt();
+      expect(height()).toBe(`${HEIGHT}px`);
+      // oxlint-disable-next-line no-await-in-loop -- one after the other
+      await seconds(wait);
+    }
+    expect(height()).toBe(`${HEIGHT}px`);
+    await seconds(0.1);
+    expect(paramsOf("peopleAndRoles")).toHaveLength(4);
+    nothingOfIt();
+    expect(height()).toBeFalsy();
+    // Whoever asks again has read on by now, and isn't moved.
+    await press(alert()?.querySelector("button"));
+    expect(height()).toBeFalsy();
+    await seconds(60);
+    fails.clear();
+    await press(alert()?.querySelector("button"));
+    expect(rowsIn(ACTIVITY)).toHaveLength(FULL);
+    expect(height()).toBeFalsy();
+    // The next change starts over.
+    held.add("peopleAndRoles");
+    await people();
+    expect(height()).toBe(`${HEIGHT}px`);
+  });
+
+  it("lets its height go at once with a refusal, also after a lost answer", async () => {
+    fails.set("peopleAndRoles", "silent");
+    await people();
+    expect(height()).toBe(`${HEIGHT}px`);
+    fails.set("peopleAndRoles", "refused");
+    await seconds(1);
+    nothingOfIt();
+    expect(height()).toBeFalsy();
   });
 
   it.each(comesBack)("starts over after %s", async (_name, happens) => {

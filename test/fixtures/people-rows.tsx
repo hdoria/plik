@@ -1,11 +1,15 @@
 // People and roles, whole, over a server that answers from lists: for a browser to lay it out and use it by mouse,
 // keyboard and touch (test/people-row-actions-ui.test.ts). Made-up people. `?marks`: the rows that say the most too.
+// `?history`: the team's history too, with five pages of activity (test/team-history-scroll-browser.test.ts).
 import { createRoot } from "react-dom/client";
 
 import { Dialogs } from "../../src/renderer/src/components/Dialogs";
 import { PeopleRolesPage } from "../../src/renderer/src/components/PeopleRoles";
 import { getState, start, useStore } from "../../src/renderer/src/store";
-import { PERMISSIONS } from "../../src/shared/administration";
+import {
+  ACTIVITY_PAGE_SIZE,
+  PERMISSIONS,
+} from "../../src/shared/administration";
 import type { PersonAdmin } from "../../src/shared/administration";
 import type {
   CoreEvent,
@@ -99,6 +103,9 @@ const marked: Result<"openInvites"> = [
   { ...invite, expired: true, id: "expired", name: LONG, role: "admin" },
   { ...invite, id: "sent", mail: "sent", name: LONG },
 ];
+
+const named = (params: unknown, key: string): string =>
+  String(Object.entries(params ?? {}).find(([k]) => k === key)?.[1]);
 
 // What was asked of the server that changes something, in order.
 const asked: string[] = [];
@@ -237,8 +244,37 @@ const written = {
   }),
   webSearch: () => ({ key: { checkedAt: 1, last4: "0000", state: "ready" } }),
 } satisfies { [M in Method]?: () => Result<M> };
-const served = { ...answers, ...(query.has("marks") ? written : {}) };
-const reads = new Map<string, () => unknown>(Object.entries(served));
+const log = Array.from({ length: 5 * ACTIVITY_PAGE_SIZE }, (_, i) => ({
+  at: Date.UTC(2026, 0, 1) - i * HOUR,
+  id: `entry-${i}`,
+  kind: "invite.revoked",
+  personId: "sam",
+}));
+const teamHistory = {
+  activity: (params: unknown) => {
+    const from = log.findIndex((e) => e.id === named(params, "beforeId")) + 1;
+    return log.slice(from, from + ACTIVITY_PAGE_SIZE);
+  },
+  removedPeople: () => [
+    {
+      about: "",
+      id: "noa",
+      name: "Noa Fictícia",
+      removedAt: Date.UTC(2026, 0, 1),
+      role: "member",
+    },
+  ],
+} satisfies { [M in Method]?: (params: unknown) => Result<M> };
+const served = {
+  ...answers,
+  ...(query.has("marks") ? written : {}),
+  ...(query.has("history") ? teamHistory : {}),
+};
+const reads = new Map<string, (params: unknown) => unknown>(
+  Object.entries(served)
+);
+// How many of the next answers about who is here the network loses.
+let losing = 0;
 
 const snapshot = (): Snapshot => ({
   agents: [],
@@ -270,18 +306,28 @@ port2.addEventListener("message", ({ data }: MessageEvent<Request>) => {
   }
   const change = changes[method];
   if (change) {
-    const of = String(
-      Object.entries(params ?? {}).find(([k]) => k === "id")?.[1]
-    );
+    const of = named(params, "id");
     asked.push(`${method} ${of}`);
     port2.postMessage({ id, result: change(of) });
     return;
   }
-  port2.postMessage({ id, result: reads.get(method)?.() });
+  if (method === "peopleAndRoles" && losing > 0) {
+    losing -= 1;
+    port2.postMessage({ id, transport: 502 });
+    return;
+  }
+  port2.postMessage({ id, result: reads.get(method)?.(params) });
 });
 port2.start();
 
-const rows = { asked };
+const rows = {
+  asked,
+  // As any change of someone, it has the page ask again who is here.
+  changeTeam: (lost: number): void => {
+    losing = lost;
+    tellPeople();
+  },
+};
 export type Rows = typeof rows;
 Object.assign(window, {
   rows,

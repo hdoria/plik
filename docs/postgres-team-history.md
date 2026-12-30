@@ -29,6 +29,8 @@ The 30 days apply only to the default list. Older administrative activity can st
 
 Any change of the people may be the loss of the reader’s own access. Both cards empty at once, with nothing of them hidden in the page, and the page asks the server who reads. Once it answers that the reader still has access, they come back with the filters, up to ten pages of the entries that were there, and the keyboard where it was. All of that goes when the server refuses, and for another reader or role.
 
+Until they are back, their place stays empty and as tall as it was, so the page doesn’t scroll. What comes back is how far down the page was, not the entry that was being read: with more than ten pages open, or with news on top, another entry may be there. When an answer is lost, the page asks who reads again by itself, 1, 3 and 9 seconds after each failure, and the place waits for it. The last failure lets it go, which takes 13 seconds when each one fails at once, and so does a refusal, at once.
+
 An invite, an agent or a deletion that changes the activity puts what is new on top. It has a request of its own, at most one at a time and one second after the last, so a page of older entries on its way still arrives. When ten pages of news don’t reach the entries that were there, those are among the older ones again.
 
 Once a deletion is made, a screen reader hears whose data it was, by the name on the list, and the keyboard stays on that person’s row.
@@ -41,4 +43,4 @@ A refusal, or any other error the server answers with, can mean that the reader 
 
 ## Verification
 
-Run `npm test -- test/postgres-team-history.test.ts test/postgres-team-history-ui.test.tsx test/team-history-keeps-its-place-ui.test.tsx test/team-history-keeps-what-was-chosen-ui.test.tsx` for the RPC and screen checks. With Docker available, run `POSTGRES_PROOF=1 npm test -- test/postgres-team-history.test.ts` for the [PostgreSQL proof](postgres-proof.md), including tied timestamps, permission changes, the 30-day cutoff and isolation between installations.
+Run `npm test -- test/postgres-team-history.test.ts test/postgres-team-history-ui.test.tsx test/team-history-keeps-its-place-ui.test.tsx test/team-history-keeps-what-was-chosen-ui.test.tsx test/team-history-scroll-browser.test.ts` for the RPC and screen checks. The last one needs Chromium or Chrome. With Docker available, run `POSTGRES_PROOF=1 npm test -- test/postgres-team-history.test.ts` for the [PostgreSQL proof](postgres-proof.md), including tied timestamps, permission changes, the 30-day cutoff and isolation between installations.
