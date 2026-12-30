@@ -52,8 +52,8 @@ export function useAsk(scope?: AskScope): Asking {
   const [pending, setPending] = useState('')
   const seq = useRef(0)
   const last = useRef('')
-  // The `seq` of the question whose answer is still to come, and still wanted. Known at once: a second press may come
-  // before the page is drawn again.
+  // The `seq` of the last question sent, until its answer comes: still wanted while the two are the same. Known at once,
+  // as a second press may come before the page is drawn again.
   const waits = useRef<number>(undefined)
   const isWaiting = (text: string): boolean => waits.current === seq.current && last.current === text
   const send = (text: string): void => {

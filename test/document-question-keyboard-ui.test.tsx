@@ -401,36 +401,74 @@ describe("the button that asks the documents", () => {
   });
 });
 
-// The rules of the button in a sheet, by how the pointer is on it.
-const sheet = readFileSync(
-  new URL("../src/renderer/src/docs.css", import.meta.url),
-  "utf-8"
-);
+// What the sheets say of the button, in the order the app brings them.
+const SHEETS = new URL("../src/renderer/src/", import.meta.url);
+const read = (name: string): string =>
+  readFileSync(new URL(name, SHEETS), "utf-8").replaceAll(
+    /\/\*[\s\S]*?\*\//gu,
+    ""
+  );
 const RULES = [
-  ...sheet.matchAll(
-    /^(?<selector>\.dc-ask-btn[^{]*?) \{ (?<body>[^}]*?) \}$/gmu
-  ),
-].map(({ groups }) => ({
-  body: groups?.body ?? "",
-  selector: groups?.selector ?? "",
-}));
-const drawnUnder = (pointer: ":active" | ":hover"): string[] =>
-  RULES.filter(
-    ({ selector }) =>
-      selector.includes(pointer) &&
-      askButton().matches(selector.replace(pointer, ""))
-  ).map(({ body }) => body);
+  ...read("main.tsx").matchAll(/^import '\.\/(?<sheet>[\w-]+\.css)'/gmu),
+]
+  .flatMap(({ groups }) => [
+    ...read(groups?.sheet ?? "").matchAll(
+      /^(?<selectors>[.:][^{}]*)\{(?<body>[^{}]*)\}/gmu
+    ),
+  ])
+  .flatMap(({ groups }) =>
+    (groups?.selectors ?? "")
+      .split(/,(?![^(]*\))/u)
+      .map((one) => one.trim())
+      .filter((selector) => /\.(?:btn|dc-ask-btn)(?![\w-])/u.test(selector))
+      .map((selector) => ({
+        body: groups?.body ?? "",
+        selector,
+        // Classes, attributes and states: what these selectors are made of.
+        weight: selector.match(/\.[a-z]|\[|:(?!is\(|not\()/gu)?.length ?? 0,
+      }))
+  )
+  .toSorted((a, b) => a.weight - b.weight);
+const LOOK = /^(?:background|box-shadow|cursor|opacity|transform)$/u;
+// How it is drawn, with the pointer on it in these ways.
+const look = (...pointer: string[]): Record<string, string> =>
+  Object.fromEntries(
+    RULES.flatMap(({ body, selector }) => {
+      const rest = selector.replaceAll(/:(?:active|hover)/gu, (state) =>
+        pointer.includes(state) ? "" : state
+      );
+      const isIt =
+        !/:(?!disabled|is\(|not\()/u.test(rest) && askButton().matches(rest);
+      return isIt ? body.split(";") : [];
+    })
+      .map((line) => line.split(":").map((part) => part.trim()))
+      .filter(([name = ""]) => LOOK.test(name))
+      .map(([name = "", ...value]) => [name, value.join(":")])
+  );
 
 describe("the look of the button that asks the documents", () => {
-  it("answers the pointer only while it can ask, as when it was disabled", async () => {
+  it("is what it was while it was disabled, also under the mouse", async () => {
     await opens(true);
     const classes = askButton().className;
-    expect(drawnUnder(":hover").join("; ")).toContain("box-shadow: inset");
-    expect(drawnUnder(":active")).toStrictEqual([]);
+    expect(look()).toStrictEqual({ background: "var(--accent-soft)" });
+    expect(look(":hover")).toStrictEqual({
+      background: "var(--accent-soft)",
+      "box-shadow": "inset 0 0 0 1px var(--accent)",
+    });
+    expect(look(":hover", ":active").transform).toBe("scale(0.97)");
     await asks(true);
+    const busy = { cursor: "default", opacity: "0.45" };
     expect(askButton().className).toBe(classes);
-    expect(drawnUnder(":hover")).toStrictEqual([]);
-    expect(drawnUnder(":active")).toStrictEqual(["transform: none;"]);
+    expect(look()).toStrictEqual({ ...busy, background: "var(--accent-soft)" });
+    expect(look(":hover")).toStrictEqual({
+      ...busy,
+      background: "var(--hover)",
+    });
+    expect(look(":hover", ":active")).toStrictEqual({
+      ...busy,
+      background: "var(--hover)",
+      transform: "none",
+    });
   });
 });
 
