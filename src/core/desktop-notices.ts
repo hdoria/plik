@@ -48,7 +48,9 @@ export type GiveNotice = (
 interface One {
   again: Again;
   at: number;
+  deadline?: number;
   id: string;
+  order: number;
   tag: string;
   timer?: NodeJS.Timeout;
   why: PushWhy;
@@ -74,6 +76,7 @@ export class DesktopNotices {
   #give: GiveNotice | undefined;
   #stopped = false;
   #swept = 0;
+  #order = 0;
 
   // The pages come after the notices do.
   through(give: GiveNotice): void {
@@ -92,26 +95,56 @@ export class DesktopNotices {
       turn: 0,
     };
     this.#devices.set(device, its);
+    this.#order += 1;
     const one: One = {
       again,
       at: elapsed(),
       id: randomUUID(),
+      order: this.#order,
       tag: note.tag,
       why,
     };
+    this.#send(device, its, one, note);
+  }
+
+  #send(device: string, its: Device, one: One, note: PushNote): boolean {
+    const inFlight = [...its.given.values()].filter(
+      ({ tag }) => tag === one.tag
+    );
+    const kept = its.kept.get(one.tag);
+    if (
+      (kept !== undefined && kept.order > one.order) ||
+      inFlight.some(({ order }) => order > one.order)
+    ) {
+      return false;
+    }
+    const now = elapsed();
+    const deadline = Math.min(
+      now + TAKEN_MS,
+      ...inFlight.map((old) => old.deadline ?? now + TAKEN_MS)
+    );
+    for (const old of inFlight) {
+      clearTimeout(old.timer);
+      its.given.delete(old.id);
+    }
     its.kept.delete(one.tag);
     const went = !its.silent && this.#give?.(device, one.id, note) === true;
     if (!went) {
       this.#keep(its, one);
-      return;
+      return true;
     }
+    one.deadline = deadline;
     its.given.set(one.id, one);
-    one.timer = setTimeout(() => {
-      its.given.delete(one.id);
-      its.silent = true;
-      this.#keep(its, one);
-    }, TAKEN_MS);
+    one.timer = setTimeout(
+      () => {
+        its.given.delete(one.id);
+        its.silent = true;
+        this.#keep(its, one);
+      },
+      Math.max(0, deadline - now)
+    );
     one.timer.unref();
+    return true;
   }
 
   // Its page took that one, late or not. Another device's says nothing here.
@@ -247,9 +280,16 @@ export class DesktopNotices {
       // Unless newer news took its place meanwhile.
       if (its.kept.get(one.tag) === one) {
         its.kept.delete(one.tag);
-        if (now !== undefined) {
-          told += 1;
-          this.tell(device, now, one.again);
+        if (now !== undefined && elapsed() - one.at <= KEPT_MS) {
+          const retry = {
+            again: one.again,
+            at: one.at,
+            id: randomUUID(),
+            order: one.order,
+            tag: now.note.tag,
+            why: now.why,
+          };
+          told += Number(this.#send(device, its, retry, now.note));
         }
       }
     }

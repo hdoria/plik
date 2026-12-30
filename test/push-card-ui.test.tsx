@@ -464,6 +464,18 @@ describe("in the desktop app", () => {
     expect(words()).not.toContain(L("ui.pushCard.systemRefused"));
   });
 
+  it("checks the system again when desktop notices are re-enabled", async () => {
+    await show();
+    await choose(MINE);
+    await choose(OFF);
+    set.mockClear();
+    says = "refused";
+    await choose(ALL);
+    expect(set).not.toHaveBeenCalled();
+    expect(chosen()).toBe(OFF);
+    expect(words()).toContain(L("ui.pushCard.systemRefused"));
+  });
+
   it("doesn't say it is on when the computer refused the last one", async () => {
     kept = "all";
     says = "refused";

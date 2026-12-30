@@ -170,12 +170,12 @@ async function unsubscribe(): Promise<void> {
 
 // The desktop app has nobody to ask: it shows one, which also says what they
 // look like here.
-async function allowed(): Promise<boolean> {
+async function allowed(previous?: PushLevel): Promise<boolean> {
   if (!inTheApp()) {
     return (await Notification.requestPermission()) === "granted";
   }
   return (
-    system === "shown" ||
+    (previous !== "off" && system === "shown") ||
     (await shows({
       again: true,
       body: L("ui.pushCard.sample"),
@@ -195,14 +195,18 @@ export async function choosePush(level: PushLevel): Promise<boolean> {
     });
     return true;
   }
-  if (!(await allowed())) {
+  const desktop = inTheApp();
+  if (!desktop && !(await allowed())) {
     return false;
   }
-  await inTurn(async () => {
-    const { publicKey } = await call("webPush");
+  return await inTurn(async () => {
+    const { publicKey, level: previous } = await call("webPush");
+    if (desktop && !(await allowed(previous))) {
+      return false;
+    }
     await listen(level, publicKey);
+    return true;
   });
-  return true;
 }
 
 // On each opening, and once the language changes: the browser may have a new

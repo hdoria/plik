@@ -239,6 +239,27 @@ describe("a notice for the desktop app", () => {
     expect(tags()).toStrictEqual(["message:new"]);
   });
 
+  it("does not replace a newer notice with an older one in flight", async () => {
+    tell("first");
+    await vi.advanceTimersByTimeAsync(1);
+    tell("a", "message", async () => await Promise.resolve(notice("old")));
+    await vi.advanceTimersByTimeAsync(9999);
+    tell("a", "message", async () => await Promise.resolve(notice("new")));
+    await comesBack();
+    expect(tags()).toContain("message:new");
+    expect(tags()).not.toContain("message:old");
+  });
+
+  it("expires from the first send even after a reconnect", async () => {
+    lines.clear();
+    tell("old");
+    await vi.advanceTimersByTimeAsync(24 * HOUR - 1);
+    await comesBack();
+    await vi.advanceTimersByTimeAsync(2);
+    await comesBack();
+    expect(tags()).toStrictEqual(["message:old"]);
+  });
+
   it("is let go after a day, and beyond fifty for one device", async () => {
     lines.clear();
     tell("old");
