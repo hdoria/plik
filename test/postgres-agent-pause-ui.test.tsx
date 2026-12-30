@@ -72,7 +72,7 @@ vi.mock(import("../src/renderer/src/rpc"), () => ({
     _ms: number | undefined,
     method: M,
     ...params: Params<M> extends undefined ? [] : [Params<M>]
-  ) => await fakeCall(method, ...params),
+  ): Promise<Result<M>> => await fakeCall(method, ...params),
   connect: async (apply: typeof emit) => {
     emit = apply;
     await Promise.resolve();
