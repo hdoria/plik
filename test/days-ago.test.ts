@@ -1,5 +1,6 @@
 // "há 3 dias" counts days of the calendar, also in the week when the clocks
-// change and one of its days has 23 or 25 hours.
+// change and one of its days has 23 or 25 hours. What happened today is never
+// "ontem", not even at the end of the day.
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { ago } from "../src/renderer/src/components/ui.tsx";
@@ -57,5 +58,33 @@ describe.each([
 
     expect(ago(at(0, 12), at(1, 12))).toBe("ontem");
     expect(ago(at(-1, 12), at(1, 12))).toBe("há 2 dias");
+  });
+});
+
+describe.each([
+  { day: [11, 16], hours: 24, tz: "America/Sao_Paulo" },
+  { day: [9, 25], hours: 25, tz: "Europe/Lisbon" },
+  { day: [10, 1], hours: 25, tz: "America/New_York" },
+] as const)("on a day of $hours hours in $tz", ({ day, hours, tz }) => {
+  const [month, date] = day;
+  const at = (hour: number, minute = 0) =>
+    new Date(2026, month, date, hour, minute).getTime();
+
+  it("says in hours, to its last minute, what happened that day", () => {
+    process.env.TZ = tz;
+    expect((at(24) - at(0)) / HOUR).toBe(hours);
+
+    expect(ago(at(0, 1), at(23, 59))).toBe(`há ${hours} h`);
+    expect(ago(at(0, 10), at(23, 45))).toBe(`há ${hours} h`);
+  });
+
+  it("goes on as it was the day after", () => {
+    process.env.TZ = tz;
+    expect((at(24) - at(0)) / HOUR).toBe(hours);
+
+    const noon = at(36);
+    expect(ago(at(12), noon)).toBe("ontem");
+    expect(ago(at(12, 20), noon)).toBe("ontem");
+    expect(ago(at(16), noon)).toBe("há 20 h");
   });
 });
