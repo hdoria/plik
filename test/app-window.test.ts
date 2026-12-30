@@ -250,6 +250,8 @@ vi.mock(import("../src/main/servers"), () => {
         tell: (...said: unknown[]) => fake.told.push(said),
         windowClosed: () => fake.said.push("closed"),
         windowOpening: () => fake.said.push("opening"),
+        // Off the Mac, the tray's menu lists the servers too.
+        windowsMenu: () => [],
       };
     }),
   };
