@@ -64,6 +64,20 @@ function Who({ chat, all }: { chat?: WhatsAppChat; all?: boolean }): ReactNode {
 
 export const ChatWho = Who
 
+// What the numbers' screens say when no answer came (NoAnswerCame): the button under the reason, or in the same box.
+export const underReason = (reason: ReactNode, again: ReactNode): ReactNode => (
+  <>
+    <p className="note note--error" role="alert">{reason}</p>
+    {again}
+  </>
+)
+export const inBox = (reason: ReactNode, again: ReactNode, className = ''): ReactNode => (
+  <div className={`${className} note note--error`.trim()} role="alert">
+    <p>{reason}</p>
+    {again}
+  </div>
+)
+
 // A text that is typed locally and saved when you leave the field: a screen that reads again
 // (a number's status changed) must not wipe what is being typed.
 export function DraftText({ value, onCommit, label, multiline, maxLength, placeholder, required, className }: {

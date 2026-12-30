@@ -1,6 +1,6 @@
 // The keyboard, once what it was on leaves the screen: the browser would leave it
 // nowhere, Enter would do nothing, and Tab could start again from the top.
-import { useLayoutEffect } from "react";
+import { useLayoutEffect, useRef } from "react";
 import type { RefObject } from "react";
 
 // What asked for the change, when it was a click: `detail` is 0 for one made with
@@ -61,27 +61,49 @@ export const underKeyboard = (click?: Click): HTMLElement | undefined => {
   return isShown && here instanceof HTMLElement ? here : undefined;
 };
 
+// The same, only for what goes with the sidebar or comes back with it: the edge that
+// makes it wider is beside it (App.tsx).
+const underKeyboardInSidebar = (): HTMLElement | undefined =>
+  document.activeElement?.matches(".sidebar *, .sidebar-resize") === true
+    ? underKeyboard()
+    : undefined;
+
+const keepKeyboard = (here: HTMLElement | undefined): void => {
+  if (here === undefined || isOnScreen(here)) {
+    return;
+  }
+  const next = SIDEBAR_BUTTONS.flatMap((button) => [
+    ...document.querySelectorAll<HTMLElement>(button),
+  ]).find((button) => isOnScreen(button));
+  if (next === undefined) {
+    focusPage();
+  } else {
+    next.focus({ preventScroll: true });
+  }
+};
+
 // The button just pressed, or a row of the list, may go with the sidebar or with
 // focus mode. The keyboard goes on from the sidebar's button that is there now, so
 // that whoever hid it, or showed it, undoes that by pressing again. `beforeRef`:
 // what was under the keyboard as either was about to change. Once the page is
 // drawn, the focus moves only if that went.
+// `auto`: whether the sidebar is hidden for lack of room. It changes by itself, with
+// the window or with what is open beside the conversation, and only what the sidebar
+// takes along counts then: the field of a thread that closes is the thread's.
 export const useKeepKeyboard = (
-  beforeRef: RefObject<HTMLElement | undefined>
+  beforeRef: RefObject<HTMLElement | undefined>,
+  auto: boolean
 ): void => {
+  // Read as the page is about to be drawn: once it is, a button that went took the
+  // focus with it. Only this drawing sees it, so one that is dropped leaves nothing.
+  const under = underKeyboardInSidebar();
+  const autoRef = useRef(auto);
+  // Before what opens takes the focus for itself, as the field of a thread does.
   useLayoutEffect(() => {
-    const here = beforeRef.current;
+    const isByItself = autoRef.current !== auto;
+    autoRef.current = auto;
+    const here = beforeRef.current ?? (isByItself ? under : undefined);
     beforeRef.current = undefined;
-    if (here === undefined || isOnScreen(here)) {
-      return;
-    }
-    const next = SIDEBAR_BUTTONS.flatMap((button) => [
-      ...document.querySelectorAll<HTMLElement>(button),
-    ]).find((button) => isOnScreen(button));
-    if (next === undefined) {
-      focusPage();
-    } else {
-      next.focus({ preventScroll: true });
-    }
+    keepKeyboard(here);
   });
 };

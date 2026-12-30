@@ -23,7 +23,7 @@ import { PostgresPeople } from "../src/core/postgres/people";
 import { signInReturnLink } from "../src/shared/sign-in-return";
 import { fakeRemote } from "./helpers/fake-remote-mcp";
 import type { FakeRemote } from "./helpers/fake-remote-mcp";
-import { firstNavigation } from "./helpers/first-navigation";
+import { firstNavigation, reloadToPrepare } from "./helpers/first-navigation";
 import { skipFirstSetup } from "./helpers/first-setup";
 import { makeAgent } from "./helpers/make-agent";
 import { pageErrors } from "./helpers/page-errors";
@@ -594,7 +594,7 @@ describe.skipIf(!ready)("connectors in the browser on PostgreSQL", () => {
     await stop();
     await start();
     await startedOver;
-    await owner.reload();
+    await reloadToPrepare(owner);
     await openPeople(owner);
     await manage(owner, "Projetos da equipe");
     await expect(level.inputValue()).resolves.toBe("read");

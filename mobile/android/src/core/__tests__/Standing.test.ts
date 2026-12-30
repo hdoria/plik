@@ -35,6 +35,28 @@ test('what was under a menu takes no tap when it has just come in sight, nor one
   expect([5150, 5600].map((now) => cover.takes(now))).toEqual([false, true])
 })
 
+test('what covered only a part of the screen holds back only the taps of a finger there', () => {
+  const bar = new Cover()
+  bar.left(1000, 170)
+  expect([0, 170, 171, null].map((y) => bar.takes(1150, y))).toEqual([false, false, true, true])
+  expect([0, null].map((y) => bar.takes(1600, y))).toEqual([true, true])
+  // What covers all of it next holds back every tap again.
+  bar.left(5000)
+  expect([0, 171].map((y) => bar.takes(5150, y))).toEqual([false, false])
+})
+
+test('a finger says where it is while it is down, and with others down too, where the first of them is', () => {
+  const finger = new Finger()
+  expect(finger.y).toBe(null)
+  finger.down(1000, false, 70)
+  finger.down(1100, true, 600)
+  expect(finger.y).toBe(70)
+  finger.up()
+  expect(finger.y).toBe(null)
+  finger.down(2000)
+  expect(finger.y).toBe(null)
+})
+
 test('a tap is from when the finger went down, however late the app gets to it', () => {
   const finger = new Finger()
   finger.down(1000)

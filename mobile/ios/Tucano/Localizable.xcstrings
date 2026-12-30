@@ -8260,6 +8260,22 @@
         }
       }
     },
+    "Ver mais %lld na wiki": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "See %lld more in the wiki"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ver mais %lld na wiki"
+          }
+        }
+      }
+    },
     "Mostrar mais %lld fontes": {
       "localizations": {
         "en": {
@@ -8304,6 +8320,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Mudanças"
+          }
+        }
+      }
+    },
+    "Mudanças na wiki esperando você · %lld": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wiki changes waiting for you · %lld"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mudanças na wiki esperando você · %lld"
           }
         }
       }
@@ -8417,6 +8449,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "Nada aqui."
+          }
+        }
+      }
+    },
+    "Só quem administra decide as mudanças da wiki.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only admins decide the wiki's changes."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Só quem administra decide as mudanças da wiki."
+          }
+        }
+      }
+    },
+    "Essa mudança já foi decidida.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "That change was already decided."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Essa mudança já foi decidida."
           }
         }
       }
@@ -9674,6 +9738,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Não consegui usar o microfone agora. Ele pode estar em uso numa ligação."
+          }
+        }
+      }
+    },
+    "A página mudou depois": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The page changed since"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A página mudou depois"
           }
         }
       }

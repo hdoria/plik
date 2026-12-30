@@ -5,8 +5,9 @@ import { L } from '../../../shared/lang'
 import { ALL_CHATS, DESCRIPTION_MAX, isGroupChat, NAME_MAX, phoneChat, phoneDigits, type WhatsAppAccess, type WhatsAppChat, type WhatsAppCloudInput, type WhatsAppKind, type WhatsAppNumber } from '../../../shared/whatsapp'
 import { useStore, type Agent } from '../store'
 import { radioKeys } from '../radio-keys'
+import { NoAnswerCame, WhatCame } from './agent-answer'
 import { Modal } from './Modal'
-import { BanRisk, ChatWho, errText, holderName, levelOf, ModeChoice, phoneText, useWhatsApp, type AccessMode } from './WhatsAppParts'
+import { BanRisk, ChatWho, errText, holderName, inBox, levelOf, ModeChoice, phoneText, useWhatsApp, type AccessMode } from './WhatsAppParts'
 import { AgentAvatar, Icon, ago } from './ui'
 
 // ---------- adding a number ----------
@@ -130,6 +131,8 @@ export function AddNumber({ onClose, onAdded }: { onClose: () => void; onAdded: 
 
 // ---------- choosing conversations ----------
 
+const inList = (reason: ReactNode, again: ReactNode): ReactNode => inBox(reason, again, 'wa-picker__note')
+
 // How the conversations ticked here are added is chosen here too, all three ways in view. A conversation
 // another agent already answers says who, and can only be added to read: one agent answers each.
 export function ChatPicker({ n, agent, mode: initial = 'read', onClose, onSubmit }: {
@@ -150,6 +153,7 @@ export function ChatPicker({ n, agent, mode: initial = 'read', onClose, onSubmit
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [attempt, setAttempt] = useState(0)
+  const [reading, setReading] = useState(true)
   // The phone's conversations arrive over time: each change to the numbers reads the list again.
   const rev = useStore((s) => s.whatsappRev)
   // Wait for the parent to verify the number before asking for contacts on an event.
@@ -157,6 +161,7 @@ export function ChatPicker({ n, agent, mode: initial = 'read', onClose, onSubmit
   const saving = readOnly && busy
   const known = useRef(new Map<string, WhatsAppChat>())
   const seq = useRef(0)
+  const asked = useRef('')
   const agents = useStore((s) => s.agents)
   const have = new Set(n.access.filter((a) => a.agentId === agent.id).map((a) => a.chat))
   const holderOf = (chat: string): string | undefined => readOnly ? undefined : holderName(n.access, agents, agent.id, chat)
@@ -175,18 +180,34 @@ export function ChatPicker({ n, agent, mode: initial = 'read', onClose, onSubmit
   useEffect(() => {
     if (saving) return
     const mine = ++seq.current
-    setLoadError('')
+    // Read again by itself, on an event, a failure stays until something comes: gone and back, it would be said again.
+    if (asked.current !== query) {
+      setLoadError('')
+    }
+    asked.current = query
+    setReading(true)
     call('whatsappChats', { ...target(n), ...(query ? { q: query } : {}) })
       .then((list) => {
         if (mine !== seq.current) return
         const contacts = readOnly ? list.filter((c) => c.id !== ALL_CHATS && !isGroupChat(c.id)) : list
         for (const c of contacts) known.current.set(c.id, c)
         setChats(contacts)
+        setLoadError('')
+        setReading(false)
       })
       .catch((e: unknown) => {
-        if (mine === seq.current) setLoadError(errText(e))
+        if (mine !== seq.current) return
+        setLoadError(errText(e))
+        setReading(false)
       })
   }, [n.id, n.status, query, attempt, refresh, call, readOnly, target, saving])
+
+  // Said at the press, as a failure can come back before the effect above is seen.
+  const askAgain = (): void => {
+    setLoadError('')
+    setReading(true)
+    setAttempt((a) => a + 1)
+  }
 
   // A cloud number has no contacts list: someone is added by their phone number.
   const [phone, setPhone] = useState('')
@@ -271,40 +292,40 @@ export function ChatPicker({ n, agent, mode: initial = 'read', onClose, onSubmit
         )}
         <input autoFocus={n.kind !== 'cloud'} type="search" value={q} placeholder={search} aria-label={search} onChange={(e) => setQ(e.target.value)} />
 
-        <div className="member-list wa-picker__list">
-          {showAll && (
-            <button type="button" className={`member ${picked.has(ALL_CHATS) ? 'is-on' : ''}`} aria-pressed={picked.has(ALL_CHATS)} disabled={closed(ALL_CHATS)} onClick={() => toggle(ALL_CHATS)}>
-              <span className="member__check">{picked.has(ALL_CHATS) && <Icon name="check" size={12} />}</span>
-              <ChatWho all />
-              <span className="member__text grow">
-                <strong>{L('ui.whatsAppAdd.everyConversation')}</strong>
-                <span className="muted small">{n.kind === 'cloud' ? L('ui.whatsAppAdd.whoeverWritesToTheNumber') : L('ui.whatsAppAdd.whoeverWritesGroupsApart')}</span>
-              </span>
-              <Answered name={holderOf(ALL_CHATS)} />
-            </button>
-          )}
-          {shown.map((c) => (
-            <button type="button" key={c.id} className={`member ${picked.has(c.id) ? 'is-on' : ''}`} aria-pressed={picked.has(c.id)} disabled={closed(c.id)} onClick={() => toggle(c.id)}>
-              <span className="member__check">{picked.has(c.id) && <Icon name="check" size={12} />}</span>
-              <ChatWho chat={c} />
-              <span className="member__text grow">
-                <strong className="wa-chat__name">{c.name}</strong>
-                {(c.phone || c.lastAt || isGroupChat(c.id)) && <span className="muted small">{[isGroupChat(c.id) ? L('ui.whatsAppParts.group') : phoneText(c.phone), c.lastAt ? ago(c.lastAt) : ''].filter(Boolean).join(' · ')}</span>}
-              </span>
-              <Answered name={holderOf(c.id)} />
-            </button>
-          ))}
-          {chats === null && !loadError && (
-            <p className="wa-picker__note muted small"><span className="spinner wa-inline-spinner" />{L('ui.whatsAppAdd.lookingForTheConversations')}</p>
-          )}
-          {loadError && (
-            <div className="wa-picker__note note note--error">
-              <p>{loadError}</p>
-              <button className="btn btn--sm" onClick={() => setAttempt((a) => a + 1)}>{L('ui.whatsAppAdd.tryAgain')}</button>
-            </div>
-          )}
-          {chats !== null && !loadError && shown.length === 0 && !showAll && <p className="wa-picker__note muted small">{emptyText()}</p>}
-        </div>
+        {/* Before the list, which the notice ends: the keyboard goes on to what came. */}
+        <WhatCame lost={loadError ? 1 : 0} name={L('ui.settingsStructure.conversations')} waits={reading}>
+          <div className="member-list wa-picker__list">
+            {showAll && (
+              <button type="button" className={`member ${picked.has(ALL_CHATS) ? 'is-on' : ''}`} aria-pressed={picked.has(ALL_CHATS)} disabled={closed(ALL_CHATS)} onClick={() => toggle(ALL_CHATS)}>
+                <span className="member__check">{picked.has(ALL_CHATS) && <Icon name="check" size={12} />}</span>
+                <ChatWho all />
+                <span className="member__text grow">
+                  <strong>{L('ui.whatsAppAdd.everyConversation')}</strong>
+                  <span className="muted small">{n.kind === 'cloud' ? L('ui.whatsAppAdd.whoeverWritesToTheNumber') : L('ui.whatsAppAdd.whoeverWritesGroupsApart')}</span>
+                </span>
+                <Answered name={holderOf(ALL_CHATS)} />
+              </button>
+            )}
+            {shown.map((c) => (
+              <button type="button" key={c.id} className={`member ${picked.has(c.id) ? 'is-on' : ''}`} aria-pressed={picked.has(c.id)} disabled={closed(c.id)} onClick={() => toggle(c.id)}>
+                <span className="member__check">{picked.has(c.id) && <Icon name="check" size={12} />}</span>
+                <ChatWho chat={c} />
+                <span className="member__text grow">
+                  <strong className="wa-chat__name">{c.name}</strong>
+                  {(c.phone || c.lastAt || isGroupChat(c.id)) && <span className="muted small">{[isGroupChat(c.id) ? L('ui.whatsAppParts.group') : phoneText(c.phone), c.lastAt ? ago(c.lastAt) : ''].filter(Boolean).join(' · ')}</span>}
+                </span>
+                <Answered name={holderOf(c.id)} />
+              </button>
+            ))}
+            {chats === null && !loadError && (
+              <p className="wa-picker__note muted small"><span className="spinner wa-inline-spinner" />{L('ui.whatsAppAdd.lookingForTheConversations')}</p>
+            )}
+            {loadError && (
+              <NoAnswerCame buttonClassName="btn btn--sm" lost={1} onRetry={askAgain} render={inList} text={loadError} tryAgain={L('ui.whatsAppAdd.tryAgain')} />
+            )}
+            {chats !== null && !loadError && shown.length === 0 && !showAll && <p className="wa-picker__note muted small">{emptyText()}</p>}
+          </div>
+        </WhatCame>
 
         {picked.has(ALL_CHATS) && (
           <p className="hint hint--warn">

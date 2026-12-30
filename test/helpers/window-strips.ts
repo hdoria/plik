@@ -2,6 +2,8 @@
 // page, and Playwright, which presses in the page itself, doesn't show it: so the tests work it out as the window does.
 import type { Locator, Page } from "playwright";
 
+import { untilStill } from "./still-page";
+
 export type Point = [x: number, y: number];
 
 // The points that move the window. The page only gives it a list, in the order of the document, of what says "drag" or
@@ -76,14 +78,11 @@ export const lost = async (page: Page, inside: string): Promise<string[]> => {
   );
 };
 
-// A part that has come up, already where it stays.
+// A part that has come up, already where it stays, and the page too: what brings the part up may move the page under it.
+// The page gets there at the next frame even for who asks for less motion, and a busy machine draws that one late.
 export const settled = async (part: Locator): Promise<void> => {
   await part.waitFor();
-  await part.evaluate(async (held) => {
-    await Promise.all(
-      held.getAnimations().map(async ({ finished }) => await finished)
-    );
-  });
+  await untilStill(part.page());
 };
 
 // A Mac's window, with its own buttons where the app puts them over a page (buttonsInPage, src/main/servers.ts).

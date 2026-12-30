@@ -143,7 +143,7 @@ import { LeveAnswered, LeveApproval, LeveArranged, LeveHanded, LeveThinking, Lev
 import { LeveReplyLink } from './leve/team/ReplyLink'
 import { PersonAvatar } from './PersonPicture'
 import { PersonFace } from './leve/team/bits'
-import { AttachButton, AttachedList, DropOverlay, isFile, LostAttachments, pastedFiles, touchScreen, useAttachments, useFileDrop } from './Attachments'
+import { AttachButton, AttachedList, DropOverlay, isFile, LostOnReload, pastedFiles, touchScreen, useAttachments, useFileDrop } from './Attachments'
 import { composerDraft, draftFor, setComposerDraft } from '../composer-drafts'
 import { changeable, MessageWords, OwnMessageTools } from './OwnMessage'
 import { openEdit, useIsEditing } from '../own-messages'
@@ -173,6 +173,7 @@ import { AnswersSummary, AskCard, asShown, cardAnswers, NextStepsCard, ReplacedS
 import { AskStrip } from './AskStrip'
 import { useReadThread } from './InboxNotices'
 import { hasOpenSteps, questionsOf, type Answer, type Decision } from '../../../shared/questions'
+import { LoadFailed } from './agent-answer'
 import { AgentCardButton } from './AgentCard'
 import { AgentFirstSteps } from './AgentFirstSteps'
 import { AgentInTest } from './AgentTest'
@@ -204,6 +205,7 @@ import { isZip } from '../../../shared/agent-files'
 import { filesReach, filesWords, stands, useFilesChoice } from '../files-choice'
 import { agentIds, searchesWeb, useSearchChoice } from '../search-choice'
 import { openable, reachHere, useChosenFiles, useConversationFiles } from '../conversation-files'
+import { useTicked } from '../message-choices'
 import { WikiCapture } from './WikiCapture'
 import { ComposerFiles } from './ComposerFiles'
 import { ComposerConsent } from './ComposerConsent'
@@ -640,6 +642,12 @@ const rowKey = (row: Shown): string => (row.kind === 'message' ? row.message.id 
 // How far down its list a row is. Not down the window: the whole page rises a few pixels as it opens.
 const downIn = (list: HTMLElement, row: HTMLElement): number => row.getBoundingClientRect().top - list.getBoundingClientRect().top
 
+// To the end of the list. `rest`: how far down that was.
+const goToEnd = (list: HTMLElement, rest: RefObject<number>): void => {
+  list.scrollTop = list.scrollHeight
+  rest.current = list.scrollTop
+}
+
 type MessageListProps = { bare?: boolean; rootId?: string; messages: Message[]; replies?: Map<string, Message[]>; older?: boolean; conversationId: string; empty?: boolean; focus?: string; focusKey?: number; further?: boolean; onMissed?: () => void; lead?: ReactNode; threadOpen?: string }
 
 export function MessageList(props: MessageListProps): ReactNode {
@@ -709,6 +717,8 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
   const calledOnly = useStore((s) => mentionsOnly(s) && s.conversations.find((x) => x.id === conversationId)?.kind === 'channel')
   const ref = useRef<HTMLDivElement>(null)
   const stick = useRef(!saved)
+  // How far down it was the last time it was at its end, or as near as `stick` takes for it.
+  const rest = useRef(-1)
   const restored = useRef(false)
   // It opened at its end because where they stopped is too far back, or the server said no. That is still where they
   // stopped, until they move.
@@ -735,7 +745,9 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
     cancelAnimationFrame(holding.current)
     stick.current = true
     before.current = null
-    ref.current?.scrollTo({ top: ref.current.scrollHeight })
+    if (ref.current) {
+      goToEnd(ref.current, rest)
+    }
   }, [leaveFocus])
   const over = useReturnOver(ref, { focus, looking, mine, name: place, toEnd })
   useLayoutEffect(() => {
@@ -848,7 +860,7 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
     leftThere.current = unreached
     if (!row || back === 'end') {
       // None is near, or that one draws nothing: never a screen with no rows.
-      el.scrollTop = el.scrollHeight
+      goToEnd(el, rest)
       return
     }
     const restore = (): void => { el.scrollTop += downIn(el, row) - back.offset }
@@ -881,13 +893,13 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
   const last = messages.at(-1)
   useLayoutEffect(() => {
     const el = ref.current
-    if (el && stick.current) el.scrollTop = el.scrollHeight
+    if (el && stick.current) goToEnd(el, rest)
   }, [last, messages.length])
   useEffect(() => {
     const el = ref.current
     if (!el) return
     const watch = new ResizeObserver(() => {
-      if (stick.current) el.scrollTop = el.scrollHeight
+      if (stick.current) goToEnd(el, rest)
     })
     for (const row of el.children) watch.observe(row)
     return () => watch.disconnect()
@@ -901,6 +913,11 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
     const was = before.current
     before.current = null
     if (!el || !was) return
+    // At its end it stays there. While its styles are lost nothing scrolls, and what was on screen was not its end.
+    if (stick.current) {
+      goToEnd(el, rest)
+      return
+    }
     if (was.row?.isConnected && was.y !== undefined) {
       el.scrollTop += downIn(el, was.row) - was.y
       return
@@ -969,9 +986,9 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
     const el = ref.current
     if (!lead || !el || focus || saved) return
     stick.current = true
-    el.scrollTop = el.scrollHeight
+    goToEnd(el, rest)
     const frame = requestAnimationFrame(() => {
-      if (stick.current) el.scrollTop = el.scrollHeight
+      if (stick.current) goToEnd(el, rest)
     })
     return () => cancelAnimationFrame(frame)
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1032,8 +1049,15 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
       ref={ref}
       onScroll={(e) => {
         const el = e.currentTarget
+        // The browser tells of the page's own scroll a moment later. Still where that left it, no one went up: what is in it grew.
+        if (stick.current && el.scrollTop === rest.current) {
+          goToEnd(el, rest)
+        }
         const fromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
         stick.current = fromBottom < 60
+        if (stick.current) {
+          rest.current = el.scrollTop
+        }
         if (hand.current && !stick.current) {
           leftThere.current = false
         }
@@ -3640,14 +3664,14 @@ const plainMarkdown = { pre: CodeBlock, a: (p: { href?: string; children?: React
 const draftWords = (text: string): ReactNode => <StreamingMarkdown urlTransform={safeUrl} remarkPlugins={PLAIN_PLUGINS} components={plainMarkdown}>{wikiLinks(readable(text))}</StreamingMarkdown>
 
 // While the whole steps come (a finished reply sends them in brief): one muted line, and a retry if they did not.
-export function StepsLoading({ failed, retry }: { failed: boolean; retry: () => void }): ReactNode {
-  return failed ? (
-    <p className="muted small">
-      {L('ui.conversation.couldNotLoadTheSteps')}{' '}
-      <button className="link" onClick={retry}>{L('ui.conversation.tryAgain')}</button>
-    </p>
-  ) : (
-    <p className="muted small">{L('ui.conversation.loadingTheSteps')}</p>
+// `here`: they came, and stand after this, which says so to a screen reader and has the keyboard the retry had.
+export function StepsLoading({ failed, here, retry }: { failed: boolean; here: boolean; retry: () => void }): ReactNode {
+  const lost = failed && !here ? 1 : 0
+  return (
+    <>
+      <LoadFailed buttonClassName="link" className="muted small" lost={lost} name={L('ui.board.steps')} retry={retry} text={L('ui.conversation.couldNotLoadTheSteps')} tryAgain={L('ui.conversation.tryAgain')} waits={!here} />
+      {!here && !failed && <p className="muted small">{L('ui.conversation.loadingTheSteps')}</p>}
+    </>
   )
 }
 
@@ -3716,9 +3740,8 @@ export function RunSteps({ message, initiallyOpen = false }: { message: Message;
         }}
         onDoubleClick={fold}
       />
-      {run.brief ? (
-        <StepsLoading failed={whole.failed} retry={whole.retry} />
-      ) : (
+      <StepsLoading failed={whole.failed} here={!run.brief} retry={whole.retry} />
+      {!run.brief && (
         <ol className="steps__list">
           {views.map((v) =>
             v.kind === 'say' ? (
@@ -4797,7 +4820,7 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   const [active, setActive] = useState(0)
   const ref = useRef<HTMLTextAreaElement>(null)
   const focusField = useCallback((): void => void (touchScreen() || ref.current?.focus()), [])
-  const { text, setText, items: images, setItems: setImages, note, setNote, refusal, lost, setLost, add: attach, uploading } = useAttachments(focusField, draft)
+  const { text, setText, items: images, setItems: setImages, note, setNote, refusal, lost, lostChoices, forgetLost, add: attach, uploading } = useAttachments(focusField, draft)
   // Dropped, pasted or picked. While a conversation is being made from this view (openMade, PostgreSQL), nothing is
   // typed, sent or taken here.
   const leaving = useStore(leavingView)
@@ -5008,6 +5031,7 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
     draft.forgetAttempt()
     setDocsFor(on ? { text, items: images } : undefined)
   }
+  useTicked(draft, chosenHere, searches, sharePersonalDocs)
 
   const updateMention = (value: string, caret: number): void => {
     const before = value.slice(0, caret)
@@ -5152,7 +5176,7 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
       {strip && onJump && !calling && !cardInView && !askInSight && <AskStrip asked={strip.q} who={strip.who} inThread={!asked && !isDm} more={strip.n - 1} onOpen={() => onJump(strip.q.id, strip.q.threadId)} />}
       <div className={`composer ${plain ? 'composer--plain' : ''}`}>
         <AttachedList items={images} onRemove={(i) => setImages(images.filter((_, j) => j !== i))} />
-        {lost > 0 && <LostAttachments key={key} count={lost} onClose={() => { setLost(0); focusField() }} />}
+        {(lost > 0 || lostChoices.length > 0) && <LostOnReload key={key} attachments={lost} choices={lostChoices} onClose={() => { forgetLost(); focusField() }} />}
         <div className="composer__field">
           <div ref={mirror} className="composer__mirror" aria-hidden>
             {painted}

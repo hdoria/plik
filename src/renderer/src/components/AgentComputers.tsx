@@ -127,13 +127,8 @@ function Row({ runner: r }: { runner: RunnerView }): ReactNode {
   };
   // A desktop that closed since this list was read has files there now.
   const readNow = async (): Promise<RunnerView | undefined> => {
-    try {
-      const { runners } = await call("agentComputers");
-      return runners.find(({ id }) => id === r.id);
-    } catch (error) {
-      failed(error);
-      return undefined;
-    }
+    const { runners } = await call("agentComputers");
+    return runners.find(({ id }) => id === r.id);
   };
   // Only the files of whom the list said: the server refuses when there is
   // somebody else, and the list is shown again with them.
@@ -142,7 +137,14 @@ function Row({ runner: r }: { runner: RunnerView }): ReactNode {
     if (await remove(agreed)) {
       return;
     }
-    const now = await readNow();
+    let now: RunnerView | undefined;
+    try {
+      now = await readNow();
+    } catch {
+      // What the removal said stands: "try again" beside it would have the
+      // person repeat it.
+      return;
+    }
     if (now?.holds?.some(({ id }) => !agreed.includes(id)) === true) {
       setLeaves(now);
     }
@@ -152,7 +154,12 @@ function Row({ runner: r }: { runner: RunnerView }): ReactNode {
       return;
     }
     reading.current = true;
-    const now = await readNow();
+    let now: RunnerView | undefined;
+    try {
+      now = await readNow();
+    } catch (error) {
+      failed(error);
+    }
     reading.current = false;
     if (now === undefined) {
       return;

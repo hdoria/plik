@@ -15,8 +15,11 @@ export function useNextFocus(): RefCallback<HTMLElement> {
   return useCallback((el: HTMLElement) => {
     const before = gone.current;
     if (before !== undefined && isLost()) {
+      // A finger may have been on what went: on a phone, a field would bring the
+      // keyboard up over the rest of what came.
+      const stop = before.shown ? STOP : `${STOP}:not(input, textarea)`;
       // The mouse was on what went, so its place is in sight: nothing scrolls.
-      (el.querySelector<HTMLElement>(STOP) ?? el).focus({
+      (el.querySelector<HTMLElement>(stop) ?? el).focus({
         focusVisible: before.shown,
         preventScroll: !before.shown,
       });
