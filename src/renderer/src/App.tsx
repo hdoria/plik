@@ -37,6 +37,7 @@ import { LooksWindow } from './components/Looks'
 import { WhatsNew } from './components/Update'
 import { UsageInvite } from './components/UsageSetting'
 import { leaveOnReturn } from './call-room'
+import { Panels } from './components/Panels'
 import { startUsage } from './usage'
 import { CoreDown, Toasts } from './components/Toast'
 import { BOOT_SLOW_MS, bootScreen } from '../../shared/boot-screen'
@@ -334,6 +335,7 @@ export function App(): ReactNode {
       {serves('updateSettings') && <LooksWindow />}
       {serves('setMySeenVersion') && <WhatsNew />}
       {serves('updateSettings') && <UsageInvite />}
+      <Panels />
       <Lightbox />
       <ImageMenu />
       {!onPostgres() && <JoinedNotice />}
