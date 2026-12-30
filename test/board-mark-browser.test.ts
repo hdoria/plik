@@ -541,7 +541,7 @@ describe.skipIf(!browser)("the card the person is on", () => {
       }, 24);
     });
 
-    it("has none as it is carried, nor has the place it goes to, also when the press closes its window", async () => {
+    it("has none as it is carried, nor has the place it goes to, also when the press closes the window of either", async () => {
       await visitTeam(async (page) => {
         await untilStill(page);
         // The picture that goes with the pointer is taken once this is over.
@@ -571,6 +571,7 @@ describe.skipIf(!browser)("the card the person is on", () => {
           });
           await page.mouse.move(from!.x + 40, from!.y + 20);
           await page.mouse.down();
+          await page.locator(".bd-side").waitFor({ state: "detached" });
           // Before the next one, which is where it is already.
           await page.mouse.move(to!.x + 60, to!.y + 6, { steps: 6 });
           await page.locator(`[data-card="${NEXT}"].tb-before`).waitFor();
@@ -591,7 +592,8 @@ describe.skipIf(!browser)("the card the person is on", () => {
         ]);
         await openWith.mouse(page, FIRST);
         await carry();
-        await page.locator(".bd-side").waitFor({ state: "detached" });
+        await openWith.mouse(page, NEXT);
+        await carry();
       });
     });
   });
