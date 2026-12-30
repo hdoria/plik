@@ -119,7 +119,7 @@ struct AgentMemoryRows: View {
             if m.canEdit {
                 HStack(spacing: 8) {
                     Button("Editar") { desk.shelf?.editing = m }.accessibilityLabel(named(String(localized: "Editar"), m))
-                    Button("Apagar", role: .destructive) { desk.shelf?.removing = m }.accessibilityLabel(named(String(localized: "Apagar"), m))
+                    DangerButton("Apagar") { desk.shelf?.removing = m }.accessibilityLabel(named(String(localized: "Apagar"), m))
                 }
                 .buttonStyle(.bordered).controlSize(.small)
                 .disabled(desk.shelf?.busy(m.id) == true)

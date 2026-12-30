@@ -770,10 +770,10 @@ struct RoutinesScreen: View {
                         Spacer()
                         if r.isTeams, let you = store.you {
                             let on = r.watchers.contains(you)
-                            Button(on ? "Avisando você" : "Me avise", systemImage: on ? "bell.fill" : "bell") { Task { await store.watch(r, !on) } }.font(.caption.weight(.semibold)).buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small).tint(on ? Theme.tint : Theme.text2)
+                            Button(on ? "Avisando você" : "Me avise", systemImage: on ? "bell.fill" : "bell") { Task { await store.watch(r, !on) } }.font(.caption.weight(.semibold)).buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small).tint(on ? Theme.actionText : Theme.text2)
                         }
                         if store.runs(r) {
-                            Button("Rodar agora", systemImage: "play.fill") { Task { await store.run(r) } }.font(.caption.weight(.semibold)).buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small).tint(Theme.tint).disabled(store.isAsking(r))
+                            Button("Rodar agora", systemImage: "play.fill") { Task { await store.run(r) } }.font(.caption.weight(.semibold)).buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small).tint(Theme.actionText).disabled(store.isAsking(r))
                         }
                     }
                 }

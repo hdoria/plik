@@ -324,7 +324,7 @@ struct NameSheet: View {
                                 let choose = store.me?.picture == nil ? String(localized: "Escolher foto") : String(localized: "Trocar foto")
                                 PhotosPicker(selection: $photo, matching: .images) { Text(choose) }
                                 if store.me?.picture != nil {
-                                    Button("Tirar foto", role: .destructive) { save { try await store.setMyPicture(nil) } }
+                                    DangerButton("Tirar foto") { save { try await store.setMyPicture(nil) } }
                                 }
                             }
                             .buttonStyle(.borderless)

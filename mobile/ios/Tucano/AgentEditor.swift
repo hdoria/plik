@@ -136,7 +136,7 @@ struct AgentEditor: View {
                     }
                     if let a = existing, store.serves("archiveAgent") {
                         Section {
-                            Button("Arquivar \(a.name)", role: .destructive) { archiving = true }
+                            DangerButton("Arquivar \(a.name)") { archiving = true }
                         } footer: {
                             Text("Sai do time: as respostas em andamento param e as rotinas desligam. Dá pra trazer de volta.")
                         }

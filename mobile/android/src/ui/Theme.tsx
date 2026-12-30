@@ -169,7 +169,7 @@ function palette(dark: boolean): Palette {
     warn: pick(0x88570a, 0xf2b84b),
     danger: pick(0xb02437, 0xff6b6b),
     action: pick(0xc84e12, 0xe8692a),
-    actionText: pick(0x9e3a0a, 0xff9a55),
+    actionText: pick(0x9a390a, 0xff9a55),
     ink: pick(0x1d1a16, 0xefeae2),
     onInk: pick(0xf4efe6, 0x1d1a16),
     chip: pick(0xeae3d7, 0x2a2724),

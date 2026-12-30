@@ -52,8 +52,8 @@ const phones = {
   iPhone: {
     colors: iphone,
     tag: share(/struct Pill: View \{[\s\S]*?\.background\(color\.opacity\(([\d.]+)\)/.exec(source('ios/Tucano/Components.swift'))),
-    // The system fills `.bordered` and doesn't say with how much: a guess on the high side. Its red there is the system's too.
-    button: 0.18,
+    // The system fills `.bordered` and doesn't say with how much of its color: a guess on the high side. A red one is on its red.
+    button: 0.2,
     onButtons: ['actionText'],
   },
 }
@@ -100,13 +100,46 @@ test.each(['light', 'dark'] as const)('the %s palette is the same on both phones
   expect(iphone[mode]).toEqual({ ...android, tint: mode === 'light' ? android.actionText : android.accent })
 })
 
-// The brand's orange is for what isn't read: icons, dots, fills. Words take `actionText`.
-test.each([
-  ['Android', 'android/src', /\bcolor: ?T\.accent\b|<Pill\b[^>]*T\.accent\b|\binline\([^)]*T\.accent\b|\blinks \?\? T\.accent\b/g],
-  ['iPhone', 'ios/Tucano', /\.tint\([^)]*Theme\.accent\b|\bPill\(.*Theme\.accent\b|\blinks: Color = Theme\.accent\b|\b(?:Text|Label)\(.*(?:\n\s*\..*)*?\s*\.foregroundStyle\([^)]*Theme\.accent\b/g],
-])('on %s, no words are in the orange of icons and fills', (_phone, folder, words) => {
+function screens(folder: string) {
   const files = readdirSync(new URL(`../../../../${folder}`, import.meta.url), { recursive: true, encoding: 'utf-8' })
     .filter(file => /\.(tsx|swift)$/.test(file) && !file.includes('__'))
   expect(files.length).toBeGreaterThan(20)
-  expect(files.flatMap(file => [...source(`${folder}/${file}`).matchAll(words)].map(found => `${file}: ${found[0].slice(-80)}`))).toEqual([])
+  return files.map(file => ({ file, text: source(`${folder}/${file}`) }))
+}
+
+// The brand's orange is for what isn't read: icons, dots, fills. Words take `actionText`. These are the ways a color gets to
+// words: their style, the piece that writes them, a link, a function that gives the color of a tag.
+test.each([
+  ['Android', 'android/src', [
+    /\bcolor: ?[^,}\n]*T\.accent\b/g, /<\w*(?:Pill|Button|Bordered|Action|Text)\b[^>]*T\.accent\b/g,
+    /\binline\([^)]*T\.accent\b/g, /\blinks \?\? T\.accent\b/g, /(?:return|:) T\.accent;/g,
+  ]],
+  ['iPhone', 'ios/Tucano', [
+    /\.tint\([^)]*Theme\.accent\b/g, /\bPill\(.*Theme\.accent\b/g, /\blinks: Color = Theme\.accent\b/g, /\?\? Theme\.accent\b|: Theme\.accent \}/g,
+    /\b(?:Text|Label)\(.*(?:\n\s*\..*)*?\s*\.foregroundStyle\((?:[^)]*Theme\.accent|\.red|\.orange)\b/g,
+  ]],
+])('on %s, no words are in the orange of icons and fills', (_phone, folder, ways) => {
+  const written = screens(folder).flatMap(({ file, text }) => ways.flatMap(way => [...text.matchAll(way)].map(found => `${file}: ${found[0].slice(-80)}`)))
+  expect(written).toEqual([])
+})
+
+// In a menu, a question or a swipe the system draws the whole button. On the screen itself its red is pale on the light paper.
+test('on iPhone, a button on the screen that erases is a `DangerButton`', () => {
+  const systems = /confirmationDialog|\.alert\(|swipeActions|contextMenu|\bMenu\b/
+  const pale = screens('ios/Tucano').flatMap(({ file, text }) => {
+    const lines = text.split('\n')
+    return lines.flatMap((line, at) => {
+      if (!/\bButton\(".*role: \.destructive/.test(line)) return []
+      const around = [line]
+      let depth = line.search(/\S/)
+      for (let i = at; i >= 0 && depth > 4; i--) {
+        const here = lines[i].search(/\S/)
+        if (here < 0 || here >= depth) continue
+        depth = here
+        around.push(lines[i])
+      }
+      return systems.test(around.join('\n')) ? [] : [`${file}:${at + 1}`]
+    })
+  })
+  expect(pale).toEqual([])
 })

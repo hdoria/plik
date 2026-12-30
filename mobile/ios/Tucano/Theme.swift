@@ -30,10 +30,10 @@ enum Theme {
     /// A primary button's fill: a deeper orange, so white text on it reads (4.5:1).
     static let action = dynamic(light: 0xC84E12, dark: 0xE8692A)
     /// The orange for text and links on the paper, also inside a tag or a small button.
-    static let actionText = dynamic(light: 0x9E3A0A, dark: 0xFF9A55)
+    static let actionText = dynamic(light: 0x9A390A, dark: 0xFF9A55)
     /// A screen's `.tint`. It colors the words of its plain buttons, so on the light paper it's `actionText`; in the dark it stays
     /// `accent`, because it also fills buttons under white words.
-    static let tint = dynamic(light: 0x9E3A0A, dark: 0xFF8A3D)
+    static let tint = dynamic(light: 0x9A390A, dark: 0xFF8A3D)
     /// The dark pill: the tab bar, a chosen chip, a strong button. Inverts in dark mode.
     static let ink = dynamic(light: 0x1D1A16, dark: 0xEFEAE2)
     static let onInk = dynamic(light: 0xF4EFE6, dark: 0x1D1A16)

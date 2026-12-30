@@ -197,7 +197,7 @@ struct ConnectorScreen: View {
             if store.serves("connectionTools") { ToolsSection(c: c) }
             if store.serves("renameConnection") { RenameSection(c: c).id("\(c.id) \(c.name)") }
             if store.serves("removeConnection") {
-                Section { Button("Remover conector", role: .destructive) { removing = true }.disabled(busy) }.listRowBackground(Theme.panel)
+                Section { DangerButton("Remover conector") { removing = true }.disabled(busy) }.listRowBackground(Theme.panel)
             }
         }
         .scrollContentBackground(.hidden)

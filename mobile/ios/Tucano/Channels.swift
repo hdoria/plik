@@ -135,7 +135,7 @@ struct ChannelSettings: View {
                 MemberPicker(turned: $turned, members: c?.members ?? [])
                 if let error { Section { Text(error).foregroundStyle(Theme.danger) } }
                 Section {
-                    Button("Apagar canal", role: .destructive) { deleting = true }
+                    DangerButton("Apagar canal") { deleting = true }
                 } footer: { Text("Apaga as mensagens e as rotinas que postam nele. Não dá pra desfazer.") }
             }
             .scrollContentBackground(.hidden).background(Theme.bg)

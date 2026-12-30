@@ -271,7 +271,7 @@ private struct MessageList: View {
                                 Label("Mostrar anteriores", systemImage: "arrow.up.circle").font(.footnote.weight(.semibold))
                             }
                         }
-                        .buttonStyle(.bordered).buttonBorderShape(.capsule).tint(Theme.tint)
+                        .buttonStyle(.bordered).buttonBorderShape(.capsule).tint(Theme.actionText)
                         .disabled(loadingOlder)
                         .frame(maxWidth: .infinity).padding(.vertical, 12)
                     } else if threadRootId == nil, let c = store.conversation(conversationId), let topic = c.topic, !topic.isEmpty {
@@ -982,7 +982,7 @@ struct Composer: View {
     @ViewBuilder private func unsentActions(_ written: String) -> some View {
         Text("Não enviado").foregroundStyle(Theme.text2)
         if !written.isEmpty { Button("Copiar") { UIPasteboard.general.string = written }.frame(minHeight: 44) }
-        Button("Descartar", role: .destructive) { discarding = true }.frame(minHeight: 44)
+        DangerButton("Descartar") { discarding = true }.frame(minHeight: 44)
     }
 
     private var canSend: Bool { draft.hasContent }

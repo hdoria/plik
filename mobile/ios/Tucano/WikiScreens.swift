@@ -307,7 +307,7 @@ struct FlowLinks: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             ForEach(titles, id: \.self) { t in
-                NavigationLink(value: Route.wiki(t)) { Label(t, systemImage: "link").font(.subheadline) }.tint(Theme.tint)
+                NavigationLink(value: Route.wiki(t)) { Label(t, systemImage: "link").font(.subheadline) }.tint(Theme.actionText)
             }
         }
     }

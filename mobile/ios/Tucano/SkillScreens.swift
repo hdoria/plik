@@ -265,7 +265,7 @@ private struct SaveNotice: View {
             if case .changed(let now) = notice {
                 HStack {
                     Button("Ver a versão atual") { seeing = now }
-                    Button("Salvar por cima", role: .destructive, action: saveOver).disabled(!ready)
+                    DangerButton("Salvar por cima", action: saveOver).disabled(!ready)
                 }
                 .font(.subheadline.weight(.semibold)).buttonStyle(.bordered).buttonBorderShape(.capsule)
             }
