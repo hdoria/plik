@@ -148,7 +148,7 @@ export function WikiScreen({ embedded = false }: { embedded?: boolean }) {
             style={{ alignSelf: 'stretch', marginBottom: 22, backgroundColor: T.accentSoft, borderRadius: 22, padding: 14, flexDirection: 'row', alignItems: 'center', gap: 12 }}
           >
             <IconTile icon={Icons.Inbox} size={36} />
-            <Text style={[body(15, 'semibold'), { color: T.actionText, flex: 1 }]}>{tp('%lld mudanças esperando sua aprovação', i.pending)}</Text>
+            <Text style={[body(15, 'semibold'), { color: T.actionText, flex: 1 }]}>{tp(store.isAdmin ? '%lld mudanças esperando sua aprovação' : '%lld mudanças esperando aprovação', i.pending)}</Text>
             <Icon name={Icons.ChevronRight} size={18} color={T.actionText} />
           </Pressable>
         ) : null}
@@ -1107,10 +1107,13 @@ export function WikiVersionSheet({ title, version, seen, onDismiss, changed, res
 
 // MARK: the changes waiting (WikiReview.swift)
 
+/** Said to who reads the changes and doesn't decide them. */
+const adminsDecide = (): string => t('Só quem administra decide as mudanças da wiki.');
+
 /**
- * What the curator wants to put in the wiki, waiting for a yes: swipe right to apply, left to discard. `decided`: it is
- * here in place of a change that somebody decided before this person got to it, on a screen that says itself how the
- * line is.
+ * What the curator wants to put in the wiki, waiting for a yes: swipe right to apply, left to discard. Who doesn't
+ * administer reads it. `decided`: it is here in place of a change that somebody decided before this person got to it, on
+ * a screen that says itself how the line is.
  */
 export function WikiChangesScreen({ decided = false }: { decided?: boolean }) {
   const store = useStore();
@@ -1142,8 +1145,10 @@ export function WikiChangesScreen({ decided = false }: { decided?: boolean }) {
   useEffect(() => { void load(); }, [state, store.wikiRevision, store.phase === 'live']);
 
   const without = (c: WikiChange) => setChanges((cs) => cs?.filter((x) => x.id !== c.id) ?? null);
+  /** A swipe that was on its way when this person stopped being an administrator asks nothing of the server. */
+  const decide = (work: () => Promise<void>) => { if (store.isAdmin) store.launch(work); };
   const apply = (c: WikiChange) => {
-    store.launch(async () => {
+    decide(async () => {
       try {
         const done = await store.applyWikiChange(c.id);
         if (done.state === 'conflict') store.problem = t('A página mudou desde que o curador escreveu essa mudança. Abra pra ver.');
@@ -1158,7 +1163,7 @@ export function WikiChangesScreen({ decided = false }: { decided?: boolean }) {
     });
   };
   const refuse = (c: WikiChange) => {
-    store.launch(async () => {
+    decide(async () => {
       try {
         const done = await store.refuseWikiChange(c.id);
         if (done?.state !== 'refused') store.problem = t('Essa mudança já foi decidida.');
@@ -1169,34 +1174,38 @@ export function WikiChangesScreen({ decided = false }: { decided?: boolean }) {
     });
   };
 
+  const undo = (c: WikiChange) => {
+    decide(async () => {
+      await store.undoWikiChange(c.id);
+      await load();
+    });
+  };
+  const redo = (c: WikiChange) => {
+    decide(async () => {
+      try { await store.redoWikiChange(c.id); await load(); } catch (e) { store.problem = youWords(e); }
+    });
+  };
+  /** The change's line. Without a swipe, it neither moves nor offers one to a screen reader. */
+  const line = (c: WikiChange) => {
+    const may = c.decisions(store.isAdmin, state);
+    const start = may.includes('apply') ? new YouSwipe(t('Aplicar'), Icons.Check, T.good, () => apply(c)) : null;
+    const end = may.includes('refuse') ? new YouSwipe(t('Descartar'), Icons.Close, T.danger, () => refuse(c))
+      : may.includes('undo') ? new YouSwipe(t('Desfazer'), Icons.AutoMirrored.Rounded.Undo, T.warn, () => undo(c))
+      : may.includes('redo') ? new YouSwipe(t('Refazer'), Icons.Refresh, T.accent, () => redo(c))
+      : null;
+    return (
+      <YouSwipeRow start={start} end={end}>
+        <WikiChangeRow change={c} onClick={() => nav.open(Route.WikiChange(c.id))} />
+      </YouSwipeRow>
+    );
+  };
+
   const list = changes;
   let shown: ReactNode;
   if (state !== 'pending' && list != null) {
     shown = list.length > 0 ? (
       <YouSection>
-        <YouRows
-          items={list}
-          keyOf={(c: WikiChange) => c.id}
-          row={(c: WikiChange) => {
-            const swipe = state === 'applied'
-              ? new YouSwipe(t('Desfazer'), Icons.AutoMirrored.Rounded.Undo, T.warn, () => {
-                  store.launch(async () => {
-                    await store.undoWikiChange(c.id);
-                    await load();
-                  });
-                })
-              : new YouSwipe(t('Refazer'), Icons.Refresh, T.accent, () => {
-                  store.launch(async () => {
-                    try { await store.redoWikiChange(c.id); await load(); } catch (e) { store.problem = youWords(e); }
-                  });
-                });
-            return (
-              <YouSwipeRow end={swipe}>
-                <WikiChangeRow change={c} onClick={() => nav.open(Route.WikiChange(c.id))} />
-              </YouSwipeRow>
-            );
-          }}
-        />
+        <YouRows items={list} keyOf={(c: WikiChange) => c.id} row={line} />
       </YouSection>
     ) : (
       <Text style={[body(16), { color: T.text3, paddingHorizontal: 24, paddingVertical: 12 }]}>{t('Nada aqui.')}</Text>
@@ -1204,22 +1213,11 @@ export function WikiChangesScreen({ decided = false }: { decided?: boolean }) {
   } else if (list != null) {
     shown = list.length === 0 ? (
       <View style={{ paddingTop: 30 }}>
-        <YouUnavailable title={t('Nada esperando')} icon={Icons.Verified} detail={t('Quando o curador quiser guardar algo novo na wiki, aparece aqui pra você aprovar.')} />
+        <YouUnavailable title={t('Nada esperando')} icon={Icons.Verified} detail={store.isAdmin ? t('Quando o curador quiser guardar algo novo na wiki, aparece aqui pra você aprovar.') : t('Quando o curador quiser guardar algo novo na wiki, aparece aqui.')} />
       </View>
     ) : (
-      <YouSection footer={t('Arraste pra direita pra aplicar, pra esquerda pra descartar. Toque pra ver o que muda.')}>
-        <YouRows
-          items={list}
-          keyOf={(c: WikiChange) => c.id}
-          row={(c: WikiChange) => (
-            <YouSwipeRow
-              start={c.state === 'conflict' ? null : new YouSwipe(t('Aplicar'), Icons.Check, T.good, () => apply(c))}
-              end={new YouSwipe(t('Descartar'), Icons.Close, T.danger, () => refuse(c))}
-            >
-              <WikiChangeRow change={c} onClick={() => nav.open(Route.WikiChange(c.id))} />
-            </YouSwipeRow>
-          )}
-        />
+      <YouSection footer={store.isAdmin ? t('Arraste pra direita pra aplicar, pra esquerda pra descartar. Toque pra ver o que muda.') : undefined}>
+        <YouRows items={list} keyOf={(c: WikiChange) => c.id} row={line} />
       </YouSection>
     );
   } else if (failed != null) {
@@ -1241,6 +1239,7 @@ export function WikiChangesScreen({ decided = false }: { decided?: boolean }) {
       <View style={{ flex: 1 }}>
         <YouList refresh={load}>
           {decided ? <Text style={[body(15), { color: T.text2, paddingHorizontal: 24, paddingVertical: 8 }]}>{t('Essa mudança já foi decidida.')}</Text> : null}
+          {store.isAdmin ? null : <Text style={[body(15), { color: T.text2, paddingHorizontal: 24, paddingVertical: 8 }]}>{adminsDecide()}</Text>}
           <View style={{ paddingHorizontal: 16, paddingVertical: 8 }}>
             <YouSegmented
               options={[['pending', t('Esperando')], ['applied', t('Aplicadas')], ['conflict', t('Em conflito')]]}
@@ -1306,7 +1305,8 @@ function opColor(T: ReturnType<typeof useTheme>, op: string): string {
 
 /**
  * One change, in full: each page it writes, what it adds, what it swaps (before and after). `waiting`: opened from what
- * needs this person, so once it is decided the ones that still wait take its place, on this same screen.
+ * needs this person, so once it is decided the ones that still wait take its place, on this same screen. Who doesn't
+ * administer reads it, with that in the place of the buttons.
  */
 export function WikiChangeScreen({ id, waiting = false }: { id: string; waiting?: boolean }) {
   const store = useStore();
@@ -1353,6 +1353,8 @@ export function WikiChangeScreen({ id, waiting = false }: { id: string; waiting?
   }, [id, store.wikiRevision, live]);
 
   const decide = (apply: boolean) => {
+    // A tap that was on its way when this person stopped being an administrator: the buttons are gone, and say why.
+    if (!store.isAdmin) return;
     if (!takes()) return;
     setBusy(true);
     setError(null);
@@ -1380,7 +1382,7 @@ export function WikiChangeScreen({ id, waiting = false }: { id: string; waiting?
   };
 
   // It was brought to who decides it: not to who no longer does.
-  const out = store.phase === 'signedOut' ? t('O acesso a este servidor não vale mais') : !store.isAdmin ? t('Só quem administra decide as mudanças da wiki.') : null;
+  const out = store.phase === 'signedOut' ? t('O acesso a este servidor não vale mais') : !store.isAdmin ? adminsDecide() : null;
   if (waiting && out !== null) {
     return (
       <Screen title={t('Mudança')} onBack={() => nav.back()}>
@@ -1393,6 +1395,7 @@ export function WikiChangeScreen({ id, waiting = false }: { id: string; waiting?
   }
   if (over) return <WikiChangesScreen decided />;
   const c = change;
+  const may = c?.decisions(store.isAdmin) ?? [];
   let shown: ReactNode;
   if (c != null) {
     shown = (
@@ -1437,10 +1440,12 @@ export function WikiChangeScreen({ id, waiting = false }: { id: string; waiting?
       <View style={{ flex: 1, alignSelf: 'stretch' }}>{shown}<LineNotice edge="bottom" /></View>
       {WikiChange.stillWaiting(c) !== null ? (
         <View style={{ alignSelf: 'stretch', flexDirection: 'row', backgroundColor: T.panel, paddingHorizontal: 20, paddingVertical: 12, gap: 12 }}>
-          <View style={{ flex: 1 }}>
-            <YouHalfButton title={t('Descartar')} prominent={false} enabled={!busy} onClick={() => decide(false)} />
-          </View>
-          {c?.state === 'pending' ? (
+          {may.includes('refuse') ? (
+            <View style={{ flex: 1 }}>
+              <YouHalfButton title={t('Descartar')} prominent={false} enabled={!busy} onClick={() => decide(false)} />
+            </View>
+          ) : <Text style={[body(15), { color: T.text2, flex: 1 }]}>{adminsDecide()}</Text>}
+          {may.includes('apply') ? (
             <View style={{ flex: 1 }}>
               <YouHalfButton title={t('Aplicar')} prominent enabled={!busy} onClick={() => decide(true)} />
             </View>

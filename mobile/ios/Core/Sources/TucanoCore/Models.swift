@@ -406,6 +406,8 @@ public struct SkillVersion: Decodable, Identifiable, Hashable, Sendable {
 }
 
 /// One change the wiki's curator (or the person) wants to make: pages to write, sections to add, passages to swap.
+public enum WikiDecision: Sendable { case apply, refuse, undo, redo }
+
 public struct WikiChange: Decodable, Identifiable, Hashable, Sendable {
     public let id: String
     public var at: Double
@@ -437,6 +439,18 @@ public struct WikiChange: Decodable, Identifiable, Hashable, Sendable {
     public static func waiting(_ pending: [WikiChange], _ conflict: [WikiChange]) -> [WikiChange] {
         let moved = Set(conflict.map(\.id))
         return (pending.filter { !moved.contains($0.id) } + conflict).sorted { $0.at > $1.at }
+    }
+
+    /// What this person may do with it in `list`, the list of the ones that wait (`pending`) or one of the others. Only
+    /// who administers decides anything, as on the server. One in conflict can't be applied as it is: among the ones
+    /// that wait it is refused, and in its own list suggested again.
+    public func decisions(admin: Bool, in list: String = "pending") -> [WikiDecision] {
+        guard admin else { return [] }
+        switch list {
+        case "applied": return [.undo]
+        case "conflict": return [.redo]
+        default: return state == "pending" ? [.apply, .refuse] : state == "conflict" ? [.refuse] : []
+        }
     }
 }
 
