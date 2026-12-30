@@ -15,6 +15,9 @@
 // and at the start, always from the database: whoever may not is out of the
 // call at that commit, and then of its room. If the room can't confirm that
 // they left, the call ends for everyone.
+//
+// A call with an agent that nobody talks in ends by itself: a page left open and
+// forgotten would keep it, and what hears for the agent, going for hours.
 import { randomUUID } from "node:crypto";
 
 import type { Pool, PoolClient } from "pg";
@@ -31,7 +34,16 @@ import { L } from "../../shared/lang";
 import type { Conversation } from "../../shared/types";
 import { shareAdministration } from "./administration";
 import { mayCall, mayStay } from "./call-access";
-import { callIn, markEnding, seat, seatsIn, toCall } from "./call-store";
+import {
+  agentCalls,
+  callIn,
+  endsSoon,
+  markEnding,
+  quietEnd,
+  seat,
+  seatsIn,
+  toCall,
+} from "./call-store";
 import type { Caller, Entered, StoredCall } from "./call-store";
 import { systemLine } from "./channel-keeper";
 import { conversationEvents, place, reach, readers } from "./chat";
@@ -157,6 +169,8 @@ export class PostgresCalls {
   // Since when each entry in a call has had no line to it. Being let in again
   // takes it out, in the conversation's turn.
   private readonly away = new Map<string, number>();
+  // When the calls whose pages were told that they end soon do.
+  private toldOfEnd = new Map<string, number>();
   private timer: NodeJS.Timeout | undefined;
 
   constructor(
@@ -364,6 +378,9 @@ export class PostgresCalls {
     });
     await this.review();
     await this.dropAway();
+    await this.attempt(async () => {
+      await this.endQuiet();
+    });
     this.tidying ??= this.tidy().finally(() => {
       this.tidying = undefined;
     });
@@ -497,6 +514,42 @@ export class PostgresCalls {
           { callId, entry },
           () => !this.away.has(entry)
         );
+      })
+    );
+  }
+
+  // Ends the calls nobody talks in, and tells their pages shortly before, or
+  // that someone spoke after all.
+  private async endQuiet(): Promise<void> {
+    const now = this.now();
+    const calls = await agentCalls(this.pool);
+    const soon = new Map(
+      calls
+        .filter((call) => endsSoon(call, now))
+        .map((call) => [call.id, quietEnd(call)])
+    );
+    const news = calls.filter(
+      ({ id }) =>
+        soon.get(id) !== this.toldOfEnd.get(id) ||
+        (soon.get(id) ?? Infinity) <= now
+    );
+    this.toldOfEnd = soon;
+    await Promise.all(
+      news.map(async ({ id }) => {
+        await this.attempt(async () => {
+          await this.change(id, "", async (c, here) => {
+            // Someone may have spoken by its turn.
+            if (quietEnd(here.call) > now) {
+              const { events } = await changed(c, here);
+              return events;
+            }
+            await c.query("DELETE FROM call_people WHERE call_id = $1", [id]);
+            return await this.without(c, here, () => ({
+              missed: [],
+              why: "quiet",
+            }));
+          });
+        });
       })
     );
   }

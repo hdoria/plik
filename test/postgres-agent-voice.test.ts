@@ -40,7 +40,8 @@ import { answerVoice, isBridgePath } from "../src/server/voice-bridge";
 import { failureNote } from "../src/shared/agents";
 import { LIMITS_OF } from "../src/shared/ai-limit";
 import type { LimitOf } from "../src/shared/ai-limit";
-import type { EnteredCall } from "../src/shared/calls";
+import { CALLS } from "../src/shared/calls";
+import type { Call, EnteredCall } from "../src/shared/calls";
 import { L, setLang } from "../src/shared/lang";
 import type { Result } from "../src/shared/rpc";
 import type { Agent, Message, Person } from "../src/shared/types";
@@ -64,6 +65,8 @@ import { WholeAnswers } from "./helpers/whole-answers";
 const BRIDGE = "b".repeat(40);
 // Long enough for a call to the database to be none of it.
 const LISTENING = { firstWordMs: 1000, silenceMs: 3000 };
+// How often the calls are looked at here.
+const LOOKS_MS = 1000;
 const SOME_TEXT: unknown = expect.any(String);
 const owner: Person = {
   about: "",
@@ -171,6 +174,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         },
         installation: { id: "installation-1", name: "Pomar" },
         listening: LISTENING,
+        looksMs: LOOKS_MS,
         services: {
           ...aiServices(noService ? undefined : service),
           ...(noService
@@ -1228,6 +1232,110 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       // It goes on.
       const still = await reply(call.id);
       expect(still.status).toBe(200);
+    });
+
+    // As if this much time had gone by since anything happened in the call.
+    const later = async (ms: number): Promise<void> => {
+      await sql.query("UPDATE calls SET started_at = started_at - $1", [ms]);
+      await sql.query(
+        "UPDATE messages SET at = at - $2 WHERE conversation_id = $1",
+        [dm, ms]
+      );
+    };
+    const callNews = () =>
+      page
+        .events()
+        .flatMap((e) =>
+          (e.type === "call" || e.type === "call_ended") &&
+          e.conversationId === dm
+            ? [e]
+            : []
+        );
+    const warned = (): boolean => {
+      const last = callNews().at(-1);
+      return last?.type === "call" && last.call.endsAt !== undefined;
+    };
+    const near = CALLS.quietMs - CALLS.quietWarnMs / 2;
+
+    it("ends a call nobody talks in, and says so before", async () => {
+      const call = await start();
+      await hear(call.id, {
+        speaker: `u:${owner.id}`,
+        startMs: 10,
+        text: "Olá",
+      });
+      await later(near);
+      await waitFor("the warning", warned);
+      // A page that opens now says so too.
+      const opening = await page.call<{ calls: Call[] }>("snapshot", {});
+      expect(opening.calls[0]?.endsAt).toBeGreaterThan(Date.now());
+      await later(CALLS.quietWarnMs);
+      await waitFor("the end", () => callNews().at(-1)?.type === "call_ended");
+      expect(callNews().at(-1)).toStrictEqual({
+        callId: call.id,
+        conversationId: dm,
+        type: "call_ended",
+        why: "quiet",
+      });
+      await callGone();
+    }, 60_000);
+
+    it("goes on once someone talks, and takes the warning back", async () => {
+      const call = await start();
+      await later(near);
+      await waitFor("the warning", warned);
+      await hear(call.id, {
+        speaker: `u:${owner.id}`,
+        startMs: 10,
+        text: "Ainda estou aqui",
+      });
+      await waitFor("it to be taken back", () => !warned());
+      await later(CALLS.quietWarnMs);
+      await delay(LOOKS_MS * 2.5);
+      expect(callNews().at(-1)).toMatchObject({
+        call: { id: call.id },
+        type: "call",
+      });
+      expect(warned()).toBeFalsy();
+    }, 60_000);
+
+    it("waits for the work asked for in the call, however long it takes", async () => {
+      const call = await start();
+      const done = new AbortController();
+      model = async () => {
+        await once(done.signal, "abort");
+        return { cut: false, ok: true, text: "Pronto." };
+      };
+      const text = "Qual é o prazo?";
+      await hear(call.id, { speaker: `u:${owner.id}`, startMs: 10, text });
+      await handoff(call.id, text);
+      await waitFor("the model to be asked", () => asked.length > 0);
+      await later(CALLS.quietMs * 2);
+      await delay(LOOKS_MS * 2.5);
+      expect(callNews().at(-1)?.type).toBe("call");
+      expect(warned()).toBeFalsy();
+      done.abort();
+      await waitFor("it to be said", () => voice.said.length > 0);
+      // From here on, the time counts again.
+      await later(CALLS.quietMs);
+      await callGone();
+      expect(callNews().at(-1)).toMatchObject({ why: "quiet" });
+    }, 60_000);
+
+    it("isn't kept by what a routine asks and gets there", async () => {
+      const call = await start();
+      await handoff(call.id, "Resuma o dia");
+      await waitFor("the answer", () => voice.said.length > 0);
+      await sql.query(
+        "UPDATE messages SET author_kind = 'routine' WHERE conversation_id = $1 AND author_kind = 'person'",
+        [dm]
+      );
+      await sql.query("UPDATE calls SET started_at = started_at - $1", [near]);
+      await waitFor("the warning", warned);
+      expect(callNews().at(-1)).toMatchObject({
+        call: { id: call.id },
+        type: "call",
+      });
     });
 
     it("reads out little of a long result, and all of a question", async () => {

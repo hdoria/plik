@@ -57,7 +57,9 @@ Pode ligar quem pode escrever para aquele agente na conversa privada. A chamada 
 
 **A pessoa também pode pedir ao agente que encerre.** Ele se despede, e o serviço de voz pede o fim ao PopOS quando a despedida terminou de tocar e ninguém voltou a falar. Se a pessoa interrompe ou fala logo depois, a chamada continua, e o agente responde ao que ela disse. O PopOS confere, na mesma transação que encerra, se a chamada está aberta e se aquele agente é o dela. O fim é o mesmo de quando a sala some: a página diz que a chamada acabou.
 
-Quem entende o pedido é o modelo do agente. Ele recebe a instrução de que encerrar um assunto não é encerrar a chamada, e de perguntar quando tiver dúvida. Num serviço de voz que não sabe encerrar, o PopOS instrui o agente a dizer isso e a apontar o botão vermelho.
+**Uma chamada esquecida acaba sozinha**, depois de 10 minutos sem ninguém falar nem escrever ali, com um aviso no último minuto. Quem decide é o PopOS, pelo que está no banco, e não o serviço de voz: vale também quando ele cai.
+
+Quem entende o pedido de encerrar é o modelo do agente. Ele recebe a instrução de que encerrar um assunto não é encerrar a chamada, e de perguntar quando tiver dúvida. Num serviço de voz que não sabe encerrar, o PopOS instrui o agente a dizer isso e a apontar o botão vermelho.
 
 ## Quanto custa
 

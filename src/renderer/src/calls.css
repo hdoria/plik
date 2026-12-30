@@ -126,6 +126,10 @@
   color: var(--danger);
 }
 
+.call-quiet {
+  margin: 0;
+}
+
 .call-switch {
   display: grid;
   flex: none;

@@ -675,6 +675,28 @@ describe("the screens of a call", () => {
     expect(words()).not.toContain("Only you are here");
   });
 
+  it("says that a call nobody talks in is about to end, and why it did", async () => {
+    await talk();
+    const call = callIn(LIAS, [joined("me")], "me");
+    expect(words()).not.toContain("Nobody has spoken");
+    await under({ ...call, endsAt: 5 });
+    expect(words()).toContain("Nobody has spoken for 9 minutes.");
+    await under(call);
+    expect(words()).not.toContain("Nobody has spoken");
+    await settle(() => {
+      emit({
+        callId: call.id,
+        conversationId: LIAS.id,
+        type: "call_ended",
+        why: "quiet",
+      });
+    });
+    expect(named("Hang up")).toBeUndefined();
+    expect(store.getState().toasts.map(({ text }) => text)).toContain(
+      "The call ended because nobody spoke for 10 minutes."
+    );
+  });
+
   it("says that the agent never came, or is gone", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     await talk();
