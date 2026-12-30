@@ -11,8 +11,16 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { chromium } from "playwright";
-import type { Browser, Locator, Page } from "playwright";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import type { Browser, Locator, Page, Route } from "playwright";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+} from "vitest";
 
 import { PostgresAdministration } from "../src/core/postgres/administration";
 import { PostgresPeople } from "../src/core/postgres/people";
@@ -115,6 +123,15 @@ const sees = async (page: Page, words: Shown): Promise<void> => {
     .toBeTruthy();
 };
 
+// What comes of a request.
+type Fate = (route: Route) => Promise<void>;
+const goesOn: Fate = async (route) => {
+  await route.continue();
+};
+const isLost: Fate = async (route) => {
+  await route.abort("connectionreset");
+};
+
 const shoot = async (page: Page, name: string): Promise<void> => {
   for (const [size, viewport] of Object.entries({ PHONE, WIDE })) {
     // oxlint-disable-next-line no-await-in-loop -- one width, then the other
@@ -149,6 +166,12 @@ describe.skipIf(!ready)("an agent's desktop, in the browser", () => {
   const box = new FakeDesk("1");
   let disk = "";
   const errors = errorsByCase();
+  // What comes of what Ana's page asks her desktop for. All of it passes by here
+  // from before the page opens until it closes, and a case only changes this. An
+  // interceptor put in place in the middle of a case may miss the very next
+  // request, and one taken away with a request on its way may answer it twice.
+  const fate = { hands: goesOn, picture: goesOn };
+  let isHalfway = false;
 
   const newPage = async (): Promise<Page> => {
     const context = await browser.newContext({
@@ -227,6 +250,12 @@ describe.skipIf(!ready)("an agent's desktop, in the browser", () => {
     };
 
     ana = await newPage();
+    await ana.route("**/desk/*/hands", async (route) => {
+      await fate.hands(route);
+    });
+    await ana.route("**/desk/*/picture?*", async (route) => {
+      await fate.picture(route);
+    });
     await firstNavigation(
       ana,
       /^http\S+$/mu.exec(server.command("pair"))?.[0] ?? ""
@@ -265,7 +294,23 @@ describe.skipIf(!ready)("an agent's desktop, in the browser", () => {
     await bruno.getByRole("tab", { name: "Perfil" }).waitFor();
   }, 300_000);
 
-  afterEach(() => {
+  // A case that stopped halfway leaves none of it to the next: no request lost,
+  // no button down, no words over the screen. Done here, and not as it stops, so
+  // that what its pages showed is still there to be told.
+  beforeEach(async () => {
+    fate.hands = goesOn;
+    fate.picture = goesOn;
+    if (isHalfway) {
+      isHalfway = false;
+      await ana.mouse.up();
+      await ana.setViewportSize(WIDE);
+      await ana.reload();
+      await tab(ana).click();
+    }
+  }, LATE);
+
+  afterEach(({ task }) => {
+    isHalfway = task.result?.state === "fail";
     errors.check();
   });
 
@@ -446,17 +491,17 @@ describe.skipIf(!ready)("an agent's desktop, in the browser", () => {
     "stops at what wasn't confirmed, and says so",
     async () => {
       box.done.length = 0;
-      await ana.route("**/desk/*/hands", async (route) => {
+      fate.hands = async (route) => {
         await new Promise((resolve) => {
           setTimeout(resolve, 500);
         });
-        await route.abort("connectionreset");
-      });
+        await isLost(route);
+      };
       await ana.locator(".desk-screen__hands").click();
       await ana.keyboard.type("segredo");
       const alert = desk(ana).getByRole("alert");
       await alert.filter({ hasText: "Confira a tela" }).waitFor();
-      await ana.unroute("**/desk/*/hands");
+      fate.hands = goesOn;
       await ana.keyboard.type(" e mais");
       await shoot(ana, "stopped");
       expect(typedThere()).toBe("");
@@ -468,14 +513,14 @@ describe.skipIf(!ready)("an agent's desktop, in the browser", () => {
       // is over it already, so that the press goes by itself.
       await moves();
       box.done.length = 0;
-      await ana.route("**/desk/*/hands", async (route) => {
+      fate.hands = async (route) => {
         await route.fetch();
-        await route.abort("connectionreset");
-      });
+        await isLost(route);
+      };
       await ana.mouse.down();
       await alert.filter({ hasText: "Confira a tela" }).waitFor();
       await ana.mouse.up();
-      await ana.unroute("**/desk/*/hands");
+      fate.hands = goesOn;
       expect(isDownThere()).toBeTruthy();
       await press(ana, "Continuar");
       await moves();
@@ -492,9 +537,7 @@ describe.skipIf(!ready)("an agent's desktop, in the browser", () => {
       box.done.length = 0;
       await ana.mouse.down();
       await expect.poll(isDownThere).toBeTruthy();
-      await ana.route("**/desk/*/hands", async (route) => {
-        await route.abort("connectionreset");
-      });
+      fate.hands = isLost;
       await ana.mouse.up();
       await desk(ana)
         .getByRole("alert")
@@ -502,7 +545,7 @@ describe.skipIf(!ready)("an agent's desktop, in the browser", () => {
         .waitFor();
       await ana.getByRole("tab", { name: "Perfil" }).click();
       await desk(ana).waitFor({ state: "detached" });
-      await ana.unroute("**/desk/*/hands");
+      fate.hands = goesOn;
       await tab(ana).click();
       await says(ana, "Você está no controle");
       expect(isDownThere()).toBeTruthy();
@@ -533,9 +576,7 @@ describe.skipIf(!ready)("an agent's desktop, in the browser", () => {
   it(
     "is still used under the words that no picture comes",
     async () => {
-      await ana.route("**/desk/*/picture?*", async (route) => {
-        await route.abort("connectionreset");
-      });
+      fate.picture = isLost;
       shows("Nada");
       const lost = ana.locator(".desk-screen__lost");
       await lost.filter({ hasText: "Sem imagem" }).waitFor();
@@ -548,7 +589,7 @@ describe.skipIf(!ready)("an agent's desktop, in the browser", () => {
       await expect
         .poll(() => box.done.filter((one) => one.includes("mousedown")))
         .toHaveLength(1);
-      await ana.unroute("**/desk/*/picture?*");
+      fate.picture = goesOn;
       await sees(ana, "Nada");
     },
     LATE
