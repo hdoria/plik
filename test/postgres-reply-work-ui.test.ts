@@ -163,7 +163,7 @@ describe.skipIf(!ready)("following a request on PostgreSQL", () => {
     );
     await tab.reload();
     await card.waitFor();
-    await card.locator("button[aria-expanded]").click();
+    await card.locator(":scope > button[aria-expanded]").click();
     await panel.waitFor();
     const shots = process.env.WORK_SHOTS;
     if (shots !== undefined) {
@@ -215,7 +215,7 @@ describe.skipIf(!ready)("following a request on PostgreSQL", () => {
     if (shots !== undefined) {
       writeFileSync(path.join(shots, "ended.json"), JSON.stringify(ended));
     }
-    await card.locator("button[aria-expanded]").click();
+    await card.locator(":scope > button[aria-expanded]").click();
     await panel.waitFor();
     await owner.call("setChannelPeople", { id: channel, people: [] });
     await card.waitFor({ state: "detached" });
@@ -279,7 +279,7 @@ describe.skipIf(!ready)("following a request on PostgreSQL", () => {
     await expect(card.count()).resolves.toBe(1);
     await page.keyboard.press("Escape");
     await page.locator(".thread__lead").waitFor({ state: "detached" });
-    await card.locator("button[aria-expanded]").click();
+    await card.locator(":scope > button[aria-expanded]").click();
     await card.locator(".reply-work__panel").waitFor();
     phone.stop();
     await openPhone(ownerKey, id);
@@ -325,4 +325,81 @@ describe.skipIf(!ready)("following a request on PostgreSQL", () => {
     expect(problems()).toStrictEqual([]);
     await context.close();
   }, 120_000);
+
+  it("keeps one row per request and addresses a direction from each client", async () => {
+    const id = await owner.call<string>("openDm", { agentId: liaId });
+    await owner.call("sendMessage", {
+      conversationId: id,
+      text: "Cartaz do café",
+    });
+    await owner.call("sendMessage", {
+      conversationId: id,
+      text: "Cartaz do gelo",
+    });
+    const context = await browser.newContext({
+      locale: "pt-BR",
+      serviceWorkers: "block",
+      viewport: { height: 850, width: 1280 },
+    });
+    try {
+      await context.addCookies([
+        { httpOnly: true, name: "tucano", url: server.url, value: ownerKey },
+      ]);
+      const page = await context.newPage();
+      page.setDefaultTimeout(15_000);
+      await firstNavigation(page, `${server.url}/#/c/${id}`);
+      const card = page.locator(".reply-work");
+      await card.waitFor();
+      await expect(card.count()).resolves.toBe(1);
+      const coffee = card
+        .locator(":scope > div")
+        .filter({ hasText: "Cartaz do café" });
+      await expect(card.locator(".reply-work__person").count()).resolves.toBe(
+        2
+      );
+      await coffee.getByRole("button", { name: "Orientar" }).click();
+      const form = coffee.locator("form");
+      await form.locator("textarea").fill("Capa marrom");
+      await form.getByRole("button").click();
+      await form.waitFor({ state: "detached" });
+      phone.stop();
+      await openPhone(ownerKey, id);
+      await waitFor(
+        "both requests reach Android",
+        () => phone.goingReplies(id, null).length === 2
+      );
+      const ice = phone
+        .goingReplies(id, null)
+        .find((reply) => reply.work?.requestText === "Cartaz do gelo");
+      if (ice === undefined) {
+        throw new Error("Android has no request for the second poster");
+      }
+      const crew = phone.replyWork(id, ice.requestId, ice.work?.batch);
+      expect(
+        crew
+          .map((reply) => reply.work.requestText)
+          .toSorted((a, b) => (a ?? "").localeCompare(b ?? ""))
+      ).toStrictEqual(["Cartaz do café", "Cartaz do gelo"]);
+      await expect(phone.directReply(ice, "Capa azul")).resolves.toBeTruthy();
+      const { rows } = await server.admin.query<{
+        direction: string;
+        request: string;
+      }>(
+        `SELECT d.text AS direction, m.text AS request FROM messages d
+           JOIN agent_replies a ON a.id = d.steer_reply_id JOIN messages m ON m.id = a.request_id
+           WHERE d.conversation_id = $1 ORDER BY d.seq`,
+        [id]
+      );
+      expect(rows).toStrictEqual([
+        { direction: "Capa marrom", request: "Cartaz do café" },
+        { direction: "Capa azul", request: "Cartaz do gelo" },
+      ]);
+      const shots = process.env.WORK_SHOTS;
+      if (shots !== undefined) {
+        await page.screenshot({ path: path.join(shots, "parallel.png") });
+      }
+    } finally {
+      await context.close();
+    }
+  }, 90_000);
 });

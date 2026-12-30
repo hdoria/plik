@@ -4849,6 +4849,7 @@
   "ui.conversation.spotOnTheScreen": "um ponto da tela",
   "ui.conversation.startsWhenARunningReplyEnds": "Começa quando uma resposta em curso terminar (Configurações › Agentes › Respostas)",
   "ui.conversation.staysInThisThreadCallsSomeone": "Fica nesta thread · @ chama alguém",
+  "ui.conversation.directionUnconfirmed": "Não deu para confirmar a orientação. O servidor vai conferir antes de enviar de novo.",
   "ui.conversation.steer": "Orientar",
   "ui.conversation.steps": "passo{rows, plural, =1 {} other {s}}",
   "ui.conversation.stepsSteps": "{steps} passo{steps, plural, =1 {} other {s}}",

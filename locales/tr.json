@@ -2865,6 +2865,7 @@
   "ui.conversation.spotOnTheScreen": "ekranda bir nokta",
   "ui.conversation.startsWhenARunningReplyEnds": "Çalışan bir yanıt bitince başlar (Ayarlar › Ajanlar › Yanıtlar)",
   "ui.conversation.staysInThisThreadCallsSomeone": "Bu konu dizisinde kalır · @ biri çağırır",
+  "ui.conversation.directionUnconfirmed": "Yönerge doğrulanamadı. Sunucu yeniden göndermeden önce kontrol edecek.",
   "ui.conversation.steer": "Yönlendir",
   "ui.conversation.steps": "adım",
   "ui.conversation.stepsSteps": "{steps} adım",

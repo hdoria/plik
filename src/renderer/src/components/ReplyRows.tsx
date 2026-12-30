@@ -2,13 +2,18 @@
 // it will be: whose it is, its words while they are written, what the agent is doing, for how long, and Stop. The
 // message takes its place once it is written (docs/postgres-agents.md). One for a thread that isn't open shows in the
 // conversation without its words, with the way there. Only whoever asked has it.
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 
 import type { AgentReplyView, ReplyStep } from "../../../shared/agents";
 import { L } from "../../../shared/lang";
 import type { Message } from "../../../shared/types";
-import { useAgentAccess, useAgentReplies, writing } from "../postgres-agents";
+import {
+  directReply,
+  useAgentAccess,
+  useAgentReplies,
+  writing,
+} from "../postgres-agents";
 import { isRepeat } from "../repeat-click";
 import { call } from "../rpc";
 import { serves } from "../served";
@@ -89,6 +94,87 @@ function StopReply({ id }: { id: string }): ReactNode {
   );
 }
 
+function ReplyDirection({ reply }: { reply: AgentReplyView }): ReactNode {
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState("");
+  const live = useRef(true);
+  useEffect(() => {
+    live.current = true;
+    return () => {
+      live.current = false;
+    };
+  }, []);
+  if (reply.steer?.available !== true) {
+    return null;
+  }
+  const submit = async (): Promise<void> => {
+    if (busy || !text.trim()) {
+      return;
+    }
+    setBusy(true);
+    setProblem("");
+    const result = await directReply(reply, text.trim());
+    if (!live.current || result === "gone") {
+      return;
+    }
+    setBusy(false);
+    if (result === "sent") {
+      setText("");
+      setOpen(false);
+    } else {
+      setProblem(
+        typeof result === "string"
+          ? L("ui.conversation.directionUnconfirmed")
+          : result.refused
+      );
+    }
+  };
+  return (
+    <div className="steps__steer">
+      <button
+        aria-expanded={open}
+        className="btn btn--xs btn--ghost"
+        onClick={() => {
+          setOpen(!open);
+        }}
+        type="button"
+      >
+        {L("ui.conversation.steer")}
+      </button>
+      {open && (
+        <form
+          className="steps__steer-note"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void submit();
+          }}
+        >
+          <textarea
+            aria-label={L("ui.conversation.instructionsForTheCurrent")}
+            disabled={busy}
+            maxLength={1000}
+            onChange={(event) => {
+              setText(event.target.value);
+            }}
+            rows={2}
+            value={text}
+          />
+          <button
+            className="btn btn--primary btn--xs"
+            disabled={busy || !text.trim()}
+            type="submit"
+          >
+            {L("ui.conversation.steer")}
+          </button>
+          {problem && <span role="status">{problem}</span>}
+        </form>
+      )}
+    </div>
+  );
+}
+
 function ReplyRow({
   elsewhere,
   reply,
@@ -153,9 +239,12 @@ function ReplyRow({
           )}
         </div>
       </div>
+      <ReplyDirection reply={reply} />
     </article>
   );
 }
+
+const workKey = (r: AgentReplyView): string => r.work?.batch ?? r.requestId;
 
 const going = (r: AgentReplyView): boolean =>
   r.status === "pending" || r.status === "running";
@@ -241,13 +330,13 @@ function WorkCard({
   File,
   crew,
   now,
-  elsewhere,
+  showLinks,
   words,
 }: {
   File: FileCard | undefined;
   crew: AgentReplyView[];
   now: number;
-  elsewhere?: string | undefined;
+  showLinks?: boolean;
   words?: (text: string) => ReactNode;
 }): ReactNode {
   const [expanded, setExpanded] = useState(false);
@@ -270,9 +359,13 @@ function WorkCard({
         </span>
       </button>
       {crew.map((r) => {
+        const elsewhere = showLinks === true ? r.threadId : undefined;
         const agent = agents.find((a) => a.id === r.agentId);
         return (
           <div key={r.id}>
+            {r.work?.requestText !== undefined && (
+              <p className="reply-work__request">{r.work.requestText}</p>
+            )}
             <div className="reply-work__person">
               {agent && <AgentAvatar agent={agent} busy={going(r)} size={24} />}
               <span>
@@ -285,6 +378,18 @@ function WorkCard({
                 <StopReply id={r.id} />
               )}
             </div>
+            <ReplyDirection reply={r} />
+            {elsewhere !== undefined && (
+              <button
+                type="button"
+                className="btn btn--xs btn--ghost"
+                onClick={() => {
+                  openThread(elsewhere);
+                }}
+              >
+                {L("ui.conversation.viewThread")}
+              </button>
+            )}
             {going(r) &&
               elsewhere === undefined &&
               r.draft !== undefined &&
@@ -292,17 +397,6 @@ function WorkCard({
           </div>
         );
       })}
-      {elsewhere !== undefined && (
-        <button
-          type="button"
-          className="btn btn--xs btn--ghost"
-          onClick={() => {
-            openThread(elsewhere);
-          }}
-        >
-          {L("ui.conversation.viewThread")}
-        </button>
-      )}
       {expanded && (
         <div className="reply-work__panel">
           {crew.map((r) => (
@@ -331,7 +425,14 @@ export function FinishedWork({
     message.deletedAt !== undefined ||
     !crew.length ||
     crew.some(going) ||
-    crew.some((r) => r.finishedAt === undefined)
+    crew.some(
+      (r) =>
+        r.finishedAt === undefined ||
+        (r.work?.batch !== undefined &&
+          replies.some(
+            (other) => workKey(other) === workKey(r) && going(other)
+          ))
+    )
   ) {
     return null;
   }
@@ -366,15 +467,14 @@ export function ReplyRows({
   if (access === null) {
     return null;
   }
-  const here = ({ status, threadId }: AgentReplyView): boolean =>
-    (status === "pending" || status === "running") &&
-    (rootId === undefined
+  const here = ({ threadId }: AgentReplyView): boolean =>
+    rootId === undefined
       ? threadId === undefined || threadId !== threadOpen
-      : threadId === rootId);
+      : threadId === rootId;
   // The latest comes first from the server, and last in a conversation.
   const open =
     access.service === "available" && !paused
-      ? replies.filter(here).toReversed()
+      ? replies.filter((r) => going(r) && here(r)).toReversed()
       : [];
   const cards = new Set<string>();
   const rows = open.map((r) => {
@@ -384,19 +484,21 @@ export function ReplyRows({
         <ReplyRow elsewhere={elsewhere} key={r.id} reply={r} words={words} />
       );
     }
-    if (cards.has(r.requestId)) {
+    const group = workKey(r);
+    if (cards.has(group)) {
       return null;
     }
-    cards.add(r.requestId);
+    cards.add(group);
     const crew = replies.filter(
-      (other) => other.work !== undefined && other.requestId === r.requestId
+      (other) =>
+        other.work !== undefined && here(other) && workKey(other) === group
     );
     return (
       <WorkCard
         File={File}
         crew={crew}
-        elsewhere={elsewhere}
-        key={r.requestId}
+        key={group}
+        showLinks={threads && rootId === undefined}
         now={now}
         words={words}
       />

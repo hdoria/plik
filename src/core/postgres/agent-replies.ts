@@ -126,7 +126,7 @@ import { type Question, QUESTION_LIMITS, QUESTION_SPEC, questionMessage, questio
 import { type Proposal, answerWithNote, fromRoutine, NO_PLACES, proposalNote, proposalOf, TOOL_LIMITS, toolSpecs, type ToolLimits, type ToolName } from '../../shared/tool-approvals'
 import { L } from '../../shared/lang'
 import { MESSAGE_ATTACHMENTS } from '../../shared/message-attachments'
-import type { Artifact, Message } from '../../shared/types'
+import type { Artifact, Conversation, Message, Person } from '../../shared/types'
 import { actionBack, besidesFile, bothRefusals, onlyMemory, proposalRefusal, proposalRefusalNote, routineRunNote, untold } from '../../shared/proposal-refusals'
 import type { ProposalRefusal } from '../../shared/proposal-refusals'
 import type { DocumentRefusal } from '../../shared/document-refusals'
@@ -148,7 +148,7 @@ import { audit, lockAdministration, refuse, shareAdministration } from './admini
 import { agentsPaused, refuseWhilePaused, setPaused } from './agent-pause'
 import { roomFor, usedBy } from './ai-limit'
 import { knowledgeFor, onlyEdited, WIKI, type KnowledgeRead } from './agent-knowledge'
-import { type Asked, canInvoke, soleActivePin, stillAsked } from './agent-access'
+import { type Asked, askedMessages, canInvoke, soleActivePin, stillAsked } from './agent-access'
 import { candidatesFor, choiceFrom, choiceRequest, heldNow, seenByReaders } from './agent-choice'
 import type { Candidate } from './agent-choice'
 import { recall, recalledText } from './agent-memories'
@@ -167,6 +167,8 @@ import { DocumentProposals, namesLost, placesFor } from './document-proposals'
 import { drizzleOn } from './drizzle'
 import { offeredTools, stillOffered } from './offered-tools'
 import { everyReaderSees } from './message-readers'
+import { directedInput, directions, directionsCurrent, MAX_DIRECTIONS, steerable, steerThread } from './reply-directions'
+import type { Direction } from './reply-directions'
 import { writerReads } from './routine-writer'
 import { keepSent, notesForReply, privateContext, type ReplyNotes } from './memories'
 import { agentReplies, agents, FILES_READ } from './schema'
@@ -271,6 +273,8 @@ interface Reading {
   words?: Map<string, string>
   // The messages that go, but for the one that called.
   taken?: string[]
+  directions?: Direction[]
+  redirected?: boolean
   // The files each came with then, and whether the agent had got them: what it was told of them stays the same too, even
   // if the message is deleted, or the answer that got them ends meanwhile.
   files?: Map<string, { files: AttachmentKind[]; got: boolean; moved: AttachmentKind[]; removed: number }>
@@ -401,7 +405,7 @@ const stillRead = async (c: PoolClient, row: ReplyRow, state?: Reading, history 
   if (a && row.chosen_from !== null && !(await sourcesStand(c, { conversation: a.conversation, person: a.person, requestId: row.request_id }, row.chosen_from))) {
     return undefined
   }
-  const taken = state?.taken ?? []
+  const taken = [...(state?.taken ?? []), ...(state?.directions?.map((d) => d.id) ?? [])]
   const read = a && await writerReads(c, a, taken)
   return a && read?.size === taken.length && await recheckRoutineHistory(c, a, history) === true ? a : undefined
 }
@@ -702,6 +706,45 @@ const cardOf = (r: ReplyRow): string => (r.uses_network ? r.parent_reply_id : nu
 // Whether it ended in a way its person may try again or continue.
 const mayGoOn = (r: ReplyRow): boolean => r.status === 'cancelled' || r.status === 'failed' || r.truncated
 
+function needsAnotherRound(state?: Reading): boolean {
+  return state?.edited === true || state?.redirected === true
+}
+
+async function publicationRead(c: PoolClient, row: ReplyRow, status: 'done' | 'failed', state?: Reading, history?: RoutineHistory): Promise<Asked | undefined> {
+  const allowed = await stillRead(c, row, state, history)
+  if (allowed && status === 'done' && state && !(await directionsCurrent(c, row, state))) {
+    return undefined
+  }
+  return allowed
+}
+
+interface ReplyWorkRow extends ReplyRow {
+  request_text: string | null
+  directions: string[]
+  work_stages: unknown
+}
+
+async function addWork(c: PoolClient, conv: Conversation, person: Person, rows: ReplyWorkRow[], result: AgentReplyView[]): Promise<void> {
+  const limit = conv.kind === 'channel' ? await historyLimit(c) : 0
+  const ids = new Set(rows.map((r) => r.request_id))
+  const readable = await askedMessages(c, [...ids].map((id) => ({ id, personId: person.id })))
+  const visible = new Set(readable.filter((r) => visibleAt(person, conv, Number(r.at), limit)).map((r) => r.id))
+  const history = new Map(rows.filter((r) => visible.has(r.request_id)).map((r) => [r.id, stagesOf(r.work_stages)]))
+  const titles = new Map(rows.filter((r) => !r.by_routine && r.request_text !== null).map((r) => [r.id, r.request_text ?? '']))
+  const byId = new Map(rows.map((r) => [r.id, r]))
+  for (const view of result) {
+    const row = byId.get(view.id)
+    if (!row || !visible.has(view.requestId)) {
+      continue
+    }
+    const available = steerable(row) && row.directions.length < MAX_DIRECTIONS
+    if (available || row.directions.length > 0) {
+      view.steer = { available, receipts: row.directions }
+    }
+  }
+  followWork(result, history, titles)
+}
+
 export class AgentReplies implements ChatAgents {
   private chat?: PostgresChat
   private readonly limits: AgentLimits
@@ -765,6 +808,8 @@ export class AgentReplies implements ChatAgents {
   }
 
   // ---------- calling (ChatAgents) ----------
+
+  readonly steerThread = steerThread
 
   async sent(c: PoolClient, s: SentMessage, now: number): Promise<void> {
     const own = await volunteer(c, s, this.limits.input)
@@ -1084,9 +1129,13 @@ export class AgentReplies implements ChatAgents {
         if (!conv || !sees(person, conv, ownerId)) return refuseAgent('not-found')
         const now = Date.now()
         const ids = await shownReplies(c, person, conversationId, now)
-        const { rows } = await c.query<ReplyRow & { work_stages: unknown; asked_at: string | null }>(
-          `SELECT ${COLUMNS}, work_stages, (SELECT at FROM messages WHERE id = request_id AND deleted_at IS NULL) AS asked_at
-             FROM agent_replies WHERE id = ANY ($1) ORDER BY created_at DESC, id`, [ids])
+        const { rows } = await c.query<ReplyWorkRow>(
+          `SELECT ${COLUMNS}, work_stages,
+             (SELECT left(text, 160) FROM messages WHERE id = request_id AND deleted_at IS NULL) AS request_text,
+             ARRAY(SELECT receipt.client_id FROM messages direction JOIN message_receipts receipt
+               ON receipt.message_id = direction.id AND receipt.person_id = $2 AND receipt.conversation_id = $3
+               WHERE direction.steer_reply_id = agent_replies.id ORDER BY direction.seq LIMIT $4) AS directions
+             FROM agent_replies WHERE id = ANY ($1) ORDER BY created_at DESC, id`, [ids, person.id, conversationId, MAX_DIRECTIONS])
         const left = await leadOut(c, person, conv, { ownerId, services: this.services })
         const failed = left && await c.query<ReplyRow>(`SELECT ${COLUMNS} FROM agent_replies WHERE id = $1`, [left.id])
         // The agent a choice held says nothing, and they may not see it.
@@ -1114,10 +1163,7 @@ export class AgentReplies implements ChatAgents {
           }
           result.push({ ...view, ...(step ? { step } : {}), ...written, ...proposal, ...(question ? { question } : {}) })
         }
-        const limit = conv.kind === 'channel' ? await historyLimit(c) : 0
-        const history = new Map(rows.filter(r => r.asked_at !== null && visibleAt(person, conv, Number(r.asked_at), limit))
-          .map(r => [r.id, stagesOf(r.work_stages)]))
-        followWork(result, history)
+        await addWork(c, conv, person, rows, result)
         return [...result, ...out]
       },
       'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY'
@@ -1412,6 +1458,10 @@ export class AgentReplies implements ChatAgents {
       if (notes && (firstWeb?.length ?? 0) > 0) {
         notes.older = []
       }
+      const current = await directions(c, row, state)
+      if (current === null) {
+        return null
+      }
       const built = await this.request(c, row, a, state, notes)
       if (!built) return undefined
       const { sent, withheld, ...context } = built
@@ -1516,11 +1566,12 @@ export class AgentReplies implements ChatAgents {
       if (this.stopped || call.signal.aborted) return 'ended' as const
       state.startedAt ??= Date.now()
       if (this.remaining(state) <= 0) return 'timeout' as const
-      const input = personal ? [personal, ...withheld.input] : withheld.input
+      const original = personal ? [personal, ...withheld.input] : withheld.input
+      const { input, steerRule } = directedInput(original, current, this.limits)
       // Keep an answer with automatically recalled notes private until the publication check, like a search.
       // A lead that may end without a word shows none, and nobody waits for a routine's.
       const draft = untouched && state.sentOlder !== true && state.refused === undefined && row.picked === null && a.routine === undefined ? this.draft(row, call, state) : undefined
-      const response = this.ask(service, { instructions: request.instructions + instructions + (beyond ? reachRule(beyond) : ''), input, tools, effort: state.effort, ...(state.exchanges.length ? { reads: [...state.exchanges] } : {}), ...(a.routine ? {} : { asker: a.person.name }), still: async () => await this.still(row, call, state), ...(draft === undefined ? {} : { wrote: draft.wrote }) }, call, state)
+      const response = this.ask(service, { instructions: request.instructions + instructions + steerRule + (beyond ? reachRule(beyond) : ''), input, tools, effort: state.effort, ...(state.exchanges.length ? { reads: [...state.exchanges] } : {}), ...(a.routine ? {} : { asker: a.person.name }), still: async () => await this.still(row, call, state), ...(draft === undefined ? {} : { wrote: draft.wrote }) }, call, state)
       return { response, draft, tools, offered, asks, dm, routine: a.routine?.name, wiki: a.agent.wiki === 'read', reads, runs, services: services.tools, connected: services.names, files, web: webTools }
     })
   }
@@ -1573,6 +1624,9 @@ export class AgentReplies implements ChatAgents {
         if (state.notes && !notes) {
           return false
         }
+        if (!(await directionsCurrent(c, row, state))) {
+          return false
+        }
         const built = await this.request(c, row, a, state, notes)
         if (!built) {
           return false
@@ -1586,7 +1640,7 @@ export class AgentReplies implements ChatAgents {
         state.again = same && (lost || withheld.count !== state.left || (withheld.edited && state.rounds === 0))
         return same && !state.again
       })
-      state.revoked = !stands && state.moved === undefined && state.edited !== true && state.again !== true && !call.signal.aborted
+      state.revoked = !stands && state.moved === undefined && state.edited !== true && state.again !== true && state.redirected !== true && !call.signal.aborted
       return stands
     } catch {
       return false
@@ -2201,6 +2255,23 @@ export class AgentReplies implements ChatAgents {
         }
       }
       if (this.stopped || this.cancelled.has(row.id)) return
+      // For each outcome before any new tools are dispatched.
+      // oxlint-disable-next-line eslint/no-await-in-loop -- directions can arrive during each round
+      if (outcome.ok && state.moved === undefined && !call.signal.aborted && !(await directionsCurrent(this.pool, row, state)) && state.redirected !== true) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- this reply ends here
+        await this.lose(row)
+        return
+      }
+      if (state.redirected === true && !call.signal.aborted) {
+        if (state.rounds > 1 && this.spent(state)) {
+          // oxlint-disable-next-line eslint/no-await-in-loop -- this reply ends here
+          await this.fail(row, 'incomplete')
+          return
+        }
+        state.next = undefined
+        this.showDraft(row, '')
+        continue
+      }
       if (state.revoked === true || state.lost === true) {
         // oxlint-disable-next-line eslint/no-await-in-loop -- the end of it
         await this.lose(row, state.routineHistory)
@@ -2215,6 +2286,10 @@ export class AgentReplies implements ChatAgents {
         // Turned back over a proposal, it may have nothing more to say.
         // oxlint-disable-next-line eslint/no-await-in-loop -- the end of it, unless it starts over
         await (state.refused && !onlyMemory(state.refused) && !state.file && outcome.reason === 'empty' ? this.refuseProposal(row, state, notDone(row, state.refused, state)) : this.fail(row, outcome.reason, undefined, { ...outcome, history: state.routineHistory }))
+        if (state.redirected === true) {
+          state.next = undefined
+          continue
+        }
         // oxlint-disable-next-line eslint/no-await-in-loop -- one try after the other
         if (state.edited === true && (await this.startOver(row, state))) {
           continue
@@ -2251,6 +2326,10 @@ export class AgentReplies implements ChatAgents {
       if (state.refused !== undefined && !goesOn && !(round && (row.picked !== null || madeIn(round).length > 0 || !(state.turned || state.last)))) {
         // oxlint-disable-next-line eslint/no-await-in-loop -- the end of it, unless it starts over
         await (untold(state.refused, outcome.calls) ? this.fail(row, 'incomplete', undefined, { history: state.routineHistory }) : this.refuseProposal(row, state, missed, outcome))
+        if (state.redirected === true) {
+          state.next = undefined
+          continue
+        }
         // oxlint-disable-next-line eslint/no-await-in-loop -- one try after the other
         if (state.edited === true && (await this.startOver(row, state))) {
           continue
@@ -2283,6 +2362,10 @@ export class AgentReplies implements ChatAgents {
         const said: Proposal = proposal.tool === 'use_network' ? { args: { ...proposal.args, ...(await this.cameBefore(row, state, WIKI)) }, tool: proposal.tool } : fromRoutine(proposal, routine)
         // oxlint-disable-next-line eslint/no-await-in-loop -- the end of it, unless it starts over
         await this.answer(row, proposal.tool === 'remember' ? answerWithNote(outcome.text, missed === '' ? note : `${missed}\n\n${note}`, this.limits.answer) : note, 'done', undefined, Date.now(), { proposal: said, reads: state.results, recalled, state })
+        if (state.redirected === true) {
+          state.next = undefined
+          continue
+        }
         // oxlint-disable-next-line eslint/no-await-in-loop -- one try after the other
         if (state.edited === true && (await this.startOver(row, state))) {
           continue
@@ -2290,7 +2373,15 @@ export class AgentReplies implements ChatAgents {
         return
       }
       // What it says next to a question may call done what it was turned back over.
-      if (question) return this.answer(row, questionMessage(question, turnedBack ? '' : outcome.text, this.limits.answer), 'done', undefined, Date.now(), { question, named: state.named, recalled, state })
+      if (question) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- publish or read the new direction before another round
+        await this.answer(row, questionMessage(question, turnedBack ? '' : outcome.text, this.limits.answer), 'done', undefined, Date.now(), { question, named: state.named, recalled, state })
+        if (state.redirected === true) {
+          state.next = undefined
+          continue
+        }
+        return
+      }
       // The silence of one nobody mentioned, only the first time: whoever asks for it again wants an answer.
       const silent = unasked(row) && nothingToAdd(outcome.text)
       if (silent || !outcome.text.trim()) return this.nothing(row, silent, state.routineHistory)
@@ -2307,6 +2398,10 @@ export class AgentReplies implements ChatAgents {
         const text = outcome.text.length > this.limits.answer ? `${cut(outcome.text, this.limits.answer - 1).text.trimEnd()}…` : outcome.text
         // oxlint-disable-next-line eslint/no-await-in-loop -- the end of it, unless it starts over
         await this.answer(row, text, 'done', undefined, Date.now(), { reads: state.results, recalled, uses: state.uses, reportsReads: true, state, truncated: outcome.cut || outcome.text.length > this.limits.answer, quiet: isQuiet(row, outcome, state.missed) })
+      }
+      if (state.redirected === true) {
+        state.next = undefined
+        continue
       }
       // oxlint-disable-next-line eslint/no-await-in-loop -- one try after the other
       if (state.edited !== true || !(await this.startOver(row, state))) {
@@ -2429,7 +2524,7 @@ export class AgentReplies implements ChatAgents {
       ...archiveTiming(row, question, proposal),
       allowed: async (c) => {
         const open = (await c.query<{ status: ReplyStatus }>('SELECT status FROM agent_replies WHERE id = $1 FOR UPDATE', [row.id])).rows[0]
-        const a = open?.status === 'running' ? await stillRead(c, row, state, carries.history) : undefined
+        const a = open?.status === 'running' ? await publicationRead(c, row, status, state, carries.history) : undefined
         if (!a) return false
         if (a.routine) {
           routine = a.routine.id
@@ -2467,7 +2562,7 @@ export class AgentReplies implements ChatAgents {
     const written = carries.quiet === true
       ? await endQuietly(chat, { conversationId: row.conversation_id, requestId: row.request_id }, gate, async (c) => { await ended(c, null) })
       : (await chat.agentMessage({ conversationId: row.conversation_id, agentId: row.agent_id, text, attachments, withoutFiles: unkept(carries, text, this.limits.answer), ...(row.thread_id ? { threadId: row.thread_id } : {}), ...(row.picked === null || row.picked === 'choosing' ? {} : { picked: row.picked }), ...(row.picked_why === null ? {} : { pickedWhy: row.picked_why }), failed: status === 'failed', asked: question !== undefined }, gate, now)) !== undefined
-    if (!written && state?.edited === true) {
+    if (!written && needsAnotherRound(state)) {
       return
     }
     if (!written) await this.end(row, 'refused', 'revoked', now)
@@ -2550,12 +2645,16 @@ export class AgentReplies implements ChatAgents {
         WHERE conversation_id = $1 AND seq <= $2 AND at >= $3
           AND (author_kind IN ('person', 'agent') OR (id = $8 AND author_kind = 'routine'))
           AND (NOT $9::boolean OR id = $8)
-          AND (deleted_at IS NULL OR id = ANY($12))
+          AND (deleted_at IS NULL OR id = ANY($12)) AND steer_reply_id IS NULL
+          AND (id = $8 OR NOT EXISTS (
+            SELECT 1 FROM agent_replies other
+            WHERE other.request_id = messages.id AND other.requested_by = $14 AND other.agent_id = $10
+              AND (other.finished_at IS NULL OR other.finished_at >= $15)))
           AND (id = $8 OR CASE WHEN $6::bigint IS NULL THEN at > $7 ELSE at >= $7 AND seq > $6 END)
           AND (($4::text IS NULL AND thread_id IS NULL) OR id = $4 OR thread_id = $4)
         ORDER BY seq DESC LIMIT $5`,
       // Read where the person wrote. A new thread for the answer has no earlier context.
-      [conv.id, a.seq, floor, a.requestThreadId, this.limits.contextMessages, a.joinedAfter, joined || -1, row.request_id, !!a.routine && !channel, a.agent.id, row.id, [...(state.words?.keys() ?? [])], row.chosen_files]
+      [conv.id, a.seq, floor, a.requestThreadId, this.limits.contextMessages, a.joinedAfter, joined || -1, row.request_id, !!a.routine && !channel, a.agent.id, row.id, [...(state.words?.keys() ?? [])], row.chosen_files, row.requested_by, row.created_at]
     )
     let found = read
     if (a.routine) {

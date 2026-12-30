@@ -785,6 +785,13 @@
   margin-inline-start: auto;
   flex-shrink: 0;
 }
+.reply-work__request {
+  margin: 10px 0 0;
+  font-weight: 600;
+}
+.reply-work__request + .reply-work__person {
+  margin-top: 4px;
+}
 .reply-work__person {
   margin-top: 10px;
   flex-wrap: wrap;

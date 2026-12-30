@@ -283,6 +283,7 @@ export class Store {
       this.typedWords.clear()
       this.todaySends.clear()
       this.suggestedSends.clear()
+      this.directionSends.clear()
       this.visit++
       for (const shelf of this.shelves) shelf.forget()
       for (const shelf of this.sources) shelf.forget()
@@ -959,6 +960,7 @@ export class Store {
 
   /** …nor anything else of it: its replies and proposals, what a screen read of its memories, what was being written there and what waited to go. */
   private clearPhone(id: string): void {
+    this.directionSends.delete(id)
     for (const [asked, conversation] of this.archiving) if (conversation === id) this.archiving.delete(asked)
     for (const proposal of this.replyBook.forget(id)) {
       this.ownWords.delete(proposal)
@@ -1120,6 +1122,58 @@ export class Store {
   }
 
   // MARK: actions
+
+  private readonly directionSends = new Map<string, SameSend>()
+
+  async directReply(reply: AgentReply, text: string): Promise<boolean> {
+    const { conversationId, id } = reply
+    if (this.phase !== 'live' || this.history.gone(conversationId)) return false
+    const sends = this.directionSends.get(conversationId) ?? new SameSend()
+    this.directionSends.set(conversationId, sends)
+    const previous = sends.pending(id, text)
+    const clientId = sends.id(id, text)
+    const live = () => this.directionSends.get(conversationId) === sends && this.phase === 'live'
+    const received = async () => {
+      try {
+        const list = await this.link.call('agentReplies', { conversationId }, AgentReply.list)
+        return list.some((r) => r.id === id && r.directionReceipts.includes(clientId))
+      } catch {
+        return undefined
+      }
+    }
+    const unknown = () => { this.problem = t('Envio sem confirmação. Confira a conversa antes de repetir.') }
+    if (previous) {
+      const known = await received()
+      if (!live()) return false
+      if (known === true) {
+        sends.went(id, text)
+        return true
+      }
+      if (known === undefined) {
+        unknown()
+        return false
+      }
+    }
+    if (!live()) return false
+    try {
+      await this.link.call('sendMessage', { conversationId, text, mode: 'steer', steerTo: id, clientId })
+    } catch (error) {
+      if (!live()) return false
+      if (error instanceof Link.Failure.Refused && refused(error)) {
+        sends.went(id, text)
+        this.problem = notSent(error.why, error.code)
+        return false
+      }
+      const known = await received()
+      if (!live()) return false
+      if (known !== true) {
+        unknown()
+        return false
+      }
+    }
+    sends.went(id, text)
+    return live()
+  }
 
   /** The ids of what Today asks and of what a new conversation suggests: after a doubt, each goes again as the same message. */
   readonly todaySends = new SameSend()
@@ -1340,8 +1394,8 @@ export class Store {
   private readonly replyBook = new ReplyBook()
 
   /** Waiting or being written. */
-  replyWork(conversationId: string, requestId: string): AgentReply[] {
-    return this.phase === 'live' ? this.replyBook.work(conversationId, requestId) : []
+  replyWork(conversationId: string, requestId: string, batch?: string, threadId: string | null = null): AgentReply[] {
+    return this.phase === 'live' ? this.replyBook.work(conversationId, requestId, batch, threadId) : []
   }
 
   goingReplies(conversationId: string, threadId: string | null): AgentReply[] {

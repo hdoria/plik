@@ -4849,6 +4849,7 @@
   "ui.conversation.spotOnTheScreen": "a spot on the screen",
   "ui.conversation.startsWhenARunningReplyEnds": "Starts when a running reply ends (Settings › Agents › Replies)",
   "ui.conversation.staysInThisThreadCallsSomeone": "Stays in this thread · @ calls someone",
+  "ui.conversation.directionUnconfirmed": "Could not confirm the direction. The server will check it before sending again.",
   "ui.conversation.steer": "Steer",
   "ui.conversation.steps": "step{rows, plural, =1 {} other {s}}",
   "ui.conversation.stepsSteps": "{steps} step{steps, plural, =1 {} other {s}}",
