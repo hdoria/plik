@@ -85,6 +85,6 @@ describe.each([
     const noon = at(36);
     expect(ago(at(12), noon)).toBe("ontem");
     expect(ago(at(12, 20), noon)).toBe("ontem");
-    expect(ago(at(16), noon)).toBe("há 20 h");
+    expect(ago(at(13), noon)).toBe("há 23 h");
   });
 });
