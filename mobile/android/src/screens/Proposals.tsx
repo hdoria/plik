@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, Platform, ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import { useTabShown } from '../app/Nav';
 import { Refusal, useStore, type Store } from '../app/Store';
+import { Echo, type Held } from '../core/Approvals';
 import {
   type CardField, type CardNote, type EditableText, type OwnTexts, type ProposalCard, type TextKind, type ToolProposal,
   cardOf, editableTexts, reworded, sightOf, wrongText,
@@ -87,6 +88,15 @@ function noteWords(note: CardNote, agent: string): string {
   return words[note];
 }
 
+/** Why it can only be refused for now, as the page says it (locales/pt.json, ui.toolApprovals.cantApproveNow and cantApprovePaused). */
+function heldWords(held: Held): string {
+  return held === 'paused'
+    ? t('Os agentes estão pausados. Dá para aprovar quando eles voltarem, se ainda houver prazo.')
+    : t('Por enquanto não dá para aprovar. Mudou algo de que isto depende, como o seu acesso ou o do agente. Se continuar assim, peça de novo ao agente.');
+}
+
+const heldSaid = new Echo();
+
 function dayWords(date: string): string {
   return new Date(date + 'T00:00:00Z').toLocaleDateString(L10n.locale, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
 }
@@ -136,6 +146,7 @@ function asWritten(store: Store, p: ToolProposal): { shown: ToolProposal; texts:
  * while it says what it said when it was opened. `wholeOf`: those words, in the sheet that shows them.
  * `among`: what it is in a list with, so a tap meant for the one that was in its place decides nothing. Empty when it is alone.
  * `place`: where the card is, when what is under it moves it (Standing.ts).
+ * While it can't be approved there is no yes, nor other words to give it: it can be refused, and it says why.
  */
 export function Proposal({ reply, wholeOf = null, among, place, onDecided }: { reply: AgentReply; wholeOf?: string | null; among: string; place?: Standing; onDecided?: () => void }) {
   const store = useStore();
@@ -144,9 +155,19 @@ export function Proposal({ reply, wholeOf = null, among, place, onDecided }: { r
   const [opened, setOpened] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
-  const takes = useStanding(among, place);
+  const held = reply.held(store.paused);
+  // Its buttons come, go and change place with it: a tap meant for one of them is not for another.
+  const takes = useStanding(`${among} ${held ?? ''}`, place);
   const shownNow = useTabShown();
   const p = reply.proposal;
+  const wasHeld = useRef(held);
+  useEffect(() => {
+    const before = wasHeld.current;
+    wasHeld.current = held;
+    // It came in place of a button. On a card that comes with it, it is read as the rest of the card.
+    if (!shownNow || held === null || held === before) return;
+    if (heldSaid.first(held, performance.now())) AccessibilityInfo.announceForAccessibility(heldWords(held));
+  }, [held]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (shownNow && p !== null) store.sawProposal(p);
   }, [store, shownNow, p?.id, p?.ending]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -164,6 +185,7 @@ export function Proposal({ reply, wholeOf = null, among, place, onDecided }: { r
 
   // Which one a button is for, to who hears it.
   const named = (title: string): string => (card === null ? title : `${title}. ${heading(card.tool, name)}: ${card.brief}`);
+  const whole = cut ? <QuietButton title={t('Ver tudo')} label={named(t('Ver tudo'))} onClick={open} /> : null;
 
   const decide = (approve: boolean) => {
     if (!takes()) return;
@@ -211,20 +233,20 @@ export function Proposal({ reply, wholeOf = null, among, place, onDecided }: { r
       {refused !== null ? <Text style={[body(14), { color: T.danger }]}>{refused}</Text> : null}
       {p.decidable && card !== null ? (
         <>
+          {held !== null ? <Text style={[body(14, 'semibold'), { color: T.text }]}>{heldWords(held)}</Text> : null}
           <View style={{ flexDirection: 'row', gap: 8 }}>
             <SoftButton title={t('Recusar')} label={named(t('Recusar'))} text={T.danger} style={{ flex: 1 }} enabled={free} onClick={() => decide(false)} />
-            {sight.approve ? (
+            {held !== null ? null : sight.approve ? (
               <SoftButton title={t('Aprovar')} label={named(t('Aprovar'))} color={T.action} text="#ffffff" style={{ flex: 1 }} enabled={free} onClick={() => decide(true)} />
             ) : (
               <SoftButton title={t('Ver e aprovar')} label={named(t('Ver e aprovar'))} color={T.action} text="#ffffff" style={{ flex: 1 }} enabled={free} onClick={open} />
             )}
           </View>
-          {editableTexts(p).length > 0 ? <QuietButton title={t('Editar o texto')} label={named(t('Editar o texto'))} enabled={free} onClick={() => setEditing(true)} /> : null}
+          {held !== null ? whole : null}
+          {held === null && editableTexts(p).length > 0 ? <QuietButton title={t('Editar o texto')} label={named(t('Editar o texto'))} enabled={free} onClick={() => setEditing(true)} /> : null}
           {texts !== null ? <QuietButton title={t('Desfazer minhas mudanças')} label={named(t('Desfazer minhas mudanças'))} enabled={free} onClick={() => { if (takes()) store.writeOver(p.id, null); }} /> : null}
         </>
-      ) : cut ? (
-        <QuietButton title={t('Ver tudo')} label={named(t('Ver tudo'))} onClick={open} />
-      ) : null}
+      ) : whole}
       {opened !== null && opened === card?.words ? (
         <Sheet onDismiss={() => setOpened(null)} cancel={t('Fechar')}>
           <ScrollView contentContainerStyle={{ padding: 20, paddingBottom: 40 }}>
@@ -232,7 +254,7 @@ export function Proposal({ reply, wholeOf = null, among, place, onDecided }: { r
           </ScrollView>
         </Sheet>
       ) : null}
-      {editing && p.decidable ? <WordsEditor p={p} started={texts} onDismiss={() => setEditing(false)} /> : null}
+      {editing && p.decidable ? <WordsEditor p={p} started={texts} held={held} onDismiss={() => setEditing(false)} /> : null}
     </View>
   );
 }
@@ -247,8 +269,11 @@ function editLabel(f: EditableText): string {
   }
 }
 
-/** Other words for it. Nothing here approves: using them goes back to the card, which then reads as it would run. */
-function WordsEditor({ p, started, onDismiss }: { p: ToolProposal; started: OwnTexts | null; onDismiss: () => void }) {
+/**
+ * Other words for it. Nothing here approves: using them goes back to the card, which then reads as it would run. `held`:
+ * it can't be approved any more, and what was being written stays, for when it can.
+ */
+function WordsEditor({ p, started, held, onDismiss }: { p: ToolProposal; started: OwnTexts | null; held: Held | null; onDismiss: () => void }) {
   const store = useStore();
   const T = useTheme();
   const fields = editableTexts(p);
@@ -294,6 +319,7 @@ function WordsEditor({ p, started, onDismiss }: { p: ToolProposal; started: OwnT
           </FormSection>
         ))}
         {wrong === '' ? <FormError text={t('Este texto é obrigatório, ou passou do tamanho.')} /> : null}
+        {held !== null ? <Text style={[body(14, 'semibold'), { color: T.text, paddingHorizontal: 20 }]}>{heldWords(held)}</Text> : null}
       </FormColumn>
     </FormSheet>
   );

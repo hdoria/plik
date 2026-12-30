@@ -28,6 +28,7 @@ const RENDERER = path.join(import.meta.dirname, "../src/renderer");
 const PUBLIC = path.join(RENDERER, "public");
 const LOST_APP = path.join(PUBLIC, "lost-app.js");
 const TRIES = "tucano:opening-tries";
+const CALL = "tucano.inCall";
 const INDEX = readFileSync(path.join(RENDERER, "index.html"), "utf-8");
 
 // The version of the app the server is in, and the one its page still names.
@@ -40,6 +41,8 @@ let asked = new Map<string, number>();
 let order: string[] = [];
 // Whether the page now sends whoever comes to sign in on another site.
 let signedOut = false;
+// Whether the browser may keep the page's bridge, or asks for it each time.
+let keepsBridge = true;
 const timesOf = (at: string): number => asked.get(at) ?? 0;
 
 const fileAt = (at: string): [string, string] | undefined => {
@@ -104,11 +107,13 @@ const server = createServer((req, res) => {
     return;
   }
   const file = fileAt(pathname);
+  const own = pathname.startsWith("/assets/")
+    ? "private, max-age=31536000, immutable"
+    : "no-cache";
   res
     .writeHead(file === undefined ? 404 : 200, {
-      "cache-control": pathname.startsWith("/assets/")
-        ? "private, max-age=31536000, immutable"
-        : "no-cache",
+      "cache-control":
+        pathname === "/tucano-web.js" && !keepsBridge ? "no-store" : own,
       "content-type": file?.[0] ?? "text/plain",
     })
     .end(req.method === "HEAD" ? undefined : (file?.[1] ?? "not found"));
@@ -131,6 +136,7 @@ beforeEach(() => {
   asked = new Map();
   order = [];
   signedOut = false;
+  keepsBridge = true;
 });
 
 afterAll(async () => {
@@ -269,6 +275,50 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
       await expect.poll(() => timesOf("/"), SOON).toBe(3);
       await root(page).getByText("The app, a").waitFor();
       expect(timesOf("/lost-app.js")).toBe(1);
+    });
+
+    // Each load that the page does by itself is a reload to the app too, which
+    // then goes back into the call it finds in the tab.
+    it.each([
+      [
+        "leaves the call behind for whoever left the page and pressed Back",
+        async (page: Page) => {
+          await page.goto("about:blank");
+          await page.goBack();
+        },
+        null,
+      ],
+      [
+        "brings the call to whoever reloaded the page",
+        async (page: Page) => {
+          await page.reload();
+        },
+        "c1",
+      ],
+    ])("%s, once it opens", async (_name, comesBack, call) => {
+      keepsBridge = false;
+      const page = await open();
+      await firstNavigation(page, origin);
+      await root(page).getByText("The app, a").waitFor();
+      await page.evaluate((key) => {
+        sessionStorage.setItem(key, "c1");
+      }, CALL);
+      // Lost until the third time that the page is asked for, which is at least
+      // two loads by itself: Back brings the page without asking for it.
+      const before = timesOf("/");
+      lost = (at) => at === "/tucano-web.js" && timesOf("/") < before + 3;
+      await comesBack(page);
+      await expect.poll(() => timesOf("/"), SOON).toBe(before + 3);
+      await root(page).getByText("The app, a").waitFor();
+      await expect(
+        page.evaluate((key) => {
+          const [opening] = performance.getEntriesByType("navigation");
+          return [
+            opening instanceof PerformanceNavigationTiming && opening.type,
+            sessionStorage.getItem(key),
+          ];
+        }, CALL)
+      ).resolves.toStrictEqual(["reload", call]);
     });
 
     it("opens the version the server moved to, whose files have other names", async () => {
