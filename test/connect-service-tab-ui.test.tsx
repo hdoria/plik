@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ConnectionView } from "../src/shared/connections";
 import { L } from "../src/shared/lang";
+import { FAILED } from "../src/shared/rpc";
 import { digestsDone, followed } from "./helpers/digests";
 
 const { document, window } = parseHTML(
@@ -169,6 +170,20 @@ const answered = async (answer: object): Promise<void> => {
 const linked = (): string | null | undefined =>
   document.querySelector("a[target=_blank]")?.getAttribute("href");
 
+const showEdit = async (onClose: () => void): Promise<void> => {
+  await act(async () => {
+    root.render(
+      <ConnectServiceDialog
+        callback=""
+        edit={{ ...tasks("none"), revision: 4 }}
+        onClose={onClose}
+        signedIn={[]}
+      />
+    );
+    await Promise.resolve();
+  });
+};
+
 beforeEach(async () => {
   tab = newTab();
   sent.length = 0;
@@ -181,6 +196,42 @@ afterEach(async () => {
   await act(async () => {
     root.unmount();
     await Promise.resolve();
+  });
+});
+
+describe("an edit whose save cannot be confirmed by its answer", () => {
+  it.each([true, false])(
+    "waits for its receipt when the server reports FAILED (%s)",
+    async (kept) => {
+      const close = vi.fn<() => void>();
+      await showEdit(close);
+      await press();
+      await answered({ code: FAILED, error: "Could not answer." });
+      expect(sent).toHaveLength(2);
+      const [edit] = sent;
+      if (typeof edit !== "object" || edit === null || !("clientId" in edit)) {
+        throw new Error("The edit supplied no receipt identifier");
+      }
+      expect(edit).toMatchObject({ auth: "none", id: "tasks", revision: 4 });
+      expect(edit.clientId).toBeTypeOf("string");
+      expect(sent[1]).toStrictEqual({ clientId: edit.clientId });
+      expect(close).not.toHaveBeenCalled();
+      await answered({ result: kept });
+      expect(close).toHaveBeenCalledTimes(Number(kept));
+      expect(alert()).toBe(
+        kept ? undefined : L("ui.connections.editUnconfirmed")
+      );
+    }
+  );
+
+  it("shows a refusal without asking for a receipt", async () => {
+    const close = vi.fn<() => void>();
+    await showEdit(close);
+    await press();
+    await answered({ code: "invalid", error: "Use a valid address." });
+    expect(sent).toHaveLength(1);
+    expect(close).not.toHaveBeenCalled();
+    expect(alert()).toBe("Use a valid address.");
   });
 });
 

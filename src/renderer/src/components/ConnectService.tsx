@@ -34,7 +34,7 @@ import { L } from "../../../shared/lang";
 import type { Params } from "../../../shared/rpc";
 import { connectServiceOnce } from "../made-once";
 import { call, callWithTimeout } from "../rpc";
-import { NoAnswer } from "../rpc-errors";
+import { FailedError, NoAnswer } from "../rpc-errors";
 import { toast } from "../store";
 import { CatalogLogo } from "./ConnectorStore";
 import { message } from "./Invite";
@@ -102,7 +102,7 @@ async function sendEdit(
       ...(auth === "token" && token !== "" ? { token } : {}),
     });
   } catch (error) {
-    if (!(error instanceof NoAnswer)) {
+    if (!(error instanceof NoAnswer || error instanceof FailedError)) {
       throw error;
     }
     if (
