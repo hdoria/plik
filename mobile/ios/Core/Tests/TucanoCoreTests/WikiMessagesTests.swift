@@ -4,6 +4,14 @@ import Testing
 
 @Suite("What the wiki takes of the conversations")
 struct WikiMessagesTests {
+    @Test("automatic wiki reading is off unless the channel says so")
+    func capture() throws {
+        let decoder = JSONDecoder()
+        #expect(try !decoder.decode(Conversation.self, from: Data(#"{"id":"c"}"#.utf8)).wikiCapture)
+        #expect(try decoder.decode(Conversation.self, from: Data(#"{"id":"c","wikiCapture":true}"#.utf8)).wikiCapture)
+        #expect(try !decoder.decode(Conversation.self, from: Data(#"{"id":"c","wikiCapture":false}"#.utf8)).wikiCapture)
+    }
+
     private func takes(_ conversation: String = "", _ message: String = #""author":{"kind":"person","id":"me"},"text":"We open at nine""#) throws -> Bool {
         let place = try JSONDecoder().decode(Conversation.self, from: Data(#"{"id":"c","name":"team","members":[]\#(conversation.isEmpty ? #","kind":"channel""# : ",\(conversation)")}"#.utf8))
         return try said(message).wikiTakes(in: place)

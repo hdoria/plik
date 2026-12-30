@@ -403,6 +403,7 @@ export class Conversation {
   readonly kind: string
   /** Channel name, or the agent's id for a DM. */
   readonly name: string
+  readonly wikiCapture: boolean
   readonly topic: string | null
   readonly members: string[]
   readonly unread: number
@@ -427,6 +428,7 @@ export class Conversation {
     this.id = f.id
     this.kind = f.kind ?? 'channel'
     this.name = f.name ?? ''
+    this.wikiCapture = f.wikiCapture ?? false
     this.topic = f.topic ?? null
     this.members = f.members ?? []
     this.unread = f.unread ?? 0
@@ -472,6 +474,7 @@ export class Conversation {
       id: c.need('id', Decodable.string),
       kind: c.str('kind', 'channel'),
       name: c.str('name', ''),
+      wikiCapture: c.bool('wikiCapture', false),
       topic: c.str('topic'),
       members: c.strs('members'),
       unread: c.int('unread', 0),

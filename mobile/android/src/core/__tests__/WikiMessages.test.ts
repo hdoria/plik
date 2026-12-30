@@ -22,3 +22,9 @@ test('takes no failed answer, line of the app, routine or message without words'
     takes({}, { author: { kind: 'agent', id: 'a' }, failed: true }), takes({}, { author: { kind: 'system' } }), takes({}, { author: { kind: 'routine', id: 'r' } }), takes({}, { text: ' \n' }),
   ]).toEqual([false, false, false, false])
 })
+
+test('shows automatic reading only while the channel grants it', () => {
+  expect(Conversation.decode({ id: 'c' }).wikiCapture).toBe(false)
+  expect(Conversation.decode({ id: 'c', wikiCapture: true }).copy({ unread: 2 }).wikiCapture).toBe(true)
+  expect(Conversation.decode({ id: 'c', wikiCapture: false }).wikiCapture).toBe(false)
+})
