@@ -134,14 +134,15 @@ const fileToWiki = (doc: Doc, tree: DocsTree): void => {
   void sendToWiki([doc], tree.forAll.includes(doc.folderId))
 }
 
-// How many files went to the trash: what waits for a file gives way to it, and what waits for a folder doesn't.
-let trashed = 0
+// How many times what waits for a file was given up: the person left where the file was, searched for something else
+// or sent one to the trash. What waits for a folder goes on.
+let givenUp = 0
 
 // The open menu keeps the file from when it opened, and someone else may have renamed it, moved it, deleted it or
 // sent another version since: what goes by its name, its version or its folder reads it again.
 const withFileNow = async (doc: Doc, act: (now: Doc, latest: DocsTree) => void): Promise<void> => {
   const isTurn = newTurn()
-  const before = trashed
+  const before = givenUp
   let latest: DocsTree
   try {
     latest = await treeNow()
@@ -149,7 +150,7 @@ const withFileNow = async (doc: Doc, act: (now: Doc, latest: DocsTree) => void):
     // The page says that the documents couldn't be read.
     return
   }
-  if (!isTurn() || trashed !== before) {
+  if (!isTurn() || givenUp !== before) {
     return
   }
   const now = liveDocs(latest).find((d) => d.id === doc.id)
@@ -172,14 +173,14 @@ export function useDocActions(onGone?: (doc: Doc) => void, search?: string): { i
   // What a pick opens doesn't come up once the person left the page or searched for something else.
   useLayoutEffect(
     () => () => {
-      newTurn()
+      givenUp += 1
     },
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- another search is what ends the turn
     [search]
   )
 
   const trash = (doc: Doc): void => {
-    trashed += 1
+    givenUp += 1
     call('docTrash', { id: doc.id }).then(
       () => {
         toast(L('ui.docs.docActions.nameWentToTheTrash', { name: doc.name }), {

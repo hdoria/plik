@@ -1,6 +1,6 @@
 // One folder: where it is, who sees it, what it is for (its rule), the folders in it and the files.
 // Drop files anywhere on it to keep them here.
-import { useRef, useState, type ReactNode } from 'react'
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { L } from '../../../../shared/lang'
 import { approvalNeeded, effectiveAccess } from '../../../../shared/doc-access'
 import type { DocFolder, DocsTree } from '../../../../shared/docs'
@@ -45,6 +45,13 @@ export function DocFolderView({ tree, folder, words, upload }: { tree: DocsTree;
   const search = query.trim()
   const actions = useDocActions(undefined, search)
   const path = trail(tree, folder.id)
+  // What waits for this folder doesn't come up on another page.
+  useLayoutEffect(
+    () => () => {
+      newTurn()
+    },
+    []
+  )
 
   const keep = (list: File[]): void => {
     if (!may) return toast(L('ui.docs.docFolder.youCanOnlyReadThisFolder'))

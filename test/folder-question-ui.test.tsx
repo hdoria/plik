@@ -18,6 +18,7 @@ const dom = parseHTML(
   '<!doctype html><html><body><div id="root"></div></body></html>'
 );
 const { document, window } = dom;
+Object.assign(document, { oninput: null });
 Object.assign(globalThis, {
   Element: window.Element,
   HTMLElement: window.HTMLElement,
@@ -424,6 +425,26 @@ describe("when another item is picked while the page still reads", () => {
         .click();
     });
     await click("Send to the trash");
+    await finish(answer);
+    expect(question()?.querySelector("input")?.value).toBe("Invoices");
+  });
+
+  it("still opens to rename the folder once a search in it changed", async () => {
+    const answer = await pickWaiting("Rename folder");
+    for (const words of ["how much?", "how many?"]) {
+      // oxlint-disable-next-line no-await-in-loop -- one search after the other
+      await act(async () => {
+        const box =
+          document.querySelector<HTMLInputElement>(".dc-search input")!;
+        // linkedom gives a field without a type none, and React hears only a text one.
+        box.setAttribute("type", "text");
+        Object.getOwnPropertyDescriptor(
+          window.HTMLInputElement.prototype,
+          "value"
+        )!.set!.call(box, words);
+        box.dispatchEvent(new window.Event("input", { bubbles: true }));
+      });
+    }
     await finish(answer);
     expect(question()?.querySelector("input")?.value).toBe("Invoices");
   });
