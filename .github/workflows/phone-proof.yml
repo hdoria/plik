@@ -39,6 +39,8 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      # The wiki proof changes the channel setting in Chromium and reads it back on Android.
+      - run: npx --no-install playwright install --with-deps --only-shell chromium
       - run: npm run build
       # The list comes from the tests themselves: a new one that uses the apps runs here too.
       - run: |
