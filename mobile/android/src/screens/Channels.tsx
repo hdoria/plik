@@ -1,6 +1,6 @@
-import { useRef, useState } from 'react';
+import { Fragment, useRef, useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
-import { isReleased } from '../core/AgentForm';
+import { isReleased, lastAnswerRemoved } from '../core/AgentForm';
 import { isOn, noChoice, turn } from '../core/ChannelAgents';
 import { saved, shown, type TextEdit, toSave, typed } from '../core/ChannelText';
 import { plain, type Agent } from '../core/Models';
@@ -10,6 +10,7 @@ import { Icon, Icons } from '../ui/Design';
 import { t } from '../ui/L10n';
 import { Confirm, Sheet } from '../ui/Scaffolds';
 import { body, useTheme } from '../ui/Theme';
+import { ChannelWarning } from './ChannelWarning';
 import { Spinner } from './Chat';
 import { FormButton, FormColumn, FormError, FormField, FormSection, rememberHaptics } from './TeamKit';
 
@@ -85,7 +86,7 @@ export function NewChannelSheet({ created, onDismiss }: { created: (id: string) 
 }
 
 /** Who's in a channel: the team, each with a toggle. (MemberPicker) */
-export function MemberPicker({ has, onTurn }: { has: (agentId: string) => boolean; onTurn: (agentId: string, on: boolean) => void }) {
+export function MemberPicker({ has, onTurn, warning }: { warning?: { agent: string; channel: string }; has: (agentId: string) => boolean; onTurn: (agentId: string, on: boolean) => void }) {
   const store = useStore();
   const T = useTheme();
   const haptics = rememberHaptics();
@@ -97,23 +98,25 @@ export function MemberPicker({ has, onTurn }: { has: (agentId: string) => boolea
       {team.map((a) => {
         const on = has(a.id);
         return (
-          <Pressable
-            key={a.id}
-            onPress={() => {
-              haptics.selection();
-              onTurn(a.id, !on);
-            }}
-            accessibilityRole="checkbox"
-            accessibilityState={{ checked: on, selected: on }}
-            style={{ alignSelf: 'stretch', minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 12 }}
-          >
-            <AgentFace agent={a} size={34} />
-            <View style={{ flex: 1, paddingVertical: 8, gap: 1 }}>
-              <Text style={[body(16, 'medium'), { color: T.text }]}>{a.name}</Text>
-              <Text numberOfLines={1} ellipsizeMode="tail" style={[body(12), { color: T.text3 }]}>{a.role}</Text>
-            </View>
-            <Icon name={on ? Icons.CheckCircle : Icons.RadioButtonUnchecked} size={24} color={on ? T.accent : T.text3} />
-          </Pressable>
+          <Fragment key={a.id}>
+            <Pressable
+              onPress={() => {
+                haptics.selection();
+                onTurn(a.id, !on);
+              }}
+              accessibilityRole="checkbox"
+              accessibilityState={{ checked: on, selected: on }}
+              style={{ alignSelf: 'stretch', minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 12 }}
+            >
+              <AgentFace agent={a} size={34} />
+              <View style={{ flex: 1, paddingVertical: 8, gap: 1 }}>
+                <Text style={[body(16, 'medium'), { color: T.text }]}>{a.name}</Text>
+                <Text numberOfLines={1} ellipsizeMode="tail" style={[body(12), { color: T.text3 }]}>{a.role}</Text>
+              </View>
+              <Icon name={on ? Icons.CheckCircle : Icons.RadioButtonUnchecked} size={24} color={on ? T.accent : T.text3} />
+            </Pressable>
+            {warning?.agent === a.id ? <ChannelWarning name={warning.channel} /> : null}
+          </Fragment>
         );
       })}
     </FormSection>
@@ -130,6 +133,7 @@ export function ChannelSettings({ id, onDismiss }: { id: string; onDismiss: () =
   const now = store.conversation(id);
   const [nameNow, topicNow, members] = [now?.name ?? '', now?.topic ?? '', now?.members ?? []];
   const name = shown(nameEdit, nameNow);
+  const removed = now && lastAnswerRemoved(store, now, turned);
   const [error, setError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -188,7 +192,11 @@ export function ChannelSettings({ id, onDismiss }: { id: string; onDismiss: () =
               maxLines={4}
             />
           </FormSection>
-          <MemberPicker has={(a) => isOn(turned, a, members.includes(a))} onTurn={(a, on) => setTurned((c) => turn(c, a, on, members.includes(a)))} />
+          <MemberPicker
+            has={(a) => isOn(turned, a, members.includes(a))}
+            onTurn={(a, on) => setTurned((c) => turn(c, a, on, members.includes(a)))}
+            warning={removed ? { agent: removed, channel: toSave(nameEdit, nameNow) || nameNow } : undefined}
+          />
           {error != null ? <FormError text={error} /> : null}
           <FormSection footer={t('Apaga as mensagens e as rotinas que postam nele. Não dá pra desfazer.')}>
             <FormButton title={t('Apagar canal')} destructive onClick={() => setDeleting(true)} />
