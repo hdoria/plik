@@ -413,6 +413,7 @@ export class People {
       case 'ready_team':
       case 'team_board':
       case 'company_sign_in':
+      case 'notice':
         return undefined
       // A number's state (its link code among it) is the admins' to read.
       case 'whatsapp':

@@ -525,6 +525,7 @@ export const NEEDS: Record<Method, Need> = {
   setMySeenVersion: 'anyone',
   webPush: 'anyone',
   setWebPush: 'anyone',
+  noticeTaken: 'anyone',
   // PostgreSQL only, which answers nothing but to the owner.
   firstSetup: 'anyone',
   putOffFirstSetup: 'anyone',
