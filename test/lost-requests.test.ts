@@ -1,5 +1,8 @@
 // What a failed browser test of the PostgreSQL proof prints about the requests
 // its pages lost (test/helpers/lost-requests.ts). CI's log is public.
+import { spawnSync } from "node:child_process";
+import path from "node:path";
+
 import { describe, expect, it } from "vitest";
 
 import { lostRequest, shownOn } from "./helpers/lost-requests";
@@ -109,5 +112,61 @@ describe("what a page shows when its test fails", () => {
     expect(shown("Não deu pra carregar agora. Tentar de novo")).toBe(
       "/: … Não deu pra carregar agora."
     );
+  });
+});
+
+// Files whose setups fail on purpose, in a Vitest of their own: which hook runs
+// first is the runner's to say.
+const run = (file: string): { said: string; tests: unknown } => {
+  const root = path.join(import.meta.dirname, "..");
+  const { stderr, stdout } = spawnSync(
+    process.execPath,
+    [
+      path.join(root, "node_modules/vitest/vitest.mjs"),
+      "run",
+      "--config=test/fixtures/lost-requests/config.ts",
+      "--reporter=json",
+      file,
+    ],
+    { cwd: root, encoding: "utf-8" }
+  );
+  return {
+    said: stderr.replaceAll(/^\d+\.\d s/gmu, "0.0 s"),
+    tests: JSON.parse(stdout),
+  };
+};
+
+describe("a group of tests whose setup fails", () => {
+  it("says what its pages lost and showed, and one that passes says nothing", () => {
+    const { said, tests } = run("in-groups.ts");
+    expect(said).toBe(
+      [
+        "Requests the pages lost in beforeAll: 1",
+        "0.0 s  page 2  GET /session: net::ERR_NETWORK_CHANGED",
+        "What its pages showed:",
+        "page 1  /: Atividade | …",
+        "page 2  /session: Conectores | …",
+        "Requests the pages lost in beforeAll: 1",
+        "0.0 s  page 1  GET /: net::ERR_NETWORK_CHANGED",
+        "What its pages showed:",
+        "page 1  /: Quem saiu | …",
+        "",
+      ].join("\n")
+    );
+    expect(tests).toMatchObject({ numPassedTests: 1, numPendingTests: 3 });
+  });
+
+  it("does the same when the setup is the whole file's", () => {
+    const { said, tests } = run("in-file.ts");
+    expect(said).toBe(
+      [
+        "Requests the pages lost in beforeAll: 1",
+        "0.0 s  page 1  GET /: net::ERR_NETWORK_CHANGED",
+        "What its pages showed:",
+        "page 1  /: Canais | …",
+        "",
+      ].join("\n")
+    );
+    expect(tests).toMatchObject({ numPassedTests: 0, numPendingTests: 1 });
   });
 });

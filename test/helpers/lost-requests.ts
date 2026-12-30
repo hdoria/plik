@@ -1,13 +1,15 @@
 // The requests the pages of a PostgreSQL proof lost, and what each page showed,
-// for when a test fails. Without them, a page that didn't get a file looks like
-// one that is slow. What CI prints is public, and an address can carry a code
-// that signs someone in, a routine's token or a file's name: only the paths
-// known here are shown, and of a page only the app's own words.
+// for when a test fails, or the setup of a group of them. Without them, a page
+// that didn't get a file looks like one that is slow. What CI prints is public,
+// and an address can carry a code that signs someone in, a routine's token or a
+// file's name: only the paths known here are shown, and of a page only the app's
+// own words.
 import { readFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import type { BrowserContext, Page, Request } from "playwright";
-import { afterEach, beforeEach, expect } from "vitest";
+import type { RunnerTestSuite } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, TestRunner } from "vitest";
 
 const SHOWN = 40;
 
@@ -143,6 +145,12 @@ const lookAt = async (page: Page): Promise<string> => {
   }
 };
 
+// The groups of tests inside this one, at any depth.
+const groupsIn = (group: Readonly<RunnerTestSuite>): RunnerTestSuite[] =>
+  group.tasks.flatMap((task) =>
+    task.type === "suite" ? [task, ...groupsIn(task)] : []
+  );
+
 const watch = async (): Promise<void> => {
   const { _electron: electron, chromium } = await import("playwright");
   // In the order they opened, from 1: any that a test before left open first.
@@ -183,15 +191,12 @@ const watch = async (): Promise<void> => {
     return app;
   };
   let started = 0;
-  beforeEach(() => {
+  const begin = (): void => {
     started = Date.now();
     lost.length = 0;
     pages = pages.filter((page) => !page.isClosed());
-  });
-  afterEach(async ({ task }) => {
-    if (task.result?.state !== "fail") {
-      return;
-    }
+  };
+  const tell = async (during: string): Promise<void> => {
     const lines = lost
       .slice(-SHOWN)
       .map(
@@ -207,11 +212,40 @@ const watch = async (): Promise<void> => {
     // oxlint-disable-next-line no-console -- this is for whoever reads the failed run
     console.error(
       [
-        `Requests the pages lost in this test: ${String(lost.length)}${lost.length > SHOWN ? `, the last ${String(SHOWN)} here` : ""}`,
+        `Requests the pages lost in ${during}: ${String(lost.length)}${lost.length > SHOWN ? `, the last ${String(SHOWN)} here` : ""}`,
         ...lines,
         ...(shown.length === 0 ? [] : ["What its pages showed:", ...shown]),
       ].join("\n")
     );
+  };
+  beforeEach(begin);
+  afterEach(async ({ task }) => {
+    if (task.result?.state === "fail") {
+      await tell("this test");
+    }
+  });
+  // After a setup that fails no test runs, and the group's own afterAll closes
+  // the browser. The afterAll added last is the first to run, so this one, added
+  // once the whole file has been read, still finds the pages. It must not throw:
+  // the others wouldn't run.
+  const tellOfSetup = (group: Readonly<RunnerTestSuite>): void => {
+    TestRunner.getSuiteHooks(group).afterAll.push(async () => {
+      // Its tests don't count for this yet: only its setup can have failed.
+      const failed = group.result?.state === "fail";
+      // With no page there is nothing to tell: a database that didn't start.
+      if (failed && pages.length + lost.length > 0) {
+        await tell("beforeAll");
+      }
+    });
+  };
+  // oxlint-disable-next-line no-empty-pattern -- Vitest has the file come second, and refuses any other first
+  beforeAll(({}, file) => {
+    begin();
+    tellOfSetup(file);
+    for (const group of groupsIn(file)) {
+      TestRunner.getSuiteHooks(group).beforeAll.unshift(begin);
+      tellOfSetup(group);
+    }
   });
 };
 
