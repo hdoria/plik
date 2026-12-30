@@ -116,11 +116,11 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('agent knowledge on Postg
     expect(names(bodies[1]!)).toContain('ask_question')
     expect(JSON.stringify(bodies[1])).not.toContain('amethyst')
     expect(result(bodies[2]!)).toContainEqual(expect.objectContaining({ title: 'Building' }))
-    expect(names(bodies[2]!).toSorted()).toEqual(['create_wiki_page', 'wiki_index', 'wiki_read', 'wiki_search'])
+    expect(names(bodies[2]!).toSorted()).toEqual(['create_wiki_page', 'deliver_result', 'wiki_index', 'wiki_read', 'wiki_search'])
     expect(result(bodies[3]!)).toContainEqual(expect.objectContaining({ title: 'Building' }))
     expect(result(bodies[4]!)).toMatchObject({ text: 'Meet in the amethyst room\n' })
     // A change to a page, only once it read one.
-    expect(names(bodies[4]!).toSorted()).toEqual(['create_wiki_page', 'edit_wiki_page', 'wiki_index', 'wiki_read', 'wiki_search'])
+    expect(names(bodies[4]!).toSorted()).toEqual(['create_wiki_page', 'deliver_result', 'edit_wiki_page', 'wiki_index', 'wiki_read', 'wiki_search'])
   })
 
   describe('skill reads', () => {
@@ -150,7 +150,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('agent knowledge on Postg
       expect(result(bodies[2]!)).toEqual({ skills: [
         { name: 'brief', description: global.description }, { name: 'revisao-final', description: 'Before release' }
       ] })
-      for (const b of [bodies[2]!, bodies[3]!]) expect(names(b).sort()).toEqual(['list_skills', 'read_skill'])
+      for (const b of [bodies[2]!, bodies[3]!]) expect(names(b).sort()).toEqual(['deliver_result', 'list_skills', 'read_skill'])
       expect(result(bodies[3]!)).toEqual({ name: 'revisao-final', text, truncated: true })
       expect(result(bodies[4]!)).toEqual({ name: 'brief', text: global.body, truncated: false })
       expect(names(bodies[4]!)).toEqual(names(bodies[3]!))
@@ -816,9 +816,9 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('agent knowledge on Postg
       expect(names(bodies[0]!)).toEqual(expect.arrayContaining(['search_threads', 'wiki_index']))
       expect(names(bodies[0]!)).not.toContain('read_thread')
       expect(result(bodies[1]!)).toEqual({ threads: [{ thread: '1', root: 'Atlas route', last: 'The final answer' }] })
-      expect(names(bodies[1]!)).toEqual(['read_thread'])
+      expect(names(bodies[1]!)).toEqual(['read_thread', 'deliver_result'])
       expect(result(bodies[2]!)).toEqual({ messages: [{ kind: 'person', text: 'Atlas route' }, { kind: 'agent', text: 'The final answer' }] })
-      expect(names(bodies[2]!)).toEqual([])
+      expect(names(bodies[2]!)).toEqual(['deliver_result'])
       expect(JSON.stringify(bodies)).not.toMatch(/private detour|Atlas elsewhere|hidden-map|hidden-summary|too late|Atlas after the request/)
       const { rows } = await pool.query('SELECT tool, status FROM reply_receipts WHERE reply_id = $1 ORDER BY round', [reply.id])
       expect(rows).toEqual([{ tool: 'search_threads', status: 'ok' }, { tool: 'read_thread', status: 'ok' }, { tool: null, status: 'ok' }])
@@ -834,7 +834,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('agent knowledge on Postg
       })
       expect(await ask()).toMatchObject({ status: 'done' })
       expect(result(bodies[1]!)).toEqual({ threads: [] })
-      expect(names(bodies[1]!)).toEqual([])
+      expect(names(bodies[1]!)).toEqual(['deliver_result'])
     })
 
     it('includes roots and replies from the first invite onward in an open channel with no membership list', async () => {
@@ -941,7 +941,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('agent knowledge on Postg
         return answer
       })
       expect(await ask(request)).toMatchObject({ status: 'refused', reason: 'revoked', answer_id: null })
-      expect(names(bodies[1]!)).toEqual(['read_thread'])
+      expect(names(bodies[1]!)).toEqual(['read_thread', 'deliver_result'])
       await ask(request)
       expect(names(bodies[2]!)).not.toContain('search_threads')
     })
@@ -997,7 +997,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('agent knowledge on Postg
       expect(await ask()).toMatchObject({ status: 'done' })
       expect(result(bodies[2]!)).toEqual({ threads: [{ thread: '1', root: 'Atlas', last: 'The final answer' }] })
       expect(result(bodies[3]!)).toEqual({ available: false })
-      expect(names(bodies[3]!)).toEqual([])
+      expect(names(bodies[3]!)).toEqual(['deliver_result'])
       steps.push(() => read('wiki_index'))
       await ask()
       expect(names(bodies[5]!)).not.toContain('search_threads')
@@ -1013,7 +1013,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('agent knowledge on Postg
       await server.replies.idle()
       expect(bodies).toHaveLength(9)
       expect(names(bodies[7]!)).toContain('search_threads')
-      expect(names(bodies[6]!).toSorted()).toStrictEqual(['create_task', 'create_wiki_page', 'search_threads', 'wiki_index', 'wiki_read', 'wiki_search'])
+      expect(names(bodies[6]!).toSorted()).toStrictEqual(['create_task', 'create_wiki_page', 'deliver_result', 'search_threads', 'wiki_index', 'wiki_read', 'wiki_search'])
       expect(names(bodies[8]!)).toStrictEqual([])
     })
 
@@ -1253,7 +1253,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('agent knowledge on Postg
       expect(JSON.stringify(bodies[0])).toContain('Current reference')
       expect(JSON.stringify(bodies[0])).not.toContain('ZEBRA')
       expect(result(bodies[1]!)).toEqual({ notes: [coupon] })
-      expect(names(bodies[1]!)).toEqual([])
+      expect(names(bodies[1]!)).toEqual(['deliver_result'])
       expect(JSON.stringify(bodies)).not.toMatch(/hidden-iris|expired-iris|forgotten-iris/)
       const { rows } = await pool.query('SELECT tool, status FROM reply_receipts WHERE reply_id = $1 ORDER BY round', [reply.id])
       expect(rows).toEqual([{ tool: 'search_memories', status: 'ok' }, { tool: null, status: 'ok' }])

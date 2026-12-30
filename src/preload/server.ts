@@ -4,6 +4,17 @@ import { contextBridge, ipcRenderer } from 'electron'
 // notification to show as its own, and hear where its click goes. Nothing else of this computer.
 contextBridge.exposeInMainWorld('tucanoDesktop', {
   notify: (note: unknown): void => ipcRenderer.send('server:notify', note),
+  // The same, for what this server tells while its page isn't in use (docs/postgres-push.md): one for each tag, and it
+  // answers whether the system showed it. An app without this shows none of those.
+  tell: async (note: unknown): Promise<unknown> => await ipcRenderer.invoke('server:tell', note),
+  // Whether this page is the one in use: on screen, in the window the person is in. Behind another window, or minimized,
+  // the page itself still counts as visible.
+  front: async (): Promise<unknown> => await ipcRenderer.invoke('server:front'),
+  onFront: (hear: (front: unknown) => void): void => {
+    ipcRenderer.on('server:front', (_e, front: unknown) => {
+      hear(front)
+    })
+  },
   onOpen: (cb: (note: unknown) => void): void => {
     ipcRenderer.on('server:open', (_e, note: unknown) => cb(note))
   },

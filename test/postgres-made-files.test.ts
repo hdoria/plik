@@ -340,7 +340,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const reply = await ask();
       expect(bodies).toHaveLength(2);
       const [first, second] = bodies;
-      expect(names(first).at(-1)).toBe(FILE_TOOL);
+      expect(names(first).slice(-2)).toStrictEqual([
+        FILE_TOOL,
+        "deliver_result",
+      ]);
       expect(first?.max_output_tokens).toBe(AGENT_LIMITS.outputTokens);
       expect(names(second)).toStrictEqual([]);
       expect(second?.max_output_tokens).toBe(MADE_FILES.outputTokens);
@@ -832,7 +835,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           const [offered, last] = bodies;
           expect(names(offered)).toContain(FILE_TOOL);
           expect(offered?.instructions).not.toContain(NO_FILE_RULE);
-          expect(names(last)).toStrictEqual([]);
+          // The first attempt can finish with a result even when making a file would take too long.
+          expect(names(last)).toStrictEqual(
+            why === "no time left" ? ["deliver_result"] : []
+          );
           expect(last?.instructions).toContain(NO_FILE_RULE);
         },
         60_000
@@ -977,7 +983,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
             status: "done",
             text: "Here is the plan.",
           });
-          // Besides the file, only what waits for their approval. It writes the file with nothing to call.
+          // It can read, ask for approval, or deliver a result. The file writing round has no tools.
           expect(names(bodies[0])).toStrictEqual([
             "create_task",
             "create_wiki_page",
@@ -985,6 +991,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
             "wiki_search",
             "wiki_read",
             FILE_TOOL,
+            "deliver_result",
           ]);
           expect(names(bodies[1])).toStrictEqual([]);
         }
