@@ -173,6 +173,7 @@ import { AnswersSummary, AskCard, asShown, cardAnswers, NextStepsCard, ReplacedS
 import { AskStrip } from './AskStrip'
 import { useReadThread } from './InboxNotices'
 import { hasOpenSteps, questionsOf, type Answer, type Decision } from '../../../shared/questions'
+import { LoadFailed } from './agent-answer'
 import { AgentCardButton } from './AgentCard'
 import { AgentFirstSteps } from './AgentFirstSteps'
 import { AgentInTest } from './AgentTest'
@@ -3633,14 +3634,14 @@ const plainMarkdown = { pre: CodeBlock, a: (p: { href?: string; children?: React
 const draftWords = (text: string): ReactNode => <StreamingMarkdown urlTransform={safeUrl} remarkPlugins={PLAIN_PLUGINS} components={plainMarkdown}>{wikiLinks(readable(text))}</StreamingMarkdown>
 
 // While the whole steps come (a finished reply sends them in brief): one muted line, and a retry if they did not.
-export function StepsLoading({ failed, retry }: { failed: boolean; retry: () => void }): ReactNode {
-  return failed ? (
-    <p className="muted small">
-      {L('ui.conversation.couldNotLoadTheSteps')}{' '}
-      <button className="link" onClick={retry}>{L('ui.conversation.tryAgain')}</button>
-    </p>
-  ) : (
-    <p className="muted small">{L('ui.conversation.loadingTheSteps')}</p>
+// `here`: they came, and stand after this, which says so to a screen reader and has the keyboard the retry had.
+export function StepsLoading({ failed, here, retry }: { failed: boolean; here: boolean; retry: () => void }): ReactNode {
+  const lost = failed && !here ? 1 : 0
+  return (
+    <>
+      <LoadFailed buttonClassName="link" className="muted small" lost={lost} name={L('ui.board.steps')} retry={retry} text={L('ui.conversation.couldNotLoadTheSteps')} tryAgain={L('ui.conversation.tryAgain')} waits={!here} />
+      {!here && !failed && <p className="muted small">{L('ui.conversation.loadingTheSteps')}</p>}
+    </>
   )
 }
 
@@ -3709,9 +3710,8 @@ export function RunSteps({ message, initiallyOpen = false }: { message: Message;
         }}
         onDoubleClick={fold}
       />
-      {run.brief ? (
-        <StepsLoading failed={whole.failed} retry={whole.retry} />
-      ) : (
+      <StepsLoading failed={whole.failed} here={!run.brief} retry={whole.retry} />
+      {!run.brief && (
         <ol className="steps__list">
           {views.map((v) =>
             v.kind === 'say' ? (

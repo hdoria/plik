@@ -16,6 +16,7 @@ import { ArrivalConsent, DocArrivals } from './DocArrivals'
 import { DocFolderView } from './DocFolder'
 import { DocResults } from './DocResults'
 import { DocView } from './DocView'
+import { WhatCame } from '../agent-answer'
 import { DocsError, DocsLoading, FolderPicker, NameDialog, Sending, menuAt } from './doc-ui'
 import { ACCEPT, useDocUpload, useInboxUpload } from './upload'
 import { childFolders, countIn, folderColor, liveDocs, pathText, useAccessWords, useDocs, type AccessWords } from './useDocs'
@@ -24,20 +25,21 @@ type Upload = ReturnType<typeof useDocUpload>
 
 export function DocumentsView(): ReactNode {
   const view = useStore((s) => s.view) as Extract<View, { kind: 'documents' }>
-  const { tree, loading, error, retry } = useDocs()
+  const { tree, loading, error, lost, retry } = useDocs()
   const upload = useDocUpload()
   const words = useAccessWords(tree)
+  // Around the whole page: what comes takes the place of what failed.
+  const around = (page: ReactNode): ReactNode => <WhatCame lost={tree ? 0 : lost} name={L('ui.hubs.documents')}>{page}</WhatCame>
 
-  if (loading) return <DocsLoading />
-  if (error && !tree) return <DocsError text={error} onRetry={retry} />
-  if (!tree) return null
+  if (loading) return around(<DocsLoading />)
+  if (!tree) return around(error && <DocsError lost={lost} text={error} onRetry={retry} />)
   const doc = tree.docs.find((d) => d.id === view.doc && !d.trashedAt)
   // An open document brings its own folder: after a move, the page follows the file, not the old link.
   const folder = tree.folders.find((f) => f.id === (doc?.folderId ?? view.folder))
   // A link to something gone, or something this person doesn't see: back to the home, with a word about it.
-  if (view.doc && doc && folder) return <DocView key={doc.id} tree={tree} doc={doc} folder={folder} words={words} />
-  if (view.folder && folder) return <DocFolderView key={folder.id} tree={tree} folder={folder} words={words} upload={upload} />
-  return <Home tree={tree} words={words} upload={upload} q={view.q} lost={!!view.folder || !!view.doc} />
+  if (view.doc && doc && folder) return around(<DocView key={doc.id} tree={tree} doc={doc} folder={folder} words={words} />)
+  if (view.folder && folder) return around(<DocFolderView key={folder.id} tree={tree} folder={folder} words={words} upload={upload} />)
+  return around(<Home tree={tree} words={words} upload={upload} q={view.q} lost={!!view.folder || !!view.doc} />)
 }
 
 // ---------- the home ----------
