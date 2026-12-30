@@ -153,7 +153,7 @@ export function MoreScreen({ switchServer }: { switchServer: () => void }) {
         <View style={{ gap: 8 }}>
           <Group>
             <Line title={t('Página completa')} icon={Icons.Web} detail="" trailing={Icons.ChevronRight} onClick={() => setFull(true)} />
-            <Line title={t('Trocar de servidor')} icon={Icons.Layers} detail="" trailing={Icons.ChevronRight} onClick={switchServer} />
+            <Line title={t('Trocar de espaço')} icon={Icons.Layers} detail="" trailing={Icons.ChevronRight} onClick={switchServer} />
           </Group>
           <Footnote text={t('A página completa é a tela do seu servidor, como no computador.')} />
         </View>
