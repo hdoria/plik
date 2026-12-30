@@ -119,12 +119,14 @@ const visit = async (
   }
 };
 
-const boxOf = (page: Page): Locator =>
-  page.getByRole("region", { exact: true, name: SENT });
+const boxOf = (page: Page, id: string): Locator =>
+  page
+    .locator(`[data-proposal="${id}"]`)
+    .getByRole("region", { exact: true, name: SENT });
 
 // Whether the page itself puts the box on Tab's way.
-const asked = async (page: Page): Promise<boolean> =>
-  (await boxOf(page).last().getAttribute("tabindex")) === "0";
+const asked = async (page: Page, id: string): Promise<boolean> =>
+  (await boxOf(page, id).getAttribute("tabindex")) === "0";
 
 // Everywhere Tab stops from one button to the other, by name.
 const stops = async (page: Page): Promise<string[]> => {
@@ -176,10 +178,10 @@ describe.skipIf(!browser)("what goes to a service, from the keyboard", () => {
   it("is on Tab's way when it is longer than its box, and the arrows go through it", async () => {
     await visit(async (page) => {
       await show(page, asks("long", lines(40)));
-      await expect.poll(async () => await asked(page)).toBeTruthy();
+      await expect.poll(async () => await asked(page, "long")).toBeTruthy();
       await expect(stops(page)).resolves.toStrictEqual([SENT, APPROVE, REFUSE]);
 
-      const box = boxOf(page);
+      const box = boxOf(page, "long");
       const above = async (): Promise<number> =>
         await box.evaluate((el) => el.scrollTop);
       const below = async (): Promise<number> =>
@@ -199,37 +201,45 @@ describe.skipIf(!browser)("what goes to a service, from the keyboard", () => {
   it("is off Tab's way when all of it shows", async () => {
     await visit(async (page) => {
       await show(page, asks("short", lines(8)));
-      await expect(asked(page)).resolves.toBeFalsy();
+      await expect(asked(page, "short")).resolves.toBeFalsy();
       await expect(stops(page)).resolves.toStrictEqual([APPROVE, REFUSE]);
     });
   });
 
-  it("comes to Tab's way once it gives its room to another card", async () => {
-    await visit(async (page) => {
-      await show(page, asks("short", lines(8), 2));
-      await expect(asked(page)).resolves.toBeFalsy();
-      await expect(stops(page)).resolves.toStrictEqual([APPROVE, REFUSE]);
-      await show(
-        page,
-        asks("short", lines(8), 2, true),
-        asks("other", lines(8))
-      );
-      // The other one first, whole, and the one that ran under it.
-      await expect.poll(async () => await asked(page)).toBeTruthy();
-      await expect(stops(page)).resolves.toStrictEqual([
-        APPROVE,
-        REFUSE,
-        SENT,
-        CLOSE,
-      ]);
-    });
-  });
+  it.each([
+    ["it went as asked", 8],
+    // Four lines are as tall as what a box keeps beside another card.
+    ["it went with more words than it had", 4],
+  ])(
+    "comes to Tab's way once it gives its room to another card, when %s",
+    async (_how, before) => {
+      await visit(async (page) => {
+        await show(page, asks("one", lines(before), 2));
+        await expect(asked(page, "one")).resolves.toBeFalsy();
+        await expect(stops(page)).resolves.toStrictEqual([APPROVE, REFUSE]);
+        await show(
+          page,
+          asks("one", lines(8), 2, true),
+          asks("other", lines(8))
+        );
+        await expect.poll(async () => await asked(page, "one")).toBeTruthy();
+        // The other one first, whole.
+        await expect(asked(page, "other")).resolves.toBeFalsy();
+        await expect(stops(page)).resolves.toStrictEqual([
+          APPROVE,
+          REFUSE,
+          SENT,
+          CLOSE,
+        ]);
+      });
+    }
+  );
 
   it("shows every space and line as written, and no word past its edge", async () => {
     const words = `{\n  "to": "ana",\n\n      "text": "one   two",\n  "key": "${"k".repeat(400)}"\n}`;
     await visit(async (page) => {
       await show(page, asks("words", words));
-      const box = boxOf(page);
+      const box = boxOf(page, "words");
       // oxlint-disable-next-line unicorn/prefer-dom-node-text-content -- as laid out: without the spaces that don't show
       await expect(box.innerText()).resolves.toBe(words);
       await expect(
@@ -245,15 +255,17 @@ describe.skipIf(!browser)("what goes to a service, from the keyboard", () => {
         await show(page, asks("long", lines(40)));
         await page.getByRole("button", { name: "Before" }).focus();
         await page.keyboard.press("Tab");
-        const { behind, color, line } = await boxOf(page).evaluate((el) => {
-          const { outlineColor, outlineStyle, outlineWidth } =
-            getComputedStyle(el);
-          return {
-            behind: getComputedStyle(el.parentElement!).backgroundColor,
-            color: outlineColor,
-            line: `${outlineWidth} ${outlineStyle}`,
-          };
-        });
+        const { behind, color, line } = await boxOf(page, "long").evaluate(
+          (el) => {
+            const { outlineColor, outlineStyle, outlineWidth } =
+              getComputedStyle(el);
+            return {
+              behind: getComputedStyle(el.parentElement!).backgroundColor,
+              color: outlineColor,
+              line: `${outlineWidth} ${outlineStyle}`,
+            };
+          }
+        );
         expect(line).toBe("2px solid");
         expect(contrast(color, behind)).toBeGreaterThanOrEqual(3);
       }, side);

@@ -1,9 +1,9 @@
 // A text someone reads whole before deciding on it, on the card of a proposal (PostgresToolApprovals.tsx). A long one
-// scrolls in its own box: then the keyboard reaches the box, and its edges are shaded where there is more.
+// scrolls in its own box: then the keyboard reaches the box. As it comes, its edges are shaded where there is more;
+// `as` and `className` make it another box of the card, with a look of its own.
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 
-// `as` and `className`: another box of the card, with a look of its own.
 export function ScrolledText({
   as: Box = "p",
   className = "approval__why approval__notes",
@@ -19,7 +19,7 @@ export function ScrolledText({
   const [scrolls, setScrolls] = useState(false);
   useEffect(() => {
     const el = box.current;
-    // It is told once on observing, and again when the lines get longer or shorter.
+    // It is told once on observing, and again when the box gets taller or shorter.
     const sizes =
       el === null || typeof ResizeObserver === "undefined"
         ? undefined
@@ -32,7 +32,8 @@ export function ScrolledText({
     return () => {
       sizes?.disconnect();
     };
-  }, []);
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- other words in a box as tall are to be measured too
+  }, [text]);
   return (
     <Box
       aria-label={label}
