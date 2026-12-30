@@ -307,7 +307,7 @@ a key held down doesn't go on to answer it.
   gets what was picked, never the list, a window's title or its picture, and never the computer's sound. A server out of
   sight can't bring that window up, there is only one, and once they cancel it a page has to be clicked or typed in to
   bring it up again. A click or a key in the first 0.7 s after it comes up picks nothing: it was meant for something
-  else. When what they picked can't be shown, the app says so, once they answered about a camera asked for meanwhile. On Linux with Wayland the system's own window asks first, and the app's then shows what was picked
+  else. When what they picked can't be shown, the app says so, once they answered a question already over the window: about a camera asked for meanwhile or, on a Mac, about restarting. On Linux with Wayland the system's own window asks first, and the app's then shows what was picked
   there. A Mac that doesn't let the app see the screen gets a message with a way to the system's settings, and the app has to open again after it is allowed.
   The button in the call asks for the screen as Enter is let go too, so a key held down doesn't answer that message.
 - What was picked doesn't go to the page itself (`src/main/screen-share.ts`). The app shows it in a window of its own
