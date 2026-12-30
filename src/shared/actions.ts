@@ -643,19 +643,15 @@ export function writesTo(command: string): string[] {
   return out
 }
 
-// What a command may write without `writesTo` telling it: the words of what in it neither looks, nor checks, nor is one
-// of the commands told there. `python3 fix.py a.ts` may write a.ts, and `cp a.ts b.ts` leaves it as it was.
+// What in a command may name a file it writes and `writesTo` doesn't tell: the words of what neither looks, nor checks,
+// nor is told there. `python3 fix.py a.ts` may write a.ts, and `cp a.ts b.ts` leaves it as it was. All of it when a file
+// comes from elsewhere in it (`$f`, `xargs`).
 const TOLD = new Set(['cp', 'git', 'install', 'mv', 'rm', 'tee', 'touch'])
-// Given as `$f`, it is a word of the loop or of the variable that `f` comes from.
-export const handedTo = (command: string): string[] => {
-  const all = simpleCommands(sends(command).left)
-  const may = all.filter((one) => !looks(one) && !checks(one))
-  const from = may.flat().some((x) => x.includes('$')) ? all.filter(([head = '']) => head === 'for' || /^[A-Za-z_]\w*=/u.test(head)) : []
-  return [...may.filter((one) => !TOLD.has(bare(one)[0] ?? '')), ...from].flat()
-}
-
-// A command that leaves something at work after it is over: `npm run dev &`, `docker compose up --detach`, `tmux new -d`.
-export const leavesAtWork = (command: string): boolean => {
-  const { left } = sends(command)
-  return /(?<!&)&(?!&)/u.test(left.replaceAll(/'[^']*'|"(?:[^"\\]|\\.)*"/gu, '')) || simpleCommands(left).some((one) => one.includes('--detach') || ['screen', 'tmux'].includes(bare(one)[0] ?? ''))
+export const mayName = (command: string): string => {
+  const { left, to } = sends(command)
+  const may = simpleCommands(left).filter((one) => !looks(one) && !checks(one))
+  if ([...to, ...may.flat()].some((x) => x.includes('$')) || may.some((one) => one.includes('xargs'))) {
+    return command
+  }
+  return may.filter((one) => !TOLD.has(bare(one)[0] ?? '')).flat().join(' ')
 }

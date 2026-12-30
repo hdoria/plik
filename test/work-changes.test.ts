@@ -201,11 +201,28 @@ describe('whose a file is when the place is slow to tell', () => {
     { gets: FILE, wrote: ranStep('bash', 'cp src/b.txt /tmp/bak/src/b.txt', 101_000) },
     { gets: FILE, wrote: ranStep('edit_file', 'copies/copy-b/src/b.txt', 101_000) },
     { gets: FILE, wrote: ranStep('bash', 'cd /w/copy-b && echo x > src/b.txt', 101_000) },
+    { gets: FILE, wrote: ranStep('bash', 'ls /w/copy-a; cd /w/copy-b && echo x > src/b.txt', 101_000) },
+    { gets: FILE, wrote: ranStep('bash', 'cd /w/copy-a && git worktree add ../copy-b && cd ../copy-b && echo x > src/b.txt', 101_000) },
+    { gets: [], wrote: ranStep('bash', 'cd "/w/copy-a" && cd src && cd .. ; cd /w/copy-a; echo x > src/b.txt', 101_000) },
     { gets: FILE, wrote: ranStep('edit_file', '/w/copy-b/src/b.txt', 101_000, { detail: 'as in /w/copy-a' }) },
     { gets: [], wrote: ranStep('edit_file', '/w/copy-a/src/b.txt', 101_000) },
     { gets: [], wrote: ranStep('bash', 'cd /w/copy-a && echo x > src/b.txt', 101_000) }
   ])('beside one that ran $wrote.run.steps.0.input, tells $gets', ({ gets, wrote }) => {
     expect(touchedBy(readThenFixed, LATE, 103_000, 100_000, [wrote], [], 100_000, '/w/copy-a')).toStrictEqual(gets)
+  })
+
+  it.each([
+    { before: 'ls lib', gets: FILE },
+    { before: 'ls /w/copy-a', gets: [] },
+    { before: 'ls /w/copy-a; cd /w/copy-b', gets: FILE }
+  ])('beside one that ran $before, and then wrote it by its short path, tells $gets', ({ before, gets }) => {
+    const steps = [...ranStep('bash', before, 90_000).run!.steps, ...ranStep('bash', 'echo x > src/b.txt', 101_000).run!.steps]
+    expect(touchedBy(readThenFixed, LATE, 103_000, 100_000, [{ run: { status: 'done', steps } }], [], 100_000, '/w/copy-a')).toStrictEqual(gets)
+  })
+
+  it.each(['npx vitest run src/b.txt', 'cat src/b.txt', 'cd src'])('nothing of one that ran %s and then only waited', (before) => {
+    const steps = [...ranStep('bash', before, 50_000).run!.steps, ...ranStep('bash', 'sleep 5', 99_900).run!.steps]
+    expect(toldLate({ run: { status: 'done', steps } })).toStrictEqual([])
   })
 
   it.each([

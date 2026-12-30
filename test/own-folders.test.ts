@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { foldersRemoved, madeSinceScript, mayBring, saidMadeSince } from '../src/core/own-folders'
-import { leavesAtWork, onlyChecks, onlyLooks, takenAway, writesTo } from '../src/shared/actions'
+import { mayName, onlyChecks, onlyLooks, takenAway, writesTo } from '../src/shared/actions'
 import { isWin, shellCommand } from '../src/core/platform'
 
 describe('which folders a command takes away', () => {
@@ -58,12 +58,12 @@ describe('a command that only looks', () => {
     expect(writesTo("node - <<'E'\nconst f = () => b.ts\nE")).toStrictEqual([])
   })
 
-  it.each(['npm run dev &', 'nohup ./gen.sh > /tmp/log 2>&1 &', 'docker compose up --detach', "tmux new -d 'npm run dev'"])('that leaves something at work: %s', (c) => {
-    expect(leavesAtWork(c)).toBeTruthy()
+  it.each(['cat a.ts; cp a.ts b.ts', 'npm test a.ts > out.log', 'cd lib && rm -f a.ts', 'cat a.ts; make'])('that says all it writes: %s', (c) => {
+    expect(mayName(c)).not.toContain('a.ts')
   })
 
-  it.each(['make && make test', 'make > out.log 2>&1', "grep 'a & b' x.ts", 'npm test &> out.log'])('that leaves nothing at work: %s', (c) => {
-    expect(leavesAtWork(c)).toBeFalsy()
+  it.each(['python3 fix.py a.ts', 'F=a.ts; cp b.ts "$F"', 'F=a.ts; cat b.ts > "$F"', 'export F=a.ts; sed -i s/a/b/ "$F"', 'for f in a.ts b.ts; do sed -i s/a/b/ "$f"; done', 'find . -name a.ts | xargs sed -i s/a/b/', String.raw`python fix.py src\a.ts`])('that may write a file and not say so: %s', (c) => {
+    expect(mayName(c)).toContain('a.ts')
   })
 })
 

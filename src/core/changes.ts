@@ -6,7 +6,7 @@
 import { gunzipSync, constants } from 'node:zlib'
 import { basename } from 'node:path'
 import { parsePatch, type ChangeSet, type FileChange } from '../shared/patch'
-import { handedTo, leavesAtWork, onlyChecks, onlyLooks, writesTo } from '../shared/actions'
+import { mayName, onlyChecks, onlyLooks, writesTo } from '../shared/actions'
 import type { Message, Run, Step } from '../shared/types'
 import { isCopyScript, type WorkCopy } from './work-copies'
 
@@ -294,8 +294,8 @@ const mayWrite = (s: Ran): boolean => {
 const onlyTried = (s: Ran): boolean => COMMANDS.has(s.tool) && s.input !== undefined && !s.input.endsWith('…') && onlyChecks(s.input)
 // The paths a step says it writes: a file tool's, or those a command sends something to.
 const writtenBy = (s: Ran): string[] => (COMMANDS.has(s.tool) ? writesTo(s.input ?? '') : [s.input ?? '', ...textOf(s).split(/[\s"',]+/u)]).map((said) => slashed(said).replace(/^(?:\.{1,2}\/)+/u, ''))
-// What it handed to something that may write it.
-const handedBy = (s: Ran): string[] => (COMMANDS.has(s.tool) ? handedTo(s.input ?? '').flatMap((word) => slashed(word).split(/[\s"'(),:=]+/u)).map((word) => word.replace(/^(?:\.{1,2}\/)+/u, '')) : [])
+// What in it may name a file that it writes and doesn't say so.
+const unsure = (s: Ran): string => (COMMANDS.has(s.tool) ? slashed(mayName(s.input ?? '')) : '')
 // The same file, as far as that can be told: a path may be from another folder than the repository's, and in a folder
 // that isn't this file's it is another one, such as a copy in /tmp.
 const mayBe = (to: string, path: string): boolean => {
@@ -304,6 +304,9 @@ const mayBe = (to: string, path: string): boolean => {
 }
 // This very file, enough to take it from somebody else: the whole path. One in no folder has its name in many.
 const fits = (to: string, path: string): boolean => (path.includes('/') ? `/${to}`.endsWith(`/${slashed(path)}`) : to === slashed(path))
+// Where a command goes, and what of it isn't under where it was.
+const WENT = /(?:^|[\s;&|(])cd\s+(?:["'](?<quoted>[^"']+)["']|(?<plain>[^\s;&|)"']+))/gu
+const ELSEWHERE = /^(?:[/~$]|[a-z]:|\.\.|copies\/)/u
 // One that waits: what was left at work may write meanwhile.
 const waits = (s: Ran): boolean => COMMANDS.has(s.tool) && /(?:^|[\s;&|(])sleep\s/u.test(s.input ?? '')
 // A command is read once, however many files there are to tell.
@@ -324,11 +327,12 @@ export interface Told {
   at: ReadonlyMap<string, number>
 }
 export function touchedBy(m: Worked, read: Read, now: number, asked = now, others: readonly Worked[] = [], told: readonly Told[] = [], began = asked, place = ''): string[] {
-  const [may, text, kept, written, handed] = [once(mayWrite), once(textOf), once(unsaved), once(writtenBy), once(handedBy)]
+  const [may, text, kept, written, mayMore] = [once(mayWrite), once(textOf), once(unsaved), once(writtenBy), once(unsure)]
   const files = [...new Set(read.files.map((f) => nameOf(f.path)))]
   const namesAny = (said: string): boolean => files.some((name) => said.includes(name))
-  // A step that may have written this file: it says so, or it handed the file to something that may.
-  const mayHaveWritten = (s: Ran, path: string): boolean => text(s).includes(nameOf(path)) && may(s) && [...written(s), ...handed(s)].some((to) => mayBe(to, path))
+  // A step that may have written this file: it says so, or it names it and may write more than it says.
+  const mayHaveWritten = (s: Ran, path: string): boolean =>
+    text(s).includes(nameOf(path)) && may(s) && (written(s).some((to) => mayBe(to, path)) || mayMore(s).includes(nameOf(path)))
   // One cut off halfway keeps no time of its own: it was over when its reply was.
   const endOf = (s: Ran, w: Worked): number => {
     if (s.status === 'running' || (s.ms === undefined && w.run?.status === 'working')) {
@@ -339,17 +343,24 @@ export function touchedBy(m: Worked, read: Read, now: number, asked = now, other
   const teller = (w: Worked): { names: (f: FileChange) => boolean; worksOn: (f: FileChange) => boolean; nearerThan: (named: boolean, f: FileChange) => boolean; during: (f: FileChange, first?: number) => Ran[]; took: (f: FileChange) => boolean } => {
     const ran = ranIn(w)
     const wrote = ran.filter(may)
-    // What it left at work may write while it only waits.
-    const left = ran.some(waits) ? Math.min(...wrote.filter((s) => s.tool === 'start_service' || leavesAtWork(s.input ?? '')).map((s) => s.at)) : Infinity
+    // What an earlier step left at work may write while it only waits.
+    const left = ran.find((s) => may(s) && !onlyTried(s))?.at ?? Infinity
     const all = ran.map(text).join('\n')
     const said = wrote.filter((s) => namesAny(text(s)) && !onlyTried(s)).map(kept).join('\n')
     const names = (f: FileChange): boolean => all.includes(nameOf(f.path))
-    // It may be at work in another copy, on a file of the same path.
+    // It may be at work in another copy, on a file of the same path: where it says so, or where it last went.
     const wentThere = place === '' || wentInto(w, place)
-    const there = (to: string): boolean => (place !== '' && /^(?:[/~]|[a-z]:|copies\/)/u.test(to) ? inside(to, place) : wentThere)
+    const there = (to: string, s: Ran): boolean => {
+      if (place === '') {
+        return true
+      }
+      const went = [...ran.slice(0, ran.indexOf(s) + 1).map(text).join('\n').matchAll(WENT)].map(({ groups: { quoted, plain } = {} }) => quoted ?? plain ?? '')
+      const last = [...went, to].findLast((folder) => ELSEWHERE.test(folder))
+      return last === undefined ? wentThere : inside(`${last}/`, place)
+    }
     // A step sure to have written the file: it didn't fail, and what it says fits no other file changed there better.
     const surelyWrote = (s: Ran, { path }: FileChange): boolean =>
-      text(s).includes(nameOf(path)) && may(s) && s.status !== 'error' && written(s).some((to) => fits(to, path) && there(to) && !read.files.some((f) => f.path.length > path.length && fits(to, f.path)))
+      text(s).includes(nameOf(path)) && may(s) && s.status !== 'error' && written(s).some((to) => fits(to, path) && there(to, s) && !read.files.some((f) => f.path.length > path.length && fits(to, f.path)))
     const during = (f: FileChange, since = asked): Ran[] =>
       ran.filter(
         (s) =>
