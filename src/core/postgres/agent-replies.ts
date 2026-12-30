@@ -2720,7 +2720,7 @@ export class AgentReplies implements ChatAgents {
       const there = files && files.there.length > 0 && row.shares_any_file && state.computer && calls ? onComputer(files.there) : ''
       const brought = files && calls ? chosenNote(files.chosen, state.computer ? 'computer' : 'here') : ''
       const note = [there || [left, own ? '' : movedNote(m.moved), own ? '' : removedNote(m.removed)].filter(Boolean).join('\n'), brought].filter(Boolean).join('\n')
-      const message = m.other_request ? '[Files of a different request.]' : cut(agentInput(words.get(m.id) ?? m.text, channel && m.task), this.limits.input).text
+      const message = m.other_request ? L('core.replyDirections.otherFiles') : cut(agentInput(words.get(m.id) ?? m.text, channel && m.task), this.limits.input).text
       const body = [message, note].filter(Boolean).join('\n')
       const who = names.get(m.author_id ?? '') ?? 'Someone'
       const text = own || !channel || m.author_kind === 'routine' ? body : `${m.author_kind === 'agent' ? `${who} (agent)` : who}: ${body}`

@@ -2,6 +2,7 @@ import type { Pool, PoolClient } from "pg";
 
 import { refuseAgent } from "../../shared/agents";
 import type { AgentLimits, ReplyStatus } from "../../shared/agents";
+import { L } from "../../shared/lang";
 import type { ReplyTurn } from "../ai/service";
 import { stillAsked } from "./agent-access";
 import { refuseWhilePaused } from "./agent-pause";
@@ -154,7 +155,6 @@ export function directedInput(
       ...recent(original, room, limits.contextMessages - current.length),
       ...current.map((d): ReplyTurn => ({ role: "user", text: d.text })),
     ],
-    steerRule:
-      "\nThe final user turns give updated instructions for this same request. Follow the most recent directions where they differ.",
+    steerRule: `\n${L("core.replyDirections.useLatest")}`,
   };
 }

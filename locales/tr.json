@@ -220,6 +220,8 @@
   "core.agentBrowser.howManySites": "En az bir, en fazla {max} site yazın.",
   "core.agentBrowser.nameTaken": "Bu ajanın zaten “{name}” adlı bir tarayıcısı var.",
   "core.agentBrowser.withPerson": "Bu tarayıcı şu anda sizde. Ajanın devam etmesi için geri verin.",
+  "core.replyDirections.otherFiles": "[Başka bir isteğe ait dosyalar.]",
+  "core.replyDirections.useLatest": "Kullanıcının son iletileri bu istek için güncellenmiş talimatları içeriyor. Fark varsa en son talimatları izle.",
   "core.postgresDocuments.fileCutShort": "Sunucu o dosyayı okumadan durdu ve hiçbir şey kaydedilmedi. Biraz sonra tekrar dene.",
   "core.context.replyLanguage": "- Write in the language {me} wrote the last message in, whichever it is: the reply, the cards, the questions. If {me} or your instructions ask for a fixed language, use that one. If there is no telling (a routine, just a link or code), Turkish. The language of these instructions, of code, documents and command output doesn't count.",
   "core.docs.backToVersionN": "{n}. sürüme geri dön",
