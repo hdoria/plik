@@ -1110,12 +1110,12 @@ describe.skipIf(!ready)("calls on the page", () => {
     );
     const duda = await person("person-duda", 1280);
     const id = await ask<string>(ana, "createChannel", {
-      name: "duas telas",
+      name: "telas",
       people: [ana.id, bia.id, duda.id],
     });
     await Promise.all(
       [ana, bia, duda].map(async (one) => {
-        await open(one, id, "duas telas");
+        await open(one, id, "telas");
       })
     );
     await button(ana, "Reunião").click();
