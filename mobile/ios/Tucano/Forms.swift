@@ -51,18 +51,31 @@ struct DiscardGuard: ViewModifier {
     }
 }
 
-/// The title of a form about something with a name. The top shortens it so that both its buttons stay whole, and larger
-/// text leaves it little room: when it is cut there, `WholeTitle` says all of it in the form. With the normal size of
-/// text the top is the system's own, as in any other sheet.
-private struct FormTitle: ViewModifier {
+/// The title of a sheet. The top shortens it so that both its buttons stay whole, and larger text leaves it little room:
+/// when it is cut there, all of it is under the top, or, when it `scrolls`, where the form has its `WholeTitle`. With the
+/// normal size of text the top is the system's own.
+private struct SheetTitle: ViewModifier {
     let title: String
+    let scrolls: Bool
     @Environment(\.dynamicTypeSize) private var chosen
     @State private var cut = false
+    @State private var height: CGFloat = 0
 
     func body(content: Content) -> some View {
         let large = chosen > .large
         content
             .environment(\.cutTitle, large && cut ? title : nil)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if large && cut && !scrolls {
+                    ViewThatFits(in: .vertical) {
+                        fullTitle
+                        ScrollView { fullTitle }
+                    }
+                    .frame(maxHeight: height / 3)
+                    .background(Theme.bg)
+                }
+            }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
             .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 if large {
@@ -76,20 +89,30 @@ private struct FormTitle: ViewModifier {
                 }
             }
     }
+
+    private var fullTitle: some View {
+        TitleInFull(title: title).padding(.horizontal, 20).padding(.top, 4).padding(.bottom, 12)
+    }
 }
 
-/// The title of the form it is the first thing in, whole, when the top has no room for it. VoiceOver already says it
-/// whole there, so it doesn't stop here to say it again.
+/// The words the top cut. VoiceOver already says them whole there, so it doesn't stop here to say them again.
+private struct TitleInFull: View {
+    let title: String
+
+    var body: some View {
+        Text(verbatim: title).font(.headline).foregroundStyle(Theme.text)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityHidden(true)
+    }
+}
+
+/// The title of the form it is the first thing in (`formTitle`), whole, when the top has no room for it.
 struct WholeTitle: View {
     @Environment(\.cutTitle) private var title
 
     var body: some View {
-        if let title {
-            Text(verbatim: title).font(.headline).foregroundStyle(Theme.text)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .listRowBackground(Color.clear)
-                .accessibilityHidden(true)
-        }
+        if let title { TitleInFull(title: title).listRowBackground(Color.clear) }
     }
 }
 
@@ -104,8 +127,12 @@ private extension EnvironmentValues {
 }
 
 extension View {
-    /// The title at the top of a form about something with a name, for `WholeTitle` to say when it is cut.
-    func formTitle(_ title: String) -> some View { modifier(FormTitle(title: title)) }
+    /// The title at the top of a sheet, said whole under it when it is cut.
+    func sheetTitle(_ title: String) -> some View { modifier(SheetTitle(title: title, scrolls: false)) }
+
+    /// The title at the top of a form about something with a name, for `WholeTitle` to say when it is cut: a name as long
+    /// as someone wrote it goes up with the form, over the keyboard too.
+    func formTitle(_ title: String) -> some View { modifier(SheetTitle(title: title, scrolls: true)) }
 
     /// The form's Cancel button and its swipe down, guarded (DiscardGuard).
     func discardGuard(dirty: Bool, busy: Bool = false, discarded: @escaping () -> Void = {}) -> some View { modifier(DiscardGuard(dirty: dirty, busy: busy, discarded: discarded)) }

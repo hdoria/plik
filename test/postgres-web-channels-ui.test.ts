@@ -15,7 +15,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PostgresAdministration } from '../src/core/postgres/administration'
 import { PostgresPeople } from '../src/core/postgres/people'
 import { MEMBER_DEFAULTS } from '../src/shared/administration'
-import { firstNavigation } from './helpers/first-navigation'
+import { firstNavigation, reloadToPrepare } from './helpers/first-navigation'
 import { skipFirstSetup } from './helpers/first-setup'
 import { pageErrors } from './helpers/page-errors'
 import { pastTheEdge } from './helpers/past-the-edge'
@@ -431,7 +431,7 @@ async function checkThreadSummary(owner: Page, member: Page): Promise<void> {
   await editor.fill(SUMMARY)
   await owner.getByRole('button', { name: 'Salvar resumo' }).click()
   await expect.poll(() => reader.inputValue()).toBe(SUMMARY)
-  await owner.reload()
+  await reloadToPrepare(owner)
   const restored = await open(owner)
   expect(await restored.inputValue()).toBe(SUMMARY)
   for (const page of [owner, member]) await page.getByRole('button', { name: 'Fechar a thread' }).click()

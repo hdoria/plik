@@ -28,11 +28,12 @@ import {
   UNREADABLE,
 } from "../src/core/postgres/reply-documents";
 import { answerRpc } from "../src/core/postgres/server-messages";
-import { extractFile } from "../src/core/wiki-extract";
+import { extractAttachment, extractFile } from "../src/core/wiki-extract";
 import { PostgresChatPages } from "../src/server/postgres-chat";
 import { MEMBER_DEFAULTS } from "../src/shared/administration";
 import type { AgentLimits } from "../src/shared/agents";
 import { L } from "../src/shared/lang";
+import { agentZip } from "./helpers/agent-zip";
 import {
   cleanProof,
   connection,
@@ -251,6 +252,151 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         discardRevocations(defaultRevocations(root));
       }
     }, 120_000);
+
+    it("binds ZIP consent to the send, the people who supplied the files and the named recipients", async () => {
+      const { sent, service } = ai();
+      const s = await server({ service, extract: extractAttachment });
+      const d = await desk(s);
+      const files = [
+        file("private-title.zip", await agentZip()),
+        file("note.txt", "visible note"),
+      ];
+      const allow = { ...agreed, files, shareFilesWith: [d.agent.id] };
+      await Promise.all(
+        [undefined, [], ["other"]].map(async (shareFilesWith) => {
+          await expect(
+            refusal(d.ask({ ...allow, shareFilesWith, shareZip: true }))
+          ).resolves.toBe(L("core.postgresAgentFiles.otherAgents"));
+        })
+      );
+      await expect(
+        refusal(
+          d.ask({ ...allow, files: [...files, ...files], shareZip: true })
+        )
+      ).resolves.toBe(L("core.postgresAgentFiles.tooMany", { max: 3 }));
+      await expect(written(d.conversationId)).resolves.toBe(0);
+      await d.ask({ ...allow, clientId: "legacy" });
+      await s.settle();
+      expect(lastTurn(sent[0])).toContain("visible note");
+      expect(lastTurn(sent[0])).not.toContain("cherry");
+      await expect(
+        refusal(d.ask({ ...allow, clientId: "legacy", shareZip: true }))
+      ).resolves.toBe(L("core.postgresChat.sendConflict"));
+      const { rows } = await sql.query<{ id: string }>(
+        "SELECT id FROM message_attachments WHERE name = 'private-title.zip'"
+      );
+      const chosen = {
+        chosenFiles: rows.map(({ id }) => id),
+        shareFilesWith: [d.agent.id],
+        shareZip: true,
+        clientId: "chosen",
+      };
+      await d.ask(chosen);
+      await s.settle();
+      await d.ask(chosen);
+      await s.settle();
+      expect(sent).toHaveLength(2);
+      expect(lastTurn(sent[1])).toContain("cherry");
+      expect(lastTurn(sent[1])).not.toMatch(
+        /private-title|withheld|visible note/u
+      );
+      const { rows: decisions } = await sql.query<{ shares_zip: boolean }>(
+        "SELECT shares_zip FROM agent_replies WHERE conversation_id=$1 ORDER BY created_at",
+        [d.conversationId]
+      );
+      expect(decisions.map((r) => r.shares_zip)).toStrictEqual([false, true]);
+
+      // Even an imported attachment under an agent's answer cannot be shared as a ZIP.
+      await sql.query(
+        `UPDATE message_attachments SET message_id = (
+           SELECT id FROM messages WHERE conversation_id = $1 AND author_kind = 'agent' LIMIT 1
+         ) WHERE id = $2`,
+        [d.conversationId, rows[0]?.id]
+      );
+      await expect(
+        refusal(d.ask({ ...chosen, clientId: "agent-file" }))
+      ).resolves.toBe(L("core.postgresAgentFiles.chosenZip"));
+      expect(sent).toHaveLength(2);
+    }, 60_000);
+
+    it("never treats a ZIP flag alone or an id from another conversation as consent", async () => {
+      const { sent, service } = ai();
+      const s = await server({ service, extract: extractAttachment });
+      const d = await desk(s);
+      await d.ask({
+        files: [file("different.zip", await agentZip())],
+        shareFilesWith: [d.agent.id],
+        shareZip: true,
+      });
+      await s.settle();
+      expect(sent).toHaveLength(1);
+      expect(lastTurn(sent[0])).not.toMatch(
+        /different\.zip|notes\.txt|cherry/u
+      );
+      const { rows } = await sql.query<{ id: string }>(
+        "SELECT id FROM message_attachments WHERE name = 'different.zip'"
+      );
+      expect(rows).toHaveLength(1);
+      const other = await agent(s);
+      const dm = await s.agents.openDm(d.id, other.id);
+      await expect(
+        refusal(
+          d.ask({
+            chosenFiles: rows.map(({ id }) => id),
+            conversationId: dm.id,
+            shareFilesWith: [other.id],
+            shareZip: true,
+          })
+        )
+      ).resolves.toBe(L("core.postgresAgentFiles.chosenGone"));
+      await expect(written(dm.id)).resolves.toBe(0);
+    }, 60_000);
+
+    it("tells the agent when the ZIP reader stops, keeping its error private", async () => {
+      const { sent, service } = ai();
+      const s = await server({
+        service,
+        extract: async () =>
+          await Promise.reject(new Error("private diagnostic")),
+      });
+      const d = await desk(s);
+      await d.ask({
+        shareFiles: true,
+        shareZip: true,
+        shareFilesWith: [d.agent.id],
+        files: [file("private.zip", await agentZip())],
+      });
+      await s.settle();
+      const turn = lastTurn(sent[0]);
+      expect(turn).toContain(UNREADABLE);
+      expect(turn).not.toMatch(/cherry|private/u);
+    }, 60_000);
+
+    it("does not send ZIP contents after losing access while reading", async () => {
+      const { sent, service } = ai();
+      const s = await server({
+        service,
+        extract: async (name, data) => {
+          const text = await extractAttachment(name, data);
+          await s.admin.setMemberPermissions(owner, ["post", "talk_to_agents"]);
+          return text;
+        },
+      });
+      const d = await desk(s);
+      try {
+        await d.ask({
+          shareFiles: true,
+          shareZip: true,
+          shareFilesWith: [d.agent.id],
+          files: [file("private.zip", await agentZip())],
+        });
+        await s.settle();
+      } finally {
+        await s.admin.setMemberPermissions(owner, [...MEMBER_DEFAULTS]);
+      }
+      await expect(endings(d.conversationId)).resolves.toStrictEqual([REVOKED]);
+      expect(sent).toStrictEqual([]);
+    }, 60_000);
 
     it("gives an agent the text of a Word file, a spreadsheet and a CSV, once, and marks it as data", async () => {
       // Its model takes no picture and no PDF.

@@ -68,6 +68,7 @@ final class Store: PreferenceKeeper {
                 computers.left()
                 drafts.removeAll()
                 openDrafts.removeAll()
+                archiving.removeAll()
                 history.clear()
                 threadRoots.opened()
                 replyBook.left()
@@ -469,9 +470,10 @@ final class Store: PreferenceKeeper {
                 artifacts.removeAll { $0.messageId == m.id }
                 readInboxAgain()
             }
+            let archiveChanged = messageById(m.id)?.threadArchivedAt != m.threadArchivedAt
             if history.changed(m) {
                 bump()
-                if m.deleted { copying.soon() }
+                if m.deleted || archiveChanged { copying.soon() }
             }
         case .threadSummary(let id, let text, let at):
             if history.summed(id, text, at: at) { bump() }
@@ -599,6 +601,7 @@ final class Store: PreferenceKeeper {
 
     /// …nor anything else of it: its replies and proposals, what a screen read of its memories, what was being written there and what waited to go.
     private func clearPhone(_ id: String, _ messages: Set<String>) {
+        archiving = archiving.filter { $0.value != id }
         for proposal in replyBook.forget(id) {
             ownWords[proposal] = nil
             typedWords[proposal] = nil
@@ -769,9 +772,11 @@ final class Store: PreferenceKeeper {
     /// Questions agents asked this person.
     var asked: [Question] { (inbox?.questions ?? []).filter { $0.state == "open" }.sorted { $0.createdAt > $1.createdAt } }
 
-    /// Everything that waits on this person.
     var waitingDocuments: [WaitingDocument] { (inbox?.documents ?? []).sorted { $0.updatedAt < $1.updatedAt } }
-    var waitingCount: Int { asked.count + waitingDocuments.count + proposals().count }
+
+    /// Everything that waits on this person, in the order it is shown.
+    var needs: [Need] { Need.all(asked: asked, proposals: proposals(), documents: waitingDocuments, wiki: inbox?.wiki) }
+    var waitingCount: Int { Need.count(needs) }
 
     /// Who is at work on what this person asked. Without the line, nobody knows.
     var working: [AtWork] {
@@ -844,8 +849,7 @@ final class Store: PreferenceKeeper {
     /// The last messages the server has of a conversation, back to `thread`, none when they can't be read. Only to look at:
     /// what comes in goes through loadOlder or a snapshot.
     private func readLast(_ conversationId: String, thread: String?) async -> [Message] {
-        guard case .object(let o)? = try? await link.call(.olderMessages(conversationId, before: 9_007_199_254_740_991, through: thread)) else { return [] }
-        return (try? o["messages"]?.decode([Message].self)) ?? []
+        (try? await readPage(conversationId, before: 9_007_199_254_740_991, through: thread).messages) ?? []
     }
 
     func called(by text: String, in conversationId: String) -> [Agent] {
@@ -892,6 +896,38 @@ final class Store: PreferenceKeeper {
         }
     }
 
+    // A reload replaces a page of history. Losing access (clearPhone) withdraws the action too.
+    @ObservationIgnored private var archiving: [Int: String] = [:]
+
+    /// A lost answer is settled by the thread, never by repeating the change.
+    func archiveThread(_ root: Message, archived: Bool) async {
+        let id = root.conversationId
+        var here: Bool { !stopped && phase != .signedOut && conversation(id) != nil }
+        guard here, serves("archiveThread"), messageById(root.id)?.conversationId == id else { return }
+        let asked = history.asking()
+        archiving[asked] = id
+        defer { archiving[asked] = nil }
+        var current: Bool { here && archiving[asked] == id }
+        do {
+            try await request(.archiveThread(root.id, archived: archived))
+        } catch {
+            guard current else { return }
+            if refused(error), let no = error as? Refusal { problem = no.why; return }
+            let reading = history.asking()
+            let rows = try? await readHistory(id, .thread(root.id)).messages
+            guard current else { return }
+            if !history.counts(id, asked: reading) {
+                // A newer opening has precedence over the page we just read.
+                if let latest = messageById(root.id), latest.conversationId == id, (latest.threadArchivedAt != nil) == archived { return }
+            } else if let rows, rows.contains(where: { $0.id == root.id && $0.conversationId == id }) {
+                _ = history.joinThread(id, root.id, asked: reading, rows)
+                revision += 1
+                if (messageById(root.id)?.threadArchivedAt != nil) == archived { return }
+            }
+            problem = String(localized: "Não deu para confirmar a alteração na thread.")
+        }
+    }
+
     /// Where the first message of a thread is, as far as this phone knows.
     func threadStanding(_ conversationId: String, _ rootId: String) -> ThreadStanding {
         threadRoots.standing(rootId, in: conversationId, root: messageById(rootId), online: phase != .offline)
@@ -907,7 +943,7 @@ final class Store: PreferenceKeeper {
             let asked = history.asking()
             var counts: Bool { history.counts(conversationId, asked: asked) }
             do {
-                let thread = try await link.call(.threadMessages(rootId), as: [Message].self)
+                let thread = try await readHistory(conversationId, .thread(rootId)).messages
                 if counts { return history.joinThread(conversationId, rootId, asked: asked, thread) ? .here : .gone }
             } catch {
                 if counts { throw error }
@@ -925,10 +961,14 @@ final class Store: PreferenceKeeper {
     }
 
     private func readPage(_ conversationId: String, before: Double, through: String?) async throws -> (messages: [Message], since: Double?) {
-        let answer = try await link.call(.olderMessages(conversationId, before: before, through: through))
-        guard case .object(let o)? = answer, let messages = try o["messages"]?.decode([Message].self) else { throw URLError(.cannotParseResponse) }
-        let since: Double? = if case .number(let at)? = o["since"] { at } else { nil }
-        return (messages, since)
+        try await readHistory(conversationId, .older(before: before, through: through))
+    }
+
+    private func readHistory(_ id: String, _ query: HistoryQuery) async throws -> (messages: [Message], since: Double?) {
+        let asked = history.asking()
+        return try await query.read(in: id, served: served, current: {
+            !stopped && phase != .signedOut && !history.gone(id) && history.counts(id, asked: asked)
+        }) { try await link.call($0) }
     }
 
     @ObservationIgnored private var renewals = 0
@@ -1475,8 +1515,23 @@ final class Store: PreferenceKeeper {
 
     // the wiki's pending changes
     func wikiChanges(state: String = "pending") async throws -> [WikiChange] { try await request(.wikiChanges(state), as: [WikiChange].self) }
+    /// The ones nobody decided yet, those in conflict too.
+    func waitingWikiChanges() async throws -> [WikiChange] {
+        async let pending = wikiChanges()
+        async let conflict = wikiChanges(state: "conflict")
+        return try await WikiChange.waiting(pending, conflict)
+    }
+    /// nil: it is gone.
+    func wikiChange(_ id: String) async throws -> WikiChange? {
+        guard let json = try await request(.wikiChange(id)), json != .null else { return nil }
+        do { return try json.decode(WikiChange.self) } catch is DecodingError { throw Refusal(String(localized: "Resposta inesperada do servidor."), code: "failed") }
+    }
     func applyWikiChange(_ id: String) async throws -> WikiChange { try await request(.wikiApplyChange(id), as: WikiChange.self) }
-    func refuseWikiChange(_ id: String) async throws { try await request(.wikiRefuseChange(id)) }
+    /// What it is then, since the server says nothing when somebody had decided it first. nil: it is gone.
+    func refuseWikiChange(_ id: String) async throws -> WikiChange? {
+        try await request(.wikiRefuseChange(id))
+        return try await wikiChange(id)
+    }
     func saveWikiPage(title: String, body: String, kind: String?, expectedHash: String?) async throws -> WikiPage {
         try await request(.wikiSave(title, body: body, kind: kind, expectedHash: expectedHash), as: WikiPage.self)
     }

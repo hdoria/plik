@@ -38,7 +38,9 @@ const WAYS_IN: Record<string, Record<string, string[]>> = {
  */
 const PASSED_ON: Record<string, string[]> = {
   iPhone: [
+    'HistoryQuery.swift: ServerCall(request.method)', // Keeps the method and adds the continuation cursor.
     'Link.swift: call(method)', 'ServerCall.swift: call(c.method)', 'ServerCall.swift: call(c.method)', 'Store.swift: act(method)',
+    'Store.swift: call($0)', // HistoryQuery supplies olderMessages or threadMessages via ServerCall.
     'Store.swift: call(message)', 'Store.swift: call(message)', 'Store.swift: call(method)', 'Store.swift: call(method)', 'Store.swift: perform(call.method)',
     'Store.swift: request(call.method)', 'Store.swift: request(call.method)', 'Store.swift: request(method)', 'Store.swift: request(method)',
     'Store.swift: request(method)', 'Unconfirmed.swift: request(call)', 'WikiDesk.swift: request(call)',
@@ -256,9 +258,9 @@ it("inviting, the iPhone's screens do what the core decides", () => {
 // The phone's language may be another one. Android's follow the app's by themselves (L10n.locale).
 it("inviting, the iPhone's screens say every date in the language of the account", () => {
   const screen = readFileSync(join(mobile, 'ios/Tucano/Invites.swift'), 'utf8')
-  const dates = screen.split('\n').filter((line) => /\.formatted\(|DateFormatter|style: \.(?:date|time|relative)/.test(line))
+  const dates = screen.split('\n').filter((line) => /\.(?:said|formatted)\(|DateFormatter|style: \.(?:date|time|relative)/.test(line))
   expect(dates).toHaveLength(2)
-  expect(dates.filter((line) => !line.includes('.locale(Spoken.shared.locale))'))).toEqual([])
+  expect(dates.filter((line) => !line.includes('.said('))).toEqual([])
 })
 
 it.each([
@@ -317,14 +319,18 @@ it('on the iPhone, a link the app may not read goes in a field', () => {
   expect(home).toMatch(/return Pasted\(holds: board\.hasURLs \|\| board\.hasStrings\) \{ board\.hasURLs \? board\.url\?\.absoluteString : board\.string \}\n/)
   expect(home).toMatch(/switch Self\.copied \{[\s\S]*case \.nothing: problem = Problem\([^\n]*Copie o link[^\n]*\n\s+case \.unread:\s+typed = ""\s+typing = true\s+case \.text\(let text\): connect\(text\)/)
   expect(home).toMatch(/\.alert\("Colar um link", isPresented: \$typing\) \{\s+TextField\("Colar um link", text: \$typed\)\n[^\n]*\n\s+Button\("Conectar"\) \{ connect\(typed\) \}[\s\S]*?message: \{ Text\("Não consegui ler o que você copiou\. Cole o link neste campo\."\) \}/)
-  // A link from outside takes its place.
-  expect(home).toMatch(/\n {8}problem = nil\n {8}typing = false\n {8}guard let p = Pairing\.parse\(url\.absoluteString\)/)
+  // A link from outside takes its place, once it is away: two at a time, and the iPhone may show neither.
+  expect(home).toMatch(
+    /\n {8}if problem != nil \|\| typing \{\n {12}problem = nil\n {12}typing = false\n {12}desk\.waits\(url\)\n {12}return\n {8}\}\n {8}guard let p = Pairing\.parse\(url\.absoluteString\)/,
+  )
 })
 
 // What comes after the first yes, and when, is the Core's to say (LinkDeskTests.swift). Android's screen is run (Home.test.ts).
 it('on the iPhone, a link from outside is used after the yes to its address, and to the name its server says', () => {
   const home = readFileSync(join(mobile, 'ios/Tucano/Home.swift'), 'utf8')
-  expect(home).toMatch(/\.alert\(item: \$pending\) \{ p in\s+Alert\(\s+title: Text\("Conectar ao servidor em \\\(p\.name\)\?"\),\n[^\n]*\n\s+primaryButton: \.default\(Text\("Conectar"\)\) \{ desk\.agreed\(to: p, use: pair\) \}/)
+  expect(home).toMatch(
+    /\.alert\(item: Binding\(get: \{ desk\.question \}, set: \{ if \$0 == nil \{ desk\.closed\(\) \} \}\)\) \{ asked in\s+Alert\(\s+title: Text\("Conectar ao servidor em \\\(asked\.link\.name\)\?"\),\n[^\n]*\n\s+primaryButton: \.default\(Text\("Conectar"\)\) \{ desk\.yes\(to: asked, use: pair\) \}/,
+  )
   expect(home).toMatch(
     /\n {8}\.alert\(\n {12}desk\.asking\.map \{ String\(localized: "Conectar ao servidor em \\\(\$0\.link\.name\)\?"\) \} \?\? "",\n {12}isPresented: Binding\(get: \{ desk\.asking != nil \}, set: \{ if !\$0 \{ desk\.asking = nil \} \}\), presenting: desk\.asking\n {8}\) \{ named in\n {12}Button\("Conectar"\) \{ pair\(named\.link\) \}\n {12}Button\("Cancelar", role: \.cancel\) \{\}\n {8}\} message: \{ named in\n {12}Text\(String\(localized: "O servidor diz que se chama “\\\(named\.name\)”\. Quem cuida dele escolhe esse nome, então confira o endereço\."\)\)\n/,
   )
@@ -332,8 +338,25 @@ it('on the iPhone, a link from outside is used after the yes to its address, and
   expect(home.match(/\bAlert\(/g)).toHaveLength(1)
   // Meanwhile there is a wait on the screen, no other link takes its place, and what came waits for the end of it.
   expect(home).toMatch(/\.overlay \{ if busy \|\| desk\.reading \{ connecting/)
-  expect(home).toMatch(/LinkTurn\(url\.absoluteString, pairing: busy \|\| desk\.busy, covered: /)
+  expect(home).toMatch(/LinkTurn\(url\.absoluteString, pairing: busy \|\| desk\.busy, asking: desk\.holds\(shown: alertIsUp\), covered: /)
   expect(home).toMatch(/\.onChange\(of: busy \|\| desk\.busy\) \{ if !\$1 \{ openArrived\(\) \} \}/)
+})
+
+// How long each one waits, and that a tap too soon doesn't count, is the Core's to say too.
+it('on the iPhone, one more link from outside waits for the answer to the question that is open', () => {
+  const home = readFileSync(join(mobile, 'ios/Tucano/Home.swift'), 'utf8')
+  expect(home).toMatch(/\n {8}case \.next:\n {12}desk\.waits\(url\)\n {12}return\n/)
+  // Only a link that is read asks, and the only yes is the one in the question.
+  expect(home.match(/desk\.asks\(/g)).toHaveLength(1)
+  expect(home.match(/desk\.yes\(/g)).toHaveLength(1)
+  // It is read when nothing at all is over the screen, also not how the first one ended.
+  expect(home).toMatch(/\.onChange\(of: over\) \{ desk\.screen\(clear: !\$1, read: opened\) \}/)
+  const over = /private var over: Bool \{\n([^\n]*)\n/.exec(home)?.[1]?.trim().split(' || ')
+  expect(over).toEqual(['busy', 'desk.busy', 'desk.question != nil', 'problem != nil', 'typing', 'scanning', 'scanned != nil', 'pasteAfterScan', 'inviting != nil'])
+  // Nothing is left for it at a server that the phone just connected to.
+  expect(home).toMatch(/try await servers\.add\(p\)\.id\.uuidString\n {16}desk\.connected\(to: p\.origin\)/)
+  // What the system was asked for on the way to the front, the person had no time to read.
+  expect(home).toMatch(/\.onChange\(of: scene\) \{ if \$1 == \.active \{ desk\.seen\(\) \} \}/)
 })
 
 /** What the iPhone's sheet of an invite asks of the core (JoinDesk). Android's is run (Join.test.ts). */
@@ -566,7 +589,7 @@ it.each([
 // The rule is the Core's (RoutineForm.nextRun), and Android's screen is drawn (RoutineEditor.test.ts).
 it("on the iPhone, an advanced schedule's next run is the one the core says, and no other", () => {
   const editor = readFileSync(join(mobile, 'ios/Tucano/RoutineEditor.swift'), 'utf8')
-  expect(editor).toMatch(/if form\.keepsSchedule \{\s+Section\("Quando"\) \{\s+Text\("Este agendamento avançado[^\n]*\n\s+if let at = form\.nextRun\(fields\) \{ Text\(Date\(timeIntervalSince1970: at \/ 1000\)\.formatted\(\)\) \}\n/)
+  expect(editor).toMatch(/if form\.keepsSchedule \{\s+Section\("Quando"\) \{\s+Text\("Este agendamento avançado[^\n]*\n\s+if let at = form\.nextRun\(fields\) \{ Text\(Date\(timeIntervalSince1970: at \/ 1000\)\.said\(\)\) \}\n/)
   expect(editor).not.toContain('nextAt')
 })
 
@@ -607,7 +630,7 @@ it('the ways into the wiki, the memory, the skills and the routines go with them
   expect(team).toMatch(/\.\.\.\(store\.has\('wiki'\) \? \[t\('Wiki'\)\] : \[\]\)/)
   expect(screens).toMatch(/\(store\.has\(\.wiki\) \? \[String\(localized: "Wiki"\)\] : \[\]\)/)
   expect(readFileSync(join(mobile, 'android/src/app/Root.tsx'), 'utf8')).toMatch(/if \(area !== null && !store\.has\(area\)\) return <NotServed /)
-  expect(root).toMatch(/if let area = route\.area, !store\.has\(area\) \{ NotServed\(\) \}/)
+  expect(root).toMatch(/if let area = route\.area, !store\.has\(area\) \{\s+NotServed\(\)\.lineNotice\(at: \.bottom\)\s+\}/)
 })
 
 // What the Core decides has its tests there (PreferencesTests.swift). That the app asks it, and when, is read here.
@@ -686,7 +709,10 @@ const KEPT: Record<string, [string, RegExp][]> = {
     ['Store.swift', /\n {12}if end == \.unsure, visit == self\.visit \{ problem = String\(localized: "Envio sem confirmação\. Confira a conversa antes de repetir\."\) \}\n {12}return end\n/],
     ['Store.swift', /func wasSent\(_ message: ServerCall\) async -> Bool \{\n {8}do \{ try await link\.call\(message\) \} catch \{ return false \}\n {8}return true\n {4}\}\n/],
     // What it reads is only looked at: put in the conversation, it would leave a hole (OutgoingTests.swift).
-    ['Store.swift', /func readLast\([^\n]*-> \[Message\] \{\n[^\n]*\.olderMessages\(conversationId, before: 9_007_199_254_740_991, through: thread\)\) else \{ return \[\] \}\n {8}return \(try\? o\["messages"\]\?\.decode\(\[Message\]\.self\)\) \?\? \[\]\n {4}\}\n/],
+    ['Store.swift', /func readLast\([^\n]*-> \[Message\] \{\s+\(try\? await readPage\(conversationId, before: 9_007_199_254_740_991, through: thread\)\.messages\) \?\? \[\]\s+\}/],
+    ['Store.swift', /func readPage\([^\n]*\{\s+try await readHistory\(conversationId, \.older\(before: before, through: through\)\)\s+\}/],
+    ['Store.swift', /func readHistory\([^\n]*\{\s+let asked = history\.asking\(\)\s+return try await query\.read\(in: id, served: served, current: \{\s+!stopped && phase != \.signedOut && !history\.gone\(id\) && history\.counts\(id, asked: asked\)\s+\}\) \{ try await link\.call\(\$0\) \}\s+\}/],
+    ['Store.swift', /let rows = try\? await readHistory\(id, \.thread\(root\.id\)\)\.messages\s+guard current else \{ return \}/],
     ['Store.swift', /same: SameSend\) async -> Bool \{\n[^\n]*\n[^\n]*id: same\.id\(conversationId, text\)\)[^\n]*\n {8}guard visit == self\.visit, end == \.sent else \{ return false \}\n {8}same\.went\(conversationId, text\)/],
     ['Today.swift', /store\.send\(text, to: id, same: store\.todaySends\)/],
     ['Today.swift', /\.onChange\(of: empty\) \{ if \$1 \{ store\.todaySends\.clear\(\) \} \}/],
@@ -973,7 +999,7 @@ const LOST: Record<string, [string, RegExp][]> = {
     ['Store.swift', /\} take: \{\s+center\.removePendingNotificationRequests\(withIdentifiers: \[id\]\)\s+center\.removeDeliveredNotifications\(withIdentifiers: \[id\]\)\s+\}/],
   ],
   'a message taken back leaves the copy on the phone soon, or as the app goes': [
-    ['Store.swift', /case \.messageChanged\(let m\):(?:(?!\n {8}case )[\s\S])*if history\.changed\(m\) \{\s+bump\(\)\s+if m\.deleted \{ copying\.soon\(\) \}\s+\}/],
+    ['Store.swift', /case \.messageChanged\(let m\):(?:(?!\n {8}case )[\s\S])*let archiveChanged = messageById\(m\.id\)\?\.threadArchivedAt != m\.threadArchivedAt\s+if history\.changed\(m\) \{\s+bump\(\)\s+if m\.deleted \|\| archiveChanged \{ copying\.soon\(\) \}\s+\}/],
     ['Store.swift', /case \.messagesRemoved\(let ids\):\s+history\.removed\(ids\)\s+threadRoots\.removed\(ids\)\s+bump\(\)\s+copying\.soon\(\)/],
     ['Store.swift', /lazy var copying = OneWrite \{ \[weak self\] in\s+guard let self, offline\.hasCopy else \{ return \}\s+keepCopy\(\)\s+\}/],
     ['Store.swift', /func keepCopy\(\) \{\s+copying\.drop\(\)\s+offline\.cache\(/],
@@ -1040,7 +1066,7 @@ const THREADS: Record<string, [string, RegExp][]> = {
     ['Chat.swift', /let looks = standing == \.looking && store\.phase == \.live \? store\.threadRound : nil\n/],
     ['Chat.swift', /\.task\(id: looks\) \{ if looks != nil, let threadRootId \{ await store\.lookForThread\(conversationId, threadRootId\) \} \}/],
     ['Store.swift', /var threadRound: Int \{ threadRoots\.round \}\n/],
-    ['Store.swift', /await threadRoots\.look\(rootId\) \{ \[self\] in\s+let asked = history\.asking\(\)\s+var counts: Bool \{ history\.counts\(conversationId, asked: asked\) \}\s+do \{\s+let thread = try await link\.call\(\.threadMessages\(rootId\), as: \[Message\]\.self\)\s+if counts \{ return history\.joinThread\(conversationId, rootId, asked: asked, thread\) \? \.here : \.gone \}\s+\} catch \{\s+if counts \{ throw error \}\s+\}\s+return stopped \|\| phase == \.signedOut \|\| history\.gone\(conversationId\) \? \.unsure : \.stale\s+\}\s+revision \+= 1\s+return threadStanding\(conversationId, rootId\)/],
+    ['Store.swift', /await threadRoots\.look\(rootId\) \{ \[self\] in\s+let asked = history\.asking\(\)\s+var counts: Bool \{ history\.counts\(conversationId, asked: asked\) \}\s+do \{\s+let thread = try await readHistory\(conversationId, \.thread\(rootId\)\)\.messages\s+if counts \{ return history\.joinThread\(conversationId, rootId, asked: asked, thread\) \? \.here : \.gone \}\s+\} catch \{\s+if counts \{ throw error \}\s+\}\s+return stopped \|\| phase == \.signedOut \|\| history\.gone\(conversationId\) \? \.unsure : \.stale\s+\}\s+revision \+= 1\s+return threadStanding\(conversationId, rootId\)/],
     ['Store.swift', /history\.open\(snap, asked: asked, keep: loaded, openInTabs: openInTabs\)\s+threadRoots\.opened\(\)\n/],
     ['Store.swift', /history\.clear\(\)\s+threadRoots\.opened\(\)\n/],
   ],

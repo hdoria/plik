@@ -80,6 +80,7 @@ const body = (
       steps(isOn ? what : []);
       return await Promise.resolve(isOn);
     },
+    file: async (name) => await Promise.resolve(name === FILE.name),
     files: async () => await Promise.resolve({ files: [FILE], whole: true }),
     rest: async (ms) => {
       did.push(`rest ${ms}`);
@@ -469,6 +470,27 @@ describe("an agent that opens something", () => {
       await expect(at.asks({ do: "open", file })).resolves.toBe("missing");
     }
     expect(at.did()).toStrictEqual([]);
+  });
+
+  it("looks up a file directly when the listing is cut", async () => {
+    const at = body(lookWith([]), {
+      file: async (name: string) => await Promise.resolve(name === FILE.name),
+      files: async () =>
+        await Promise.resolve({
+          files: Array.from({ length: 500 }, (_, index) => ({
+            ...FILE,
+            name: `a${index}.txt`,
+          })),
+          whole: false,
+        }),
+    });
+    await expect(at.asks({ do: "open", file: FILE.name })).resolves.toBe("yes");
+    await expect(at.asks({ do: "open", file: "other.txt" })).resolves.toBe(
+      "missing"
+    );
+    expect(at.did()).toStrictEqual([
+      `starts ${STARTS.text.join(" ")} /work/Files/nota.txt`,
+    ]);
   });
 
   it("starts nothing once somebody took over", async () => {

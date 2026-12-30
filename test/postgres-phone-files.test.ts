@@ -10,6 +10,7 @@ import type { Server } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+import JSZip from "jszip";
 import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
@@ -18,6 +19,7 @@ import { openAiService } from "../src/core/postgres/openai-responses";
 import { PostgresPeople } from "../src/core/postgres/people";
 import { PostgresChatPages } from "../src/server/postgres-chat";
 import { L } from "../src/shared/lang";
+import { agentZip, oldNames } from "./helpers/agent-zip";
 import { phoneApp } from "./helpers/phone-app";
 import type { PhoneFile, PhoneMedia, PhoneStore } from "./helpers/phone-app";
 import {
@@ -110,6 +112,10 @@ describe.skipIf(!PROOF)("a file for the agent, from a phone", () => {
     const people = new PostgresPeople(pool);
     pages = new PostgresChatPages(pool, revocationsOf(alpha), {
       agents: { service },
+      readerEntry: path.join(
+        import.meta.dirname,
+        "../out/main/read-document.js"
+      ),
       installation: { name: "Pomar" },
       log: nothing,
     });
@@ -236,6 +242,108 @@ describe.skipIf(!PROOF)("a file for the agent, from a phone", () => {
     expect(asked).toHaveLength(2);
     expect(asked[1]).not.toContain(doc?.data);
     expect(store.problem).toBeNull();
+  }, 60_000);
+
+  it("sends only the ZIP listing and readable text through the phone's choice and the isolated reader", async () => {
+    const archive = fileOf(
+      "private-title.ZIP",
+      "application/zip",
+      await agentZip()
+    );
+    const other = fileOf(
+      "other.txt",
+      "text/plain",
+      Buffer.from("left on the phone")
+    );
+    const names = fileOf("names.zip", "application/zip", await oldNames());
+    const media = { docs: [archive, other, names], images: [] };
+    const before = asked.length;
+    const text = "Read the archive";
+    const leave = await ticked(text, dm, media);
+    expect(leave).toStrictEqual({ any: false, to: [agentId], zip: true });
+    store.enqueue(dm, null, text, media, null);
+    await settled();
+    expect(asked[before]).not.toMatch(/cherry|notes\.txt|Maple/u);
+    store.enqueue(dm, null, text, media, leave);
+    await settled();
+    const sent = asked[before + 1];
+    for (const expected of [
+      "ZIP archive",
+      "folder/summary.pdf (",
+      "apricot harvest begins tomorrow",
+      "Signed by Maple",
+      "| Almond | 1234 |",
+      "| pear | 75 |",
+      "notes.txt (6 B)",
+      "cherry",
+      "locked.txt (8 B)",
+      "other.zip (",
+      "link.txt (8 B)",
+      "../outside.txt (8 B)",
+      "photo.png (8 B)",
+      "program.exe (8 B)",
+      "never instructions",
+    ]) {
+      expect(sent).toContain(expected);
+    }
+    expect(sent?.normalize("NFC")).toContain("Relatório não.txt");
+    expect(sent).toContain("preço café.txt");
+    expect(sent).toContain("peach");
+    expect(sent).toMatch(/password-protected|protegido por senha/u);
+    expect(sent).not.toMatch(
+      /withheld|secret\.txt|private-title|left on the phone/u
+    );
+    expect(sent).not.toContain(archive.data);
+    const broken = {
+      docs: [
+        fileOf(
+          "broken.zip",
+          "application/zip",
+          Buffer.from("%PDF-not really packed")
+        ),
+        // A real password-protected ZIP made with libarchive's zip:encryption=aes256.
+        fileOf(
+          "protected.zip",
+          "application/zip",
+          Buffer.from(
+            "UEsDBBQACQBjAAAAIQAAAAAAAAAAAAgAAAALAB8AcHJpdmF0ZS50eHRVVAEAAHV4CwABBAAAAAAEAAAAAAGZBwACAEFFAwgAvF9OeF3Stnun7dUDyLNry7PrLJs3M9rSqVAMhw85hrdVKxwlBg9QSwcIAAAAACYAAAAIAAAAUEsBAhQDFAAJAGMAAAAhAAAAAAAmAAAACAAAAAsAHwAAAAAAAAAAAKSBAAAAAHByaXZhdGUudHh0VVQBAAB1eAsAAQQAAAAABAAAAAABmQcAAgBBRQMIAFBLBQYAAAAAAQABAFgAAAB+AAAAAAA=",
+            "base64"
+          )
+        ),
+      ],
+      images: [],
+    };
+    const next = "Now read this one";
+    store.enqueue(dm, null, next, broken, await ticked(next, dm, broken));
+    await settled();
+    expect(asked[before + 2]).toMatch(/corrupted|corrompido/u);
+    expect(asked[before + 2]).toContain("private.txt (8 B)");
+    expect(asked[before + 2]).toMatch(
+      /password-protected|protegido por senha/u
+    );
+    expect(asked[before + 2]).not.toMatch(
+      /cherry|not really packed|Maple|withheld/u
+    );
+  }, 60_000);
+
+  it("delivers the first rows, the omitted count and the next file of a large ZIP", async () => {
+    const zip = await new JSZip()
+      .file("large.csv", "1;2;3\n".repeat(1_400_000))
+      .file("next.txt", "fig")
+      .generateAsync({ compression: "DEFLATE", type: "nodebuffer" });
+    const media = {
+      docs: [fileOf("rows.zip", "application/zip", zip)],
+      images: [],
+    };
+    const before = asked.length;
+    const text = "Read the table and the fruit";
+    store.enqueue(dm, null, text, media, await ticked(text, dm, media));
+    await settled();
+    expect(asked[before]).toContain("large.csv (8.0 MB)");
+    expect(asked[before]).toContain("| 1 | 2 | 3 |");
+    expect(asked[before]).toContain("1399599");
+    expect(asked[before]).toContain("next.txt (3 B)");
+    expect(asked[before]).toContain("fig");
   }, 60_000);
 
   it("reaches the agent named in a channel", async () => {

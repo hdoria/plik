@@ -202,7 +202,9 @@ export function EditMessage({ message, onDone }: { message: Message; onDone: () 
 // `root`: the message the thread hangs from; `rowId`: the row it stands for (a routine's thread hangs from its request).
 export function ArchivedThread({ root, rowId }: { root: Message; rowId: string }): ReactNode {
   const replies = useStore((s) => spokenIn(repliesIn(s, root)).length)
-  const about = root.title || plainText(readable(root.text)).slice(0, 140)
+  const about = root.deletedAt === undefined
+    ? (root.title ?? '') || plainText(readable(root.text)).slice(0, 140) || (root.attachments?.[0]?.name ?? L('ui.attachments.file'))
+    : L('ui.ownMessage.deleted')
   return (
     <div className="thread-shelved" data-id={rowId}>
       <Icon name="archive" size={13} />

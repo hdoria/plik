@@ -14,6 +14,7 @@ import Markdown from 'react-markdown'
 import { safeUrl } from '../links'
 import remarkGfm from 'remark-gfm'
 import { call } from '../rpc'
+import { FailedError, NoAnswer } from '../rpc-errors'
 import { followEnter, isHeldOrComposing } from '../held-enter'
 import { dropRepeats } from '../held-key'
 import { ownClick } from '../repeat-click'
@@ -876,7 +877,13 @@ function WikiShell({ view }: { view: WikiViewState }): ReactNode {
         setPendingLoaded(true)
         setPendingError('')
       },
-      (e: Error) => { if (current) setPendingError(e.message) }
+      (e: Error) => {
+        if (!current) return
+        // A refusal may mean they no longer see these. When the server just couldn't, the list stays, and so does what a
+        // change in it said.
+        if (!(e instanceof NoAnswer || e instanceof FailedError)) setPendingLoaded(false)
+        setPendingError(e.message)
+      }
     )
     return () => { current = false }
   }, [rev, curated])
@@ -998,8 +1005,8 @@ function WikiShell({ view }: { view: WikiViewState }): ReactNode {
   if (view.tab === 'review' && reviewable) curating = <WikiReviewPane />
   if (view.tab === 'pending' && curated) {
     if (!admin) curating = <AdminOnly>{L('ui.wiki.onlyAnAdminDecidesTheCurators')}</AdminOnly>
+    else if (pendingLoaded) curating = <WikiPending list={pending} change={view.change} lost={pendingError} />
     else if (pendingError) curating = <p className="field__error" role="alert">{pendingError}</p>
-    else if (pendingLoaded) curating = <WikiPending list={pending} change={view.change} />
   }
   const content = view.source && sourced ? <WikiSourceView key={view.source} id={view.source} /> : view.title ? <WikiPageView key={view.title} title={view.title} data={data} /> : view.tab === 'sources' && sourced ? <WikiSources errors={dropError} requests={requests} /> : curating
 
@@ -1846,7 +1853,8 @@ function PaneHead({ icon, title, lede, children }: { icon: IconName; title: stri
   )
 }
 
-function WikiPending({ list, change }: { list: WikiChange[]; change: string | undefined }): ReactNode {
+// `lost`: why the list couldn't be read again, when it couldn't.
+function WikiPending({ list, change, lost }: { list: WikiChange[]; change: string | undefined; lost: string }): ReactNode {
   // The one a notice or "For you" led to is on top, and in sight also when the list was already open further down. One
   // decided meanwhile is no longer here: the others are.
   const asked = list.find((c) => c.id === change)
@@ -1863,10 +1871,19 @@ function WikiPending({ list, change }: { list: WikiChange[]; change: string | un
   const [showRecent, setShowRecent] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  useEffect(() => void call('wikiChanges', {}).then(
-    (all) => setRecent(all.filter((c) => c.state !== 'pending' && c.state !== 'conflict' && c.by !== 'review').slice(0, 12)),
-    (e: Error) => setError(e.message)
-  ), [rev])
+  const [unread, setUnread] = useState('')
+  // Reading never takes the place of what approving said.
+  const said = error || unread || lost
+  useEffect(() => {
+    let current = true
+    void call('wikiChanges', {}).then(
+      (all) => current && setRecent(all.filter((c) => c.state !== 'pending' && c.state !== 'conflict' && c.by !== 'review').slice(0, 12))
+    ).then(
+      () => current && setUnread(''),
+      (e: Error) => { if (current) { setUnread(e.message) } }
+    )
+    return () => { current = false }
+  }, [rev])
   // A conflict is shown for a decision, but is never silently retried by a PostgreSQL batch.
   const batch = onPostgres() ? list.filter((c) => c.state === 'pending') : list
   const approveAll = (): void => {
@@ -1887,7 +1904,7 @@ function WikiPending({ list, change }: { list: WikiChange[]; change: string | un
           </button>
         )}
       </PaneHead>
-      {error && <p className="field__error">{error}</p>}
+      {said && <p className="field__error">{said}</p>}
       {list.length === 0 ? (
         <div className="wk-calm">
           <Icon name="check" size={18} />
@@ -1934,7 +1951,8 @@ function WikiReviewPane(): ReactNode {
     let current = true
     void call('wikiReview').then(
       (result) => { if (current) { setR(result); setError('') } },
-      (e: Error) => { if (current) setError(e.message) }
+      // Reading never takes the place of what a change said.
+      (e: Error) => { if (current) setError((said) => said || e.message) }
     )
     return () => { current = false }
   }, [rev])
@@ -2275,16 +2293,20 @@ function WikiSourceView({ id }: { id: string }): ReactNode {
   const canRemove = useStore((s) => amAdmin(s) && (onPostgres() || s.people.length > 1)) && serves('wikiRemoveSource')
   const [error, setError] = useState('')
   const failed = (e: Error): void => setError(e.message)
+  const [unread, setUnread] = useState('')
+  const lost = (e: Error): void => { setUnread(e.message) }
+  // Reading never takes the place of what a change said.
+  const said = error || unread
   const [removing, setRemoving] = useState(false)
   useEffect(() => {
     let active = true
     void call('wikiSource', { id }).then(
-      (row) => { if (active) setSrc(row) },
-      (e: Error) => { if (active) failed(e) }
+      (row) => { if (active) { setSrc(row); setUnread('') } },
+      (e: Error) => { if (active) lost(e) }
     )
     return () => { active = false }
   }, [id, rev])
-  if (src === undefined) return error ? <p className="field__error" role="alert">{error}</p> : null
+  if (src === undefined) return said ? <p className="field__error" role="alert">{said}</p> : null
   if (!src)
     return (
       <div className="wk-read">
@@ -2315,7 +2337,7 @@ function WikiSourceView({ id }: { id: string }): ReactNode {
           </button>
         )}
         {src.origin.original && serves('wikiOpenOriginal') && (
-          <button className="btn btn--sm" onClick={() => void call('wikiOpenOriginal', { id: src.id }).then(download, failed)}>
+          <button className="btn btn--sm" onClick={() => { setUnread(''); void call('wikiOpenOriginal', { id: src.id }).then(download, lost) }}>
             {L('ui.wiki.openTheOriginalFile')}
           </button>
         )}
@@ -2343,7 +2365,7 @@ function WikiSourceView({ id }: { id: string }): ReactNode {
             </button>
           ))}
       </div>
-      {error && <p className="field__error" role="alert">{error}</p>}
+      {said && <p className="field__error" role="alert">{said}</p>}
       {src.error && <p className="field__error">{src.error}</p>}
       {!src.private && (
         <article className="wk-doc md wk-doc--source">

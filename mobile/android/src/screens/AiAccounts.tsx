@@ -526,6 +526,7 @@ function AddSheet({ again, replacing, onDismiss }: { again?: Subscription; repla
     <Sheet
       onDismiss={onDismiss}
       title={title}
+      titleScrolls
       cancel={goesBack ? t('Voltar') : undefined}
       onCancel={goesBack ? () => { if (kind !== 'key' || !busy) back(); } : undefined}
       confirm={kind === 'key' ? t('Conferir e salvar') : asksCode ? t('Concluir') : null}

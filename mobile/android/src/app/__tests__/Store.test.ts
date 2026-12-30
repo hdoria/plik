@@ -13,6 +13,7 @@ import { SignInDesk } from '../../core/SignInDesk'
 import { askedState } from '../../core/Questions'
 import type { Look } from '../../core/Preferences'
 import { ImportDesk } from '../../core/AgentTransfer'
+import { t } from '../../ui/L10n'
 import { endingWords } from '../../ui/ProposalEnding'
 import { Notifications } from '../Notifications'
 import type { Server } from '../Servers'
@@ -132,6 +133,138 @@ beforeEach(async () => {
     return server.answers[method] ?? null
   }
   await live()
+})
+
+describe('archiving a thread', () => {
+  const root = { id: 'root', conversationId: 'c', at: 1, text: 'Plan' }
+  const reply = { id: 'reply', conversationId: 'c', at: 2, text: 'Here', threadId: root.id }
+  const marked = { ...root, threadArchivedAt: 3 }
+  beforeEach(async () => {
+    server.methods?.push('archiveThread', 'threadMessages')
+    server.snapshot = { conversations: [{ id: 'c', kind: 'dm' }], messages: [root, reply] }
+    await store.reload()
+  })
+
+  test.each(DOUBTS)('checks the thread after %s and keeps it readable in a direct conversation', async (_, error) => {
+    const call = line.call
+    line.call = (method, params) => {
+      const result = call(method, params)
+      if (method === 'archiveThread') throw error()
+      return result
+    }
+    server.answers.threadMessages = [marked, reply]
+    await store.archiveThread(store.messageById(root.id)!, true)
+    expect(asked('archiveThread')).toEqual([{ rootId: root.id, archived: true }])
+    expect(asked('threadMessages')).toEqual([{ rootId: root.id }])
+    expect(store.rows('c', null).map(m => m.id)).toEqual(['root'])
+    expect(store.rows('c', 'root').map(m => m.id)).toEqual(['root', 'reply'])
+    expect(store.problem).toBeNull()
+    await news({ type: 'message_changed', message: root })
+    expect(store.rows('c', null).map(m => m.id)).toEqual(['root', 'reply'])
+  })
+
+  test('checks a lost archive answer without merging just the root', async () => {
+    server.postgres.historyPages = true
+    await store.reload()
+    const call = line.call
+    line.call = (method, params) => {
+      const result = call(method, params)
+      if (method === 'archiveThread') throw new Timeout()
+      if (method !== 'threadMessages') return result
+      const author = { kind: 'person', id: 'me' }
+      if (asked(method).length === 1) return { messages: [{ ...marked, author }], next: root.id }
+      expect(store.messageById(root.id)?.threadArchivedAt).toBeNull()
+      return { messages: [{ ...reply, author }] }
+    }
+    await store.archiveThread(store.messageById(root.id)!, true)
+    expect(asked('threadMessages')).toEqual([{ rootId: root.id, cursor: '' }, { rootId: root.id, cursor: root.id }])
+    expect(store.messageById(root.id)?.threadArchivedAt).toBe(3)
+    expect(store.problem).toBeNull()
+  })
+
+  test('says why the server refused without reading again', async () => {
+    line.call = () => { throw new Refused('Gone') }
+    await store.archiveThread(store.messageById(root.id)!, true)
+    expect(store.problem).toBe('Gone')
+    expect(store.messageById(root.id)?.threadArchivedAt).toBeNull()
+  })
+
+  test.each(['timeout', 'refusal', 'lost access'])('after a snapshot while waiting for %s', async (answer) => {
+    let finish = () => {}
+    const call = line.call
+    line.call = (method, params) => {
+      if (method === 'archiveThread') return new Promise((_, reject) => {
+        finish = () => reject(answer === 'timeout' ? new Timeout() : new Refused('Gone'))
+      })
+      return call(method, params)
+    }
+    server.answers.threadMessages = [root, reply]
+    const done = store.archiveThread(store.messageById(root.id)!, true)
+    await settled()
+    if (answer === 'lost access') await news({ type: 'conversation_removed', id: 'c' })
+    await store.reload()
+    expect(store.messageById(root.id)).not.toBeNull()
+    finish()
+    await done
+    expect(asked('threadMessages')).toEqual(answer === 'timeout' ? [{ rootId: root.id }] : [])
+    expect(store.problem).toBe(answer === 'lost access' ? null : answer === 'refusal' ? 'Gone' : t('Não deu para confirmar a alteração na thread.'))
+  })
+
+  test.each([false, true])('a new snapshot takes precedence over a late confirmation read, already archived: %s', async (archived) => {
+    let finish = () => {}
+    const call = line.call
+    line.call = (method, params) => {
+      if (method === 'archiveThread') throw new Timeout()
+      if (method === 'threadMessages') return new Promise(resolve => { finish = () => resolve([marked, reply]) })
+      return call(method, params)
+    }
+    const done = store.archiveThread(store.messageById(root.id)!, true)
+    await settled()
+    server.snapshot = { conversations: [{ id: 'c', kind: 'dm' }], messages: [archived ? { ...marked, threadArchivedAt: 5 } : root, reply] }
+    await store.reload()
+    finish()
+    await done
+    expect(store.messageById(root.id)?.threadArchivedAt).toBe(archived ? 5 : null)
+    expect(store.problem).toBe(archived ? null : t('Não deu para confirmar a alteração na thread.'))
+  })
+
+  test('a new sign-in to the same conversation ignores a late refusal', async () => {
+    let finish = () => {}
+    const call = line.call
+    line.call = (method, params) => {
+      if (method === 'archiveThread') return new Promise((_, reject) => { finish = () => reject(new Refused('Gone')) })
+      return call(method, params)
+    }
+    const done = store.archiveThread(store.messageById(root.id)!, true)
+    await settled()
+    await line.hear({ kind: 'notify', title: '', body: 'signed-out', conversationId: null })
+    expect(store.phase).toBe('signedOut')
+    await line.hear({ kind: 'hello', client: 'y' })
+    await settled()
+    expect(store.phase).toBe('live')
+    expect(store.messageById(root.id)).not.toBeNull()
+    finish()
+    await done
+    expect(store.problem).toBeNull()
+    expect(asked('threadMessages')).toEqual([])
+  })
+
+  test('drops a late answer after losing the conversation', async () => {
+    let finish = () => {}
+    const call = line.call
+    line.call = (method, params) => {
+      if (method === 'archiveThread') throw new Timeout()
+      if (method === 'threadMessages') return new Promise(resolve => { finish = () => resolve([marked]) })
+      return call(method, params)
+    }
+    const done = store.archiveThread(store.messageById(root.id)!, true)
+    await settled()
+    await news({ type: 'conversation_removed', id: 'c' })
+    finish()
+    await done
+    expect(store.messageById(root.id)).toBeNull()
+    expect(store.problem).toBeNull()
+  })
 })
 
 describe('the replies', () => {
@@ -1547,16 +1680,30 @@ describe('what goes up', () => {
     server.calls = []
     server.answers.wikiSave = { title: 'Prices', body: '' }
     server.answers.wikiApplyChange = { id: 'w1' }
+    server.answers.wikiChange = { id: 'w2', state: 'applied' }
     await store.saveWikiPage('Prices', 'New', 'fact', 'h1')
     await store.saveWikiPage('Prices', 'New', null, null)
     await store.applyWikiChange('w1')
-    await store.refuseWikiChange('w2')
+    // Refusing says nothing of one that somebody had applied, so what it is now is read.
+    expect((await store.refuseWikiChange('w2'))?.state).toBe('applied')
     expect(sent()).toEqual([
       ['wikiSave', { title: 'Prices', body: 'New', kind: 'fact', expectedHash: 'h1' }],
       ['wikiSave', { title: 'Prices', body: 'New' }],
       ['wikiApplyChange', { id: 'w1' }],
       ['wikiRefuseChange', { id: 'w2' }],
+      ['wikiChange', { id: 'w2' }],
     ])
+  })
+
+  test('the changes of the wiki that wait are asked for with those in conflict, and one that is gone is no error', async () => {
+    server.calls = []
+    server.answers.wikiChanges = []
+    server.answers.wikiChange = null
+    expect(await store.waitingWikiChanges()).toEqual([])
+    expect(await store.wikiChange('w1')).toBeNull()
+    expect(sent()).toEqual([['wikiChanges', { state: 'pending' }], ['wikiChanges', { state: 'conflict' }], ['wikiChange', { id: 'w1' }]])
+    server.answers.wikiChange = 'odd'
+    await expect(store.wikiChange('w1')).rejects.toMatchObject({ why: 'Resposta inesperada do servidor.' })
   })
 
   test('what the wiki is made from, its pages and its review', async () => {

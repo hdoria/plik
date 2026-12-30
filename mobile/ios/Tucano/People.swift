@@ -234,7 +234,7 @@ struct PeopleContent: View {
                         PersonFace(person: p, size: 40)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(p.name).textStyle(.body, .semibold).foregroundStyle(Theme.text)
-                            Text([role(p.role), p.about.isEmpty ? nil : p.about, store.person(p.covering()).map { String(localized: "coberto por \($0.firstName)") }, p.covering() == nil ? nil : p.delegateUntil.map { Date(timeIntervalSince1970: $0 / 1000).formatted(date: .abbreviated, time: .shortened) }].compactMap { $0 }.joined(separator: " · "))
+                            Text([role(p.role), p.about.isEmpty ? nil : p.about, store.person(p.covering()).map { String(localized: "coberto por \($0.firstName)") }, p.covering() == nil ? nil : p.delegateUntil.map { Date(timeIntervalSince1970: $0 / 1000).said(.init(date: .abbreviated, time: .shortened)) }].compactMap { $0 }.joined(separator: " · "))
                                 .textStyle(.note).foregroundStyle(Theme.text3).lines(2)
                         }
                         Spacer(minLength: 4)
@@ -281,7 +281,7 @@ struct PeopleContent: View {
 
             VStack(alignment: .leading, spacing: 8) {
                 if store.isOwner {
-                    Text("Este servidor é seu: ele não tem como sair de você. Pra apagar tudo, desligue e apague a pasta de dados dele. Neste iPhone, dá pra só esquecer o servidor em Você › Trocar de servidor.")
+                    Text("Este servidor é seu: ele não tem como sair de você. Pra apagar tudo, desligue e apague a pasta de dados dele. Neste iPhone, dá pra só esquecer o espaço em Você › Trocar de espaço.")
                         .textStyle(.note).foregroundStyle(Theme.text3).padding(.horizontal, 4)
                 } else {
                     Button("Sair deste servidor", role: .destructive) { leaving = true }

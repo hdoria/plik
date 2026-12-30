@@ -253,22 +253,27 @@ const looseKey = (key: string): string => key.normalize('NFD').replace(/[\u0300-
 // items shown as the same string once both go through displayKey, and only when there are none, through looseKey as
 // well. Never a piece of a path or a suffix. The round that matched decides: one item is the answer if it is allowed,
 // more than one is 'ambiguous', and so is an id that is also what another item is shown as. Undefined when nothing matches.
-function resolveShown<T extends { id: string }>(ref: string, seen: T[], shownAs: (item: T) => string[], allowed: (item: T) => boolean): T | 'ambiguous' | undefined {
+function resolveShown<T extends { id: string }>(ref: string, seen: T[], shownAs: (item: T) => string[], allowed: (item: T) => boolean, matches?: Set<string>): T | 'ambiguous' | undefined {
   const want = displayKey(ref)
   const loose = looseKey(want)
   const keyed = seen.map((item) => ({ item, keys: shownAs(item).map(displayKey) }))
   let named = keyed.filter((x) => x.keys.includes(want))
   if (!named.length) named = keyed.filter((x) => x.keys.some((k) => looseKey(k) === loose))
   const byId = seen.find((item) => item.id === ref.trim() && allowed(item))
-  if (named.length > 1 || (byId && named[0] && named[0].item !== byId)) return 'ambiguous'
-  return byId ?? (named[0] && allowed(named[0].item) ? named[0].item : undefined)
+  const ambiguous = named.length > 1 || (byId && named[0] && named[0].item !== byId)
+  if (ambiguous !== true) return byId ?? (named[0] && allowed(named[0].item) ? named[0].item : undefined)
+  if (matches) {
+    for (const { item } of named) { if (allowed(item)) { matches.add(item.id) } }
+    if (byId) { matches.add(byId.id) }
+  }
+  return 'ambiguous'
 }
 
 // The folder an agent named, among `allowedIds`, by id or by its display path (read through `pathIds`, what the agent
 // may read). A folder the agent only reads is never swapped for an allowed lookalike. A path docs_list showed, copied
 // back, therefore names its own folder or none.
-export const resolveDocFolder = (ref: string, allowedIds: Set<string>, folders: DocFolder[], pathIds: Set<string> = allowedIds): DocFolder | 'ambiguous' | undefined =>
-  resolveShown(ref, folders.filter((f) => allowedIds.has(f.id) || pathIds.has(f.id)), (f) => [folderDisplayPath(folders, f.id, pathIds)], (f) => allowedIds.has(f.id))
+export const resolveDocFolder = (ref: string, allowedIds: Set<string>, folders: DocFolder[], pathIds: Set<string> = allowedIds, matches?: Set<string>): DocFolder | 'ambiguous' | undefined =>
+  resolveShown(ref, folders.filter((f) => allowedIds.has(f.id) || pathIds.has(f.id)), (f) => [folderDisplayPath(folders, f.id, pathIds)], (f) => allowedIds.has(f.id), matches)
 
 // The document an agent named by id, by its display path or by its shown name alone. `docs` holds only what the agent
 // may read, trashed ones left out, so nothing here can tell that another one exists.

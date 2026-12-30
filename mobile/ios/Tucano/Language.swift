@@ -26,10 +26,13 @@ final class Spoken: Observable, Sendable {
         return voice.withLockUnchecked { $0.words } ?? .main
     }
     var isEnglish: Bool { language.map { $0 == .en } ?? (Bundle.main.preferredLocalizations.first?.hasPrefix("en") == true) }
-    /// For the words SwiftUI looks up by itself.
-    var locale: Locale {
-        guard let language, Locale.current.language.languageCode?.identifier != language.rawValue else { return .current }
-        return Locale(identifier: language == .pt ? "pt_BR" : "en_US")
+    /// For the dates, the numbers and the lists (`said`), and for the words SwiftUI looks up by itself.
+    var locale: Locale { language?.locale(on: .current) ?? .current }
+    /// For the names of the days.
+    var calendar: Calendar {
+        var calendar = Calendar.current
+        calendar.locale = locale
+        return calendar
     }
 
     private func speak(_ language: AppLanguage?, _ server: UUID?) {
@@ -58,5 +61,29 @@ final class Spoken: Observable, Sendable {
 
 extension String {
     /// The app's words, in the language it speaks: what `String(localized:)` finds anywhere in the app.
-    init(localized key: String.LocalizationValue) { self.init(localized: key, bundle: Spoken.shared.words) }
+    init(localized key: String.LocalizationValue) { self.init(localized: key, bundle: Spoken.shared.words, locale: Spoken.shared.locale) }
+}
+
+// What isn't text, in the language the app speaks. `.formatted()` alone follows the phone's, which may be another one:
+// test/mobile-spoken-language.test.ts refuses it on a screen.
+extension Date {
+    func said(_ style: FormatStyle = FormatStyle()) -> String { formatted(style.locale(Spoken.shared.locale)) }
+}
+
+extension Double {
+    func said(_ style: FloatingPointFormatStyle<Double> = .number) -> String { formatted(style.locale(Spoken.shared.locale)) }
+}
+
+extension Int {
+    func said() -> String { formatted(.number.locale(Spoken.shared.locale)) }
+}
+
+extension Int64 {
+    /// A size in bytes: "1,2 MB".
+    var saidAsFile: String { formatted(.byteCount(style: .file).locale(Spoken.shared.locale)) }
+}
+
+extension [String] {
+    /// "Ana, Bia e Caio".
+    func said() -> String { formatted(.list(type: .and).locale(Spoken.shared.locale)) }
 }

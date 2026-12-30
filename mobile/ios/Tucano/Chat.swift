@@ -31,6 +31,7 @@ struct ChatScreen: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .lineNotice(at: .top) // the latest message is over the field, at the bottom
         .background(Theme.bg)
         .safeAreaInset(edge: .bottom) {
             VStack(spacing: 0) {
@@ -39,6 +40,9 @@ struct ChatScreen: View {
                         .font(.subheadline.bold()).padding(8).background(Theme.panel, in: Capsule())
                 }
                 if let c = store.conversation(conversationId), !c.isChannel, let a = store.agent(c.name), a.shownInTest { AgentInTestOver(agent: a) }
+                if here, store.conversation(conversationId)?.wikiCapture == true {
+                    Text("A IA lê as mensagens deste canal para propor mudanças na wiki.").font(.footnote).foregroundStyle(.secondary).padding(.horizontal).padding(.vertical, 6)
+                }
                 if here {
                     ChatProposal(conversationId: conversationId, thread: threadRootId)
                     PausedOver(conversationId: conversationId, thread: threadRootId)
@@ -67,6 +71,13 @@ struct ChatScreen: View {
                         Button("Resumo da conversa", systemImage: "text.alignleft") { summary = true }
                     } label: { Image(systemName: "ellipsis") }
                     .accessibilityLabel("Mais opções")
+                }
+            }
+            if let threadRootId, here, let root = store.messageById(threadRootId), all.count > 1 || root.threadArchivedAt != nil, store.serves("archiveThread") {
+                ToolbarItem(placement: .primaryAction) {
+                    Button(root.threadArchivedAt == nil ? "Arquivar thread" : "Desarquivar thread", systemImage: root.threadArchivedAt == nil ? "archivebox" : "arrow.up.bin") {
+                        Task { await store.archiveThread(root, archived: root.threadArchivedAt == nil) }
+                    }
                 }
             }
             if let threadRootId, here, !store.hidesSummary(threadRootId) {
@@ -538,6 +549,15 @@ struct MessageRow: View, Equatable {
     var body: some View {
         Group {
             switch message.author {
+            case _ where !inThread && message.threadArchivedAt != nil:
+                Button(action: openThread) {
+                    HStack {
+                        Label("Thread arquivada", systemImage: "archivebox").foregroundStyle(Theme.actionText)
+                        let about = text.isEmpty ? (store.artifacts(of: message.id).first?.name ?? String(localized: "Arquivo")) : text
+                        Text(about).foregroundStyle(Theme.text2).lines(1, large: 2)
+                        Spacer()
+                    }.font(.subheadline).frame(minHeight: 44)
+                }
             case _ where store.isMine(message.author): mine
             case .person(let id): someone(id)
             case .me: mine
@@ -549,6 +569,14 @@ struct MessageRow: View, Equatable {
             let saved = store.favorites.contains(.init(chat: message.conversationId, id: message.id))
             Button(saved ? "Remover dos favoritos" : "Salvar nos favoritos", systemImage: saved ? "bookmark.fill" : "bookmark") {
                 store.toggleFavorite(message.conversationId, message.id)
+            }
+            if !inThread, message.threadId == nil, message.threadArchivedAt == nil,
+               store.conversation(message.conversationId)?.isChannel == false,
+               store.serves("archiveThread"), store.replies(to: message.id) > 0 {
+                Button("Abrir a thread", systemImage: "bubble.left.and.bubble.right", action: openThread)
+                Button("Arquivar thread", systemImage: "archivebox") {
+                    Task { await store.archiveThread(message, archived: true) }
+                }
             }
             if !text.isEmpty {
                 Button("Ouvir mensagem", systemImage: "speaker.wave.2") { ReplyReader.shared.read(text) }
@@ -701,7 +729,7 @@ struct MessageRow: View, Equatable {
         return store.routines.first { $0.id == id }
     }
 
-    // Threads are a channel's thing: in a direct conversation the replies are already in line.
+    // Direct conversations show open replies in line.
     private var inChannel: Bool { store.conversation(message.conversationId)?.isChannel == true }
 
     @ViewBuilder private var threadChip: some View {
@@ -1044,7 +1072,14 @@ private struct SendFiles: View {
 
     private var on: Bool { draft.leave != nil && draft.leave == offer.leave }
     private var hint: String {
-        offer.takesTurns
+        if offer.zip {
+            let zip = String(localized: "Só com esta mensagem, o serviço de IA recebe os nomes, os tamanhos e o conteúdo em texto dos arquivos legíveis do ZIP. O ZIP fica fora do computador do agente.")
+            let others = offer.any
+                ? String(localized: "Os demais anexos vão para o computador do agente. O serviço de IA também recebe as imagens, os PDFs e o que o agente ler nesses arquivos.")
+                : String(localized: "O serviço de IA também recebe as imagens e os PDFs anexados.")
+            return zip + " " + others
+        }
+        return offer.takesTurns
             ? String(localized: "Vão para o computador dos agentes só com esta mensagem. Enquanto um usa, o outro responde sem rodar código. O serviço de IA recebe as imagens, os PDFs e o que eles lerem nos outros arquivos.")
             : offer.any
             ? String(localized: "Vão para o computador do agente só com esta mensagem. O serviço de IA recebe as imagens, os PDFs e o que o agente ler nos outros arquivos.")
@@ -1053,11 +1088,15 @@ private struct SendFiles: View {
 
     var body: some View {
         Group {
-            switch offer.over {
-            case .count: Text("Até \(FileOffer.count) imagens e PDFs por mensagem vão para o agente.").font(.caption)
-            case .size: Text("Cada imagem ou PDF enviado ao agente pode ter até \(FileOffer.sizeMB) MB.").font(.caption)
-            case .total: Text("As imagens e os PDFs enviados ao agente somam no máximo \(FileOffer.totalMB) MB.").font(.caption)
-            case nil: option
+            if offer.zip && offer.over != nil {
+                Text("Com ZIP, envie até \(FileOffer.count) arquivos de no máximo \(FileOffer.sizeMB) MB cada e \(FileOffer.totalMB) MB no total.").font(.caption)
+            } else {
+                switch offer.over {
+                case .count: Text("Até \(FileOffer.count) imagens e PDFs por mensagem vão para o agente.").font(.caption)
+                case .size: Text("Cada imagem ou PDF enviado ao agente pode ter até \(FileOffer.sizeMB) MB.").font(.caption)
+                case .total: Text("As imagens e os PDFs enviados ao agente somam no máximo \(FileOffer.totalMB) MB.").font(.caption)
+                case nil: option
+                }
             }
         }
         .foregroundStyle(Theme.text2)
@@ -1067,8 +1106,9 @@ private struct SendFiles: View {
     }
 
     private var title: Text {
-        let names = offer.agents.map(\.name).formatted(.list(type: .and))
+        let names = offer.agents.map(\.name).said()
         if offer.takesTurns { return Text("Enviar os arquivos para \(names). Só um por vez roda código") }
+        if offer.zip && !offer.any { return Text("Enviar imagens, PDFs e o conteúdo dos ZIPs para \(names)") }
         return Text(offer.any ? "Enviar os arquivos para \(names)" : "Enviar imagens e PDFs para \(names)")
     }
 
@@ -1078,7 +1118,7 @@ private struct SendFiles: View {
                 Image(systemName: on ? "checkmark.circle.fill" : "circle").symbol(20).foregroundStyle(on ? Theme.accent : Theme.text3)
                 VStack(alignment: .leading, spacing: 2) {
                     title.font(.subheadline.weight(.medium)).foregroundStyle(Theme.text)
-                    if on { Text(hint).font(.caption) }
+                    if on || offer.zip { Text(hint).font(.caption) }
                 }
                 Spacer(minLength: 0)
             }

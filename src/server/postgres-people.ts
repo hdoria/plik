@@ -103,7 +103,7 @@ export function servePeople(
     for (const notice of effects.notices) if (notice.type === 'person-removed') pages.closePerson(notice.id, { leaving, stopped: effects.stopped })
     void subscriptions?.follow(effects.accounts)
     void pages.peopleChanged()
-    for (const id of effects.changedChannels ?? []) {
+    for (const id of [...(effects.changedChannels ?? []), ...(effects.stopped?.wikiChannels ?? [])]) {
       // The removal already committed. A failed refresh is recovered by the next opening.
       void pages.chat.refreshChannel(id, effects.keeperMessages?.[id]).catch(() => {})
     }

@@ -1298,7 +1298,8 @@ function CardPanel({ c, ctx, onNav, onClose, onAgain }: { c: BoardCard; ctx: Ctx
         {(steps.length > 0 || c.state === 'parts') && showSteps && (
           <>
             <div className="bd-sec">{L('ui.board.steps')}</div>
-            {briefIds.length > 0 ? <StepsLoading failed={whole.failed} retry={whole.retry} /> : <ul className="bd-tl">
+            <StepsLoading failed={whole.failed} here={briefIds.length === 0} retry={whole.retry} />
+            {briefIds.length === 0 && <ul className="bd-tl">
               {steps.map((s, i) => {
                 const key = `${s.replyId}:${s.id ?? i}`
                 const more = [s.input, s.output && `→ ${s.output}`, s.detail, s.error].filter(Boolean).join('\n')

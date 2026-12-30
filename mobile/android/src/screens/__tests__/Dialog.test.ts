@@ -48,6 +48,7 @@ const IGNORED =
 let now = 0;
 let said: string[] = [];
 let message = "";
+let visible = true;
 const question = (): Piece[] =>
   onScreen(
     createElement(Confirm, {
@@ -56,6 +57,7 @@ const question = (): Piece[] =>
       onConfirm: () => said.push("yes"),
       onDismiss: () => said.push("closed"),
       title: "Sure?",
+      visible,
     })
   );
 const scrolls = (piece: Piece): boolean =>
@@ -87,6 +89,7 @@ beforeEach(() => {
   vi.spyOn(performance, "now").mockImplementation(() => now);
   said = [];
   message = "long ".repeat(100);
+  visible = true;
 });
 afterEach(() => {
   followsFinger.onTouchEnd();
@@ -198,4 +201,55 @@ test("a question that asks something else now is not answered by a tap meant for
   now += 450;
   press("Delete");
   expect(said).toStrictEqual(["closed", "yes"]);
+});
+
+describe("once it said that a tap did nothing", () => {
+  const down = (pageY: number): void => {
+    followsFinger.onTouchStartCapture({
+      nativeEvent: { pageY, timestamp: now },
+    });
+  };
+  beforeEach(() => {
+    question();
+    now += 150;
+    press("Delete");
+    ignored()[0]
+      ?.within.find((piece) => piece.props.onLayout)
+      ?.props.onLayout?.({
+        nativeEvent: { layout: { height: 60, width: 400, x: 0, y: 50 } },
+      });
+    now += 1000;
+    expect([said, ignored().length]).toStrictEqual([[], 1]);
+  });
+
+  test.each([
+    ["Delete", ["closed", "yes"]],
+    ["Cancelar", ["closed"]],
+  ])(
+    "a tap on %s right after closing that is heard, and the second one of a double tap on its × is not",
+    (name, does) => {
+      down(72);
+      question()
+        .find((piece) => piece.props.accessibilityLabel === "Fechar")
+        ?.props.onPress?.();
+      followsFinger.onTouchEnd();
+      expect(ignored()).toHaveLength(0);
+      now += 100;
+      down(72);
+      press("");
+      followsFinger.onTouchEnd();
+      expect([said, ignored().length]).toStrictEqual([[], 1]);
+      now += 100;
+      down(440);
+      press(name);
+      expect(said).toStrictEqual(does);
+    }
+  );
+
+  test("it says nothing of that when it comes back after it was put away", () => {
+    visible = false;
+    question();
+    visible = true;
+    expect(ignored()).toHaveLength(0);
+  });
 });

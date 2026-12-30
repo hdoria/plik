@@ -16,7 +16,7 @@ import ExcelJS from 'exceljs'
 import pg from 'pg'
 import { chromium, type Browser, type Page, type Request } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { firstNavigation } from './helpers/first-navigation'
+import { firstNavigation, reloadToPrepare } from './helpers/first-navigation'
 import { makeAgent } from './helpers/make-agent'
 import { pageErrors } from './helpers/page-errors'
 import { cleanProof, connection, discardRevocations, ensureRoot, ensureServer, freePort, proofInstallation, type ProofInstallation } from './helpers/postgres-proof'
@@ -190,7 +190,7 @@ describe.skipIf(!ready)('the board on PostgreSQL in the browser', () => {
     ])
 
     // Gone for good: after a reload the board has no to-do, and the server keeps none.
-    await page.reload()
+    await reloadToPrepare(page)
     await page.locator('.sidebar').waitFor()
     await openBoard()
     expect(await page.locator('.bd-card.task').count()).toBe(0)
@@ -214,7 +214,7 @@ describe.skipIf(!ready)('the board on PostgreSQL in the browser', () => {
     await page.waitForTimeout(1000)
     expect((await admin.query("SELECT 1 FROM messages WHERE text LIKE 'Resposta simulada%'")).rows).toEqual([])
     expect((await admin.query("SELECT 1 FROM messages WHERE author_kind = 'agent'")).rows).toEqual([])
-    await page.reload()
+    await reloadToPrepare(page)
     await page.locator(FIELD).waitFor()
     await page.getByText(TITLE, { exact: true }).waitFor()
     expect(await page.locator('.reply-rows .msg').count()).toBe(0)
@@ -239,13 +239,13 @@ describe.skipIf(!ready)('the board on PostgreSQL in the browser', () => {
     const secondPart = 'O segundo prazo é em abril.'
     await page.getByText(first, { exact: true }).waitFor()
     await resume.waitFor()
-    await page.reload()
+    await reloadToPrepare(page)
     await page.getByText('A resposta de Lia ficou incompleta.').waitFor()
     await shot('dm-incomplete-1280')
     await resume.click()
     await dialog.getByRole('button', { name: 'Continuar' }).click()
     await page.getByText(secondPart, { exact: true }).waitFor()
-    await page.reload()
+    await reloadToPrepare(page)
     for (const text of [TITLE, first, secondPart]) await page.getByText(text, { exact: true }).waitFor()
     expect(await retry.or(resume).count()).toBe(0)
     expect((await admin.query('SELECT author_kind, text FROM messages WHERE conversation_id = $1 ORDER BY seq', [message.conversation_id])).rows)
@@ -293,7 +293,7 @@ async function checkPersonalRoutine(page: Page, admin: pg.Pool, owner: string, a
   const times: [string, string] = new Date().getUTCHours() < 12 ? ['15:30', '16:30'] : ['09:30', '10:30']
   const list = page.getByRole('radio', { name: 'Lista', exact: true })
   const reloadList = async (): Promise<void> => {
-    await page.reload()
+    await reloadToPrepare(page)
     await list.click()
   }
   const form = page.locator('.routine-form')
@@ -376,11 +376,20 @@ async function checkPersonalRoutine(page: Page, admin: pg.Pool, owner: string, a
 async function privateChat(page: Page): Promise<void> {
   await page.locator('.sidebar .rail__item', { hasText: 'Conhecimento' }).click()
   const note = page.locator('.read-add input')
-  await note.fill('nota pessoal fictícia')
+  await page.getByText(/até 3 notas antigas/u).first().waitFor()
+  await note.fill('nota pessoal fictícia da campanha')
   await note.press('Enter')
   await page.locator('.read-line', { hasText: 'nota pessoal fictícia' }).waitFor()
-  await page.reload()
+  await reloadToPrepare(page)
   await page.locator('.read-line', { hasText: 'nota pessoal fictícia' }).waitFor()
+  // The two newest notes fill the normal budget. Only the question about the campaign should recover the first.
+  const saveRecent = async (label: string) => {
+    await note.fill(label.padEnd(3999, '.'))
+    await note.press('Enter')
+    await page.locator('.read-line', { hasText: label }).waitFor()
+  }
+  await saveRecent('Referência A')
+  await saveRecent('Referência B')
   await page.locator('[data-tab=documents]').click()
   await page.locator('.dc-folder').first().click()
   const data = Buffer.from('documento fictício em pasta pessoal')
@@ -400,7 +409,7 @@ async function privateChat(page: Page): Promise<void> {
   book.addWorksheet('Prazos').addRows([['Mês'], ['Abril fictício']])
   await picker.setInputFiles({ name: 'prazos.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: Buffer.from(await book.xlsx.writeBuffer()) })
   await page.locator('.dc-row', { hasText: 'prazos.xlsx' }).first().waitFor()
-  await page.reload()
+  await reloadToPrepare(page)
   await file.waitFor()
   await checkVersions(page)
   await checkDocumentQuestion(page)
@@ -427,11 +436,11 @@ async function privateChat(page: Page): Promise<void> {
   await page.getByRole('button', { name: 'Salvar resumo' }).click()
   await page.getByRole('button', { name: 'Salvar resumo' }).waitFor({ state: 'detached' })
   await toggle.click()
-  await page.locator(FIELD).fill('Pergunte o mês')
+  await page.locator(FIELD).fill('Pergunte o mês da campanha')
   await page.locator(FIELD).press('Enter')
   const question = page.locator('[data-question]', { hasText: 'Qual mês?' })
   await question.waitFor()
-  await page.reload()
+  await reloadToPrepare(page)
   await question.getByRole('button', { name: 'Abril' }).click()
   await question.waitFor({ state: 'detached' })
   await page.getByText('Resposta simulada para: Abril', { exact: true }).waitFor()
@@ -445,7 +454,7 @@ async function privateChat(page: Page): Promise<void> {
   const saved = page.waitForResponse(r => r.url().includes('/rpc') && r.request().postData()?.includes('answerDecision') === true)
   await card.locator('textarea').press('Enter')
   await saved
-  await page.reload()
+  await reloadToPrepare(page)
   await page.locator('.sidebar .rail__item', { hasText: /Pra você|Aprovações/ }).click()
   await page.locator('.ask--answer').getByText('Web', { exact: true }).waitFor()
   await page.getByRole('button', { name: 'Ver na conversa' }).click()
@@ -484,7 +493,7 @@ async function checkVersions(page: Page): Promise<void> {
   await versions.getByRole('button', { name: 'Voltar para esta' }).click()
   await page.locator('.modal').getByRole('button', { name: 'Voltar para esta' }).click()
   await versions.getByText('Versão 3 · atual').waitFor()
-  await page.reload()
+  await reloadToPrepare(page)
   await page.locator('.dc-paper', { hasText: 'documento fictício em pasta pessoal' }).waitFor()
 }
 
@@ -549,7 +558,7 @@ async function checkTeamWiki(page: Page): Promise<void> {
   await editor.fill('Novo prazo em junho')
   await save.click()
   await article.getByText('Novo prazo em junho', { exact: true }).waitFor()
-  await page.reload()
+  await reloadToPrepare(page)
   await article.getByRole('button', { name: 'Histórico', exact: true }).click()
   await article.locator('.wk-history button').first().click()
   await article.getByText('Prazo original em maio', { exact: true }).waitFor()
@@ -576,7 +585,7 @@ async function checkProposedEdit(page: Page): Promise<void> {
   await ask.last().click()
   const proposal = page.locator('.wiki-change--pending', { hasText: 'A reunião ficou para quinta-feira.' })
   await proposal.waitFor()
-  await page.reload()
+  await reloadToPrepare(page)
   await proposal.getByRole('button', { name: 'Aprovar', exact: true }).click()
   await proposal.waitFor({ state: 'detached' })
   await page.locator('.wk-search-btn').click()

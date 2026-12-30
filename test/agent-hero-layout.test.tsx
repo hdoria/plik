@@ -1,14 +1,18 @@
-// What to do with an agent, at the top of its page, needs a browser: where the buttons go is the stylesheets' alone.
-// Without room beside the name, one of them went alone to the line below.
+// The top of an agent's page needs a browser: where its buttons go is the stylesheets' alone. Without room beside the
+// name, one of those that say what to do with it went alone to the line below. On a phone, the way back to the
+// conversation with a long name took two lines, out of its button above and below.
 import { existsSync, readFileSync } from "node:fs";
 
 import { chromium } from "playwright";
 import type { Browser } from "playwright";
+import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
 import { AgentHero } from "../src/renderer/src/components/AgentHero";
+import { L, LANGS, setLang } from "../src/shared/lang";
 import type { Agent } from "../src/shared/types";
+import { closeBrowser } from "./helpers/close-browser";
 
 const css = ["styles", "desktop", "rail", "leve", "completo"]
   .map((name) =>
@@ -31,8 +35,12 @@ const launch = async (): Promise<Browser | undefined> => {
 const browser = await launch();
 vi.setConfig({ hookTimeout: 30_000, testTimeout: 30_000 });
 
+afterEach(() => {
+  setLang("en");
+});
+
 afterAll(async () => {
-  await browser?.close();
+  await closeBrowser(browser);
 });
 
 const nothing = (): void => {
@@ -165,3 +173,292 @@ describe.skipIf(!browser)("the buttons beside an agent's face", () => {
     expect(heights?.[0]).toBe(heights?.[1]);
   });
 });
+
+const ONE_WORD: Agent = {
+  ...LIA,
+  name: "Customersupportinthesecondhalfoftheyear",
+};
+const REASON =
+  "Someone else saved this agent meanwhile. Open it again and see what changed there before you save it.";
+// What may stand beside the way back, with the menu: how the save goes, or why there is none.
+const beside = (): Record<string, ReactNode> => ({
+  "a field to put right": (
+    <span className="save-state is-warn" role="status">
+      {L("ui.pages.notSaved")} {L("ui.pages.use2To32LowercaseLetters")}
+    </span>
+  ),
+  "a long reason": (
+    <span className="save-state is-error" role="alert">
+      {REASON}
+    </span>
+  ),
+  "a short reason": (
+    <span className="save-state is-error" role="alert">
+      {L("ui.pages.enterAName")}
+    </span>
+  ),
+  nothing: null,
+  saved: (
+    <span className="save-state is-saved" role="status">
+      ✓ {L("ui.pages.saved")}
+    </span>
+  ),
+  saving: (
+    <span className="save-state" role="status">
+      {L("ui.pages.saving")}
+    </span>
+  ),
+});
+const wayBack = (name: string): string => L("ui.pages.chatWithName", { name });
+
+interface Way {
+  // Whether some of its words don't show.
+  cut: boolean;
+  // What is wrong with it, in words.
+  faults: string[];
+  // Where the menu is, and what stands before it.
+  others: number[][];
+  wide: number;
+}
+
+// The way back to each of the agents, beside each thing, at each width: by "agent, width, beside".
+const waysBack = async (
+  screen: number,
+  agents: readonly Agent[],
+  widths: readonly number[]
+): Promise<{ named: number[]; ways: Record<string, Way> }> => {
+  const view = await browser?.newPage({
+    viewport: { height: 600, width: screen },
+  });
+  if (!view) {
+    throw new Error("no browser");
+  }
+  const cases = agents.flatMap((agent) =>
+    widths.flatMap((width) =>
+      Object.entries(beside()).map(([what, saying]) => ({
+        agent,
+        key: `${agent.name}, ${width}, ${what}`,
+        saying,
+        width,
+      }))
+    )
+  );
+  await view.setContent(`<!doctype html><html><style>${css}</style>
+    ${renderToStaticMarkup(
+      cases.map(({ agent, key, saying, width }) => (
+        <div data-case={key} key={key} style={{ width }}>
+          <AgentHero
+            agent={agent}
+            back={{ label: wayBack(agent.name), onClick: nothing }}
+            edits
+            handleError={null}
+            isNew={false}
+            look={null}
+            onLeave={nothing}
+            onMore={nothing}
+            onType={nothing}
+            saying={saying}
+          />
+        </div>
+      ))
+    )}</html>`);
+  const tops = view.locator("[data-case]");
+  const itself = await tops.evaluateAll((all: HTMLElement[]) =>
+    all.map((top) => {
+      const button = top.querySelector(".agent-hero__back");
+      const words =
+        button &&
+        document.createTreeWalker(button, NodeFilter.SHOW_TEXT).nextNode();
+      const holds = words?.parentElement;
+      if (!button || !words || !holds) {
+        throw new Error("no way back");
+      }
+      const pill = button.getBoundingClientRect();
+      const room = holds.getBoundingClientRect();
+      const range = document.createRange();
+      range.selectNodeContents(words);
+      const lines = [...range.getClientRects()];
+      const style = getComputedStyle(holds);
+      const cut = holds.scrollWidth > holds.clientWidth;
+      const side = Number(
+        getComputedStyle(button).paddingRight.replace("px", "")
+      );
+      const right = Math.max(...lines.map((line) => line.right));
+      const faults: string[] = [];
+      if (new Set(lines.map((line) => line.top)).size !== 1) {
+        faults.push("more than a line");
+      }
+      if (lines.some((l) => l.top < pill.top || l.bottom > pill.bottom)) {
+        faults.push("out of the button, above or below");
+      }
+      // What is past the end shows, unless who holds the words cuts them there.
+      const end =
+        style.overflowX === "hidden" ? Math.min(right, room.right) : right;
+      if (end > pill.right - side + 0.5) {
+        faults.push("over the end of the button");
+      }
+      if (
+        cut &&
+        (style.textOverflow !== "ellipsis" || style.display !== "block")
+      ) {
+        faults.push("cut with no …");
+      }
+      return { cut, faults, wide: pill.width };
+    })
+  );
+  const around = await tops.evaluateAll((all: HTMLElement[]) =>
+    all.map((top) => {
+      top.scrollIntoView();
+      const band = top.querySelector(".agent-hero__band");
+      const button = top.querySelector(".agent-hero__back");
+      const beyond = [
+        ...top.querySelectorAll(".save-state, .agent-hero__more"),
+      ];
+      const [next] = beyond;
+      if (!band || !button || !next) {
+        throw new Error("no menu");
+      }
+      const at = band.getBoundingClientRect();
+      const faults: string[] = [];
+      if (
+        button.getBoundingClientRect().right > next.getBoundingClientRect().left
+      ) {
+        faults.push("over what stands beside it");
+      }
+      // The ring of the keyboard is around the button.
+      for (
+        let up = button.parentElement;
+        up && up !== band;
+        up = up.parentElement
+      ) {
+        if (getComputedStyle(up).overflow !== "visible") {
+          faults.push("its ring is cut");
+        }
+      }
+      const others = beyond.map((other) => {
+        const is = other.getBoundingClientRect();
+        // Nothing of the page, as the face, is over the start of its lines.
+        for (let y = is.top + 8; y < is.bottom - 7; y += 8) {
+          if (!other.contains(document.elementFromPoint(is.left + 12, y))) {
+            faults.push(`something covers ${other.className} at ${y - at.top}`);
+          }
+        }
+        return [is.left - at.left, is.top - at.top, is.width, is.height];
+      });
+      return { faults, others };
+    })
+  );
+  const ways = cases.map(({ key }, i): [string, Way] => {
+    const { cut = false, faults = [], wide = 0 } = itself[i] ?? {};
+    const { faults: more = [], others = [] } = around[i] ?? {};
+    return [key, { cut, faults: [...faults, ...more], others, wide }];
+  });
+  // As a screen reader finds it: by all of its name.
+  const named = await Promise.all(
+    agents.map(
+      async ({ name }) =>
+        await view
+          .getByRole("button", { exact: true, name: `‹ ${wayBack(name)}` })
+          .count()
+    )
+  );
+  await view.close();
+  return { named, ways: Object.fromEntries(ways) };
+};
+
+describe.skipIf(!browser)(
+  "the way back to the conversation with an agent",
+  () => {
+    // The top of the page on a phone of 390 and on one of 320.
+    const PHONES = [358, 288];
+
+    it.each(LANGS)(
+      "stays in a line of its button on a phone, in %s",
+      async (lang) => {
+        setLang(lang);
+        const agents = [LIA, LONG, ONE_WORD];
+        const { named, ways } = await waysBack(390, agents, PHONES);
+        const each = Object.keys(beside()).length * PHONES.length;
+        expect(named).toStrictEqual(agents.map(() => each));
+        expect(Object.keys(ways)).toHaveLength(each * agents.length);
+        const faults = Object.entries(ways).flatMap(([key, way]) =>
+          way.faults.map((fault) => `${key}: ${fault}`)
+        );
+        expect(faults).toStrictEqual([]);
+        for (const width of PHONES) {
+          expect(ways[`${LIA.name}, ${width}, nothing`]).toMatchObject({
+            cut: false,
+          });
+          for (const [what, saying] of Object.entries(beside())) {
+            const short = ways[`${LIA.name}, ${width}, ${what}`];
+            const long = [LONG, ONE_WORD].map(
+              ({ name }) => ways[`${name}, ${width}, ${what}`]
+            );
+            // The menu ends the line, at its corner.
+            expect(short?.others).toHaveLength(saying === null ? 1 : 2);
+            const [left = 0, , wide = 0] = short?.others.at(-1) ?? [];
+            expect(left + wide).toBeCloseTo(width - 14);
+            // The name moves nothing, and beside the longest reason there is still a button to press.
+            expect(long.map((way) => way?.others)).toStrictEqual([
+              short?.others,
+              short?.others,
+            ]);
+            expect(
+              Math.min(...long.map((way) => way?.wide ?? 0))
+            ).toBeGreaterThan(70);
+          }
+        }
+      }
+    );
+
+    it("leaves its room to the reason when there is none", async () => {
+      const view = await browser?.newPage({
+        viewport: { height: 600, width: 320 },
+      });
+      const left = [beside()["a long reason"], null].map((saying) =>
+        renderToStaticMarkup(
+          <div style={{ width: 288 }}>
+            <AgentHero
+              agent={LIA}
+              edits
+              handleError={null}
+              isNew={false}
+              look={null}
+              onLeave={nothing}
+              onMore={nothing}
+              onType={nothing}
+              saying={saying}
+            />
+          </div>
+        )
+      );
+      await view?.setContent(
+        `<!doctype html><html><style>${css}</style><body style="margin: 0">${left.join("")}</html>`
+      );
+      const [reason, ...menus] =
+        (await view
+          ?.locator(".save-state, .agent-hero__more")
+          .evaluateAll((all) =>
+            all.map((one) => {
+              const { left: from, right } = one.getBoundingClientRect();
+              return { from, right };
+            })
+          )) ?? [];
+      await view?.close();
+      // From the edge, past the gap of the line, and the menu at its corner with a reason and with nothing.
+      expect(reason?.from).toBeCloseTo(14 + 8);
+      expect(menus.map(({ right }) => right)).toStrictEqual([274, 274]);
+    });
+
+    it.each(LANGS)("shows all of it on a computer, in %s", async (lang) => {
+      setLang(lang);
+      const { ways } = await waysBack(1280, [LONG], [780]);
+      for (const what of ["nothing", "saved", "a short reason"]) {
+        expect(ways[`${LONG.name}, 780, ${what}`]).toMatchObject({
+          cut: false,
+          faults: [],
+        });
+      }
+    });
+  }
+);

@@ -5,7 +5,7 @@ import { createContext, useContext, useSyncExternalStore } from 'react'
 import { delay } from '../core/L'
 import { Link } from '../core/Link'
 import { comesBack, contentOf, conversationOf, filesWithout, foundWithout, revives, withoutManaging } from '../core/Access'
-import { History, type OlderPage } from '../core/History'
+import { History, type OlderPage, readHistory } from '../core/History'
 import { pushHandle } from '../core/Push'
 import { OneWrite } from '../core/OneWrite'
 import type { OpenFile } from '../core/OpenFile'
@@ -36,7 +36,6 @@ import {
   WikiHit,
   WikiIndex,
   WikiPage,
-  num,
   obj,
   plain,
   str,
@@ -66,6 +65,7 @@ import { Turns } from '../core/Turns'
 import { WikiDesk } from '../core/WikiDesk'
 import { WikiSourceDesk } from '../core/WikiSourceDesk'
 import { AgentAccess, type AgentsOff } from '../core/AgentAccess'
+import { type Need, countOf, needsOf } from '../core/Needs'
 import { OwnMemoryDesk } from '../core/OwnMemoryDesk'
 import { type AttachedFile, type FileLeave, type FileOffer, behind, calledBy, fileOffer, leaveParams, notSent, sameAgents } from '../core/AgentFiles'
 import type { MemoryShelf } from '../core/AgentMemories'
@@ -288,6 +288,7 @@ export class Store {
       for (const shelf of this.shelves) shelf.forget()
       for (const shelf of this.sources) shelf.forget()
       this.loaded = false
+      this.archiving.clear()
       this.history.clear()
       this.threadRoots.opened()
       this.drafts.clear()
@@ -804,9 +805,10 @@ export class Store {
           this.artifacts = this.artifacts.filter((a) => a.messageId !== m.id)
           void this.readInbox()
         }
+        const archiveChanged = this.messageById(m.id)?.threadArchivedAt !== m.threadArchivedAt
         if (this.history.changed(m)) {
           this.bump()
-          if (m.deleted) this.copying.soon()
+          if (m.deleted || archiveChanged) this.copying.soon()
         }
         break
       }
@@ -958,6 +960,7 @@ export class Store {
 
   /** …nor anything else of it: its replies and proposals, what a screen read of its memories, what was being written there and what waited to go. */
   private clearPhone(id: string): void {
+    for (const [asked, conversation] of this.archiving) if (conversation === id) this.archiving.delete(asked)
     for (const proposal of this.replyBook.forget(id)) {
       this.ownWords.delete(proposal)
       this.typedWords.delete(proposal)
@@ -1011,7 +1014,7 @@ export class Store {
   has(area: Area): boolean { return this.s.served.has(area) }
 
   /** On PostgreSQL: it lists what it answers, and says that some things changed without sending them. */
-  private get onPostgres(): boolean { return this.s.served.methods !== null }
+  get onPostgres(): boolean { return this.s.served.methods !== null }
 
   /** It says what a routine can look up. An older server lists nothing, and refuses to say. */
   get servesSources(): boolean { return this.onPostgres && this.serves('routineSources') }
@@ -1095,8 +1098,11 @@ export class Store {
     return [...(this.inbox?.documents ?? [])].sort((a, b) => a.updatedAt - b.updatedAt)
   }
 
-  /** Everything that waits on this person. */
-  get waitingCount(): number { return this.asked.length + this.waitingDocuments.length + this.proposals().length }
+  /** Everything that waits on this person, in the order it is shown. */
+  get needs(): Need[] {
+    return needsOf({ asked: this.asked, proposals: this.proposals(), documents: this.waitingDocuments, wiki: this.inbox?.wiki ?? null })
+  }
+  get waitingCount(): number { return countOf(this.needs) }
 
   /** Who is at work on what this person asked. Without the line, nobody knows. */
   get working(): AtWork[] {
@@ -1172,8 +1178,8 @@ export class Store {
 
   /** The last messages the server has of a conversation, back to `thread`. Only to look at: what comes in goes through loadOlder or a snapshot. */
   private async readLast(conversationId: string, thread: string | null): Promise<Message[]> {
-    const o = obj(await this.link.call('olderMessages', { conversationId, before: Number.MAX_SAFE_INTEGER, ...(thread !== null && { through: thread }) }))
-    return Array.isArray(o?.messages) ? Message.list(o.messages) : []
+    const page = { conversationId, before: Number.MAX_SAFE_INTEGER, asked: this.history.asking() }
+    return (await this.readPage(page, thread ?? undefined)).messages
   }
 
   private calledBy(text: string, conversationId: string): Agent[] {
@@ -1206,15 +1212,53 @@ export class Store {
     const over = (): 'stale' | 'lost' => (this.closed || this.phase === 'signedOut' || this.history.gone(conversationId) ? 'lost' : 'stale')
     try {
       const page = await this.readPage(asked, through)
-      if (!this.history.counts(asked)) return over()
+      if (!this.historyCurrent(asked)) return over()
       this.history.join(asked, page.messages, page.since)
       this.bumpRevision()
       return page.messages.length > 0 ? 'came' : 'none'
     } catch (e) {
       if (isCancel(e)) throw e
-      if (!this.history.counts(asked)) return over()
+      if (!this.historyCurrent(asked)) return over()
       this.problem = t('Não consegui trazer as mensagens anteriores.')
       return 'lost'
+    }
+  }
+
+  // An ordinary reload can replace a page of history while the action is still ours.
+  // Losing access, even briefly, withdraws it in clearPhone.
+  private readonly archiving = new Map<number, string>()
+
+  /** A lost answer is settled by the thread, never by repeating the change. */
+  async archiveThread(root: Message, archived: boolean): Promise<void> {
+    const { id: rootId, conversationId } = root
+    const here = () => !this.closed && this.phase !== 'signedOut' && this.conversation(conversationId) !== null
+    if (!here() || !this.serves('archiveThread') || this.messageById(rootId)?.conversationId !== conversationId) return
+    const asked = this.history.asking()
+    this.archiving.set(asked, conversationId)
+    const current = () => here() && this.archiving.has(asked)
+    try {
+      await this.request('archiveThread', { rootId, archived })
+    } catch (e) {
+      if (!current()) return
+      if (e instanceof Refusal && refused(e)) {
+        this.problem = e.why
+        return
+      }
+      const reading = this.history.asking()
+      const messages = await this.readThread(conversationId, rootId, reading).catch(() => null)
+      if (!current()) return
+      if (!this.history.counts({ conversationId, asked: reading })) {
+        // A newer opening has precedence over the page we just read.
+        const latest = this.messageById(rootId)
+        if (latest?.conversationId === conversationId && (latest.threadArchivedAt != null) === archived) return
+      } else if (messages?.some(m => m.id === rootId && m.conversationId === conversationId)) {
+        this.history.joinThread(conversationId, rootId, reading, messages)
+        this.bumpRevision()
+        if ((this.messageById(rootId)?.threadArchivedAt != null) === archived) return
+      }
+      this.problem = t('Não deu para confirmar a alteração na thread.')
+    } finally {
+      this.archiving.delete(asked)
     }
   }
 
@@ -1230,11 +1274,10 @@ export class Store {
   async lookForThread(conversationId: string, rootId: string): Promise<ThreadStanding> {
     const look = this.threadRoots.look(rootId, async () => {
       const asked = this.history.asking()
-      const counts = (): boolean => this.history.counts({ conversationId, asked })
+      const counts = (): boolean => this.historyCurrent({ conversationId, asked })
       try {
-        const thread = await this.link.call('threadMessages', { rootId })
-        if (!Array.isArray(thread)) throw new Error('Invalid thread')
-        if (counts()) return this.history.joinThread(conversationId, rootId, asked, Message.list(thread)) ? 'here' : 'gone'
+        const thread = await this.readThread(conversationId, rootId, asked)
+        if (counts()) return this.history.joinThread(conversationId, rootId, asked, thread) ? 'here' : 'gone'
       } catch (e) {
         if (counts()) throw e
       }
@@ -1246,10 +1289,21 @@ export class Store {
     return this.threadStanding(conversationId, rootId)
   }
 
-  private async readPage(page: OlderPage, through = page.through): Promise<{ messages: Message[]; since: number | null }> {
-    const o = obj(await this.link.call('olderMessages', { conversationId: page.conversationId, before: page.before, ...(through ? { through } : {}) }))
-    if (!Array.isArray(o?.messages)) throw new Error('Invalid history')
-    return { messages: Message.list(o.messages), since: num(o.since) ?? null }
+  private historyCurrent(page: Pick<OlderPage, 'conversationId' | 'asked'>): boolean {
+    return !this.closed && this.phase !== 'signedOut' && !this.history.gone(page.conversationId) && this.history.counts(page)
+  }
+
+  private readPage(page: OlderPage, through = page.through): Promise<{ messages: Message[]; since: number | null }> {
+    const params = { conversationId: page.conversationId, before: page.before, ...(through ? { through } : {}) }
+    return readHistory(page, this.s.served.historyPages, () => this.historyCurrent(page),
+      (cursor) => this.link.call('olderMessages', { ...params, ...cursor }))
+  }
+
+  private async readThread(conversationId: string, rootId: string, asked: number): Promise<Message[]> {
+    const page = { conversationId, rootId, asked }
+    const thread = await readHistory(page, this.s.served.historyPages, () => this.historyCurrent(page),
+      (cursor) => this.link.call('threadMessages', { rootId, ...cursor }))
+    return thread.messages
   }
 
   private renewals = 0
@@ -1883,8 +1937,23 @@ export class Store {
 
   // the wiki's pending changes
   wikiChanges(state = 'pending'): Promise<WikiChange[]> { return this.request('wikiChanges', { state }, WikiChange.list) }
+  /** The ones nobody decided yet, those in conflict too. */
+  async waitingWikiChanges(): Promise<WikiChange[]> { return WikiChange.waiting(...(await Promise.all([this.wikiChanges(), this.wikiChanges('conflict')]))) }
+  /** null: it is gone. */
+  async wikiChange(id: string): Promise<WikiChange | null> {
+    const json = await this.request('wikiChange', { id })
+    try {
+      return json === null ? null : WikiChange.decode(json)
+    } catch {
+      throw new Refusal(t('Resposta inesperada do servidor.'), false, 'failed')
+    }
+  }
   applyWikiChange(id: string): Promise<WikiChange> { return this.request('wikiApplyChange', { id }, WikiChange) }
-  async refuseWikiChange(id: string): Promise<void> { await this.request('wikiRefuseChange', { id }) }
+  /** What it is then, since the server says nothing when somebody had decided it first. null: it is gone. */
+  async refuseWikiChange(id: string): Promise<WikiChange | null> {
+    await this.request('wikiRefuseChange', { id })
+    return this.wikiChange(id)
+  }
   saveWikiPage(title: string, body: string, kind: string | null, expectedHash: string | null): Promise<WikiPage> {
     const p: Record<string, JSON> = { title, body }
     if (kind) p.kind = kind

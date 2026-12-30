@@ -33,6 +33,7 @@ import { placeName, placeOn } from '../core/ReadingPlaces';
 import { Returning, newTakesToEnd, rowsBackTo } from '../core/ReturnPlace';
 import type { ThreadStanding } from '../core/ThreadRoots';
 import { Help } from '../app/Help';
+import { LineNotice } from '../app/LineNotice';
 import { Route, useNav, useTabShown } from '../app/Nav';
 import { Refusal, useStore, type Store } from '../app/Store';
 import { AgentFace, GroupFace, PersonFace, inline, useOpenUrl } from '../ui/Components';
@@ -305,6 +306,16 @@ export function ChatScreen({ conversationId, threadRootId }: { conversationId: s
             {threadRootId == null && conversation != null ? (
               <MoreMenu openGallery={() => showGallery(true)} openFavorites={() => showFavorites(true)} c={conversation} agent={dmAgent} openChannel={() => setChannelSettings(true)} openSummary={() => setSummary(true)} />
             ) : null}
+            {threadRoot != null && (all.length > 1 || threadRoot.threadArchivedAt != null) && store.serves('archiveThread') ? (
+              <Pressable
+                onPress={() => store.launch(() => store.archiveThread(threadRoot, threadRoot.threadArchivedAt == null))}
+                accessibilityRole="button"
+                accessibilityLabel={threadRoot.threadArchivedAt == null ? t('Arquivar thread') : t('Desarquivar thread')}
+                style={{ minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' }}
+              >
+                {threadRoot.threadArchivedAt == null ? <Icon name={Icons.Archive} size={22} color={T.actionText} /> : <Text style={[body(13), { color: T.actionText }]}>{t('Desarquivar')}</Text>}
+              </Pressable>
+            ) : null}
             {threadRoot != null && !store.hidesSummary(threadRoot.id) ? (
               <Pressable
                 onPress={() => setSummary(true)}
@@ -319,6 +330,7 @@ export function ChatScreen({ conversationId, threadRootId }: { conversationId: s
           </>
         }
       />
+      <LineNotice />
       <View style={{ flex: 1, alignSelf: 'stretch' }}>
         {here || threadRootId == null ? (
           <MessageList key={`${conversationId}|${threadRootId ?? ''}`} conversationId={conversationId} threadRootId={threadRootId} all={all} />
@@ -330,6 +342,7 @@ export function ChatScreen({ conversationId, threadRootId }: { conversationId: s
         <Text style={[body(15,'semibold'),{color:T.actionText}]}>{t('Parar leitura')}</Text>
       </Pressable>}
       {dmAgent != null && shownInTest(dmAgent) ? <AgentInTestOver agent={dmAgent} /> : null}
+      {here && conversation?.wikiCapture && <Text style={[body(13), { color: T.text2, paddingHorizontal: 16, paddingVertical: 6 }]}>{t('A IA lê as mensagens deste canal para propor mudanças na wiki.')}</Text>}
       {here ? (
         <>
           <ChatProposal conversationId={conversationId} threadRootId={threadRootId} />
@@ -819,8 +832,23 @@ export function Hello({ agent, conversationId }: { agent: Agent; conversationId:
   );
 }
 
+function ArchivedThread({ text, openThread }: { text: string; openThread: () => void }) {
+  const T = useTheme();
+  const { fontScale } = useWindowDimensions();
+  const larger = fontScale > 1;
+  return (
+    <Pressable onPress={openThread} accessibilityRole="button" style={{ flexDirection: larger ? 'column' : 'row', alignItems: larger ? 'stretch' : 'center', gap: 8, minHeight: 44 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+        <Icon name={Icons.Archive} size={16} color={T.text3} />
+        <Text style={[body(13), { color: T.actionText, flexShrink: 1 }]}>{t('Thread arquivada')}</Text>
+      </View>
+      <Text numberOfLines={larger ? 2 : 1} style={[body(13), { color: T.text2 }, !larger && { flex: 1 }]}>{text}</Text>
+    </Pressable>
+  );
+}
+
 /** One message: who, when, what. A long press: copy it, keep it in the wiki, report it. */
-function MessageRow({ message, grouped, tail, inThread, openThread }: { message: Message; grouped: boolean; tail: boolean; inThread: boolean; openThread: () => void }) {
+export function MessageRow({ message, grouped, tail, inThread, openThread }: { message: Message; grouped: boolean; tail: boolean; inThread: boolean; openThread: () => void }) {
   const store = useStore();
   const T = useTheme();
   const haptic = useHapticFeedback();
@@ -832,9 +860,17 @@ function MessageRow({ message, grouped, tail, inThread, openThread }: { message:
   const reportable: string | null = mine ? null : agentId != null ? (store.agent(agentId)?.name ?? t('Agente')) : personId != null ? store.name(personId) : null;
   const hasMenu = message.id.length > 0;
   const [menu, setMenu] = useState(false);
-  const [at, setAt] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [at, setAt] = useState<{ x: number; y: number } | null>(null);
+  const menuAnchor = useRef<ComponentRef<typeof View>>(null);
   const copy = t('Copiar');
 
+  if (!inThread && message.threadArchivedAt != null) {
+    const about = text || store.artifactsOf(message.id)[0]?.name || t('Arquivo');
+    return <ArchivedThread text={about} openThread={openThread} />;
+  }
+
+  const canArchiveThread = !inThread && message.threadId == null && store.conversation(message.conversationId)?.isChannel === false
+    && store.serves('archiveThread') && store.replies(message.id) > 0;
   let content: ReactNode;
   const author = message.author;
   switch (author.kind) {
@@ -867,9 +903,28 @@ function MessageRow({ message, grouped, tail, inThread, openThread }: { message:
       style={{ alignSelf: 'stretch' }}
     >
       {content}
-      <DropdownMenu expanded={menu} onDismissRequest={() => setMenu(false)} at={at} corner={16}>
+      {canArchiveThread ? (
+        <View ref={menuAnchor} collapsable={false} style={{ alignSelf: 'flex-end', marginRight: 16 }}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={t('Mais opções')}
+            onPress={() => { setAt(null); setMenu(true); }}
+            android_ripple={{ color: alpha(T.text, 0.12), borderless: true }}
+            style={{ width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' }}
+          >
+            <Icon name={Icons.MoreHoriz} size={20} color={T.text3} />
+          </Pressable>
+        </View>
+      ) : null}
+      <DropdownMenu expanded={menu} onDismissRequest={() => setMenu(false)} anchor={menuAnchor} at={at} corner={16}>
         <MenuItem title={store.isFavorite(message.conversationId, message.id) ? t('Remover dos favoritos') : t('Salvar nos favoritos')}
           icon={Icons.CollectionsBookmark} onClick={() => { setMenu(false); store.toggleFavorite(message.conversationId, message.id); }} />
+        {canArchiveThread ? (
+          <>
+            <MenuItem title={t('Abrir a thread')} icon={Icons.Forum} onClick={() => { setMenu(false); openThread(); }} />
+            <MenuItem title={t('Arquivar thread')} icon={Icons.Archive} onClick={() => { setMenu(false); store.launch(() => store.archiveThread(message, true)); }} />
+          </>
+        ) : null}
         {text.length > 0 ? (
           <>
             <MenuItem
@@ -1070,7 +1125,7 @@ function SourceChips({ text }: { text: string }) {
 function ThreadChip({ message, inThread, openThread }: { message: Message; inThread: boolean; openThread: () => void }) {
   const store = useStore();
   const T = useTheme();
-  // Threads are a channel's thing: in a direct conversation the replies are already in line.
+  // Direct conversations show open replies in line.
   const inChannel = store.conversation(message.conversationId)?.isChannel === true;
   const n = inThread || !inChannel ? 0 : store.replies(message.id);
   const last = n > 0 ? store.lastReply(message.id) : null;

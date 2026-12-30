@@ -687,7 +687,7 @@ export function AgentPage({ id, draft: proposed, fromMessage }: { id?: string; d
             <strong>{L('ui.pages.nameIsArchived', { name: savedName })}</strong> {L('ui.pages.itDoesntReplyDoesntRunRoutines')}
           </span>
           {admin && existing?.kind !== 'tuca' && (
-            <button className="btn btn--sm btn--ghost" onClick={() => void confirmDeleteAgent({ id: draft.id, name: savedName })}>
+            <button className="btn btn--sm btn--ghost" onClick={() => void confirmDeleteAgent({ handle: existing?.handle ?? draft.handle, id: draft.id, name: savedName })}>
               {L('ui.pages.deleteForGood')}
             </button>
           )}
@@ -2834,11 +2834,12 @@ function ConnectorWhose({ c }: { c: Connector }): ReactNode {
     <div className="connector-whose">
       <div className="row row--between connector-whose__head">
         <strong>{L('ui.pages.whoseAccountItIs')}</strong>
+        {/* While it saves, `pick` takes no other, and the options keep the keyboard: one that is disabled loses it. */}
         <div className="segmented segmented--quiet" role="radiogroup" {...radioKeys('moves')} aria-label={L('ui.pages.whoseAccountItIs')}>
-          <button role="radio" aria-checked={!personal} disabled={busy} className={personal ? '' : 'is-active'} onClick={() => pick('team')}>
+          <button role="radio" aria-checked={!personal} aria-disabled={busy || undefined} className={personal ? '' : 'is-active'} onClick={() => pick('team')}>
             {L('ui.pages.teams2')}
           </button>
-          <button role="radio" aria-checked={personal} disabled={busy} className={personal ? 'is-active' : ''} onClick={() => pick('person')}>
+          <button role="radio" aria-checked={personal} aria-disabled={busy || undefined} className={personal ? 'is-active' : ''} onClick={() => pick('person')}>
             {L('ui.pages.eachPersons2')}
           </button>
         </div>

@@ -35,6 +35,8 @@ import { languageOf, pageIn } from './page-language'
 import { PostgresWhatsApp } from './postgres-whatsapp'
 import { whatsappConfig } from './whatsapp-config'
 import { mailConfig } from './mail-config'
+import { memberConfig } from './cloud-config'
+import { makeCloudMember } from './cloud-member'
 import { answerVoice, isBridgePath } from './voice-bridge'
 import { voiceConfig } from './voice-config'
 import { startCalls } from './calls'
@@ -55,6 +57,7 @@ import { servePush, startPush } from './postgres-push'
 import { servePushWorker } from './push-worker'
 import { SIGN_OUT } from '../shared/sign-out'
 import { keyEndedBefore, SignOut } from './sign-out'
+import { serveWikiCapture } from './postgres-wiki-capture'
 import { serveWiki } from './postgres-wiki'
 import { serveWikiMessages } from './postgres-wiki-messages'
 import { serveWikiSources } from './postgres-wiki-sources'
@@ -106,7 +109,7 @@ import { RunnerLive } from './runner-live.ts'
 import { basePath } from '../shared/base-path'
 import { inviteLink, type PairingLink, pairingLinks } from '../shared/servers'
 import { ACCESS_SHIM, INSECURE_CONTEXT_SHIM, RELOAD_SHIM } from './web-shim'
-import { appFile, ownText, versionOf } from './app-files'
+import { appFile, ownText, pageVersion, versionOf } from './app-files'
 import { BOOT_SLOW_MS, bootScreen } from '../shared/boot-screen'
 import { invitePage, joinFields, joinRequest, noAccessPage, roleLine, signinOf, unauthorizedText } from './people'
 import { brandAt, brandIndex, loadServerBrand, productAt, serveBrand } from './brand'
@@ -218,6 +221,9 @@ function kept(name: string, make: () => string): string {
 }
 // The address people open: TUCANO_URL behind a proxy (https://ana.example.com), else where it listens.
 const site = process.env.TUCANO_URL?.replace(/\/+$/u, '') ?? ''
+const cloudSettings = memberConfig(process.env, site)
+const changeSpaceUrl = cloudSettings ? new URL('/spaces', cloudSettings.cloud).href : ''
+let cloudMember: ReturnType<typeof makeCloudMember> | undefined
 const publicUrl = site === '' ? `http://${host === '0.0.0.0' || host === '::' ? 'localhost' : host}:${port}` : site
 
 // One-time codes that sign a device in as a person (pair-codes.ts).
@@ -352,12 +358,15 @@ async function seePeople(): Promise<void> {
   if (owner) [ownerId, ownerName] = [owner.id, owner.name]
 }
 
+// Which page this server gives now: the page carries it, and each line says it.
+const pageNow = (): string | undefined => pageVersion(page, BRIDGE.version)
+
 // The desktop page, told it's in a browser: the bridge script first. In the language it is made in (inLang).
 function index(): string {
   const { icon, ownIcon } = brand.public
   return brandIndex(pageIn(readFileSync(join(page, 'index.html'), 'utf8'), lang()), brand)
     .replace('frame-src tucano:', "frame-src 'self' tucano:")
-    .replace('<title>', `<meta name="viewport" content="width=device-width, initial-scale=1" />\n    <script src="./tucano-web.js?v=${BRIDGE.version}"></script>\n    <title>`)
+    .replace('<title>', `<meta name="viewport" content="width=device-width, initial-scale=1" />\n    <script src="./tucano-web.js?v=${BRIDGE.version}" data-page="${pageNow() ?? ''}"></script>\n    <title>`)
     // What opens the page again when the network loses the rest of it, by its content, for the browser to keep: coming
     // back, it doesn't depend on the network that lost the rest.
     .replace('"./lost-app.js"', `"./lost-app.js?v=${versionOf(join(page, 'lost-app.js')) ?? ''}"`)
@@ -495,6 +504,14 @@ const earlyAnswers = new EarlyAnswers(server)
 // Signing in by email or with the company's account answers there too, and so does the worker a browser wakes for a
 // notice (push-worker.ts).
 function forAnyone(req: IncomingMessage, res: ServerResponse, url: URL, ip: string): boolean {
+  if (cloudMember && cloudSettings && (url.pathname === '/cloud/member' || url.pathname === '/cloud/enter')) {
+    if (req.headers.host !== new URL(cloudSettings.origin).host || url.search) {
+      res.writeHead(404, BASE_HEADERS).end()
+    } else {
+      cloudMember.handle(req, res, url.pathname).catch(unavailable(req, res))
+    }
+    return true
+  }
   return serveBrand(brand, req, res, url) || servePushWorker(req, res, url.pathname) || (calls?.answer(req, res) ?? false) || atSignIn({ ip, req, res, url })
 }
 
@@ -804,6 +821,33 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
     window.dispatchEvent(new Event('tucano:reloading'))
     reloader.start()
   }
+  // A page that the browser brought back from what it keeps (Back), or whose files had just come when the server moved
+  // to another version, has the code of before, and to it no line dropped. So the page carries which one it is, the server
+  // says which one it has now before its hello, and a page that is another loads again: before the app has its port, so
+  // nothing was typed here yet and what the tab keeps from before stays, and before it asks for its state.
+  // Twice at most for each version of the server's, counted in the tab, which keeps it from one load to the next: a proxy
+  // that keeps an older page, or two servers at one address, would have it loading for ever. After that it stays as it
+  // came, and works. So does one whose tab keeps no count, and one that doesn't say which it is.
+  const PAGE_TRIES = 'tucano:new-page-tries'
+  const thisPage = document.currentScript && document.currentScript.dataset.page
+  const loadNew = (serverHas) => {
+    if (given || !thisPage) return
+    try {
+      if (serverHas === thisPage) return sessionStorage.removeItem(PAGE_TRIES)
+      const tried = (sessionStorage.getItem(PAGE_TRIES) || '').split(' ')
+      if (tried.filter((version) => version === serverHas).length >= 2) return
+      const next = [...tried, serverHas].join(' ')
+      sessionStorage.setItem(PAGE_TRIES, next)
+      if (sessionStorage.getItem(PAGE_TRIES) !== next) return
+      // The call this tab was in (KEPT in src/renderer/src/call-room.ts) is for a reload to come back to. This load is
+      // not the person's: whoever left the page and came back stays out, as before.
+      const [opening] = performance.getEntriesByType('navigation')
+      if (!opening || opening.type !== 'reload') sessionStorage.removeItem('tucano.inCall')
+    } catch {
+      return
+    }
+    restart(true)
+  }
   // A line that went quiet without closing (the computer slept, the Wi-Fi changed) never says so:
   // the server beats every 25 s, and a minute without anything means it's gone. Until the first state
   // has arrived, its beats wait behind it on the same line, and a slow network can take minutes to
@@ -934,6 +978,7 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
       heard = Date.now()
       beatsSince = 0
     })
+    es.addEventListener('page', (e) => loadNew(e.data))
     es.addEventListener('hello', (e) => {
       heard = Date.now()
       if (opened && given) return restart() // a new connection after a drop: start fresh
@@ -1137,6 +1182,7 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
     openLending: desktop && desktop.openLending ? () => desktop.openLending() : undefined,
     // In the desktop app: its workspaces and servers, in this page's own workspace menu (the app's bar
     // over the page goes away while the menu draws them). An older app has none of it: the bar stays.
+    changeSpace: desktop || !${JSON.stringify(changeSpaceUrl)} ? undefined : () => window.location.assign(${JSON.stringify(changeSpaceUrl)}),
     places: desktop && desktop.places
       ? { list: () => desktop.places(), onChanged: (cb) => desktop.onPlaces(cb), go: (p) => desktop.go(p), own: (on) => desktop.own(on), os: desktop.os, face: desktop.face ? (face) => desktop.face(face) : undefined }
       : undefined
@@ -1160,6 +1206,9 @@ try {
   })
   const pool = await startPostgres(database, { dataDir, key, migrations })
   checkDatabase = () => pool.query('SELECT 1')
+  if (cloudSettings) {
+    cloudMember = makeCloudMember(pool, cloudSettings)
+  }
   // Before anyone can be taken out of a channel: no registry, no chat.
   const registry = await claimRevocations(database, key, revocations)
   // Before anyone can come in by one.
@@ -1167,8 +1216,9 @@ try {
   // Someone who joins is news to every open page: its people list says their name.
   postgresPeople = new PostgresPeople(pool, { emailCodes: mail !== undefined, notify: () => postgresChat?.peopleChanged() })
   await postgresPeople.ensureFirstChannel()
-  // The registry keeps its original identity. Only the sidebar follows a renamed brand.
-  const workspaceName = process.env['TUCANO_INSTALLATION_NAME']?.trim() || product
+  // A workspace can change its display name while keeping the registry's original identity and the product brand.
+  const labels = [process.env.TUCANO_WORKSPACE_NAME, process.env.TUCANO_INSTALLATION_NAME]
+  const workspaceName = labels.map(label => label?.trim()).find(label => label !== undefined && label !== '') ?? product
   // Agents answer through the AI providers connected in Settings, or the server's own (TUCANO_OPENAI_API_KEY); without
   // any, people talk and agents don't answer. What a stopped server left is taken back before anyone connects.
   const cli = join(dataDir, 'cli')
@@ -1217,6 +1267,7 @@ try {
   })
   desks = new PostgresDesks(pool, { installation: database.installation.id, runners })
   postgresChat = new PostgresChatPages(pool, registry, { installation: { name: workspaceName, appearance: brand.appearance }, arrived: push.arrived, roomNear: push.room, waits: push.waits, readyTeam: readyTeamFile(dataDir), agents: { service, connectors, computers, search } })
+  postgresChat.pageNow = pageNow
   serveAi(postgresChat, service)
   serveConnectors(postgresChat, connectors)
   serveWebSearch(postgresChat, search)
@@ -1282,6 +1333,10 @@ try {
   serveTeamBoards(postgresChat, pool)
   serveKnowledge(postgresChat, pool, service)
   serveWiki(postgresChat, pool)
+  const stopWiki = await serveWikiCapture(postgresChat, pool, service, push.proposed, () => {
+    // oxlint-disable-next-line no-console -- log only the operation, never the provider error or conversation
+    console.error('[wiki] automatic reading interrupted')
+  })
   serveWikiMessages(postgresChat, pool)
   serveWikiSources(postgresChat, pool, { extract: postgresChat.extractDocument, proposed: push.proposed, service })
   serveWikiChanges(postgresChat, pool)
@@ -1315,7 +1370,7 @@ try {
         console.error(`[server] stopping: closed ${cut} connection(s) that did not end by themselves`)
       }
     }, 10_000).unref()
-    void Promise.all([closed, postgresChat!.stop(), subscriptions.close(), emails?.stop(), calls?.stop()]).finally(async () => { await Promise.all([whatsapp.stop(), push.stop()]) })
+    void Promise.all([closed, stopWiki(), postgresChat!.stop(), subscriptions.close(), emails?.stop(), calls?.stop()]).finally(async () => { await Promise.all([whatsapp.stop(), push.stop()]) })
       .then(() => pool.end())
       .then(() => lock.release())
       .then(() => process.exit(0), () => process.exit(1))

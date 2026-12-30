@@ -220,7 +220,7 @@ describe('the bridge script the server sends', () => {
     const server = readFileSync(join(import.meta.dirname, '..', 'src', 'server', 'index.ts'), 'utf8')
     const start = server.indexOf('const WEB = `') + 'const WEB = `'.length
     // The template as JS reads it (its escapes, its two shims and the server's version), then the script it makes.
-    const web = new Function('INSECURE_CONTEXT_SHIM', 'ACCESS_SHIM', 'RELOAD_SHIM', 'version', 'BOOT_SLOW_MS', 'return `' + server.slice(start, server.indexOf('\n`\n', start)) + '`')(INSECURE_CONTEXT_SHIM, ACCESS_SHIM, RELOAD_SHIM, '0.0.0', 8000) as string
+    const web = new Function('INSECURE_CONTEXT_SHIM', 'ACCESS_SHIM', 'RELOAD_SHIM', 'version', 'BOOT_SLOW_MS', 'changeSpaceUrl', 'return `' + server.slice(start, server.indexOf('\n`\n', start)) + '`')(INSECURE_CONTEXT_SHIM, ACCESS_SHIM, RELOAD_SHIM, '0.0.0', 8000, '') as string
     expect(web).toContain('window.__TUCANO_ACCOUNT__ = false')
     expect(() => new Function(web)).not.toThrow()
   })
@@ -419,7 +419,7 @@ describe('the bridge script the server sends', () => {
   const updates = (desktop: unknown): { updateState: () => Promise<unknown>; onUpdate: (cb: (s: unknown) => void) => void; checkUpdates: () => void; installUpdate: () => void } => {
     const server = readFileSync(join(import.meta.dirname, '..', 'src', 'server', 'index.ts'), 'utf8')
     const start = server.indexOf('const WEB = `') + 'const WEB = `'.length
-    const web = new Function('INSECURE_CONTEXT_SHIM', 'ACCESS_SHIM', 'RELOAD_SHIM', 'version', 'BOOT_SLOW_MS', 'return `' + server.slice(start, server.indexOf('\n`\n', start)) + '`')('', '', '', '0.0.0', 8000) as string
+    const web = new Function('INSECURE_CONTEXT_SHIM', 'ACCESS_SHIM', 'RELOAD_SHIM', 'version', 'BOOT_SLOW_MS', 'changeSpaceUrl', 'return `' + server.slice(start, server.indexOf('\n`\n', start)) + '`')('', '', '', '0.0.0', 8000, '') as string
     const from = web.indexOf('    updateState:')
     const lines = web.slice(from, web.indexOf('\n', web.indexOf('    installUpdate:', from)))
     expect(from).toBeGreaterThan(0)
@@ -564,6 +564,14 @@ describe('starting the page again after a drop', () => {
   it('a sign-in in front of the server, which sends elsewhere, is an answer: the page loads to reach it', async () => {
     vi.useFakeTimers()
     const b = browser([async (init) => (init?.redirect === 'manual' ? { ok: false, status: 0, type: 'opaqueredirect' } : await down())])
+    b.reloader.start()
+    await flush()
+    expect(b.reloads()).toBe(1)
+  })
+
+  it.each([405, 501])('a proxy in front of the server that takes no HEAD (%i) is an answer: the page loads', async (status) => {
+    vi.useFakeTimers()
+    const b = browser([up(status)])
     b.reloader.start()
     await flush()
     expect(b.reloads()).toBe(1)

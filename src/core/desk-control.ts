@@ -7,6 +7,9 @@
 // acts on it.
 export type Standing =
   | { is: "held"; personId: string }
+  | { is: "reply"; replyId: string }
+  // The last reply has stopped watching. Its windows may be used again.
+  | { is: "resting" }
   // Control ended without being given back: only whoever takes it sees it.
   | { is: "hidden" }
   | { is: "shown" };
@@ -20,8 +23,16 @@ export interface Control {
 
 export type Ask =
   | { do: "clear"; turn: number }
+  | { do: "finish"; replyId: string }
   | { do: "hide" }
-  | { do: "return"; clean: boolean; personId: string; turn: number }
+  | { do: "reply"; fresh: boolean; replyId: string }
+  | {
+      do: "return";
+      clean: boolean;
+      personId: string;
+      reserved?: boolean;
+      turn: number;
+    }
   | { do: "take"; personId: string };
 
 export interface Began {
@@ -60,16 +71,33 @@ export function begin(now: Control, ask: Ask): Began | "busy" | "changed" {
   if (ask.do === "take") {
     return standing.is === "held"
       ? "busy"
-      : passes({ is: "held", personId: ask.personId }, false);
+      : passes(
+          { is: "held", personId: ask.personId },
+          false,
+          standing.is === "reply" ? { is: "resting" } : standing
+        );
   }
   if (ask.do === "return") {
     return acts(now, ask.personId, ask.turn)
-      ? passes({ is: "shown" }, ask.clean)
+      ? passes({ is: ask.reserved === true ? "resting" : "shown" }, ask.clean)
       : "changed";
   }
   if (ask.do === "clear") {
-    return standing.is === "hidden" && now.turn === ask.turn
+    return (standing.is === "hidden" || standing.is === "resting") &&
+      now.turn === ask.turn
       ? passes({ is: "shown" }, true)
+      : "changed";
+  }
+  if (ask.do === "reply") {
+    return standing.is === "held" || standing.is === "reply"
+      ? "busy"
+      : passes({ is: "reply", replyId: ask.replyId }, ask.fresh, {
+          is: "resting",
+        });
+  }
+  if (ask.do === "finish") {
+    return standing.is === "reply" && standing.replyId === ask.replyId
+      ? passes({ is: "resting" }, false, { is: "resting" })
       : "changed";
   }
   return standing.is === "held"

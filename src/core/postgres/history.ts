@@ -12,7 +12,11 @@
 // A page and a thread carry each message's attachments' details (attachment-store.ts). One attachment's file, and a
 // text attachment's text, are read the same way, for whoever reads its message now (attachmentFile, attachmentText).
 //
+// A page and a thread know how large they are before they read any text (weigh): one over what whoever asks lets
+// through lets go of its connection, waits (LargePage) and is then read from the start, access included.
+//
 // Searches don't take the local core's 'busy' pause.
+import { createHash } from 'node:crypto'
 import { inArray } from 'drizzle-orm'
 import type { Pool, PoolClient } from 'pg'
 import { seesAgent } from '../../shared/access'
@@ -26,7 +30,7 @@ import { withReactions } from './reaction-store'
 import { attachedText } from './attachments'
 import type { AttachmentKind } from './attachments'
 import { visibleAt } from '../message-routing'
-import { historyLimit, KIND_COLUMNS, threadSummaryColumn, sees, toConversation, toMessage, type ConversationRow, type MessageRow } from './opening'
+import { historyLimit, KIND_COLUMNS, threadSummaryBytes, threadSummaryColumn, sees, toConversation, toMessage, type ConversationRow, type MessageRow } from './opening'
 import { drizzleOn } from './drizzle'
 import { agents } from './schema'
 import { transaction } from './transaction'
@@ -36,6 +40,11 @@ import { Refusal } from './refusal'
 // limits (src/core/message-search.ts) and the newest rows it reads (SEARCH_SCAN_ROWS in src/core/db.ts).
 const PAGE = 100
 const THREAD = 100_000
+// Budget text as UTF-8 before loading it. Leave room for JSON, the JS strings, the line and concurrent calls.
+const PART_BYTES = 4 * 1024 * 1024
+const LEGACY_BYTES = 16 * 1024 * 1024
+// What a message counts for besides its text: its ids, times and names, as the answer writes them out.
+const MESSAGE_BYTES = 512
 const SEARCH_MIN = 2
 const SEARCH_MAX_QUERY = 200
 const SEARCH_SCAN = 300
@@ -43,7 +52,7 @@ const SEARCH_SHOW = 8
 const SEARCH_WINDOW_DAYS = 180
 const SEARCH_SCAN_ROWS = 20_000
 
-export const MESSAGE = 'id, conversation_id, author_kind, author_id, text, at, thread_id, routine_run, edited_at, deleted_at, picked, picked_why, web_pages, web_searches, files_removed'
+export const MESSAGE = 'id, conversation_id, author_kind, author_id, text, at, thread_id, thread_archived_at, routine_run, edited_at, deleted_at, picked, picked_why, web_pages, web_searches, files_removed'
 
 // Who reads, as the database has them now.
 export interface Reader {
@@ -52,10 +61,181 @@ export interface Reader {
   limit: number
 }
 
+// What a page or thread over `above` bytes waits on before it is read. `wait` is told its size once nothing is held
+// for it, and rejects when it must not be read any more. `count` gets the new size once the turn starts, before the
+// messages are loaded. Not given: every one is read at once.
+export interface LargePage {
+  above: number
+  wait: (bytes: number) => Promise<void>
+  count: (bytes: number) => void
+}
+
+// A page or thread over the size it may have: nothing of it was read.
+class TooLargeError extends Error {
+  readonly bytes: number
+
+  constructor(bytes: number) {
+    super('Larger than what is read at once')
+    this.name = 'TooLargeError'
+    this.bytes = bytes
+  }
+}
+
+// From when this person reads the conversation, as visibleAt decides it: a channel's messages from before the history
+// limit are the owner's.
+function floorFor(r: Reader, conv: Conversation): number {
+  return visibleAt(r.person, conv, Number.MIN_SAFE_INTEGER, r.limit) ? Number.MIN_SAFE_INTEGER : r.limit
+}
+
+// The line in place of what is from before the history limit.
+function earlierLine(r: Reader, conv: Conversation): Message {
+  return { id: `heritage:${conv.id}`, conversationId: conv.id, author: { kind: 'system' }, text: L('core.people.earlierHistoryVisibleToThe'), at: r.limit }
+}
+
+// These selected messages, as this person reads them: how many come from before `floor`, where they start.
+// PostgreSQL knows how long message and summary text is without reading it.
+async function weigh(c: PoolClient, selected: string, args: unknown[], floor: number, count: (bytes: number) => void): Promise<number> {
+  const from = `$${args.length + 1}`
+  const { rows } = await c.query<{ bytes: string; hidden: string }>(
+    `SELECT coalesce(sum(octet_length(m.text) + ${threadSummaryBytes('$3', '$4')} + ${MESSAGE_BYTES}) FILTER (WHERE m.at >= ${from}), 0) AS bytes,
+       count(*) FILTER (WHERE m.at < ${from}) AS hidden FROM (${selected}) m`,
+    [...args, floor]
+  )
+  // Old apps expect the entire result. Never give them a prefix that looks complete.
+  const bytes = Number(rows[0]?.bytes ?? 0)
+  if (bytes > LEGACY_BYTES) { throw new Error('History requires pagination') }
+  count(bytes)
+  return Number(rows[0]?.hidden ?? 0)
+}
+
+// Read at once when it is no larger than it may be. A larger one waits with no connection nor snapshot held, and is read
+// anew after it: what its person lost while waiting is not in it.
+async function readWeighed<T>(pool: Pool, large: LargePage | undefined, fn: (c: PoolClient, count: (bytes: number) => void) => Promise<T>): Promise<T> {
+  const upTo = large?.above ?? Infinity
+  try {
+    return await read(pool, async (c) => await fn(c, (bytes) => {
+      if (bytes > upTo) {
+        throw new TooLargeError(bytes)
+      }
+    }))
+  } catch (error) {
+    if (!(error instanceof TooLargeError) || large === undefined) {
+      throw error
+    }
+    await large.wait(error.bytes)
+    return await read(pool, async (c) => await fn(c, large.count))
+  }
+}
+
 // How many replies these messages have, counted up to `most`.
 async function repliesTo(c: PoolClient, ids: string[], most: number): Promise<number> {
   const { rows } = await c.query<{ replies: number }>('SELECT count(*)::int AS replies FROM (SELECT 1 FROM messages WHERE thread_id = ANY($1) LIMIT $2) r', [ids, most])
   return rows[0]?.replies ?? 0
+}
+
+// Read only sizes and keys until the page has a turn. The cursor is the last visible message,
+// never an offset into a list that can change between calls. Recheck its scope and visibility
+// with the person and conversation of this transaction, even if it came from a different tab.
+interface HistoryPart {
+  messages: Message[]
+  next?: string
+}
+
+function checkEnd(cursor: string | undefined): void {
+  if (cursor !== undefined && cursor.length > 0) {
+    throw new Error('History changed during pagination')
+  }
+}
+
+interface PageRange {
+  oldest: number
+  before: number
+}
+
+type Slice = { root: string } | PageRange
+
+// The whole range stays in SQL, including replies to roots tied at either edge. The legacy
+// reader weighs the same range before reading any text, even on a jump across years.
+const inPage = (before: '$5' | '$7'): string =>
+  `coalesce(m.thread_id, m.id) IN (SELECT id FROM messages WHERE conversation_id = $1
+    AND thread_id IS NULL AND at >= $2 AND at < ${before})`
+
+async function partOf(c: PoolClient, r: Reader, conv: Conversation, range: Slice, cursor: string, count: (bytes: number) => void): Promise<HistoryPart & { hidden: number }> {
+  const floor = floorFor(r, conv)
+  const thread = 'root' in range
+  const within = thread
+    ? '(m.id = $2 OR m.thread_id = $2)'
+    : inPage('$7')
+  const args = [conv.id, thread ? range.root : range.oldest, r.person.id, r.limit, floor, cursor, ...(thread ? [] : [range.before])]
+  // Keep the root first, including when a reply shares its timestamp. The extra row tells us
+  // whether to offer another page. A hidden root gets the same single notice as a hidden page.
+  const { rows } = await c.query<{ id: string | null; bytes: number; hidden: number }>(
+    `WITH candidates AS NOT MATERIALIZED (
+       SELECT m.id, m.at, m.seq, ${thread ? 'm.id <> $2' : 'false'} AS reply,
+         octet_length(m.text) + ${threadSummaryBytes('$3', '$4')} + ${MESSAGE_BYTES} AS bytes
+       FROM messages m WHERE m.conversation_id = $1 AND ${within}
+     ), visible AS NOT MATERIALIZED (SELECT * FROM candidates WHERE at >= $5),
+     part AS (
+       SELECT * FROM visible WHERE $6 = '' OR (reply, at, seq) > (SELECT reply, at, seq FROM visible WHERE id = $6)
+       ORDER BY reply, at, seq LIMIT ${PAGE + 1}
+     )
+     SELECT part.id, part.bytes, earlier.hidden FROM
+       (SELECT count(*)::int AS hidden FROM (SELECT 1 FROM candidates WHERE at < $5 LIMIT 2) h) earlier
+       LEFT JOIN part ON true ORDER BY part.reply, part.at, part.seq`,
+    args
+  )
+  const { hidden = 0 } = rows[0] ?? {}
+  const notice = !cursor && hidden > 0
+  const ids: string[] = []
+  let bytes = 0
+  let next: string | undefined
+  for (const row of rows) {
+    if (row.id === null) {
+      checkEnd(cursor)
+      break
+    }
+    if (ids.length >= PAGE - Number(notice) || (ids.length > 0 && bytes + row.bytes > PART_BYTES)) {
+      next = ids.at(-1)
+      break
+    }
+    ids.push(row.id)
+    bytes += row.bytes
+  }
+  count(bytes)
+  const found = await c.query<MessageRow>(
+    `SELECT ${MESSAGE}, ${KIND_COLUMNS}, ${threadSummaryColumn('$3', '$4')} FROM messages m
+     WHERE m.conversation_id = $1 AND m.id = ANY($2) ORDER BY array_position($2::text[], m.id)`,
+    [conv.id, ids, r.person.id, r.limit]
+  )
+  const shown = found.rows.map(toMessage)
+  if (notice) { shown.unshift(earlierLine(r, conv)) }
+  const messages = await withReactions(c, await withAttachments(c, shown))
+  return { messages, hidden, ...(next === undefined ? {} : { next }) }
+}
+
+// A deletion can move the hundredth root or remove the target of a jump while leaving the
+// cursor in place. Reject the continuation before it can advance since over unread messages.
+// Keep the boundary (which may predate the reader's access) out of the clear. Access and the
+// range are always determined afresh from the database, never taken from the cursor.
+async function pagePart(c: PoolClient, r: Reader, conv: Conversation, range: PageRange, cursor: string, count: (bytes: number) => void): Promise<HistoryPart & { hidden: number }> {
+  const bounds = [conv.id, range.oldest, range.before, floorFor(r, conv)]
+  const prefix = `${createHash('sha256').update(JSON.stringify(bounds)).digest('base64url')}.`
+  if (cursor && (!cursor.startsWith(prefix) || cursor.length === prefix.length)) {
+    throw new Error('History changed during pagination')
+  }
+  const { next, ...part } = await partOf(c, r, conv, range, cursor.slice(prefix.length), count)
+  return next === undefined ? part : { ...part, next: prefix + next }
+}
+
+async function pageEdge(c: PoolClient, conv: Conversation, p: { before: number; through?: string }): Promise<{ from?: number; edge?: number }> {
+  const target = p.through ? await messageAt(c, p.through) : undefined
+  const start = target?.threadId ? await messageAt(c, target.threadId) : target
+  const from = start?.conversationId === conv.id ? start.at : undefined
+  // Without `through`, back to the PAGE-th message, and every other one of its millisecond: the next page
+  // starts before it, so a page never splits the messages of one millisecond. SQLite cuts there, and its next
+  // page skips the rest of them.
+  const edge = from ?? (await c.query<{ at: string }>('SELECT at FROM messages WHERE conversation_id = $1 AND thread_id IS NULL AND at < $2 ORDER BY at DESC, seq DESC OFFSET $3 LIMIT 1', [conv.id, p.before, PAGE - 1])).rows[0]?.at
+  return { edge: edge === undefined ? undefined : Number(edge), from }
 }
 
 // A page further back in a conversation the person reads: the PAGE messages outside threads before `before`,
@@ -64,55 +244,77 @@ async function repliesTo(c: PoolClient, ids: string[], most: number): Promise<nu
 // once all of it is or past the history limit. `reopening`: only while `through` is near enough to open there
 // (REOPEN_MOST), and otherwise nothing but `far`. It is asked for: whoever comes for a message, from a search or a link,
 // gets it however far it is, and the phone apps ask for both the same way.
-export function olderMessages(pool: Pool, who: Pick<Person, 'id'>, p: { conversationId: string; before: number; through?: string; reopening?: boolean }): Promise<{ messages: Message[]; since: number; far?: true }> {
-  return read(pool, async (c) => {
+export function olderMessages(pool: Pool, who: Pick<Person, 'id'>, p: { conversationId: string; before: number; through?: string; reopening?: boolean; cursor?: string }, large?: LargePage): Promise<HistoryPart & { since: number; far?: true }> {
+  return readWeighed(pool, large, async (c, count) => {
     const r = await reader(c, who.id)
     const conv = reach(r, await conversationAt(c, p.conversationId))
-    const target = p.through ? await messageAt(c, p.through) : undefined
-    const start = target?.threadId ? await messageAt(c, target.threadId) : target
-    const from = start?.conversationId === conv.id ? start.at : undefined
-    // Without `through`, back to the PAGE-th message, and every other one of its millisecond: the next page
-    // starts before it, so a page never splits the messages of one millisecond. SQLite cuts there, and its next
-    // page skips the rest of them.
-    const edge = from ?? (await c.query<{ at: string }>('SELECT at FROM messages WHERE conversation_id = $1 AND thread_id IS NULL AND at < $2 ORDER BY at DESC, seq DESC OFFSET $3 LIMIT 1', [conv.id, p.before, PAGE - 1])).rows[0]?.at
-    // One more than may come is enough to know that they are too many. No limit: null.
+    const { edge, from } = await pageEdge(c, conv, p)
+    // One more than the reopening limit suffices to decide if the target is too far.
     const most = p.reopening === true && from !== undefined ? REOPEN_MOST + 1 : null
-    const { rows: ids } = await c.query<{ id: string; at: string }>('SELECT id, at FROM messages WHERE conversation_id = $1 AND thread_id IS NULL AND at < $2 AND at >= $3 ORDER BY at DESC, seq DESC LIMIT $4', [conv.id, p.before, edge ?? 0, most])
+    // The lower bound is known for a jump or a full page. Avoid loading a long list of root ids into the server.
+    const limit = most ?? PAGE
+    const { rows: ids } = await c.query<{ id: string; at: string }>('SELECT id, at FROM messages WHERE conversation_id = $1 AND thread_id IS NULL AND at < $2 AND at >= $3 ORDER BY at DESC, seq DESC LIMIT $4', [conv.id, p.before, edge ?? 0, limit])
     if (most !== null && ids.length > PAGE) {
       const replies = await repliesTo(c, ids.map((m) => m.id), most)
       if (ids.length + replies >= most) {
+        checkEnd(p.cursor)
+        count(0)
         return { messages: [], since: p.before, far: true }
       }
     }
-    const oldest = ids.length ? Number(ids.at(-1)!.at) : Math.min(p.before, from ?? p.before)
+    const oldest = ids.length ? Number(edge ?? ids.at(-1)!.at) : Math.min(p.before, from ?? p.before)
     const more = (await c.query('SELECT 1 FROM messages WHERE conversation_id = $1 AND thread_id IS NULL AND at < $2 LIMIT 1', [conv.id, oldest])).rows.length > 0
     const since = more ? oldest : 0
-    if (!ids.length) return { messages: [], since }
-    const page = ids.map((m) => m.id)
-    const all = (await c.query<MessageRow>(`SELECT ${MESSAGE}, ${KIND_COLUMNS}, ${threadSummaryColumn('$3', '$4')} FROM messages m WHERE conversation_id = $1 AND (id = ANY($2) OR thread_id = ANY($2)) ORDER BY at, seq`, [conv.id, page, r.person.id, r.limit])).rows.map(toMessage)
-    const shown = pageFor(r, conv, all)
-    // Past the history limit, to a member, there's nothing more to read.
-    return { messages: await withReactions(c, await withAttachments(c, shown)), since: shown.length < all.length ? 0 : since }
+    if (!ids.length) {
+      checkEnd(p.cursor)
+      count(0)
+      return { messages: [], since }
+    }
+    if (p.cursor !== undefined) {
+      const { hidden, ...part } = await pagePart(c, r, conv, { oldest, before: p.before }, p.cursor, count)
+      return { ...part, since: hidden > 1 ? 0 : since }
+    }
+    const floor = floorFor(r, conv)
+    const selection = `FROM messages m WHERE m.conversation_id = $1 AND ${inPage('$5')}`
+    const args = [conv.id, oldest, r.person.id, r.limit, p.before]
+    const hidden = await weigh(c, `SELECT * ${selection}`, args, floor, count)
+    const shown = (await c.query<MessageRow>(`SELECT ${MESSAGE}, ${KIND_COLUMNS}, ${threadSummaryColumn('$3', '$4')} ${selection} AND at >= $6 ORDER BY at, seq`, [...args, floor])).rows.map(toMessage)
+    // The history notice replaces the hidden messages. The cursor changes when the page got shorter.
+    return { messages: await withReactions(c, await withAttachments(c, hidden ? [earlierLine(r, conv), ...shown] : shown)), since: hidden > 1 ? 0 : since }
   })
 }
 
 // A thread whole, in a conversation the person reads: the message that started it and its replies. One
 // that isn't there: nothing.
-export function threadMessages(pool: Pool, who: Pick<Person, 'id'>, p: { rootId: string }): Promise<Message[]> {
-  return read(pool, async (c) => {
+export function threadMessages(pool: Pool, who: Pick<Person, 'id'>, p: { rootId: string; cursor?: undefined }, large?: LargePage): Promise<Message[]>
+export function threadMessages(pool: Pool, who: Pick<Person, 'id'>, p: { rootId: string; cursor?: string }, large?: LargePage): Promise<Message[] | HistoryPart>
+export function threadMessages(pool: Pool, who: Pick<Person, 'id'>, p: { rootId: string; cursor?: string }, large?: LargePage): Promise<Message[] | HistoryPart> {
+  return readWeighed(pool, large, async (c, count) => {
     const r = await reader(c, who.id)
     const root = await messageAt(c, p.rootId)
-    if (!root) return []
+    if (!root) {
+      checkEnd(p.cursor)
+      count(0)
+      return p.cursor === undefined ? [] : { messages: [] }
+    }
     const conv = reach(r, await conversationAt(c, root.conversationId))
+    if (p.cursor !== undefined) {
+      const { messages, next } = await partOf(c, r, conv, { root: root.id }, p.cursor, count)
+      return { messages, ...(next === undefined ? {} : { next }) }
+    }
+    const floor = floorFor(r, conv)
+    const selection = 'SELECT * FROM messages WHERE conversation_id = $1 AND (id = $2 OR thread_id = $2) ORDER BY (id = $2) DESC, at DESC, seq DESC LIMIT $5'
+    const args = [conv.id, root.id, r.person.id, r.limit, THREAD + 1]
+    const hidden = await weigh(c, selection, args, floor, count)
     const result = await c.query<MessageRow>(
-      `SELECT ${MESSAGE}, ${KIND_COLUMNS}, ${threadSummaryColumn('$3', '$4')} FROM messages m
-       WHERE conversation_id = $1 AND (id = $2 OR thread_id = $2)
-       ORDER BY (id = $2) DESC, at DESC, seq DESC LIMIT $5`,
-      [conv.id, root.id, r.person.id, r.limit, THREAD + 1]
+      `SELECT ${MESSAGE}, ${KIND_COLUMNS}, ${threadSummaryColumn('$3', '$4')} FROM (${selection}) m
+       WHERE at >= $6 ORDER BY (id = $2) DESC, at DESC, seq DESC`,
+      [...args, floor]
     )
-    const [start, ...replies] = result.rows.map(toMessage)
-    if (!start) return []
-    return withReactions(c, await withAttachments(c, pageFor(r, conv, [start, ...replies.reverse()])))
+    // The message that started it is first, unless it is from before the history limit.
+    const found = result.rows.map(toMessage)
+    const start = found[0]?.id === root.id ? found.splice(0, 1) : []
+    return withReactions(c, await withAttachments(c, [...(hidden ? [earlierLine(r, conv)] : []), ...start, ...found.reverse()]))
   })
 }
 
@@ -218,10 +420,9 @@ function reach(r: Reader, conv: Conversation | undefined): Conversation {
 
 // As People.pageFor: before the history limit a channel's messages are the owner's, with one line in their place.
 function pageFor(r: Reader, conv: Conversation, messages: Message[]): Message[] {
-  const visible = (m: Message): boolean => r.person.role === 'owner' || !r.limit || m.at >= r.limit || conv.kind !== 'channel'
-  const shown = messages.filter(visible)
-  if (shown.length === messages.length) return shown
-  return [{ id: `heritage:${conv.id}`, conversationId: conv.id, author: { kind: 'system' }, text: L('core.people.earlierHistoryVisibleToThe'), at: r.limit }, ...shown]
+  const floor = floorFor(r, conv)
+  const shown = messages.filter((m) => m.at >= floor)
+  return shown.length === messages.length ? shown : [earlierLine(r, conv), ...shown]
 }
 
 const CONVERSATION = `SELECT c.id, c.kind, c.name, c.closed, c.label, c.pair, c.owner, c.created_by, c.created_at, c.topic, c.threads, c.archived, c.kept_at, c.agent_ids, c.answers, c.lead_agent_id,
@@ -252,9 +453,9 @@ export async function namesRead(c: PoolClient, who: Pick<Reader, 'person' | 'own
   return new Map(rows.map(toConversation).filter((conv) => sees(who.person, conv, who.ownerId)).map((conv) => [conv.id, conv.name]))
 }
 
-async function messageAt(c: PoolClient, id: string): Promise<Message | undefined> {
-  const row = (await c.query<MessageRow>(`SELECT ${MESSAGE} FROM messages WHERE id = $1`, [id])).rows[0]
-  return row && toMessage(row)
+async function messageAt(c: PoolClient, id: string): Promise<{ id: string; conversationId: string; threadId: string | null; at: number } | undefined> {
+  const { rows: [row] } = await c.query<Pick<MessageRow, 'id' | 'conversation_id' | 'thread_id' | 'at'>>('SELECT id, conversation_id, thread_id, at FROM messages WHERE id = $1', [id])
+  return row && { id: row.id, conversationId: row.conversation_id, threadId: row.thread_id, at: Number(row.at) }
 }
 
 interface SearchNames {
