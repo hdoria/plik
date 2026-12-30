@@ -186,6 +186,26 @@ describe("the cards of proposals after a reload", { timeout: 30_000 }, () => {
     expect(cards()).toStrictEqual(["p2"]);
   });
 
+  // Only so many of these go through a reload too. The one just decided, with no
+  // news since, is among them, even the oldest on the list.
+  it("say how the one they just decided ended, over many they decided", async () => {
+    const newest = asked("p26", "pending", 26);
+    const all = (status: Status): AgentReplyView[] =>
+      Array.from({ length: 25 }, (_, at) =>
+        asked(`p${25 - at}`, status, 25 - at)
+      );
+    hear(newest, ...all("pending"));
+    for (let at = 25; at > 0; at -= 1) {
+      // oxlint-disable-next-line no-await-in-loop -- one after the other
+      await approve(`p${at}`);
+    }
+    await reload(newest, ...all("failed"));
+    expect(cards()).toContain("p1");
+    expect(outcome("p1")).toBe(L("ui.toolApprovals.failed"));
+    // There were more than go through: the first they decided is not told.
+    expect(cards()).not.toContain("p25");
+  });
+
   it("say it also of one that ended while the page was away", async () => {
     const newest = asked("p2", "pending", 2);
     hear(newest, asked("p1", "pending", 1));
