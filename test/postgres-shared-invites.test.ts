@@ -773,8 +773,9 @@ describe.skipIf(!PROOF)("the link for several people on PostgreSQL", () => {
       const { code, id } = await link();
       const email = address();
       const now = Date.now();
-      const first = await asking(email, code, { now });
-      const flow = first.status === "sent" ? first.flow : "";
+      // Its message arrives before the next is asked for: one still on its way
+      // could arrive last, with a code that is over.
+      const flow = await asked(email, code, now);
       const later = now + MINUTE;
       const again = await asking(email, undefined, { flow, now: later });
       expect(again.status).toBe("sent");
