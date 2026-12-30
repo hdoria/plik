@@ -522,10 +522,11 @@ describe("the editor", () => {
     let turn = 0;
     answers.wikiPage = async () => {
       turn += 1;
+      const hash = `hash-of-answer-${turn}`;
       if (turn === 1) {
         await opened;
       }
-      return PAGE;
+      return { ...PAGE, hash };
     };
     await settled(() => {
       button(L("ui.wiki.tryAgain"))?.click();
@@ -534,6 +535,11 @@ describe("the editor", () => {
     await write(TEXT, "Mine.");
     await settled(open);
     expect(field(TEXT)?.value).toBe("Mine.");
+    // And it's saved over the copy it was written on, which is the one that was on the screen.
+    await press(L("ui.wiki.save2"));
+    expect(calls("wikiSave")).toMatchObject([
+      { body: "Mine.", expectedHash: "hash-of-answer-2" },
+    ]);
   });
 
   it("offers the wiki's own kinds again with the page", async () => {
