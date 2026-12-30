@@ -61685,7 +61685,7 @@
   },
   "test/team.test.ts": {
     "curly": {
-      "count": 5
+      "count": 4
     },
     "no-await-in-loop": {
       "count": 1

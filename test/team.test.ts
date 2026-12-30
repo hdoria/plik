@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, w
 import { DatabaseSync } from 'node:sqlite'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
-import { setTimeout as sleep } from 'node:timers/promises'
+import { setImmediate as turn } from 'node:timers/promises'
 import { describe, expect, it, vi } from 'vitest'
 import { examples } from 'open-bot-avatar'
 import type { Agent } from '../src/shared/types'
@@ -33,8 +33,9 @@ const beside = async (copy: Promise<unknown>, signal: AbortSignal, step: () => b
     over = true
   }
   void watch()
-  do await sleep(1)
-  while (!over && !signal.aborted && step())
+  do {
+    await turn()
+  } while (!over && !signal.aborted && step())
 }
 
 it('reads an agent saved in the old Fluffy finish as plush', () => {
@@ -232,34 +233,39 @@ describe('the copy made while the core works', () => {
     }
   }
 
-  // Few, and not one right after another. What is written while a copy reads stays in the write-ahead log, and the first
-  // write after the copy moves all of it: with no limit, the longer a copy took, the more there was for the disk to write.
-  const MOST_PAIRS = 200
+  // How many pairs are saved beside the copy, at most. What is written while a copy reads stays in the write-ahead log,
+  // and the first write after the copy moves all of it: with no limit, the longer a copy took, the more there was to write.
+  const MOST_BESIDE = 200
 
   it('answers and saves meanwhile, and the copy is whole: never half of what was saved together', async ({ signal }) => {
     const db = team(4_000)
     const dir = mkdtempSync(join(tmpdir(), 'bk-'))
+    const onCore = vi.spyOn(db, 'backupTo')
     let pairs = 0
     const savePair = (): void => {
       db.tx(() => (said(db, `a${pairs}`), said(db, `b${pairs}`)))
       pairs++
     }
-    savePair()
+    // Some from before, so that a copy that reads bit by bit, and not all at one moment, has pairs to split.
+    for (let i = 0; i < 100; i += 1) {
+      savePair()
+    }
     const copy = backup(db, dir)
-    // It has begun once its file is there: every pair from here on is saved beside it.
+    // Its file is there just before it reads: what is saved from here on is saved beside it.
     await beside(copy, signal, () => writtenIn(dir) === undefined)
     const written: number[] = []
     await beside(copy, signal, () => {
       savePair()
       written.push(writtenIn(dir) ?? Infinity)
-      return pairs < MOST_PAIRS
+      return written.length < MOST_BESIDE
     })
     const file = await copy
-    // The core went on: it saved pairs with part of the copy still to be written.
+    // The core went on: it saved pairs with part of the copy still to be written, and wrote none of it itself.
     const whole = statSync(file).size
     expect(written.filter((size) => size < whole).length).toBeGreaterThan(1)
+    expect(onCore).not.toHaveBeenCalled()
     const a = count(file, "SELECT COUNT(*) FROM messages WHERE id LIKE 'a%'")
-    expect(a).toBeGreaterThan(0)
+    expect(a).toBeGreaterThanOrEqual(100)
     expect(count(file, "SELECT COUNT(*) FROM messages WHERE id LIKE 'b%'")).toBe(a)
     expect(count(file, "SELECT COUNT(*) FROM messages WHERE id LIKE 'old%'")).toBe(4_000)
     const d = new DatabaseSync(file, { readOnly: true })
