@@ -23,6 +23,19 @@ describe('RepliesTests', () => {
     expect(b.going('other', null)).toEqual([])
   })
 
+  test('a command shows on the stoppable reply only while the server says it is running', () => {
+    const computer = { step: { kind: 'computer' } }
+    const running = reply('r', 'running', computer)
+    const b = book(running)
+    expect(b.going('c', null).map((r) => [r.id, r.runningCode])).toEqual([['r', true]])
+    b.heard('c', [reply('r', 'running')])
+    expect(b.going('c', null).map((r) => [r.id, r.runningCode])).toEqual([['r', false]])
+    expect(running.with({ status: 'cancelled' }).runningCode).toBe(false)
+    expect(reply('r', 'running', { step: 'computer' }).runningCode).toBe(false)
+    b.forget('c')
+    expect(b.going('c', null)).toEqual([])
+  })
+
   test('a thread has its own; the conversation has them all', () => {
     const b = book(reply('r2', 'running', { threadId: 't' }), reply('r1', 'running'))
     expect(ids(b.going('c', null))).toEqual(['r1', 'r2'])

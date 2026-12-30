@@ -441,7 +441,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       );
       expect(free()).toBe(1);
       expect(reply).toMatchObject({ status: "done" });
-      expect(step).toMatchObject({ step: { kind: "computer" } });
+      expect(step).toMatchObject({ status: "running" });
+      expect(step).not.toHaveProperty("step");
       expect(box?.ran).toStrictEqual(["cat /work/sales.csv", "echo 1234"]);
 
       // The model hears where the file is, and gets only what the script wrote.
@@ -822,12 +823,79 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await d.send(withSheet);
       await started(box);
       const view = await d.reply();
+      expect(view).toMatchObject({
+        status: "running",
+        step: { kind: "computer" },
+      });
       await s.replies.cancel(d.person.id, view?.id ?? "");
       expect(free()).toBe(1);
       await ended(box);
       await s.settle();
       expect(s.sent).toHaveLength(1);
       await expect(d.reply()).resolves.toMatchObject({ status: "cancelled" });
+    }, 60_000);
+
+    it.each(["archive", "pause"] as const)(
+      "ends a running command when an administrator uses %s",
+      async (stop) => {
+        const [box] = await connected();
+        const s = await server();
+        const d = await desk(s);
+        s.steps.push(runs("wait"));
+        await d.send();
+        await started(box);
+
+        if (stop === "archive") {
+          await s.agents.archive(owner, d.agent.id, true);
+          await s.agents.archive(owner, d.agent.id, false);
+        } else {
+          await s.replies.pause(owner, true);
+          await s.replies.pause(owner, false);
+        }
+
+        expect(free()).toBe(1);
+        await ended(box);
+        await s.settle();
+        expect(s.sent).toHaveLength(1);
+        await expect(d.reply()).resolves.toMatchObject({
+          status: stop === "archive" ? "refused" : "cancelled",
+        });
+      },
+      60_000
+    );
+
+    it("ends a running command when the asker loses the closed channel", async () => {
+      const [box] = await connected();
+      const s = await server();
+      const asker = await joins();
+      const who = await agent(s);
+      const channels = new PostgresChannels(pool, s.chat);
+      const conversationId = await channels.createChannel(
+        { id: owner },
+        { name: `numbers-${(serial += 1)}`, people: [asker.id] }
+      );
+      await s.chat.setChannelPeople(
+        { id: owner },
+        { id: conversationId, people: [owner, asker.id] }
+      );
+      s.steps.push(runs("wait"));
+      await s.chat.sendMessage(
+        { id: asker.id },
+        { conversationId, text: `@${who.handle} add up the fictional numbers` }
+      );
+      await started(box);
+      await s.chat.setChannelPeople(
+        { id: owner },
+        { id: conversationId, people: [owner] }
+      );
+
+      await ended(box);
+      await s.settle();
+      expect(free()).toBe(1);
+      expect(s.sent).toHaveLength(1);
+      await expect(
+        s.replies.replies(asker.id, conversationId)
+      ).rejects.toMatchObject({ code: "not-found" });
     }, 60_000);
 
     it("ends what runs when the server stops", async () => {

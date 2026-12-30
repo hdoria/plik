@@ -1756,19 +1756,28 @@ export class AgentReplies implements ChatAgents {
   }
 
   // The scripts of one round, in the order they were asked for, once each.
-  private async runAll(state: Reading, round: Round): Promise<void> {
+  private async runAll(row: ReplyRow, state: Reading, round: Round): Promise<void> {
     let begun = false
-    for (const lookup of madeIn(round)) {
-      if (!asksRun(lookup.ask) || !state.computer) {
-        continue
+    try {
+      for (const lookup of madeIn(round)) {
+        if (!asksRun(lookup.ask) || !state.computer) {
+          continue
+        }
+        if (begun ? this.short(state) : this.left(state, true) <= 0) {
+          outOfTime(lookup)
+          continue
+        }
+        if (!begun && this.steps.went(row.id, { kind: 'computer' })) {
+          this.tell(row.requested_by, row.conversation_id)
+        }
+        begun = true
+        // oxlint-disable-next-line eslint/no-await-in-loop -- each one finds what the one before it left
+        lookup.output = await state.computer.run(lookup.ask, () => Math.min(RUN_LIMITS.mostMs, Math.max(RUN_LIMITS.leastMs, Math.floor(this.left(state, true) - this.reserve(state)))))
       }
-      if (begun ? this.short(state) : this.left(state, true) <= 0) {
-        outOfTime(lookup)
-        continue
+    } finally {
+      if (begun && this.steps.delete(row.id) && !this.stopped && !this.cancelled.has(row.id)) {
+        this.tell(row.requested_by, row.conversation_id)
       }
-      begun = true
-      // oxlint-disable-next-line eslint/no-await-in-loop -- each one finds what the one before it left
-      lookup.output = await state.computer.run(lookup.ask, () => Math.min(RUN_LIMITS.mostMs, Math.max(RUN_LIMITS.leastMs, Math.floor(this.left(state, true) - this.reserve(state)))))
     }
   }
 
@@ -1882,10 +1891,10 @@ export class AgentReplies implements ChatAgents {
       return true
     }
     const { ask } = first
-    if (this.steps.went(row.id, stepOf(ask, connected))) {
+    if (!asksRun(ask) && this.steps.went(row.id, stepOf(ask, connected))) {
       this.tell(row.requested_by, row.conversation_id)
     }
-    await this.runAll(state, round)
+    await this.runAll(row, state, round)
     const served = await this.openAll(row, call, state, round) ? await this.serveAll(row, call, state, round) : 'revoked'
     if (this.stopped || this.cancelled.has(row.id)) {
       return false

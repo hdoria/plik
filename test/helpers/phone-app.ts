@@ -95,6 +95,8 @@ export interface PhoneReply {
   id: string;
   proposal: PhoneProposal | null;
   refusal: "access" | "routine" | "unknown" | null;
+  runningCode: boolean;
+  status: string;
 }
 
 export interface PhoneQuestion {
