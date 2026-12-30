@@ -14,7 +14,7 @@ import { CallPreview } from './CallPreview'
 import { NewAgentDialog } from './NewAgent'
 import { AgentArchiveDialog } from './AgentArchive'
 import { talkTo } from './PostgresAgents'
-import { answeringIn, ChannelAnswersField, saveAnswering } from './ChannelAnswers'
+import { answeringIn, ChannelAnswerWarning, ChannelAnswersField, saveAnswering } from './ChannelAnswers'
 import type { Answering } from './ChannelAnswers'
 import { LoginHost } from './LoginTerminal'
 import { FeedbackDialog } from './Feedback'
@@ -123,7 +123,7 @@ function DialogBody(): ReactNode {
     return <AgentArchiveDialog key={dialog.agentId} id={dialog.agentId} onClose={close} />
   }
   if (!dialog || !conv) return null
-  if (dialog.kind === 'members') return <MembersDialog id={conv.id} name={conv.name} members={conv.members} onClose={close} />
+  if (dialog.kind === 'members') return <MembersDialog conv={conv} onClose={close} />
   if (dialog.kind === 'channel-people') return <ChannelPeopleDialog conv={conv} onClose={close} />
   if (dialog.kind === 'call') {
     return <CallPreview key={conv.id} conversation={conv} onClose={close} />
@@ -405,7 +405,8 @@ function ChannelPeopleDialog({ conv, onClose }: { conv: Conversation; onClose: (
   )
 }
 
-function MembersDialog({ id, name, members, onClose }: { id: string; name: string; members: string[]; onClose: () => void }): ReactNode {
+function MembersDialog({ conv, onClose }: { conv: Conversation; onClose: () => void }): ReactNode {
+  const { id, name, members } = conv
   const agents = useStore((s) => s.agents.filter(isReleased))
   const { change, has, turn } = useChoice(members)
   const [error, setError] = useState<string | null>(null)
@@ -418,7 +419,7 @@ function MembersDialog({ id, name, members, onClose }: { id: string; name: strin
         {agents.map((a) => {
           const on = has(a.id)
           return (
-            <button key={a.id} className={`member ${on ? 'is-on' : ''}`} onClick={() => turn(a.id, !on)}>
+            <button key={a.id} className={`member ${on ? 'is-on' : ''}`} aria-pressed={on} onClick={() => turn(a.id, !on)}>
               <AgentAvatar agent={a} size={28} />
               <span className="member__text grow">
                 <strong>{a.name}</strong>
@@ -432,6 +433,7 @@ function MembersDialog({ id, name, members, onClose }: { id: string; name: strin
           )
         })}
       </div>
+      <ChannelAnswerWarning conv={conv} has={has} />
       {error && <p className="field__error">{error}</p>}
       <footer className="modal__foot">
         <span className="muted small">
