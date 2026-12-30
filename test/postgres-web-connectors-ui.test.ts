@@ -427,6 +427,9 @@ describe.skipIf(!ready)("connectors in the browser on PostgreSQL", () => {
     await dialog.getByText("search_issues").waitFor();
     await dialog.getByRole("button", { name: "Conferir" }).click();
     await owner.locator(".toast--ok").waitFor();
+    // It stays for as long as the mouse is on it, and a longer window would
+    // have this button, and the mouse with it, where it comes up.
+    await owner.mouse.move(0, 0);
     await owner.locator(".toast--ok").waitFor({ state: "detached" });
     for (const width of [1280, 390]) {
       await owner.setViewportSize({ height: 860, width });
