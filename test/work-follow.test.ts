@@ -125,8 +125,11 @@ const nextLook = async (): Promise<void> => {
     process.stderr.write(`[look]\n${answers.join('\n')}\n`)
   })
   inside.placeShell = async (at, script) => {
+    const asked = performance.now()
+    const what = script.split('\n', 1).join('')
+    const n = answers.push(`${what}: no answer yet`) - 1
     const said = await shell(at, script)
-    answers.push(`${script.split('\n', 1).join('')}: ${JSON.stringify(said.slice(0, 200))}`)
+    answers[n] = `${what}: ${Math.round(performance.now() - asked)} ms, ${JSON.stringify(said.slice(0, 200))}`
     return said
   }
   inside.readChanges = async (m, edits) => {
