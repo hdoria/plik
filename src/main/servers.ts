@@ -51,6 +51,9 @@ interface Saved {
   camera?: boolean
 }
 
+// How often it looks again at a window with a question over it.
+const BUSY_MS = 100
+
 const spaceNameOf = ({ spaceName }: Saved): string | undefined =>
   typeof spaceName === 'string' && displayNameProblem(spaceName, 'name', 40) === undefined ? spaceName : undefined
 
@@ -160,7 +163,7 @@ export class Servers {
   // The links, and the servers to forget, whose question is still to be answered.
   private readonly asked = new Set<string>()
   // The question about a camera that is open now.
-  private cameraAsked: { access: string; answer: Promise<boolean> } | undefined
+  private cameraAsked: { access: string; answer: Promise<boolean | undefined> } | undefined
   // How far a page's request for the screen is: a question is in front of the person, the choice or the notice that
   // it failed, or what they picked is about to be shown, with nothing for them to answer.
   private screen: 'asking' | 'starting' | undefined
@@ -701,8 +704,11 @@ export class Servers {
       return false
     }
     this.cameraAsked ??= { access, answer: this.askCamera(id, window, serverName(saved.origin)).finally(() => { this.cameraAsked = undefined }) }
-    if (!(await this.cameraAsked.answer)) {
+    const given = await this.cameraAsked.answer
+    if (given === false) {
       this.refusals.hold(id)
+    }
+    if (given !== true) {
       return false
     }
     if (!this.list().some((s) => `${s.id} ${s.token}` === access)) {
@@ -713,13 +719,13 @@ export class Servers {
   }
 
   // The click that picked a screen may be the first of two, and the second isn't an answer about the camera: the
-  // question waits, and what let it be asked is looked at again after.
-  private async askCamera(id: string, window: BrowserWindow, server: string): Promise<boolean> {
+  // question waits, and what let it be asked is looked at again after. Undefined when nobody was asked in the end.
+  private async askCamera(id: string, window: BrowserWindow, server: string): Promise<boolean | undefined> {
     const left = this.pickedAt + TOO_SOON_MS - performance.now()
     if (left > 0) {
       await wait(left)
       if (window.isDestroyed() || !this.seen(id) || isCovered(window)) {
-        return false
+        return undefined
       }
     }
     return await askForCamera(window, server)
@@ -745,8 +751,11 @@ export class Servers {
       try {
         return await this.share.start(picked, serverName(origin), window)
       } catch {
-        // The camera may have been asked for meanwhile: they answer that before they are told of this.
-        await Promise.allSettled([this.cameraAsked?.answer])
+        // Another question may have come up meanwhile, about the camera or to restart: they answer that first.
+        while (this.cameraAsked !== undefined || (!window.isDestroyed() && isCovered(window))) {
+          // oxlint-disable-next-line no-await-in-loop -- until the window is free
+          await wait(BUSY_MS)
+        }
         this.screen = 'asking'
         if (!window.isDestroyed()) {
           await sayNotShared(window)

@@ -83,7 +83,7 @@ const fake = vi.hoisted(() => ({
   sharedAt: [] as string[],
   stopped: vi.fn<() => void>(),
   // Each time one is about to be shown, until when, and whether it can be.
-  starts: vi.fn<() => void>(),
+  starts: vi.fn<(at: number) => void>(),
   starting: Promise.resolve(),
   shows: true,
   // What was asked of the picker.
@@ -245,7 +245,7 @@ vi.mock(import("../src/main/screen-share"), () => {
     ScreenShare: vi.fn<() => object>(function share() {
       return {
         start: async (picked: unknown, at: string): Promise<unknown> => {
-          fake.starts();
+          fake.starts(performance.now());
           await fake.starting;
           if (!fake.shows) {
             throw new Error("The screen took too long");
@@ -907,6 +907,11 @@ const page = (id: string): object =>
     forcefullyCrashRenderer: vi.fn<() => void>(),
   });
 
+// The app looks again at a busy window ten times a second.
+const lookedAgain = async (): Promise<void> => {
+  await wait(150);
+};
+
 describe("the screen a server's page shows", () => {
   it("is the one the person picks, each time, and never comes with sound", async () => {
     const sender = page("ana");
@@ -1091,14 +1096,39 @@ describe("the screen a server's page shows", () => {
       await vi.waitFor(() => {
         expect(fake.starts).toHaveBeenCalledOnce();
       });
+      // Right after they picked, however busy this computer.
+      const [[at] = [0]] = fake.starts.mock.calls;
+      const now = vi.spyOn(performance, "now").mockReturnValue(at);
       const camera = ask("ana", ["video"]);
+      now.mockRestore();
       says.mockReturnValue(false);
       await expect(camera).resolves.toBeFalsy();
       expect(fake.asked).toStrictEqual([]);
+      // Nobody said no: it is asked as soon as the window is back.
+      says.mockReturnValue(true);
+      await expect(ask("ana", ["video"])).resolves.toBeTruthy();
       shown.open();
       await expect(first).resolves.not.toBeNull();
     }
   );
+
+  it("is said to have failed only after the question to restart, on a Mac", async () => {
+    on("darwin");
+    const failed = latch();
+    fake.starting = failed.opened;
+    fake.shows = false;
+    const first = askForScreen("ana", { sender: page("ana") });
+    await vi.waitFor(() => {
+      expect(fake.starts).toHaveBeenCalledOnce();
+    });
+    window.isEnabled.mockReturnValue(false);
+    failed.open();
+    await lookedAgain();
+    expect(fake.asked).toStrictEqual([]);
+    window.isEnabled.mockReturnValue(true);
+    await expect(first).resolves.toBeNull();
+    expect(fake.asked).toStrictEqual(["Couldn't share what you picked"]);
+  });
 
   it("is said to have failed only after the question about the camera, and under no other", async () => {
     const [failed, answer, read] = [latch(), latch(), latch()];
@@ -1226,10 +1256,6 @@ describe("the screen a server's page shows", () => {
 const LINK = `popos://connect?url=https%3A%2F%2Fcy.example.com&invite=${"c".repeat(32)}`;
 const question = (): string =>
   L("main.servers.connectToTheTucanoAtName", { name: "cy.example.com" });
-// The app looks again at a busy window ten times a second.
-const lookedAgain = async (): Promise<void> => {
-  await wait(150);
-};
 
 describe("a question about connecting to a server", () => {
   it("has no camera or screen asked for behind it on a Mac", async () => {
