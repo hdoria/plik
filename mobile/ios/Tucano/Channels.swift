@@ -88,6 +88,26 @@ struct MemberPicker: View {
     }
 }
 
+extension Store {
+    func answerWarning(_ channel: Conversation, after change: Choice, rename: TextEdit = TextEdit()) -> String? {
+        guard served.methods != nil, channel.losesAnswer(after: change, agents: agents, people: people, you: you) else { return nil }
+        let name = "#\(channel.nameAfterSaving(rename))"
+        return String(localized: "Depois de salvar, nenhum agente responde em \(name) sem um @.")
+    }
+}
+
+struct AnswerWarning: View {
+    let words: String
+
+    var body: some View {
+        Label {
+            Text(words).textStyle(.detail).foregroundStyle(Theme.text)
+        } icon: {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.warn)
+        }
+    }
+}
+
 /// A channel's settings: its name, its topic, who's in it; deleting it.
 struct ChannelSettings: View {
     let id: String
@@ -102,6 +122,7 @@ struct ChannelSettings: View {
 
     var body: some View {
         let c = store.conversation(id), nameNow = c?.name ?? "", shownName = name.shown(now: nameNow)
+        let warning = c.flatMap { store.answerWarning($0, after: turned, rename: name) }
         NavigationStack {
             Form {
                 Section("Nome") {
@@ -118,6 +139,10 @@ struct ChannelSettings: View {
                 } footer: { Text("Apaga as mensagens e as rotinas que postam nele. Não dá pra desfazer.") }
             }
             .scrollContentBackground(.hidden).background(Theme.bg)
+            .safeAreaInset(edge: .bottom) {
+                if let warning { AnswerWarning(words: warning).padding().frame(maxWidth: .infinity).background(Theme.bg) }
+            }
+            .announces(warning)
             .sheetTitle(String(localized: "Canal"))
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancelar") { dismiss() }.disabled(busy) }

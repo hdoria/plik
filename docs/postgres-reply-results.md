@@ -2,7 +2,7 @@
 
 Decision for #1309, before implementation. Base `a08c3deba1aa1e975ace8d3cf55919d8faaf76b3` (#1517, migration 0117), over main `ba70fba6e145a14a1471f0ecf25ea56dbd62d900`. Reference Tucano `d373c53697e548b0a52243f72108ce4415e941f9`, especially `src/core/result-card.ts`, `src/shared/result.ts`, `test/result-card.test.ts` and `test/deliver-result-ui.test.tsx`.
 
-Integration base `06f322ddde70ea10e138790e03a9f9455d165185` includes main `2faeb674a`. The wiki uses 0117 and the work panel uses 0118. The result uses 0119.
+The first integration base `06f322ddde70ea10e138790e03a9f9455d165185` includes main `2faeb674a`. The current base `58a49e9a1c22fdc6e01aa4098c6172f32a0ec6f3` includes main `37eb5b86a`. The wiki uses 0117, the work panel uses 0118, and the result uses 0119.
 
 ## What we can confirm
 
@@ -27,3 +27,8 @@ The answer and its attachments have the same readers. A delivery adds the outcom
 - `test/reply-result.test.ts` and `test/reply-result-ui.test.tsx` cover input, badges, before and after order, next steps and link safety.
 - In the [disposable PostgreSQL proof](postgres-proof.md), `test/postgres-computer-use.test.ts` goes from a model call through the worker and computer connection to an authorized opening and history. It also covers a different reply, a replaced file, denied access, lost storage, rollback and deletion. `test/postgres-push.test.ts` decrypts the notification.
 - `test/postgres-web-computers-ui.test.ts` uses the built server, Chromium and the Android store. The phone reads the files on the answer and downloads the exact image through its authenticated connection. The AI provider and computer boxes are fixtures. A real person still has to choose to send a file. The iOS decoder cases are in `mobile/ios/Core/Tests/TucanoCoreTests/RepliesTests.swift`.
+
+### Verification before the channel notice update
+
+- [Full verification for `070de64c3`](https://github.com/hdoria/popos/actions/runs/52650493546/job/162934320398) passed with 17,299 tests and 4,451 skips. The PostgreSQL jobs on that SHA found 32 assertions about tool availability. The follow-up tests distinguish lookups and proposals from the terminal delivery tool, including refusal, retry, and continuation.
+- [PostgreSQL proof for `ea5919fb7`](https://github.com/hdoria/popos/actions/runs/52663777790) passed all five shards with 5,815 tests and 21 skips. The separate Chromium layout step passed 90 tests. These results apply to the SHA before integrating the channel notice update.
