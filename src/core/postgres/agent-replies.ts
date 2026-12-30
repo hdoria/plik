@@ -1511,7 +1511,9 @@ export class AgentReplies implements ChatAgents {
       const files = !again && !writing && !this.late(state) && !carries
       // With no other way for one to go either, it is told so, or it could say that a file is attached.
       const noFile = files || writing || carries || runs ? '' : NO_FILE_RULE
-      const tools = [...toolSpecs(offered, state.contextAt, undefined, { others: places.others || folders.length < places.paths.length, paths: folders }), ...(asks ? [QUESTION_SPEC] : []), ...reads.map(t => READ_TOOLS[t]), ...services.tools.map(t => SERVICE_TOOLS[t]), ...(runs ? [row.uses_network ? RUN_ONLINE_SPEC : RUN_SPEC] : []), ...webTools.map(t => WEB_TOOLS[t]), ...(files ? [FILE_SPEC] : []), ...(!again && !writing && !state.refused ? [deliveryTool()] : [])]
+      // An approved network run has its own computer and fresh evidence. A retry has neither.
+      const mayDeliver = (!again || row.uses_network) && !writing && !state.refused
+      const tools = [...toolSpecs(offered, state.contextAt, undefined, { others: places.others || folders.length < places.paths.length, paths: folders }), ...(asks ? [QUESTION_SPEC] : []), ...reads.map(t => READ_TOOLS[t]), ...services.tools.map(t => SERVICE_TOOLS[t]), ...(runs ? [row.uses_network ? RUN_ONLINE_SPEC : RUN_SPEC] : []), ...webTools.map(t => WEB_TOOLS[t]), ...(files ? [FILE_SPEC] : []), ...(mayDeliver ? [deliveryTool()] : [])]
       const closing = state.last ? LAST_ROUND : ''
       const running = row.uses_network ? runOnlineRule(await networkReason(c, row)) : RUN_RULE + (online ? ASK_NETWORK_RULE : '') + (reach === 'offline' ? OFFLINE_RULE : '')
       const instructions = services.instructions + (webOn && (web || opened || untouched) ? webRule({ offered: webTools, opened, noSearch: noSearch === 'none' ? undefined : noSearch }) : '') + (state.asking && !writing ? askingRule(state.asking, kept.length > 0 || services.tools.includes('service_propose')) : '') + (a.routine && hasWeb ? ROUTINE_WEB_RULE : '') + (webOn && dm ? routineRule(dropped.map((s) => s.name)) : '') + (reads.length || state.results.length
@@ -2233,7 +2235,7 @@ export class AgentReplies implements ChatAgents {
         return
       }
       // A new attempt calls nothing. One that reads the wiki again (rereadsWiki) may look things up, as any answer does.
-      if (row.parent_reply_id && outcome.calls?.length && !(round && dispatched.tools.length)) return this.fail(row, 'incomplete')
+      if (row.parent_reply_id && outcome.calls?.length && !delivered && !(round && dispatched.tools.length)) return this.fail(row, 'incomplete')
       if (placed === 'edited') {
         // Its page was edited after it was read. The change is never sent without its place in the page as it is.
         state.edited = true

@@ -2366,6 +2366,40 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(messages[0]?.threadArchivedAt).toBeUndefined();
     }, 60_000);
 
+    it("accepts only a fresh result from an approved network run", async () => {
+      await withNetwork();
+      const [box] = await connected();
+      box?.makes.set("/work/plot.png", PNG);
+      const s = await server();
+      const d = await desk(s);
+      const online = async (stale: boolean) => {
+        s.sent.length = 0;
+        const asked = await d.ask([runs("offline"), asksNetwork], withSheet);
+        const previous = observed(s.sent[1] ?? "").check;
+        s.steps.push(runs("online", "plot.png"), (sent) => {
+          const seen = observed(sent);
+          return deliver({
+            ran: stale ? previous : seen.check,
+            image: seen.images[0]?.id,
+          })();
+        });
+        await s.tools.decide(d.person.id, cardOf(asked).id, "approved");
+        await s.settle();
+        return await d.reply();
+      };
+      await expect(online(true)).resolves.toMatchObject({ status: "failed" });
+      const approved = await online(false);
+      expect(approved?.status).toBe("done");
+      const page = await openingFor(pool, d.person);
+      const answer = page.messages.find((m) => m.id === approved?.answerId);
+      expect(answer?.result).toMatchObject({
+        status: "checked",
+        run: 1,
+        passed: true,
+        image: answer?.attachments?.[0]?.id,
+      });
+    }, 60_000);
+
     it("answers again with the internet once the person approves it, for that answer alone", async () => {
       await withNetwork();
       const [box] = await connected();
