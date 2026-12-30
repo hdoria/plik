@@ -348,7 +348,7 @@ async function versionResult(
     const page = await readHistory(
       { rootId: message.threadId ?? messageId },
       (id) => id === conversationId && current()
-    ).catch(() => undefined);
+    ).catch(() => null);
     if (!current()) {
       return false;
     }

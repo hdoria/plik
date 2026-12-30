@@ -1950,7 +1950,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
                FROM generate_series(1, 105) n`,
           [channel, id, owner.id, Date.now()]
         );
-        type Part = { messages: Message[]; next?: string };
+        interface Part {
+          messages: Message[];
+          next?: string;
+        }
         const first = await boss.call<Part>("threadMessages", {
           rootId: id,
           cursor: "",
@@ -1959,6 +1962,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           id,
           version: { n: 2, of: 2 },
         });
+        expect(first.messages).toHaveLength(100);
         expect(first.messages[1]?.text).toBe("current answer");
         expect(first.next).toBeDefined();
         const rest = await boss.call<Part>("threadMessages", {
@@ -1968,7 +1972,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         const all = [...first.messages, ...rest.messages];
         expect(all).toHaveLength(107);
         expect(rest.next).toBeUndefined();
-        expect(all.some((message) => message.id === old?.id)).toBe(false);
+        expect(all.some((message) => message.id === old?.id)).toBeFalsy();
         const page = await boss.call<Part>("olderMessages", {
           conversationId: channel,
           before: Date.now() + 1,
@@ -1980,7 +1984,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         expect(page.next).toBeDefined();
         await show(id, 1);
         const restored = await readThread(boss, id);
-        expect(restored.some((message) => message.id === old?.id)).toBe(true);
+        expect(restored.some((message) => message.id === old?.id)).toBeTruthy();
       }, 60_000);
 
       it("never sends hidden words in the next tool round", async () => {
