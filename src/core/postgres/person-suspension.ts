@@ -48,6 +48,7 @@ export async function reopenAllRestored(c: PoolClient, now: number): Promise<voi
 // Nobody who was removed comes back, so everything of theirs is refused by who they are, whatever the device.
 export interface Stopped {
   devices?: string[]
+  wikiChannels?: string[]
   replies: { id: string; requestedBy: string; conversationId: string }[]
   routines: boolean
 }
@@ -63,12 +64,19 @@ export async function revokeKeysOf(c: PoolClient, id: string, now: number): Prom
   return rows.map((r) => r.hash)
 }
 
+// Withdraw the grants permanently. A later reactivation or promotion starts with none.
+export async function stopWikiOf(c: PoolClient, id: string): Promise<string[]> {
+  const { rows } = await c.query<{ conversation_id: string }>('DELETE FROM wiki_captures WHERE authorized_by = $1 RETURNING conversation_id', [id])
+  return rows.map((row) => row.conversation_id)
+}
+
 // Their routines go off, and the replies, approvals and questions of theirs still open end. Only theirs: a run of their
 // routine that someone else started and another person's reply in the same conversation go on. The caller holds the
 // administration lock alone. One that also takes conversations takes them first, as whoever saves a routine or
 // publishes an answer does.
 export async function stopWorkOf(c: PoolClient, id: string, now: number): Promise<Omit<Stopped, 'devices'>> {
   const db = drizzleOn(c)
+  const wikiChannels = await stopWikiOf(c, id)
   const paused = await db.update(routines).set({ enabled: false, nextAt: null })
     .where(and(eq(routines.owner, id), eq(routines.enabled, true))).returning({ id: routines.id })
   const replies = await db.update(agentReplies).set({ status: 'cancelled', reason: null, finishedAt: now })
@@ -78,7 +86,7 @@ export async function stopWorkOf(c: PoolClient, id: string, now: number): Promis
     .where(and(eq(toolApprovals.requestedBy, id), eq(toolApprovals.status, 'pending')))
   await db.update(agentQuestions).set({ status: 'expired', answers: null, closedAt: now })
     .where(and(eq(agentQuestions.requestedBy, id), eq(agentQuestions.status, 'open')))
-  return { replies, routines: paused.length > 0 }
+  return { replies, routines: paused.length > 0, ...(wikiChannels.length ? { wikiChannels } : {}) }
 }
 
 export async function stopEverythingOf(c: PoolClient, id: string, now: number): Promise<Stopped> {

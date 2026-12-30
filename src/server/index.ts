@@ -57,6 +57,7 @@ import { servePush, startPush } from './postgres-push'
 import { servePushWorker } from './push-worker'
 import { SIGN_OUT } from '../shared/sign-out'
 import { keyEndedBefore, SignOut } from './sign-out'
+import { serveWikiCapture } from './postgres-wiki-capture'
 import { serveWiki } from './postgres-wiki'
 import { serveWikiMessages } from './postgres-wiki-messages'
 import { serveWikiSources } from './postgres-wiki-sources'
@@ -1299,6 +1300,10 @@ try {
   serveTeamBoards(postgresChat, pool)
   serveKnowledge(postgresChat, pool, service)
   serveWiki(postgresChat, pool)
+  const stopWiki = await serveWikiCapture(postgresChat, pool, service, push.proposed, () => {
+    // oxlint-disable-next-line no-console -- log only the operation, never the provider error or conversation
+    console.error('[wiki] automatic reading interrupted')
+  })
   serveWikiMessages(postgresChat, pool)
   serveWikiSources(postgresChat, pool, { extract: postgresChat.extractDocument, proposed: push.proposed, service })
   serveWikiChanges(postgresChat, pool)
@@ -1332,7 +1337,7 @@ try {
         console.error(`[server] stopping: closed ${cut} connection(s) that did not end by themselves`)
       }
     }, 10_000).unref()
-    void Promise.all([closed, postgresChat!.stop(), subscriptions.close(), emails?.stop(), calls?.stop()]).finally(async () => { await Promise.all([whatsapp.stop(), push.stop()]) })
+    void Promise.all([closed, stopWiki(), postgresChat!.stop(), subscriptions.close(), emails?.stop(), calls?.stop()]).finally(async () => { await Promise.all([whatsapp.stop(), push.stop()]) })
       .then(() => pool.end())
       .then(() => lock.release())
       .then(() => process.exit(0), () => process.exit(1))

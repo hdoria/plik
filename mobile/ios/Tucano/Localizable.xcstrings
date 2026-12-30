@@ -1,6 +1,7 @@
 {
   "sourceLanguage": "pt-BR",
   "strings": {
+    "A IA lê as mensagens deste canal para propor mudanças na wiki.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "AI reads messages in this channel to suggest wiki changes."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "A IA lê as mensagens deste canal para propor mudanças na wiki."}}}},
     "Não deu para entrar nesse espaço. Escolha outro ou peça um novo código.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Couldn’t sign in to this space. Choose another one or request a new code."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Não deu para entrar nesse espaço. Escolha outro ou peça um novo código."}}}},
     "Este acesso não vale mais. Esqueça o espaço e entre de novo.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "This sign-in is no longer valid. Forget the space and sign in again."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Este acesso não vale mais. Esqueça o espaço e entre de novo."}}}},
     "Entrar com e-mail": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Sign in with email"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Entrar com e-mail"}}}},
