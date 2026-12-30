@@ -9,6 +9,7 @@ struct Home: View {
     @Environment(Servers.self) private var servers
     @AppStorage("current") private var current = ""
     @State private var picking = false
+    @State private var cloud: CloudSignIn?
     @State private var scanning = false
     @State private var scanned: String? // what the scanner read, connected once it's closed
     @State private var pasteAfterScan = false // or "Colar um link" there
@@ -36,21 +37,42 @@ struct Home: View {
         // Development only: an invite link's screen, to look at it in the simulator.
         .onAppear { if let link = ProcessInfo.processInfo.environment["TUCANO_INVITE"], let p = Pairing.parse(link), p.invite != nil { picking = true; inviting = p } }
         #endif
-        .onChange(of: servers.list) { if active == nil, let only = servers.list.last { current = only.id.uuidString; picking = false } }
+        .onChange(of: servers.list) { if cloud == nil, active == nil, let only = servers.list.last { current = only.id.uuidString; picking = false } }
         // A tapped notification of another Tucano on this phone: that one opens.
         .onChange(of: PushCenter.shared.opening?.server) { _, id in
-            if let id, servers.list.contains(where: { $0.id.uuidString == id }), id != current { current = id; picking = false }
+            if let id, servers.list.contains(where: { $0.id.uuidString == id }), id != current || cloud != nil { leaveCloud(); current = id; picking = false }
         }
+    }
+
+    private func startCloud() {
+        guard cloud == nil, !over else { return }
+        let here = servers
+        picking = true
+        cloud = CloudSignIn(device: UIDevice.current.name, lang: { Spoken.shared.isEnglish ? "en" : "pt" },
+                            saved: { here.at($0) != nil }, save: here.addSpace)
+    }
+
+    private func leaveCloud() {
+        cloud?.close()
+        cloud = nil
     }
 
     /// What is on, and what covers all of it: the wait, the camera and an invite.
     private var screen: some View {
         Group {
-            if let s = active, let token = servers.token(for: s), !picking {
+            if let attempt = cloud {
+                CloudScreen(desk: attempt, leave: leaveCloud)
+                    .onChange(of: attempt.opened) { _, origin in
+                        guard cloud === attempt, let origin, let server = servers.at(origin) else { return }
+                        leaveCloud()
+                        current = server.id.uuidString
+                        picking = false
+                    }
+            } else if let s = active, let token = servers.token(for: s), !picking {
                 // A new key for the same Tucano (connected again) starts it over, with the new key.
                 RootView(server: s, token: token, returned: $returned) { picking = true }.id("\(s.id.uuidString)|\(s.origin)|\(token)")
             } else if servers.list.isEmpty {
-                Welcome(scan: { scanning = true }, paste: paste)
+                Welcome(signIn: startCloud, scan: { scanning = true }, paste: paste)
             } else {
                 picker
             }
@@ -163,7 +185,15 @@ struct Home: View {
                                 Image("ProductMark").resizable().scaledToFill().frame(width: 44, height: 44)
                                     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                                     .accessibilityHidden(true)
-                                Text(s.name).textStyle(.message, .semibold).foregroundStyle(Theme.text).lines(1)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    if let name = BrandNames.spaceName(s.id) {
+                                        Text(verbatim: name).textStyle(.message, .semibold).foregroundStyle(Theme.text).lines(2)
+                                        Text(verbatim: s.name).textStyle(.note).foregroundStyle(Theme.text2)
+                                    } else {
+                                        Text(verbatim: s.name).textStyle(.message, .semibold).foregroundStyle(Theme.text)
+                                    }
+                                }
+                                .fixedSize(horizontal: false, vertical: true)
                                 Spacer()
                                 if s.id == active?.id {
                                     Image(systemName: "checkmark.circle.fill").symbol(20).foregroundStyle(Theme.actionText)
@@ -177,11 +207,14 @@ struct Home: View {
                     }
                     .onDelete { idx in idx.map { servers.list[$0] }.forEach(forget) }
                 } footer: {
-                    Text("Deslize pra esquerda pra esquecer um servidor neste iPhone. Ele continua no ar, com tudo.")
+                    Text("Deslize para a esquerda para esquecer um espaço neste iPhone. Os dados do espaço continuam lá.")
                         .foregroundStyle(Theme.text3)
                 }
                 Section {
                     VStack(spacing: 10) {
+                        Text("Adicionar espaço").textStyle(.name, .bold).foregroundStyle(Theme.text)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Button("Entrar com e-mail", action: startCloud).buttonStyle(.big)
                         Button { scanning = true } label: { Label("Ler QR code", systemImage: "qrcode.viewfinder") }
                             .buttonStyle(.soft)
                         Button(action: paste) { Label("Colar link", systemImage: "link") }
@@ -193,7 +226,7 @@ struct Home: View {
             }
             .scrollContentBackground(.hidden)
             .background(Theme.bg)
-            .navigationTitle("Seus servidores")
+            .navigationTitle("Espaços")
             .toolbar { if active != nil { ToolbarItem(placement: .confirmationAction) { Button("Fechar") { picking = false } } } }
         }
         .tint(Theme.actionText)
@@ -247,6 +280,7 @@ struct Home: View {
     /// link in Mail), the alert would have no screen to come up on: that closes first. The question about an earlier one
     /// closes only by its answer: the person may be about to tap it.
     private func opened(_ url: URL) {
+        leaveCloud()
         switch LinkTurn(url.absoluteString, pairing: busy || desk.busy, asking: desk.holds(shown: alertIsUp), covered: scanning || inviting != nil) {
         case .never: return
         case .next:
@@ -307,6 +341,7 @@ struct Home: View {
 /// The very first screen: the product icon and the team, and the ways in (a QR code, an invite, a link
 /// already copied).
 struct Welcome: View {
+    let signIn: () -> Void
     let scan: () -> Void
     let paste: () -> Void
     @State private var copiedLink = false // the clipboard seems to hold a link (seen without reading it)
@@ -315,7 +350,7 @@ struct Welcome: View {
 
     var body: some View {
         GeometryReader { geo in
-            let scale = min(1, (geo.size.width - 48) / 342, max(0.6, (geo.size.height - (copiedLink ? 474 : 400)) / 330))
+            let scale = min(1, (geo.size.width - 48) / 342, max(0.6, (geo.size.height - (copiedLink ? 538 : 464)) / 330))
             VStack(alignment: .leading, spacing: 0) {
                 HStack {
                     Spacer()
@@ -351,7 +386,8 @@ struct Welcome: View {
 
                 if copiedLink { clipboardCard.padding(.bottom, 14).transition(.move(edge: .bottom).combined(with: .opacity)) }
 
-                Button("Tenho um convite", action: paste).buttonStyle(.big)
+                Button("Entrar com e-mail", action: signIn).buttonStyle(.big)
+                Button("Tenho um convite ou link", action: paste).buttonStyle(.soft).padding(.top, 10)
                 Button("Ainda não tenho \(BrandNames.shared.product)") { noTucano = true }
                     .buttonStyle(QuietButtonStyle(color: Theme.text))
                     .frame(minHeight: 52)
@@ -456,9 +492,12 @@ private struct NoTucanoSheet: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(String(localized: "Fechar"))
             }
-            Headline(title: String(localized: "Ainda não tem \(BrandNames.shared.product)?"), subtitle: String(localized: "O app conecta num servidor que já existe. Ele pode vir de dois lugares."), style: .page)
+            Headline(title: String(localized: "Ainda não tem \(BrandNames.shared.product)?"), subtitle: String(localized: "Escolha como acessar um espaço que já existe."), style: .page)
                 .padding(.top, 4)
             VStack(alignment: .leading, spacing: 18) {
+                row("cloud", tint: Theme.actionText, fill: Theme.accentSoft,
+                    String(localized: "Na nuvem"),
+                    String(localized: "Toque em Entrar com e-mail e use o endereço confirmado no seu espaço."))
                 row("envelope", tint: Theme.actionText, fill: Theme.accentSoft,
                     String(localized: "Tucano Pro"),
                     String(localized: "A gente hospeda o seu Tucano. Entre nele pelo link do e-mail de boas-vindas, no navegador, e abra Configurações › Pessoas › Conectar um celular. Aí é só ler o QR."))
@@ -501,7 +540,7 @@ struct AccessGoneBanner: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            Label("O acesso a este servidor não vale mais", systemImage: "key.slash")
+            Label("Este acesso não vale mais. Esqueça o espaço e entre de novo.", systemImage: "key.slash")
                 .font(.footnote.weight(.semibold)).foregroundStyle(Theme.danger)
             HStack(spacing: 8) {
                 Button("Conectar de novo", action: reconnect).tint(Theme.actionText)

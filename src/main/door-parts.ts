@@ -10,7 +10,15 @@ import { thisDevice } from "./redeem";
 import { ServerDoor } from "./server-door";
 
 const MARK_SIDE = 144;
-const FIELDS = ["about", "address", "code", "do", "email", "person"] as const;
+const FIELDS = [
+  "about",
+  "address",
+  "code",
+  "do",
+  "email",
+  "id",
+  "person",
+] as const;
 const LONGEST = 1000;
 
 // Linux without a keychain only scrambles: nothing is saved there.

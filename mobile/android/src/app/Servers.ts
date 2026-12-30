@@ -2,11 +2,12 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Device from 'expo-device';
 import { randomUUID } from 'expo-crypto';
 import { useSyncExternalStore } from 'react';
+import type { CloudSpace } from '../core/CloudSignIn';
 import { delay } from '../core/L';
 import { Pairing } from '../core/Pairing';
 import { sameURI } from '../core/URI';
 import { t } from '../ui/L10n';
-import { loadBrands } from './Brand';
+import { loadBrands, rememberSpace } from './Brand';
 import { Help } from './Help';
 import { eraseExports } from './ExportFile';
 import { eraseOffline } from './Offline';
@@ -50,6 +51,16 @@ export class HomeUnreachable extends Error {
 
 const LIST = 'servers.list';
 
+function recordsIn(text: string | null): unknown[] | null {
+  if (text === null) return [];
+  try {
+    const parsed: unknown = JSON.parse(text);
+    return Array.isArray(parsed) ? parsed as unknown[] : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * The servers, kept on this phone: the list in AsyncStorage (left out of backups), each token sealed
  * in the Keystore (this device only, never in a backup). (Servers.swift)
@@ -59,6 +70,11 @@ const LIST = 'servers.list';
  */
 export class Servers {
   private _list: readonly Server[] = [];
+  /** undefined means storage itself did not answer. */
+  private snapshot: string | null | undefined;
+  private hidden: unknown[] = [];
+  private damaged = false;
+  private writes = Promise.resolve();
   private readonly listeners = new Set<() => void>();
 
   /** Forgetting a server's page sign-in (screens/WebView's forgetServerPage), set by that screen. */
@@ -72,13 +88,22 @@ export class Servers {
       eraseExports();
     } catch {}
     const servers = new Servers();
-    let saved: Server[] = [];
     try {
       const text = await AsyncStorage.getItem(LIST);
-      const parsed: unknown = text ? JSON.parse(text) : [];
-      if (Array.isArray(parsed)) saved = parsed.map(Server.decode).filter((s): s is Server => s != null);
+      servers.snapshot = text;
+      const parsed = recordsIn(text);
+      if (parsed === null) {
+        servers.damaged = true;
+      } else {
+        const readable: Server[] = [];
+        for (const record of parsed) {
+          const server = Server.decode(record);
+          if (server && Secrets.get(server.id)) readable.push(server);
+          else servers.hidden.push(record);
+        }
+        servers._list = readable;
+      }
     } catch {}
-    servers._list = saved.filter((s) => Secrets.get(s.id) != null);
     await loadBrands(servers._list.map((s) => s.id));
     return servers;
   }
@@ -137,15 +162,76 @@ export class Servers {
    * A key for a server, kept. A computer at home is known by its certificate too: when its address
    * changed, the QR read again updates the one here instead of adding a second.
    */
-  keep(origin: string, key: string, pin: string | null = null): Server {
+  async keep(origin: string, key: string, pin: string | null = null): Promise<Server> {
+    let earlier: Promise<void>;
+    do {
+      earlier = this.writes;
+      await earlier;
+    } while (earlier !== this.writes);
     const originText = String(origin);
-    const known = this.list.find((s) => sameURI(s.origin, originText)) ?? (pin != null ? this.list.find((s) => s.pin === pin) : undefined);
+    const saved = this.saved();
+    const known = saved.find((s) => sameURI(s.origin, originText))
+      ?? (pin != null ? saved.find((s) => s.pin === pin) : undefined);
     const server = new Server(known?.id ?? randomUUID(), originText, pin);
     if (known && this.token(known) !== key) eraseOffline(known.id);
     Secrets.set(server.id, key);
     this.list = [...this.list.filter((s) => s.id !== server.id), server];
     this.save();
     return server;
+  }
+
+  at(origin: string): Server | undefined {
+    return this.list.find((s) => sameURI(s.origin, origin));
+  }
+
+  private saved(): Server[] {
+    const ids = new Set(this.list.map((server) => server.id));
+    const stored = (recordsIn(this.snapshot ?? null) ?? []).map(Server.decode);
+    return [...this.list, ...stored.filter((s): s is Server => s !== null && !ids.has(s.id))];
+  }
+
+  /** The directory knows no account already on this phone. Never change one of its keys. */
+  addSpace(space: CloudSpace, key: string, current = () => true): Promise<boolean> {
+    const adding = this.writes.then(() => this.append(space, key, current)).catch(() => false);
+    this.writes = adding.then(() => {});
+    return adding;
+  }
+
+  private async append(space: CloudSpace, key: string, current: () => boolean): Promise<boolean> {
+    const list = this.list;
+    if (this.at(space.origin)) return false;
+    if (!(await this.readyToWrite())) return false;
+    if (!current() || this.list !== list) return false;
+    const previous = this.snapshot;
+    const old = this.saved().filter((server) => sameURI(server.origin, space.origin));
+    if (old.some((server) => !Secrets.isMissing(server.id))) return false;
+    const server = new Server(randomUUID(), space.origin);
+    const next = [...list, server];
+    const hidden = this.retained([...next, ...old]);
+    const text = JSON.stringify([...hidden, ...next]);
+    let kept = false;
+    try {
+      Secrets.set(server.id, key);
+      if (this.token(server) !== key) return false;
+      await AsyncStorage.setItem(LIST, text);
+      if (!current() || this.list !== list) {
+        // An incoming link or a navigation won while the write was underway.
+        if (await AsyncStorage.getItem(LIST) === text) {
+          const restored = previous ?? '[]';
+          await AsyncStorage.setItem(LIST, restored);
+          this.snapshot = restored;
+        }
+        return false;
+      }
+      this.snapshot = text;
+      this.hidden = hidden;
+      kept = true;
+      rememberSpace(server.id, space.name);
+      this.list = next;
+      return true;
+    } finally {
+      if (!kept) await Secrets.delete(server.id);
+    }
   }
 
   token(server: Server): string | null {
@@ -155,7 +241,9 @@ export class Servers {
   /** Forgetting one: its token, and its page's cookies (WebView). */
   forget(server: Server): void {
     eraseOffline(server.id);
-    Secrets.delete(server.id);
+    const deleting = Secrets.delete(server.id);
+    // A new pairing may now reuse this id. Wait for the old key's deletion before saving its replacement.
+    this.writes = this.writes.then(() => deleting);
     try {
       Servers.forgetPage(server);
     } catch {}
@@ -163,8 +251,35 @@ export class Servers {
     this.save();
   }
 
+  private async readyToWrite(): Promise<boolean> {
+    const previous = this.snapshot;
+    if (previous === undefined || await AsyncStorage.getItem(LIST) !== previous) return false;
+    if (this.damaged && previous !== null) {
+      await AsyncStorage.setItem(LIST + '.unreadable.' + randomUUID(), previous);
+      if (await AsyncStorage.getItem(LIST) !== previous) return false;
+      this.damaged = false;
+    }
+    return true;
+  }
+
+  private retained(list: readonly Server[]): unknown[] {
+    const ids = new Set(list.map((server) => server.id));
+    return this.hidden.filter((record) => {
+      const decoded = Server.decode(record);
+      return !decoded || !ids.has(decoded.id);
+    });
+  }
+
   private save(): void {
-    void AsyncStorage.setItem(LIST, JSON.stringify(this.list)).catch(() => {});
+    const list = this.list;
+    this.writes = this.writes.then(async () => {
+      if (!(await this.readyToWrite())) return;
+      const hidden = this.retained(list);
+      const text = JSON.stringify([...hidden, ...list]);
+      await AsyncStorage.setItem(LIST, text);
+      this.snapshot = text;
+      this.hidden = hidden;
+    }).catch(() => {});
   }
 }
 

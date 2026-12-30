@@ -849,8 +849,7 @@ final class Store: PreferenceKeeper {
     /// The last messages the server has of a conversation, back to `thread`, none when they can't be read. Only to look at:
     /// what comes in goes through loadOlder or a snapshot.
     private func readLast(_ conversationId: String, thread: String?) async -> [Message] {
-        guard case .object(let o)? = try? await link.call(.olderMessages(conversationId, before: 9_007_199_254_740_991, through: thread)) else { return [] }
-        return (try? o["messages"]?.decode([Message].self)) ?? []
+        (try? await readPage(conversationId, before: 9_007_199_254_740_991, through: thread).messages) ?? []
     }
 
     func called(by text: String, in conversationId: String) -> [Agent] {
@@ -915,7 +914,7 @@ final class Store: PreferenceKeeper {
             guard current else { return }
             if refused(error), let no = error as? Refusal { problem = no.why; return }
             let reading = history.asking()
-            let rows = try? await link.call(.threadMessages(root.id), as: [Message].self)
+            let rows = try? await readHistory(id, .thread(root.id)).messages
             guard current else { return }
             if !history.counts(id, asked: reading) {
                 // A newer opening has precedence over the page we just read.
@@ -944,7 +943,7 @@ final class Store: PreferenceKeeper {
             let asked = history.asking()
             var counts: Bool { history.counts(conversationId, asked: asked) }
             do {
-                let thread = try await link.call(.threadMessages(rootId), as: [Message].self)
+                let thread = try await readHistory(conversationId, .thread(rootId)).messages
                 if counts { return history.joinThread(conversationId, rootId, asked: asked, thread) ? .here : .gone }
             } catch {
                 if counts { throw error }
@@ -962,10 +961,14 @@ final class Store: PreferenceKeeper {
     }
 
     private func readPage(_ conversationId: String, before: Double, through: String?) async throws -> (messages: [Message], since: Double?) {
-        let answer = try await link.call(.olderMessages(conversationId, before: before, through: through))
-        guard case .object(let o)? = answer, let messages = try o["messages"]?.decode([Message].self) else { throw URLError(.cannotParseResponse) }
-        let since: Double? = if case .number(let at)? = o["since"] { at } else { nil }
-        return (messages, since)
+        try await readHistory(conversationId, .older(before: before, through: through))
+    }
+
+    private func readHistory(_ id: String, _ query: HistoryQuery) async throws -> (messages: [Message], since: Double?) {
+        let asked = history.asking()
+        return try await query.read(in: id, served: served, current: {
+            !stopped && phase != .signedOut && !history.gone(id) && history.counts(id, asked: asked)
+        }) { try await link.call($0) }
     }
 
     @ObservationIgnored private var renewals = 0

@@ -1,4 +1,4 @@
-import { type JSON, arr, obj, str } from './Models'
+import { type JSON, arr, at, obj, str } from './Models'
 
 /**
  * What only a server on PostgreSQL answers (forkOnly and forkOptional in the root's test/fixtures/tucano-rpc.json, which
@@ -37,12 +37,12 @@ export type Area = keyof typeof AREAS
  * Tucano of a computer at home, sends no list: it answers everything but LISTED_ONLY.
  */
 export class Served {
-  constructor(readonly methods: ReadonlySet<string> | null = null) {}
+  constructor(readonly methods: ReadonlySet<string> | null = null, readonly historyPages = false) {}
 
   /** What the snapshot's `postgres` says. There with no list that can be read, nothing is answered. */
   static decode(postgres: JSON): Served {
     const list = arr(obj(postgres)?.methods) ?? []
-    return new Served(new Set(list.map(str).filter((name) => name !== undefined)))
+    return new Served(new Set(list.map(str).filter((name) => name !== undefined)), at(obj(postgres), 'historyPages') === true)
   }
 
   /** The same from the whole snapshot, as it came down. */
