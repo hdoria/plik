@@ -145,8 +145,14 @@ describe("the address", () => {
 });
 
 describe("the first screen", () => {
-  it("asks for the address when the app has none, and checks who is there", async () => {
+  it("offers email first, with direct access to an independent server", async () => {
     const door = doorTo();
+    expect(door.view()).toMatchObject({
+      go: { do: "email" },
+      host: "plik.chat",
+    });
+    expect(sent).toHaveLength(0);
+    await door.act({ do: "elsewhere" });
     expect(door.view()).toMatchObject({ go: { do: "address" } });
     reply = () => [200, "<html>"];
     const other = await door.act({ address: "example.com", do: "address" });

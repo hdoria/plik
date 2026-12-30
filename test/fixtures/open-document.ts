@@ -3,8 +3,11 @@
 // (test/document-bar-browser.test.ts). `?lang=` says in which language, `?folder=` how the folder is called, `?inside=`
 // what folder it is in, `?only=` who else sees it, instead of the whole team, `?private=` that it is personal and
 // `?can=view` that it can only be read. The address may also open the board, one's own or a team's, which `?team=`
-// names (test/board-focus-browser.test.ts). Made-up people, files and to-dos.
-import { getState } from "../../src/renderer/src/store";
+// names (test/board-focus-browser.test.ts), or another page. `?call=` puts the person in a call, in the channel it names
+// (test/call-focus-browser.test.ts): what carries its sound isn't here. Made-up people, files and to-dos.
+import { enterCall } from "../../src/renderer/src/call-room";
+import { getState, subscribe } from "../../src/renderer/src/store";
+import type { Call } from "../../src/shared/calls";
 import type { DocFolder, DocsTree } from "../../src/shared/docs";
 import type { Method, Request, Snapshot } from "../../src/shared/rpc";
 import type { TeamBoard } from "../../src/shared/team-board";
@@ -82,6 +85,22 @@ const team: TeamBoard = {
   people: ["ana"],
   right: "columns",
 };
+const channel = query.get("call");
+const calls: Call[] =
+  channel === null
+    ? []
+    : [
+        {
+          conversationId: "room",
+          id: "call",
+          people: [
+            { id: "ana", joinedAt: AT },
+            { id: "bia", joinedAt: AT },
+          ],
+          startedAt: AT,
+          startedBy: "bia",
+        },
+      ];
 const METHODS: Method[] = [
   "docHistory",
   "docMove",
@@ -95,15 +114,28 @@ const METHODS: Method[] = [
   "tasks",
   "teamBoard",
   "teamBoards",
+  ...(channel === null
+    ? []
+    : ([
+        "declineCall",
+        "joinCall",
+        "leaveCall",
+        "startCall",
+        "updateSettings",
+      ] as const)),
 ];
 const snapshot = (): Snapshot => ({
   agents: [],
   approvals: [],
   artifacts: [],
   browsers: [],
+  calls,
   computers: [],
   connectors: [],
-  conversations: [],
+  conversations:
+    channel === null
+      ? []
+      : [{ id: "room", kind: "channel", members: [], name: channel }],
   delegations: [],
   inbox: { approvals: [], questions: [] },
   isolatedComputers: false,
@@ -115,6 +147,16 @@ const snapshot = (): Snapshot => ({
     ...(only === null
       ? []
       : [{ about: "", id: "rui", name: only, role: "member" as const }]),
+    ...(channel === null
+      ? []
+      : [
+          {
+            about: "",
+            id: "bia",
+            name: "Bia Fictícia",
+            role: "member" as const,
+          },
+        ]),
   ],
   platform: "linux",
   postgres: {
@@ -144,6 +186,7 @@ const answers: Partial<Record<Method, () => unknown>> = {
     ).join("\n"),
   }),
   docs: () => docs,
+  joinCall: () => ({ ...calls[0], entry: "entry" }),
   listInvites: () => [],
   snapshot,
   tasks: () => tasks,
@@ -174,3 +217,13 @@ Object.assign(window, {
 });
 
 await import("../../src/renderer/src/main");
+
+if (channel !== null) {
+  // Once the page is open: what it opens with says which calls there are.
+  const stop = subscribe(() => {
+    if (getState().ready) {
+      stop();
+      void enterCall({ callId: "call" }, { camera: false, microphone: false });
+    }
+  });
+}

@@ -4,6 +4,32 @@ import Testing
 
 @Suite("The preferences")
 struct PreferencesTests {
+    @Test("dates, numbers and names use the account language, and time keeps the phone's clock")
+    func accountLocale() {
+        let phone = Locale(identifier: "en_US")
+        let account = AppLanguage.pt.locale(on: phone)
+        let date = Date(timeIntervalSince1970: 1_830_089_700) // December 29, 2027, 14:15 UTC
+        func words(_ locale: Locale) -> String {
+            var style = Date.FormatStyle.dateTime.month(.wide).hour().minute().locale(locale)
+            style.timeZone = .gmt
+            return date.formatted(style)
+        }
+
+        #expect(words(account).contains("dezembro"))
+        #expect(words(account).contains("2:15"))
+        #expect(!words(account).contains("14:15"))
+        #expect(1.5.formatted(.number.locale(account)) == "1,5")
+        #expect(["Ana", "Bia"].formatted(.list(type: .and).locale(account)) == "Ana e Bia")
+
+        let ptPhone = Locale(identifier: "pt_BR")
+        let english = AppLanguage.en.locale(on: ptPhone)
+        #expect(words(english).contains("December"))
+        #expect(words(english).contains("14:15"))
+
+        let enGB = Locale(identifier: "en_GB")
+        #expect(AppLanguage.en.locale(on: enGB) == enGB)
+    }
+
     @Test("picked here show at once, and give way to the server's when refused")
     func refused() {
         var picks = Picks()

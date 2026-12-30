@@ -1,7 +1,7 @@
 import type { Page } from "playwright";
 import { afterEach, expect, test, vi } from "vitest";
 
-import { firstNavigation } from "./helpers/first-navigation";
+import { firstNavigation, reloadToPrepare } from "./helpers/first-navigation";
 import { Gate } from "./helpers/gate";
 
 const url = "http://127.0.0.1:8080/";
@@ -12,6 +12,32 @@ const errorPage = () => vi.fn<Page["waitForURL"]>().mockResolvedValue();
 
 afterEach(() => {
   vi.useRealTimers();
+});
+
+test("reloads once more when Chromium loses the network, and never a third time", async () => {
+  const lost = new Error("page.reload: net::ERR_NETWORK_CHANGED\nCall log:");
+  const reload = vi
+    .fn<Page["reload"]>()
+    .mockRejectedValueOnce(lost)
+    .mockResolvedValueOnce(null)
+    .mockRejectedValue(lost);
+  const page = { reload, waitForURL: errorPage() };
+  await expect(reloadToPrepare(page)).resolves.toBeNull();
+  expect(reload).toHaveBeenCalledTimes(2);
+  await expect(reloadToPrepare(page)).rejects.toBe(lost);
+  expect(reload).toHaveBeenCalledTimes(4);
+});
+
+test.each([
+  "page.reload: net::ERR_CONNECTION_REFUSED",
+  "page.reload: Timeout 20000ms exceeded.",
+])("doesn't reload again for %s", async (message) => {
+  const failure = new Error(message);
+  const reload = vi.fn<Page["reload"]>().mockRejectedValue(failure);
+  const waitForURL = errorPage();
+  await expect(reloadToPrepare({ reload, waitForURL })).rejects.toBe(failure);
+  expect(reload).toHaveBeenCalledOnce();
+  expect(waitForURL).not.toHaveBeenCalled();
 });
 
 test("tries the same page once more when Chromium loses the network", async () => {

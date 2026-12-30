@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Animated, AppState, BackHandler, Easing, Keyboard, Linking, Text, View, useWindowDimensions } from 'react-native'
+import { Animated, AppState, BackHandler, Easing, Linking, View, useWindowDimensions } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { AiAccountScreen, AiAccountsScreen } from '../screens/AiAccounts'
 import { ComputersScreen } from '../screens/Computers'
@@ -31,13 +31,14 @@ import {
 import type { SignInReturn } from '../core/Connections'
 import { Pairing } from '../core/Pairing'
 import { LocalOpenUrl } from '../ui/Components'
-import { Icon, Icons, type IconName } from '../ui/Design'
+import { Icons } from '../ui/Design'
 import { t } from '../ui/L10n'
 import { Problem } from '../ui/Problem'
-import { Empty, Screen, SheetOverlay } from '../ui/Scaffolds'
-import { alpha, body, useTheme } from '../ui/Theme'
+import { Empty, Screen, SheetOverlay, useKeyboardHeight } from '../ui/Scaffolds'
+import { alpha, useTheme } from '../ui/Theme'
 import { useAccountLook } from './Account'
 import { useServerBrand } from './Brand'
+import { Banner, LineNotice } from './LineNotice'
 import { Links } from './Links'
 import { type Entry, LocalNav, LocalTabShown, Nav, Route, useNav, useNavState } from './Nav'
 import { Notifications, useOpening } from './Notifications'
@@ -110,25 +111,13 @@ export function RootView({
   )
 }
 
-function useKeyboardShown(): boolean {
-  const [shown, setShown] = useState(false)
-  useEffect(() => {
-    const a = Keyboard.addListener('keyboardDidShow', () => setShown(true))
-    const b = Keyboard.addListener('keyboardDidHide', () => setShown(false))
-    return () => {
-      a.remove()
-      b.remove()
-    }
-  }, [])
-  return shown
-}
-
 function Tabs({ nav, switchServer }: { nav: Nav; switchServer: () => void }) {
   const store = useStore()
   const T = useTheme()
   const insets = useSafeAreaInsets()
   useNavState(nav)
-  const keyboard = useKeyboardShown()
+  const keyboardHeight = useKeyboardHeight()
+  const keyboard = keyboardHeight > 0
   const [askName, setAskName] = useState(false)
   const askedName = useRef(false)
   const opening = useOpening()
@@ -244,24 +233,31 @@ function Tabs({ nav, switchServer }: { nav: Nav; switchServer: () => void }) {
   const top = nav.current[nav.current.length - 1]
   // The app's own bar: on every screen but a conversation (its composer sits there), and away while typing.
   const showBar = !keyboard && !Route.isConversation(top?.route)
+  // Hoje has the field for the team there.
+  const area = top === undefined ? null : Route.area(top.route)
+  const ownBottom = top === undefined
+    ? nav.tab === 0
+    : Route.hasOwnBottom(top.route) && (area === null || store.has(area))
 
   return (
     <LocalNav.Provider value={nav}>
       <LocalOpenUrl.Provider value={openUrl}>
         <SheetOverlay.Provider value={Overlay}>
-          <View style={{ flex: 1, backgroundColor: T.bg }}>
+          <View style={{ flex: 1, backgroundColor: T.bg, paddingBottom: ownBottom ? 0 : keyboardHeight }}>
             <View style={{ flex: 1 }}>
               {[0, 1, 2, 3].map((tab) => (
-                <TabStack key={tab} tab={tab} nav={nav} switchServer={switchServer} />
+                <TabStack key={tab} tab={tab} nav={nav} switchServer={switchServer} keyboardShown={keyboard} />
               ))}
+              {!ownBottom && !keyboard ? <LineNotice edge="bottom" /> : null}
             </View>
+            {!ownBottom && keyboard ? <LineNotice /> : null}
             {showBar ? (
               <View style={{ paddingTop: 6, paddingBottom: 6 + insets.bottom, backgroundColor: alpha(T.bg, 0.92) }}>
                 <TabBar store={store} tab={nav.tab} select={(i) => (nav.tab = i)} reselect={(i) => nav.top(i)} />
               </View>
             ) : null}
             <View style={{ position: 'absolute', top: insets.top, left: 0, right: 0, alignItems: 'center' }} pointerEvents="box-none">
-              <Status store={store} switchServer={switchServer} />
+              {store.phase === 'signedOut' ? <AccessGoneBanner server={store.server} reconnect={switchServer} /> : null}
               {store.notice !== null ? <NoticeBanner store={store} notice={store.notice} /> : null}
             </View>
             {/* Above everything here; each sheet draws it above itself too (SheetOverlay). */}
@@ -276,7 +272,7 @@ function Tabs({ nav, switchServer }: { nav: Nav; switchServer: () => void }) {
 }
 
 /** One tab: its first screen and the screens pushed on it, all kept alive, only the top one shown. */
-function TabStack({ tab, nav, switchServer }: { tab: number; nav: Nav; switchServer: () => void }) {
+function TabStack({ tab, nav, switchServer, keyboardShown }: { tab: number; nav: Nav; switchServer: () => void; keyboardShown: boolean }) {
   const stack = nav.stacks[tab]
   const tabShown = nav.tab === tab
   const topId = stack.length > 0 ? stack[stack.length - 1].id : 0
@@ -294,7 +290,7 @@ function TabStack({ tab, nav, switchServer }: { tab: number; nav: Nav; switchSer
       case 1:
         return <ChatsScreen />
       case 2:
-        return <TeamScreen />
+        return <TeamScreen keyboardShown={keyboardShown} />
       default:
         return <MoreScreen switchServer={switchServer} />
     }
@@ -360,7 +356,7 @@ function Destination({ entry }: { entry: Entry }) {
     case 'connectors': return <ConnectorsScreen />
     case 'connector': return <ConnectorScreen id={route.id} />
     case 'wikiChanges': return <WikiChangesScreen />
-    case 'wikiChange': return <WikiChangeScreen id={route.id} />
+    case 'wikiChange': return <WikiChangeScreen id={route.id} waiting={route.waiting} />
     case 'skills': return <SkillsScreen />
     case 'skill': return <SkillScreen id={route.id} />
     case 'inbox': return <InboxScreen />
@@ -376,17 +372,6 @@ function Destination({ entry }: { entry: Entry }) {
   }
 }
 
-/** How the line is: connecting, away from the computer, offline, the key taken off. */
-function Status({ store, switchServer }: { store: Store; switchServer: () => void }) {
-  const T = useTheme()
-  if (store.phase === 'connecting' && store.agents.length === 0) return <Banner text={t('Conectando ao seu servidor…')} icon={Icons.WifiTethering} color={T.text2} />
-  if (store.phase === 'offline' && store.server.pin !== null)
-    return <Banner text={t('Longe do computador: só no Wi-Fi de casa. Se ele mudou de rede, leia o QR de novo.')} icon={Icons.SignalWifiStatusbarConnectedNoInternet4} color={T.warn} />
-  if (store.phase === 'offline') return <Banner text={t('Sem conexão: tentando de novo')} icon={Icons.SignalWifiStatusbarConnectedNoInternet4} color={T.warn} />
-  if (store.phase === 'signedOut') return <AccessGoneBanner server={store.server} reconnect={switchServer} />
-  return null
-}
-
 function NoticeBanner({ store, notice }: { store: Store; notice: string }) {
   const T = useTheme()
   useEffect(() => {
@@ -396,30 +381,6 @@ function NoticeBanner({ store, notice }: { store: Store; notice: string }) {
     return () => clearTimeout(timer)
   }, [store, notice])
   return <Banner text={notice} icon={Icons.CheckCircle} color={T.good} />
-}
-
-/** A line on a soft pill, on top: how the line is, something that went well. */
-export function Banner({ text, icon, color }: { text: string; icon: IconName; color: string }) {
-  const T = useTheme()
-  return (
-    <View
-      accessibilityLiveRegion="polite"
-      style={{
-        marginTop: 4,
-        marginHorizontal: 16,
-        backgroundColor: alpha(T.panel, 0.96),
-        borderRadius: 999,
-        paddingHorizontal: 14,
-        paddingVertical: 8,
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 6,
-      }}
-    >
-      <Icon name={icon} size={16} color={color} />
-      <Text style={[body(13, 'semibold'), { color, flexShrink: 1 }]}>{text}</Text>
-    </View>
-  )
 }
 
 /** What didn't go through, said above everything, sheets included. */

@@ -89,7 +89,7 @@ struct ActivityFeed: View {
                     SideOrStack {
                         Text(r.name).lines(1)
                         SideOnly { Spacer() }
-                        Text(Date(timeIntervalSince1970: next/1000), format: .dateTime.day().month().hour().minute()).foregroundStyle(Theme.text2)
+                        Text(Date(timeIntervalSince1970: next/1000).said(.dateTime.day().month().hour().minute())).foregroundStyle(Theme.text2)
                     }
                 }.font(.subheadline.weight(.semibold))
             }.buttonStyle(.plain)

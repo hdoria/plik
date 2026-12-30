@@ -424,7 +424,7 @@ struct UsageBar: View {
 
     // 190k, 20,2 mi, 20 bi: the way the desktop says it (20.2M in English).
     static func tokens(_ n: Double) -> String {
-        func one(_ v: Double) -> String { v.formatted(.number.precision(.fractionLength(0...1))) }
+        func one(_ v: Double) -> String { v.said(.number.precision(.fractionLength(0...1))) }
         if n >= 1_000_000_000 { return String(localized: "\(one(n / 1_000_000_000)) bi") }
         if n >= 1_000_000 { return String(localized: "\(one(n / 1_000_000)) mi") }
         if n >= 1000 { return "\(Int(n / 1000))k" }
@@ -820,7 +820,7 @@ enum Route: Hashable {
     case thread(String, String) // a channel's thread: the conversation, its first message
     case agent(String)
     case wiki(String)
-    case wikiChange(String)
+    case wikiChange(String, waiting: Bool = false) // `waiting`: opened from what needs this person, so once it is decided the ones that still wait are shown
     case wikiHistory(String)
     case connector(String)
     case skill(String)
@@ -840,6 +840,9 @@ enum Route: Hashable {
 
     /// A conversation or a thread: their own bottom (the composer), no tab bar.
     var isConversation: Bool { conversation != nil }
+
+    /// Something of its own stays at its bottom, over the tab bar or in its place: it says how the line is by itself (LineNotice).
+    var hasOwnBottom: Bool { if case .wikiChange = self { true } else { isConversation } }
 
     /// The conversation the screen is of, a thread's too.
     var conversation: String? {

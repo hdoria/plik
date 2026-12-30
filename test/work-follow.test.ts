@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFailed, vi } from 'vitest'
 import type { Computers } from '../src/core/computer'
 import { changesKey, EDITS } from '../src/core/changes'
 import { Db } from '../src/core/db'
@@ -112,14 +112,32 @@ const slowly = (scripts: string, when: 'to start' | 'to answer', secs = 60): voi
     return said
   }
 }
-// Over once the next look at what changed is, by its own word: until() goes by the clock, which such a test moves.
+// Over once the next reply was looked at after it ended, by the look's own word: until() goes by the clock, which some
+// tests move and a slow computer runs past. A look taken while the reply is still at work isn't the last one. A test that
+// fails tells what the agent's computer answered: why nothing came of the look, or how far it got.
 const nextLook = async (): Promise<void> => {
   const over = gate()
   const inside = insides()
+  const shell = inside.placeShell.bind(runner)
   const read = inside.readChanges.bind(runner)
+  const answers: string[] = []
+  onTestFailed(() => {
+    process.stderr.write(`[look]\n${answers.join('\n')}\n`)
+  })
+  inside.placeShell = async (at, script) => {
+    const asked = performance.now()
+    const what = script.split('\n', 1).join('')
+    const n = answers.push(`${what}: no answer yet`) - 1
+    const said = await shell(at, script)
+    answers[n] = `${what}: ${Math.round(performance.now() - asked)} ms, ${JSON.stringify(said.slice(0, 200))}`
+    return said
+  }
   inside.readChanges = async (m, edits) => {
+    const ended = db.message(m.id)?.run?.endedAt !== undefined
     await read(m, edits)
-    over.open()
+    if (ended) {
+      over.open()
+    }
   }
   await over.wait
 }
@@ -289,9 +307,12 @@ describe('the files', () => {
       async (call) => (await call('bash', { _stage: 'Mudar', command: `cd '${copy}' && cat a.txt` }), 'Só olhei.'),
       async (call) => (await call('bash', { _stage: 'Mudar', command: `cd '${copy}' && echo mais >> b.txt` }), 'Mudei de novo.')
     )
+    let look = nextLook()
     await runner.send('dm', 'muda')
     await runner.idle()
-    await until(() => last().run!.changes?.some((c) => c.whole))
+    await look
+    // With none opened, `copy` is what the agent was told instead.
+    expect(db.workCopies().map((c) => c.path)).toStrictEqual([copy])
     const first = last()
     const id = db.workCopies()[0]!.id
     expect(first.run!.changes).toEqual([
@@ -300,13 +321,16 @@ describe('the files', () => {
     ])
     expect(patches(first, id)['a.txt']).toContain('-two\n+2')
     expect(patches(first, EDITS)['notas.md']).not.toContain('abcdefghijklmnop') // a key never gets to a screen
+    look = nextLook()
     await runner.send('dm', 'olha')
     await runner.idle()
-    await new Promise((r) => setTimeout(r, 400))
+    await look
     expect(last().run!.changes).toBeUndefined()
+    look = nextLook()
     await runner.send('dm', 'mais')
     await runner.idle()
-    await until(() => last().run!.changes)
+    await look
+    expect(last().run!.changes).toHaveLength(1)
     expect(last().run!.changes![0]!.files).toMatchObject([{ path: 'a.txt' }, { path: 'b.txt', adds: 2 }])
     expect(last().run!.changes![0]!.mine).toEqual(['b.txt'])
   })

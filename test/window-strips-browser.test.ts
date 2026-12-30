@@ -157,6 +157,8 @@ const still = async (page: Page, points: Point[]): Promise<string[]> => {
 };
 // What the page keeps from the window at its very top, and what the window keeps from the page.
 const wrong = async (page: Page, inside = ".app"): Promise<string[]> => {
+  // Another width, or out of a look at the sidebar: the page may still be on its way.
+  await untilStill(page);
   const kept = await still(page, await top(page));
   const taken = await lost(page, inside);
   // The edge of the sidebar, to drag, goes 4 px over the page.
@@ -236,7 +238,11 @@ describe.skipIf(!browser)("the strip that moves a Mac's window", () => {
           // Its own head moves the window, and beside it a press closes it.
           const points = await top(page);
           const own = points.filter(([along]) => along < x + width);
-          expect(own).not.toStrictEqual([]);
+          const app = await page.locator(".app").getAttribute("class");
+          expect(
+            own,
+            `the strip under the sidebar: "${app}", the sidebar from ${x} to ${x + width}, the first point of the strip at ${String(points[0])}`
+          ).not.toStrictEqual([]);
           await expect(moving(page, points)).resolves.toStrictEqual(
             own.map(String)
           );
