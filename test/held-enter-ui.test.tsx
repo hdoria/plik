@@ -959,8 +959,29 @@ describe("the search of the wiki, by its keys", () => {
     expect(viewed()).toBe("Preços");
   });
 
+  it("marks the last page left as the list gets shorter, and opens it", async () => {
+    await openWikiSearch(PAGES);
+    await goDown();
+    await goDown();
+    expect(markedPage()).toBe("Viagem");
+    await show(wikiSearch(PAGES.slice(0, 2)));
+    expect(markedPage()).toBe("Preços");
+    await hear(keyEvent("keydown", "ArrowUp"), active());
+    expect(markedPage()).toBe("Marcos");
+    await goDown();
+    await enter();
+    expect(viewed()).toBe("Preços");
+  });
+
+  it("opens the page found by what was typed", async () => {
+    await openWikiSearch(PAGES);
+    await write(field(), "via");
+    await enter();
+    expect(getState().view).toStrictEqual({ kind: "wiki", title: "Viagem" });
+  });
+
   it("goes past the pages to the new one with something typed, and back to the first once it is cleared", async () => {
-    await openWikiSearch(PAGES.slice(0, 1));
+    await openWikiSearch(PAGES);
     await write(field(), "mar");
     expect(markedPage()).toBe("Marcos");
     await goDown();
