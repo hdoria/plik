@@ -37,7 +37,7 @@ export const barGone = (bottom: number): void => bar.left(performance.now(), bot
  */
 export function watchSystemScreens(): () => void {
   const is = (state: AppStateStatus): void => {
-    if (state === 'background') system.came();
+    if (state === 'background') system.came(performance.now());
     else system.left(performance.now());
   };
   // The app may be opened again with this still running, and be back before anyone here listens.
