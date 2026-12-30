@@ -324,9 +324,10 @@ export function changedOrigin(c: Connection, typed: Typed): string | null {
   const parsed = parseURI(address)
   const scheme = parsed?.scheme?.toLowerCase()
   const host = parsed?.host?.toLowerCase()
-  if (parsed === null || parsed.rawUserInfo !== null || !host || (scheme !== 'http' && scheme !== 'https')) return null
+  if (parsed === null || parsed.rawAuthority === null || parsed.rawAuthority.includes('@') || (scheme !== 'http' && scheme !== 'https')) return null
   const port = parsed.port === (scheme === 'https' ? 443 : 80) ? -1 : parsed.port
-  const origin = `${scheme}://${host}${port === -1 ? '' : `:${port}`}`
+  const authority = host ? `${host}${port === -1 ? '' : `:${port}`}` : parsed.rawAuthority
+  const origin = `${scheme}://${authority}`
   return origin === c.origin ? null : origin
 }
 

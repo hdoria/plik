@@ -1197,7 +1197,11 @@ export class PostgresConnectors {
     }
     const { origin } = new URL(address);
     const moved = row.origin !== origin;
-    if (moved && confirmedOrigin !== origin) {
+    const confirmed =
+      confirmedOrigin !== undefined && URL.canParse(confirmedOrigin)
+        ? new URL(confirmedOrigin).href
+        : undefined;
+    if (moved && confirmed !== `${origin}/`) {
       throw new SaidRefusal(() => L("core.remote.confirmOrigin"));
     }
     if (auth === "oauth") {

@@ -1200,7 +1200,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       ).resolves.toBe(L("core.remote.tokenInvalid"));
       expect(next.asked).toStrictEqual([]);
 
-      const moving = { ...p, confirmedOrigin: next.origin };
+      const moving = { ...p, confirmedOrigin: new URL(next.origin).href };
       await expect(
         refusal(
           s.connectors.edit(admin, {
