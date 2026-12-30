@@ -12136,6 +12136,12 @@ button.wk-pill.is-on { box-shadow: 0 0 0 1.5px var(--k); background: color-mix(i
 .wk-read__kicker { display: flex; align-items: center; gap: 10px; color: var(--text-3); font-size: 12.5px; }
 .wk-read__title { margin: 12px 0 14px; font-size: 30px; letter-spacing: -0.025em; line-height: 1.15; }
 
+/* what couldn't be read, over what is still there: the map, a page clear of the panel's two buttons, its history, the editor */
+.wk-lost { margin: 0; font-size: 13px; line-height: 1.5; }
+.wk-lost .text-btn { text-decoration: underline; text-underline-offset: 3px; }
+.wk-lost--map { margin: 0 32px 12px; }
+.wk-panel > .wk-lost { margin: 34px var(--corner) 0 36px; }
+
 /* the editor */
 .wiki-editor { display: flex; flex-direction: column; gap: 14px; flex: 1; min-height: 0; padding: 0 32px 24px; }
 .wiki-editor__head { display: grid; gap: 12px; }

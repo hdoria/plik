@@ -683,6 +683,23 @@ export class Servers {
     return this.active === id && window !== null && !window.isDestroyed() && window.isVisible() && !window.isMinimized()
   }
 
+  // And the window is the one they are in: neither behind another nor minimized.
+  front(id: string): boolean {
+    return this.seen(id) && this.deps.window()?.isFocused() === true
+  }
+
+  // Each page hears when that changes for it: the app calls this once the window, or what is in it, did.
+  private readonly fronts = new Map<string, boolean>()
+  tellFront(): void {
+    for (const [id, { webContents }] of this.views) {
+      const front = this.front(id)
+      if (this.fronts.get(id) !== front && !webContents.isDestroyed()) {
+        this.fronts.set(id, front)
+        webContents.send('server:front', front)
+      }
+    }
+  }
+
   // Asked once, and never given out of sight, not even to a server that already may.
   private async mayUseCamera(id: string): Promise<boolean> {
     const saved = this.list().find((s) => s.id === id)
@@ -793,7 +810,7 @@ export class Servers {
     await this.show(id)
     const v = this.views.get(id)
     if (!v || v.webContents.isDestroyed()) return
-    const go = (): void => v.webContents.send('server:open', { conversationId: note.conversationId, threadId: note.threadId, messageId: note.messageId, page: note.page })
+    const go = (): void => v.webContents.send('server:open', { conversationId: note.conversationId, threadId: note.threadId, messageId: note.messageId, documentId: note.documentId, folderId: note.folderId, changeId: note.changeId, page: note.page })
     if (v.webContents.isLoading()) v.webContents.once('did-finish-load', go)
     else go()
   }
@@ -843,6 +860,7 @@ export class Servers {
     this.views.delete(id)
     this.owned.delete(id)
     this.faces.delete(id)
+    this.fronts.delete(id)
     if (this.host && !this.host.isDestroyed()) this.host.contentView.removeChildView(v)
     if (!v.webContents.isDestroyed()) v.webContents.close()
   }

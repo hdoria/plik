@@ -1,6 +1,12 @@
 {
   "sourceLanguage": "pt-BR",
   "strings": {
+    "A execução %lld falhou": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Run %lld failed"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "A execução %lld falhou"}}}},
+    "Execução %lld concluída com sucesso": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Run %lld succeeded"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Execução %lld concluída com sucesso"}}}},
+    "Próximo passo": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Next step"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Próximo passo"}}}},
+    "Parou no meio": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Stopped halfway"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Parou no meio"}}}},
+    "Não conferido": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Not checked"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Não conferido"}}}},
+    "Conferido": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Checked"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Conferido"}}}},
     "Não terminou": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Did not finish"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Não terminou"}}}},
     "Escrevendo…": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Writing…"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Escrevendo…"}}}},
     "Pensando…": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Thinking…"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Pensando…"}}}},

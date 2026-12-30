@@ -30,10 +30,29 @@ export interface OwnDevice {
   personId: string;
 }
 
-export interface Subscribed extends PushSubscribed {
+interface Asked {
   lang: Lang;
   level: Exclude<PushLevel, "off">;
 }
+
+export interface Subscribed extends Asked, PushSubscribed {}
+
+// The desktop app has no address of a push service. In its place, one that says
+// so and is no address: what is for it goes down its own page's line
+// (desktop-notices.ts), and everything else about it is as with a browser.
+export interface SubscribedDesktop extends Asked {
+  desktop: true;
+}
+
+const DESKTOP = "desktop:";
+export const isDesktop = ({
+  endpoint,
+}: Pick<PushAddress, "endpoint">): boolean => endpoint.startsWith(DESKTOP);
+const desktopAddress = (keyHash: string): PushAddress => ({
+  auth: "",
+  endpoint: `${DESKTOP}${deviceIdFromHash(keyHash)}`,
+  p256dh: "",
+});
 
 export interface PushTarget {
   keyHash: string;
@@ -221,13 +240,19 @@ export class PostgresPushDevices {
 
   // False when the device is no longer one of theirs. A browser has one
   // address: whoever was signed in there before is told nothing more on it.
-  async set(own: OwnDevice, p: Subscribed, now: number): Promise<boolean> {
+  async set(
+    own: OwnDevice,
+    p: Subscribed | SubscribedDesktop,
+    now: number
+  ): Promise<boolean> {
     return await transaction(this.#pool, async (c) => {
       const keyHash = await keyOf(c, own);
       if (keyHash === undefined) {
         return false;
       }
-      const { auth, endpoint, lang, level, p256dh } = p;
+      const { lang, level } = p;
+      const { auth, endpoint, p256dh } =
+        "desktop" in p ? desktopAddress(keyHash) : p;
       const row = { at: now, auth, endpoint, lang, level, p256dh };
       const db = drizzleOn(c);
       await db
