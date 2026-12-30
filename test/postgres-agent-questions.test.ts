@@ -195,6 +195,29 @@ describe.skipIf(!PROOF)('an agent question in a DM on PostgreSQL', () => {
     expect(await outcome(s.replies.changeQuestion(ana, id, draft))).toBe(CLOSED())
   })
 
+  it('asks, keeps and sends without the null characters in the questions and in the answers', async () => {
+    const asks = { status: 'completed', output: [fn('ask_question', { questions: [
+      { question: 'Lang\0uage?', kind: 'text', options: [] },
+      { question: 'Platforms?', kind: 'multiple', options: ['We\0b', 'Mobile'].map(label => ({ label, description: '', recommended: false })) }
+    ] })] }
+    const fake = fakeService((_c, call) => call === 1 ? asks : text('Ready.'))
+    const s = await server({ service: fake.service })
+    const ana = await newcomer(s)
+    const { dm } = await ask(s, ana)
+    const card = await questionOf(s, ana, dm.id)
+    const id = card?.messageId ?? ''
+    expect(card?.decisions).toMatchObject([{ question: 'Language?' }, { options: [{ label: 'Web' }, { label: 'Mobile' }] }])
+    await expect(s.chat.answerQuestion(ana, id, '\0')).rejects.toThrow(L('shared.rpcShapes.invalidRequestField', { field: 'answer' }))
+    await expect(s.replies.changeQuestion(ana, id, { index: 0, answer: { text: ' \0 ' } })).rejects.toThrow(L('shared.rpcShapes.invalidRequestField', { field: 'answer' }))
+    await s.replies.changeQuestion(ana, id, { index: 0, answer: { text: 'Type\0Script' } })
+    await s.replies.changeQuestion(ana, id, { index: 1, answer: { chosen: [], other: '\0Desktop' } })
+    await expect(questionOf(s, ana, dm.id)).resolves.toMatchObject({ answers: [{ text: 'TypeScript' }, { other: 'Desktop' }] })
+    await s.chat.answerQuestion(ana, id)
+    await s.settle()
+    const said = await texts(dm.id)
+    expect(said.filter(t => t.includes('TypeScript'))).toStrictEqual([expect.stringMatching(/^person: - Language\? → TypeScript\n- Platforms\? → .*: Desktop$/u)])
+  })
+
   it('erases an abandoned draft at expiry even without a follow-up message', async () => {
     const s = await server({ service: fakeService(() => batch()).service })
     const ana = await newcomer(s)

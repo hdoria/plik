@@ -6,6 +6,7 @@ import { isClientId } from '../src/core/postgres/message-receipts'
 import { QUESTION_LIMITS, QUESTION_SPEC, questionClientId, questionIntent, questionMessage, questionOf, questionView } from '../src/shared/agent-questions'
 
 const call = (args: unknown, name = 'ask_question') => ({ name, arguments: typeof args === 'string' ? args : JSON.stringify(args) })
+const option = (label: string) => ({ description: '', label, recommended: false })
 
 describe('an agent question', () => {
   it('is offered as a strict function tool with every property required', () => {
@@ -24,6 +25,14 @@ describe('an agent question', () => {
     for (const bad of [[], [null], [first, first, first, first, first], [{ ...first, options }], [{ ...second, options: [options[0], options[0]] }], [{ ...second, extra: 1 }], [{ ...second, options: [false] }]]) {
       expect(read(bad)).toBeUndefined()
     }
+  })
+
+  it('leaves null characters out before it checks what a call asks', () => {
+    const one = { kind: 'single', options: [option('We\0b'), option('Mobile')], question: 'Which\0 one?' }
+    expect(questionOf([call({ questions: [one] })])?.decisions).toStrictEqual([{ kind: 'single', options: [{ label: 'Web' }, { label: 'Mobile' }], question: 'Which one?' }])
+    expect(questionOf([call({ questions: [{ ...one, options: [option('Web'), option('We\0b')] }] })])).toBeUndefined()
+    expect(questionOf([call({ choices: ['We\0b'], question: 'Which\0 one?' })])).toStrictEqual({ choices: ['Web'], question: 'Which one?' })
+    expect(questionOf([call({ choices: [], question: ' \0 ' })])).toBeUndefined()
   })
 
   it('reads one call with a question and up to four distinct choices, on one line each', () => {

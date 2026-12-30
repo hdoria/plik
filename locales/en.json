@@ -12867,6 +12867,8 @@
   "ui.calls.openTheConversation": "Open the conversation",
   "ui.calls.out": "You are no longer in the call.",
   "ui.calls.over": "The call is over.",
+  "ui.calls.overQuiet": "The call ended because nobody spoke for {minutes} minutes.",
+  "ui.calls.quiet": "Nobody has spoken for {minutes} minutes. The call ends in a minute if it stays that way.",
   "ui.calls.retrying": "Reconnecting…",
   "ui.calls.ringing": "Calling {name}…",
   "ui.calls.screenBlocked": "This computer doesn't let the browser show the screen. Allow it in the system's privacy settings, under screen recording, and open the browser again.",
