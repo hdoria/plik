@@ -30,9 +30,9 @@ const agent = (id: string, handle: string, extra: Partial<Agent> = {}): Agent =>
 })
 const fresh = (): Db => new Db(join(mkdtempSync(join(tmpdir(), 'ad-team-')), 'test.db'))
 
-// Runs in the copy's thread, before it. The thread stops once it has chosen what to copy and before it writes the first
-// message, until the core lets it go: what the core does beside a copy then doesn't depend on which of the two is quicker.
-// It goes on by itself after a while, for a copy that has the core wait for it.
+// Runs in the copy's thread, before the copy's own code. The thread stops once it has chosen what to copy and before it
+// writes the first message, until the core lets it go: what the core does beside a copy then doesn't depend on which of the
+// two is quicker. After a while it goes on by itself, so that a core that waits for the copy isn't stuck for good.
 const STOPPED = 1
 const LET_GO = 2
 const HOLD = `{
@@ -43,7 +43,7 @@ const HOLD = `{
       super(...given)
       this.setAuthorizer((action, table) => {
         if (action === sqlite.constants.SQLITE_INSERT && table === 'messages' && Atomics.compareExchange(gate, 0, 0, ${STOPPED}) === 0) {
-          if (Atomics.wait(gate, 0, ${STOPPED}, 10_000) === 'timed-out') Atomics.store(gate, 0, -1)
+          if (Atomics.wait(gate, 0, ${STOPPED}, 30_000) === 'timed-out') Atomics.store(gate, 0, -1)
         }
         return sqlite.constants.SQLITE_OK
       })
@@ -260,7 +260,7 @@ describe('the copy made while the core works', () => {
     }
   }
 
-  it('answers and saves meanwhile, and the copy is whole: never half of what was saved together', async ({ signal }) => {
+  it('answers and saves meanwhile, and the copy is whole: never half of what was saved together', async ({ signal, onTestFinished }) => {
     const db = team(4_000)
     const onCore = vi.spyOn(db, 'backupTo')
     let pairs = 0
@@ -269,17 +269,24 @@ describe('the copy made while the core works', () => {
         db.tx(() => (said(db, `a${pairs}`), said(db, `b${pairs}`)))
       }
     }
-    // Some from before, so that a copy that reads bit by bit, and not all at one moment, has pairs to split.
     savePairs(100)
     const gate = new Int32Array(new SharedArrayBuffer(4))
+    const letGo = (): number => {
+      held.gate = undefined
+      const was = Atomics.exchange(gate, 0, LET_GO)
+      Atomics.notify(gate, 0)
+      return was
+    }
+    // If it fails on the way, the thread would still be waiting.
+    onTestFinished(() => {
+      letGo()
+    })
     held.gate = gate
     const copy = backup(db, mkdtempSync(join(tmpdir(), 'bk-')))
     await beside(copy, signal, () => Atomics.load(gate, 0) !== STOPPED)
-    held.gate = undefined
     savePairs(120)
     // The core went on, and wrote none of the copy itself: the copy is still where it stopped.
-    expect(Atomics.compareExchange(gate, 0, STOPPED, LET_GO)).toBe(STOPPED)
-    Atomics.notify(gate, 0)
+    expect(letGo()).toBe(STOPPED)
     // And some more while it writes. Few: what is saved while a copy reads stays in the write-ahead log, and nothing here
     // waits for the disk but the copy. With no limit, a slow disk was given more to write the longer the copy waited for it.
     await beside(copy, signal, () => {
@@ -288,9 +295,9 @@ describe('the copy made while the core works', () => {
     })
     const file = await copy
     expect(onCore).not.toHaveBeenCalled()
-    const a = count(file, "SELECT COUNT(*) FROM messages WHERE id LIKE 'a%'")
-    expect(a).toBeGreaterThanOrEqual(100)
-    expect(count(file, "SELECT COUNT(*) FROM messages WHERE id LIKE 'b%'")).toBe(a)
+    // What was saved when it began, and nothing of what came after: a copy that reads bit by bit has some of that.
+    expect(count(file, "SELECT COUNT(*) FROM messages WHERE id LIKE 'a%'")).toBe(100)
+    expect(count(file, "SELECT COUNT(*) FROM messages WHERE id LIKE 'b%'")).toBe(100)
     expect(count(file, "SELECT COUNT(*) FROM messages WHERE id LIKE 'old%'")).toBe(4_000)
     const d = new DatabaseSync(file, { readOnly: true })
     expect(d.prepare('PRAGMA integrity_check').get()).toEqual({ integrity_check: 'ok' })
