@@ -10,6 +10,7 @@ import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
 import { WebPages, WebSearches } from "../src/renderer/src/components/WebPages";
 import { LANGS, setLang } from "../src/shared/lang";
+import { closeBrowser } from "./helpers/close-browser";
 
 const css = ["styles", "desktop", "rail", "completo", "postgres-agents"]
   .map((name) =>
@@ -37,7 +38,7 @@ afterEach(() => {
 });
 
 afterAll(async () => {
-  await browser?.close();
+  await closeBrowser(browser);
 });
 
 const SEARCHES = [

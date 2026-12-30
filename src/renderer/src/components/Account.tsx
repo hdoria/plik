@@ -9,6 +9,7 @@ import { handleOf, NETWORK_NAMES, NETWORKS, type Network } from '../../../shared
 import { SocialMark } from './store/Social'
 import { call } from '../rpc'
 import { amOwner, toast, useStore } from '../store'
+import { NoAnswerCame, WhatCame } from './agent-answer'
 import { confirmDialog } from './Dialogs'
 import { Card } from './Pages'
 import { Face } from './store/parts'
@@ -103,21 +104,35 @@ export function Welcome(): ReactNode {
 const platformName = (t: LinkedTucano): string =>
   t.platform === 'server' ? L('ui.account.server') : t.platform === 'mac' ? 'Mac' : t.platform === 'windows' ? 'Windows' : 'Linux'
 
+const signedOut = (button: ReactNode): ReactNode => (
+  <div className="key-row">
+    <Icon name="user" />
+    <div className="grow">
+      <strong>{L('ui.account.youreNotSignedIn')}</strong>
+      <p className="muted small">{L('ui.account.tucanoWorksTheSameWithout')}</p>
+    </div>
+    {button}
+  </div>
+)
+
 // Configurações › Geral › Conta do Tucano.
 export function AccountCard(): ReactNode {
   const owner = useStore(amOwner)
   const [state, setState] = useState<AccountState | null | undefined>(undefined) // undefined: still asking
   const [failed, setFailed] = useState('')
+  const [reading, setReading] = useState(true)
   const [signing, setSigning] = useState(false)
   const [busy, setBusy] = useState(false)
 
   const load = async (): Promise<void> => {
     setFailed('')
+    setReading(true)
     try {
       setState(await call('accountState'))
     } catch (e) {
       setFailed(message(e))
     }
+    setReading(false)
   }
   useEffect(() => { void load() }, [])
 
@@ -162,22 +177,16 @@ export function AccountCard(): ReactNode {
   }
 
   const title = L('ui.account.tucanoAccount')
-  if (state === undefined && !failed) return <Card title={title} section="app-account"><p className="muted small">{L('ui.account.loading')}</p></Card>
+  // Around the card, which is another one once the answer comes.
+  const around = (card: ReactNode): ReactNode => <WhatCame lost={failed ? 1 : 0} name={title} waits={reading}>{card}</WhatCame>
+  if (state === undefined && !failed) return around(<Card title={title} section="app-account"><p className="muted small">{L('ui.account.loading')}</p></Card>)
 
   if (!state) {
-    return (
+    return around(
       <Card title={title} section="app-account" lead={L('ui.account.optionalWithItYouPublish')}>
-        {failed && <p className="field__error" role="alert">{failed}</p>}
-        <div className="key-row">
-          <Icon name="user" />
-          <div className="grow">
-            <strong>{L('ui.account.youreNotSignedIn')}</strong>
-            <p className="muted small">{L('ui.account.tucanoWorksTheSameWithout')}</p>
-          </div>
-          {failed
-            ? <button type="button" className="btn" onClick={() => void load()}>{L('ui.account.tryAgain')}</button>
-            : <button type="button" className="btn btn--primary" onClick={() => setSigning(true)}>{L('ui.account.signInOrCreateOne')}</button>}
-        </div>
+        {failed ? (
+          <NoAnswerCame buttonClassName="btn" lost={1} onRetry={() => void load()} render={(reason, again) => <><p className="field__error" role="alert">{reason}</p>{signedOut(again)}</>} text={failed} tryAgain={L('ui.account.tryAgain')} />
+        ) : signedOut(<button type="button" className="btn btn--primary" onClick={() => setSigning(true)}>{L('ui.account.signInOrCreateOne')}</button>)}
         {signing && (
           <SignIn
             lead={owner
@@ -192,7 +201,7 @@ export function AccountCard(): ReactNode {
   }
 
   const { account, tucanos, linked } = state
-  return (
+  return around(
     <Card title={title} section="app-account">
       <div className="key-row">
         <Icon name="user" />

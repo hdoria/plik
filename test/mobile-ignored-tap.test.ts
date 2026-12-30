@@ -42,6 +42,7 @@ test.each([
   ["Today", 3, "standing.takes(store)"],
   ["Proposals", 1, "standing.takes(store, place: place?.wrappedValue)"],
   ["Documents", 1, "standing.takes(store)"],
+  ["WikiReview", 1, "standing.takes(store)"],
 ])(
   "every decision of the iPhone's %s asks whether the tap was meant for it",
   (screen, decisions, asks) => {

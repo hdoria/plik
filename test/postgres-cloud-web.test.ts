@@ -40,7 +40,7 @@ const keep = (text: string): void => {
 };
 
 async function company(id: string, name: string, other: boolean) {
-  const server = await builtServer(name);
+  const server = await builtServer(`${id}-internal`);
   companies.push(server);
   const origin = other
     ? server.url.replace("127.0.0.1", "localhost")
@@ -51,6 +51,7 @@ async function company(id: string, name: string, other: boolean) {
     PLIK_CLOUD_SECRET: secret,
     PLIK_CLOUD_URL: site,
     TUCANO_URL: origin,
+    TUCANO_WORKSPACE_NAME: name,
   });
   await withoutFirstSetup(server.admin);
   await server.admin.query(
@@ -182,6 +183,9 @@ describe.skipIf(!READY)(
       await login(page, ADDRESS);
       await page.getByRole("button", { name: /Norte/u }).click();
       await open(page, north);
+      await expect(
+        page.locator(".workspace-picker__button").first().getAttribute("title")
+      ).resolves.toBe("Norte");
       const account = await currentKey(page, north);
       await page.locator(".workspace-picker__button").first().click();
       await page.getByRole("menuitem", { name: "Trocar de espaço" }).click();

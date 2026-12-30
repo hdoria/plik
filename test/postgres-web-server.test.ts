@@ -475,7 +475,7 @@ describe.skipIf(!PROOF)('the web server on PostgreSQL', () => {
     const page = await app.text()
     // The bridge the page runs on, by its content: the browser keeps it for good, and a page never gets an older one,
     // which would lose what the app added.
-    const bridge = /<script src="\.(?<path>\/tucano-web\.js\?v=[0-9a-f]{16})"><\/script>/u.exec(page)?.groups?.path
+    const bridge = /<script src="\.(?<path>\/tucano-web\.js\?v=[0-9a-f]{16})" data-page="[\w-]+"><\/script>/u.exec(page)?.groups?.path
     expect(bridge).toBeDefined()
     const served = await fetch(at(server, bridge!), { headers: { ...withKey(browser), 'accept-encoding': 'br' } })
     expect(served.status).toBe(200)
@@ -518,6 +518,29 @@ describe.skipIf(!PROOF)('the web server on PostgreSQL', () => {
     expect(events.headers.get('cache-control')).toBe('no-store')
     expect(events.headers.get('connection')).toBe('close')
     line.abort()
+    // Before its hello, a browser hears which page the server has: the one it just gave. A phone app has none, and its
+    // line is what it always was. Nobody else hears of it.
+    const opensWith = async (agent: string): Promise<string> => {
+      const opened = new AbortController()
+      const { body } = await fetch(at(server, '/events'), { headers: { ...withKey(browser), 'user-agent': agent }, signal: opened.signal })
+      let said = ''
+      for await (const text of body!.pipeThrough(new TextDecoderStream())) {
+        said += text
+        if (/event: hello\n.*\n\n/u.test(said)) {
+          break
+        }
+      }
+      opened.abort()
+      return said.replace(/[0-9a-f]{8}-[0-9a-f-]{27}\n\n$/u, 'its id')
+    }
+    const given = /data-page="(?<version>[\w-]+)"/u.exec(page)?.groups?.version
+    await expect(opensWith('Mozilla/5.0')).resolves.toBe(`event: page\ndata: ${given}\n\nevent: hello\ndata: its id`)
+    await expect(opensWith('okhttp/4.12.0')).resolves.toBe('event: hello\ndata: its id')
+    // As a browser asks for it: that is the page to sign in, not the bare refusal.
+    const stranger = await fetch(at(server, '/'), { headers: { accept: 'text/html' } })
+    expect(stranger.status).toBe(401)
+    expect(stranger.headers.get('content-type')).toMatch(/^text\/html/u)
+    await expect(stranger.text()).resolves.not.toContain('data-page')
     // File routes require a session and reveal nothing about an unknown id.
     const NONE = '00000000-0000-0000-0000-000000000000'
     for (const kind of ['artifact', 'doc']) {

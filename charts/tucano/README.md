@@ -85,6 +85,7 @@ ignored by the package; keep it out of version control if it names your hosts.
 | `config.TUCANO_TRUST_PROXY` | `TUCANO_TRUST_PROXY` | `"1"` behind the gateway or another proxy that sets `X-Forwarded-For` |
 | `config.TUCANO_PROXY_ELSEWHERE` | `TUCANO_PROXY_ELSEWHERE` | `"1"` when that proxy is outside this pod, as the gateway is. A program in the pod that connects to the server's own address then can't pass for another visitor. Through the Service it may arrive as the node, which this doesn't recognize. Empty with a sidecar proxy |
 | `config.TUCANO_LOCALE` | `TUCANO_LOCALE` | `pt` (default) or `en` |
+| `config.TUCANO_WORKSPACE_NAME` | `TUCANO_WORKSPACE_NAME` | Optional workspace label in the sidebar. The recorded installation identity stays the same |
 | `config.TUCANO_CONNECTOR_INTERNAL_ORIGINS` | `TUCANO_CONNECTOR_INTERNAL_ORIGINS` | Servers inside your network that [connectors](../../docs/postgres-connectors.md#the-servers-network) may reach, separated by commas |
 | `config.TUCANO_AI_PROCESSES` | `TUCANO_AI_PROCESSES` | Calls to [subscriptions](../../docs/server.md#subscriptions) at once, 2 when empty. The nodes need Linux 6.2 or newer |
 | `config.TUCANO_AI_PROCESS_MEMORY` | `TUCANO_AI_PROCESS_MEMORY` | The memory each may use, in MB, 384 when empty |

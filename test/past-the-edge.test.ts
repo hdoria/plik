@@ -3,7 +3,7 @@
 import { existsSync } from "node:fs";
 
 import { chromium } from "playwright";
-import type { Browser, Page } from "playwright";
+import type { Browser, Page, Request } from "playwright";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
 import { pastTheEdge, stylesCame } from "./helpers/past-the-edge";
@@ -35,17 +35,17 @@ describe.skipIf(!browser)("what goes past the edge of the window", () => {
     page = await browser!.newPage({ viewport: { height: 800, width: 390 } });
     await page.route("**/*", async (route) => {
       const { pathname } = new URL(route.request().url());
-      const css = styles();
       if (pathname === "/") {
         await route.fulfill({
           body: `<!doctype html><link rel="stylesheet" href="/app.css"><body>${body}</body>`,
           contentType: "text/html; charset=utf-8",
         });
-      } else if (pathname === "/app.css" && css !== null) {
-        await route.fulfill({ body: css, contentType: "text/css" });
-      } else {
-        await route.abort("failed");
+        return;
       }
+      const css = pathname === "/app.css" ? styles() : null;
+      await (css === null
+        ? route.abort("failed")
+        : route.fulfill({ body: css, contentType: "text/css" }));
     });
     await page.goto(HOME);
   };
@@ -184,6 +184,67 @@ describe.skipIf(!browser)("what goes past the edge of the window", () => {
     await expect(stylesCame(page, { timeout: 500 })).rejects.toThrow(
       "the styles that the page still doesn't have"
     );
+  });
+
+  describe("while the test holds the app back", () => {
+    const WIDE = '<div style="width: 500px" class="bar">Contas</div>';
+    // The file doesn't come the first times, and how many times it is asked for.
+    // Playwright loses none as the network that changes does: it is told so here.
+    const opensLosing = async (
+      times: number,
+      { as, styles = NARROW }: { as?: string; styles?: string }
+    ): Promise<() => number> => {
+      let asked = 0;
+      await open(WIDE, () => {
+        asked += 1;
+        return asked > times ? styles : null;
+      });
+      const answers = (request: Request): void => {
+        if (as !== undefined && request.failure() !== null) {
+          vi.spyOn(request, "failure").mockReturnValue({ errorText: as });
+        }
+      };
+      page.on("requestfailed", answers);
+      for (const request of await page.requests()) {
+        answers(request);
+      }
+      return () => asked;
+    };
+    const CHANGED = "net::ERR_NETWORK_CHANGED";
+
+    it("asks once more for what the network lost, and measures the page with it", async () => {
+      const asked = await opensLosing(1, { as: CHANGED });
+      await expect(pastTheEdge(page, { held: true })).resolves.toStrictEqual(
+        []
+      );
+      expect(asked()).toBe(2);
+    });
+
+    it("still says what goes past the edge with the styles that came late", async () => {
+      await opensLosing(1, { as: CHANGED, styles: STYLES });
+      await expect(pastTheEdge(page, { held: true })).resolves.toStrictEqual([
+        "the page: 500 in 390",
+        'DIV bar "Contas": 500 in 390',
+      ]);
+    });
+
+    it.each([
+      ["a second loss", 2, { as: CHANGED }, true, 2],
+      ["one lost for another reason", 1, {}, true, 1],
+      [
+        "one that the app itself is there to ask for",
+        1,
+        { as: CHANGED },
+        false,
+        1,
+      ],
+    ])("doesn't make up for %s", async (_what, times, how, held, total) => {
+      const asked = await opensLosing(times, how);
+      await expect(stylesCame(page, { held, timeout: 2000 })).rejects.toThrow(
+        "the styles that the page still doesn't have"
+      );
+      expect(asked()).toBe(total);
+    });
   });
 
   it("doesn't wait for the styles that the test itself loses", async () => {

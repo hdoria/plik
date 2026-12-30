@@ -5,9 +5,11 @@
 //
 // On a server the page reloads to reconnect (src/server's bridge): the texts are kept in this tab for that moment,
 // with the id of a send whose answer never came, and come back once, to the same account only. Attachments aren't, nor
-// anything that says what they were: only how many each field had, for it to ask for them again.
+// anything that says what they were: only how many each field had, for it to ask for them again. The same of the choices
+// for one message alone: only which ones were ticked (message-choices.ts), and none comes back ticked.
 import { TAB_TEXTS } from '../../shared/tab-texts'
 import { type KeptDraft, MessageDraft } from './components/Attachments'
+import { choicesOf, NO_CHOICES } from './message-choices'
 import { sessionScope } from './session'
 import { getState } from './store'
 
@@ -19,7 +21,8 @@ const account = (): string => JSON.stringify([sessionScope(), getState().you])
 const slot = (key: string): string => `${account()}\u0000${key}`
 
 // Whether a draft has anything for the page to bring back.
-const holds = ({ text, uploadHash, lost = 0 }: KeptDraft): boolean => text.trim() !== '' || uploadHash !== undefined || lost > 0
+const holds = ({ text, uploadHash, lost = 0, lostChoices = NO_CHOICES }: KeptDraft): boolean =>
+  text.trim() !== '' || uploadHash !== undefined || lost > 0 || lostChoices.length > 0
 
 // How many attachments the tab says there were: none, unless it is a number of them.
 const countOf = (kept: unknown): number => (typeof kept === 'number' && Number.isSafeInteger(kept) ? Math.max(0, kept) : 0)
@@ -43,7 +46,8 @@ function restoreOnce(): void {
         ...(d.personalDocs === true ? { personalDocs: true as const } : {}),
         ...(d.searchWeb === true ? { searchWeb: true as const } : {}),
         ...(typeof d.chosen === 'string' ? { chosen: d.chosen } : {}),
-        lost: countOf(d.lost)
+        lost: countOf(d.lost),
+        lostChoices: choicesOf(d.lostChoices)
       }
       if (holds(draft)) {
         draftFor(key).restore(draft)
@@ -86,7 +90,7 @@ export function forgetComposerDrafts(): void {
 }
 
 // Before the page reloads: this account's texts, the sends among them still waiting for an answer, and how many
-// attachments go with the page.
+// attachments and which choices go with the page.
 export function keepForReload(): void {
   if (signedOut || !getState().you) return
   restoreOnce()

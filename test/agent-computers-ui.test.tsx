@@ -32,6 +32,8 @@ const KEY = "popos-runner-fixture-that-opens-nothing";
 
 let view: ComputersView;
 let refused: string | undefined;
+// The server doesn't answer: nothing, or not even the list.
+let silent = false;
 const sent: { method: string; params?: unknown }[] = [];
 interface Asked {
   id: number;
@@ -51,10 +53,12 @@ const port = {
     if (change) {
       sent.push({ method, params });
     }
-    const data =
-      change && refused !== undefined
-        ? { error: refused, id }
-        : { id, result: answer(method) };
+    const refusal = change ? refused : undefined;
+    const answered =
+      refusal === undefined
+        ? { id, result: answer(method) }
+        : { error: refusal, id };
+    const data = silent ? { id, transport: 502 } : answered;
     queueMicrotask(() => {
       port.onmessage({ data });
     });
@@ -133,6 +137,12 @@ const field = (selector: string): Field => {
   }
   return props;
 };
+// The notices of this test: one from another may still be on the screen.
+let seen = 0;
+const notices = (): string[] =>
+  getState()
+    .toasts.filter(({ id }) => id > seen)
+    .map((one) => one.text);
 const nameIt = async (value: string): Promise<void> => {
   await press(L("ui.computers.connect"));
   await act(async () => {
@@ -152,6 +162,8 @@ const nameIt = async (value: string): Promise<void> => {
 
 beforeEach(async () => {
   refused = undefined;
+  silent = false;
+  seen = Math.max(0, ...getState().toasts.map(({ id }) => id));
   sent.length = 0;
   setServed({
     postgres: {
@@ -324,6 +336,23 @@ describe("the agents' computer", () => {
     refused = L("core.desks.busy");
     await press(L("ui.computers.removeAndErase"));
     expect(document.querySelector('[role="dialog"]')).toBeNull();
+  });
+
+  it("says to look first when a removal got no answer, even with the list lost too", async () => {
+    await show({ runners: [holding] });
+    await press(L("ui.computers.remove"));
+    silent = true;
+    await press(L("ui.computers.removeAndErase"));
+    expect(notices()).toContain(L("ui.rpc.changeNotConfirmed"));
+    expect(notices()).not.toContain(L("ui.rpc.notAnswered"));
+  });
+
+  it("says to try again when only the list got no answer", async () => {
+    await show({ runners: [holding] });
+    silent = true;
+    await press(L("ui.computers.remove"));
+    expect(sent).toStrictEqual([]);
+    expect(notices()).toStrictEqual([L("ui.rpc.notAnswered")]);
   });
 
   it("says that the files stay on a machine that is away", async () => {

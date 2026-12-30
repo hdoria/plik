@@ -50,6 +50,7 @@ import { dropOthersEdits } from './agent-edits'
 import { dropOthersAsked } from './asked-email'
 import { keepForReload } from './composer-drafts'
 import { restoreUnsavedEdits } from './own-messages'
+import { restoreProposalCards, stashProposalCards } from './proposal-cards'
 import { restoreProposalDrafts, stashProposalDrafts } from './proposal-drafts'
 
 const BoardPage = lazy(() => import('./components/Board').then((m) => ({ default: m.BoardPage })))
@@ -112,6 +113,7 @@ export function App(): ReactNode {
   useEffect(() => {
     const keep = (): void => {
       keepForReload()
+      stashProposalCards()
       stashProposalDrafts()
     }
     window.addEventListener('tucano:reloading', keep)
@@ -124,6 +126,7 @@ export function App(): ReactNode {
   const you = useStore((s) => s.you)
   useEffect(dropOthersEdits, [you])
   useEffect(dropOthersAsked, [you])
+  useEffect(restoreProposalCards, [you])
   useEffect(restoreProposalDrafts, [you])
   useEffect(restoreUnsavedEdits, [you])
   // A Leve screen left in the history (or the address) after switching to Completo: its first channel.
