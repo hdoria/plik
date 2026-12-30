@@ -12098,7 +12098,7 @@ button.wk-pill.is-on { box-shadow: 0 0 0 1.5px var(--k); background: color-mix(i
 .wk-doc > p:first-child { font-size: 17.5px; line-height: 1.6; color: var(--text); letter-spacing: -0.005em; }
 .wk-doc ul, .wk-doc ol { padding-left: 22px; margin: 0 0 0.9em; }
 .wk-doc li { margin: 0.25em 0; }
-.wk-doc li::marker { color: color-mix(in srgb, var(--k, var(--accent)) 70%, var(--text-3)); }
+.wk-doc li::marker { color: color-mix(in srgb, var(--k, var(--toast-ink)) 70%, var(--text-3)); }
 .wk-doc table { border-collapse: collapse; width: 100%; font-size: 13.5px; margin: 0.6em 0 1em; }
 .wk-doc th, .wk-doc td { border-bottom: 1px solid var(--border); padding: 7px 10px; text-align: left; }
 .wk-doc th { font-weight: 650; color: var(--text-2); }
@@ -12764,7 +12764,7 @@ button.wk-pill.is-on { box-shadow: 0 0 0 1.5px var(--k); background: color-mix(i
 .tone-off { --tone: var(--text-2); }
 .tone-read { --tone: #3a78d8; }
 .tone-write { --tone: var(--ok); }
-.tone-ask { --tone: var(--link-ink, var(--warn)); }
+.tone-ask { --tone: var(--warn-ink, var(--warn)); }
 .tone-never { --tone: var(--danger); }
 .pill-pick__btn {
   display: inline-flex;
@@ -15730,7 +15730,7 @@ button.agent-card__now:hover {
 .wk-git__dot--bad { background: var(--danger); }
 .wk-git__dot--busy { background: var(--warn); animation: wk-git-pulse 1.2s ease-in-out infinite; }
 @keyframes wk-git-pulse { 50% { opacity: .35; } }
-.wk-ro { display: inline-flex; gap: 4px; align-items: center; padding: 2px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 600; color: var(--link-ink, var(--warn)); background: color-mix(in srgb, var(--warn) 12%, transparent); white-space: nowrap; flex: none; }
+.wk-ro { display: inline-flex; gap: 4px; align-items: center; padding: 2px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 600; color: var(--warn-ink, var(--warn)); background: color-mix(in srgb, var(--warn) 12%, transparent); white-space: nowrap; flex: none; }
 @media (max-width: 520px) { .wk-git__choices { grid-template-columns: 1fr; } }
 
 /* Several proposals under one reply: a group to go through, one card at a time, with "apply all" */
