@@ -23653,7 +23653,7 @@
       "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 9
+      "count": 8
     },
     "typescript/no-non-null-assertion": {
       "count": 3
@@ -23956,7 +23956,7 @@
       "count": 12
     },
     "typescript/no-confusing-void-expression": {
-      "count": 32
+      "count": 30
     },
     "typescript/strict-boolean-expressions": {
       "count": 9
@@ -24155,7 +24155,7 @@
       "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 13
+      "count": 12
     },
     "typescript/promise-function-async": {
       "count": 1
@@ -24190,7 +24190,7 @@
       "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 13
+      "count": 12
     },
     "typescript/no-unsafe-type-assertion": {
       "count": 2

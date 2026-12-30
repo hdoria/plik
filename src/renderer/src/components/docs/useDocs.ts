@@ -34,6 +34,15 @@ const readTree = async (): Promise<DocsTree> => await call('docs')
 // just heard, it is the answer with that change in it.
 export const treeNow = async (): Promise<DocsTree> => await once(trees, getState().docsRev, readTree)
 
+// The person's turn to have a window open in Documents. One that waits for `treeNow` comes up only if this still says
+// so by then: not once they asked for another window, left the page, searched or sent the file to the trash.
+let turns = 0
+export const newTurn = (): (() => boolean) => {
+  turns += 1
+  const mine = turns
+  return () => turns === mine
+}
+
 export interface DocsState {
   tree: DocsTree | null // null until the first answer; kept while a newer one comes
   loading: boolean

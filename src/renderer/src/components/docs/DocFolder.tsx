@@ -7,7 +7,7 @@ import type { DocFolder, DocsTree } from '../../../../shared/docs'
 import { createFolderOnce } from '../../made-once'
 import { call } from '../../rpc'
 import { onPostgres, serves } from '../../served'
-import { amAdmin, getState, navigate, toast, useStore } from '../../store'
+import { amAdmin, navigate, toast, useStore } from '../../store'
 import { message } from '../Invite'
 import { confirmDialog, ContextMenu, type MenuItem, type MenuState } from '../Dialogs'
 import { Modal } from '../Modal'
@@ -19,7 +19,7 @@ import { DocResults } from './DocResults'
 import { DocTrash } from './DocTrash'
 import { DocRow, NameDialog, Sending, menuAt } from './doc-ui'
 import { ACCEPT, type useDocUpload } from './upload'
-import { childFolders, countIn, docsIn, folderColor, folderOf, mayEdit, trail, treeNow, type AccessWords } from './useDocs'
+import { childFolders, countIn, docsIn, folderColor, folderOf, mayEdit, newTurn, trail, treeNow, type AccessWords } from './useDocs'
 
 export function DocFolderView({ tree, folder, words, upload }: { tree: DocsTree; folder: DocFolder; words: AccessWords; upload: ReturnType<typeof useDocUpload> }): ReactNode {
   const admin = useStore(amAdmin)
@@ -61,23 +61,39 @@ export function DocFolderView({ tree, folder, words, upload }: { tree: DocsTree;
   const canMenu = may && !(folder.privateTo && !folder.parentId)
   // The open menu keeps its items from when it opened, and someone else may have renamed, filled, emptied, moved or
   // deleted the folder since: what is picked there reads it again.
+  // Undefined: there is nothing to do anymore. The folder is gone, and the page says so, or the person can only read it.
+  const folderNow = async (): Promise<{ now: DocFolder; latest: DocsTree } | undefined> => {
+    const latest = await treeNow()
+    const now = folderOf(latest, folder.id)
+    if (now && !mayEdit(latest, now.id)) {
+      toast(L('ui.docs.docFolder.youCanOnlyReadThisFolder'))
+      return undefined
+    }
+    return now && { latest, now }
+  }
+  // The same for what opens a window, in its turn.
+  const folderToOpen: typeof folderNow = async () => {
+    const isTurn = newTurn()
+    const there = await folderNow()
+    return isTurn() ? there : undefined
+  }
   const renameFolder = async (): Promise<void> => {
     try {
-      setRenaming(folderOf(await treeNow(), folder.id)?.name ?? null)
+      const there = await folderToOpen()
+      if (there) {
+        setRenaming(there.now.name)
+      }
     } catch {
       // The page says that the documents couldn't be read.
-      setRenaming(null)
     }
   }
   const removeFolder = async (): Promise<void> => {
     try {
-      const latest = await treeNow()
-      const now = folderOf(latest, folder.id)
-      const { view } = getState()
-      // Gone, and the page says so; or the person left the page meanwhile, and the question would come up on another.
-      if (!now || view?.kind !== 'documents' || view.folder !== now.id) {
+      const there = await folderToOpen()
+      if (!there) {
         return
       }
+      const { latest, now } = there
       if (docsIn(latest, now.id).length || childFolders(latest, now.id).length) {
         toast(L('ui.docs.docFolder.emptyTheFolderBeforeDeleting'))
         return
@@ -107,7 +123,11 @@ export function DocFolderView({ tree, folder, words, upload }: { tree: DocsTree;
   }
   const switchApproval = async (on: boolean): Promise<void> => {
     try {
-      const above = fromAbove(await treeNow())
+      const there = await folderNow()
+      if (!there) {
+        return
+      }
+      const above = fromAbove(there.latest)
       await call('docFolderSave', { id: folder.id, needsApproval: on })
       // A folder above began to ask while the menu was open: it is still asked here, and the page says where from.
       if (!on && above) {
@@ -156,11 +176,11 @@ export function DocFolderView({ tree, folder, words, upload }: { tree: DocsTree;
             <Icon name={folder.privateTo ? 'lock' : 'folder'} size={18} />
           </span>
           <h3>{folder.name}</h3>
-          <button className="btn btn--sm btn--ghost" onClick={() => setAccess(true)} title={L('ui.docs.docFolder.whoSeesThisFolder')}>
+          <button className="btn btn--sm btn--ghost" onClick={() => { newTurn(); setAccess(true) }} title={L('ui.docs.docFolder.whoSeesThisFolder')}>
             <Icon name="lock" size={13} /> {words.short(folder.id)}
           </button>
           {may ? (
-            <button className="btn btn--sm btn--primary" onClick={(e) => setMenu(menuAt(e, [{ label: L('ui.docs.docFolder.newFolderInHere'), icon: 'folder' as const, onClick: () => setNaming(true) }, { label: L('ui.docs.docFolder.sendAFile'), icon: 'clip' as const, onClick: () => input.current?.click() }]))}>
+            <button className="btn btn--sm btn--primary" onClick={(e) => setMenu(menuAt(e, [{ label: L('ui.docs.docFolder.newFolderInHere'), icon: 'folder' as const, onClick: () => { newTurn(); setNaming(true) } }, { label: L('ui.docs.docFolder.sendAFile'), icon: 'clip' as const, onClick: () => input.current?.click() }]))}>
               <Icon name="plus" size={13} /> {L('ui.docs.docFolder.new')}
             </button>
           ) : (

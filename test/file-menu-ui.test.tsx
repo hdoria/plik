@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { deferred } from "../src/runner/browser/deferred";
 import type { Deferred } from "../src/runner/browser/deferred";
 import { noAccess } from "../src/shared/docs";
-import type { Doc, DocFolder, DocsTree } from "../src/shared/docs";
+import type { Doc, DocFolder, DocVersion, DocsTree } from "../src/shared/docs";
 import type { CoreEvent, Method } from "../src/shared/rpc";
 import type { Person } from "../src/shared/types";
 
@@ -68,7 +68,7 @@ vi.mock(import("../src/renderer/src/rpc"), async (original) => ({
         asked(method, params);
       }
       const answers = new Map<string, unknown>([
-        ["docHistory", { events: [], versions: [] }],
+        ["docHistory", { events: [], versions: VERSIONS }],
         ["docSearch", server.docs.map((doc) => ({ doc, snippet: "" }))],
         ["docText", { text: "" }],
         ["docs", method === "docs" && (await readDocs())],
@@ -138,6 +138,16 @@ const NOTES: Doc = {
 };
 const RENAMED: Doc = { ...NOTES, name: "receipts.txt" };
 const NEWER: Doc = { ...NOTES, version: 2 };
+const VERSIONS: DocVersion[] = [1, 2].map((n) => ({
+  at: n,
+  by: "person:ana",
+  docId: "d1",
+  hash: "",
+  id: n,
+  n,
+  note: "",
+  size: 1,
+}));
 const treeOf = (docs: Doc[]): DocsTree => ({
   can: { f1: "edit", f2: "edit", f3: "edit" },
   dates: [],
@@ -146,10 +156,12 @@ const treeOf = (docs: Doc[]): DocsTree => ({
   forAll: ["f1", "f2", "f3"],
 });
 const POSTGRES: Method[] = [
+  "docAddVersion",
   "docFolderSave",
   "docHistory",
   "docMove",
   "docRename",
+  "docRestoreVersion",
   "docSearch",
   "docText",
   "docToWiki",
@@ -529,6 +541,74 @@ describe("when another item is picked while the page still reads", () => {
     await click("Send to the trash");
     await finish(slow);
     expect(asked.mock.calls).toStrictEqual([["docTrash", { id: "d1" }]]);
+    expect(dialog()).toBeNull();
+  });
+
+  it.each([
+    {
+      at: OPEN_FILE,
+      opens: "Who gets into",
+      path: ["Change access"],
+      what: "who sees an open file",
+    },
+    {
+      at: OPEN_FILE,
+      opens: "Go back to version 1",
+      path: ["Go back to this one"],
+      what: "going back to a version",
+    },
+    {
+      at: FOLDER,
+      opens: "New folder",
+      path: ["New", "New folder in here"],
+      what: "a new folder in this one",
+    },
+    {
+      at: SEARCH,
+      opens: "New folder",
+      path: ["New", "New folder"],
+      what: "a new folder",
+    },
+  ])("opens nothing over the window of $what", async ({ at, opens, path }) => {
+    await openAt(at.view, treeOf([NEWER]));
+    const slow = await startChange(treeOf([{ ...NEWER, name: "new.txt" }]));
+    await click(RENAME);
+    for (const label of path) {
+      // oxlint-disable-next-line no-await-in-loop -- one click after the other
+      await click(label);
+    }
+    await finish(slow);
+    expect(document.querySelectorAll(".modal")).toHaveLength(1);
+    expect(dialog()?.textContent).toContain(opens);
+  });
+
+  it("opens nothing over the question of a new version", async () => {
+    await openAt(OPEN_FILE.view, treeOf([NEWER]));
+    const slow = await startChange(treeOf([{ ...NEWER, name: "new.txt" }]));
+    await click(RENAME);
+    await act(async () => {
+      const picker = document.querySelector<HTMLInputElement>(
+        '.dc-side [type="file"]'
+      )!;
+      Object.assign(picker, { files: [new File(["a"], "notes.txt")] });
+      picker.dispatchEvent(new window.Event("change", { bubbles: true }));
+    });
+    await finish(slow);
+    expect(document.querySelectorAll(".modal")).toHaveLength(1);
+    expect(dialog()?.textContent).toContain("notes.txt");
+  });
+
+  it("opens nothing over a file on the full screen", async () => {
+    await openAt(OPEN_FILE.view, treeOf([NOTES]));
+    const slow = await startChange(treeOf([RENAMED]));
+    await click(RENAME);
+    await act(async () => {
+      document
+        .querySelector<HTMLButtonElement>('[title="Full screen"]')!
+        .click();
+    });
+    await finish(slow);
+    expect(document.querySelector(".dc-full")).not.toBeNull();
     expect(dialog()).toBeNull();
   });
 

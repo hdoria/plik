@@ -313,6 +313,105 @@ describe("when approval changes with the menu open", () => {
   });
 });
 
+describe("when the person can only read it by now", () => {
+  it.each([
+    "Rename folder",
+    "Delete folder",
+    "Ask for approval in this folder",
+  ])("%s says so, and does nothing", async (label) => {
+    await pickThen(label, ({ resolve }) => {
+      resolve({
+        ...treeOf([FINANCE, INVOICES]),
+        can: { f1: "view", f2: "view" },
+      });
+    });
+    expect(question()).toBeNull();
+    expect(asked).not.toHaveBeenCalled();
+    expect(told()).toStrictEqual(["You can only read this folder."]);
+  });
+});
+
+const openMore = async (): Promise<void> => {
+  await act(async () => {
+    document
+      .querySelector<HTMLButtonElement>('[aria-label="More folder options"]')!
+      .click();
+  });
+};
+// The menu of the folder is open and something in it changed: what is picked waits for the answer.
+const pickWaiting = async (label: string): Promise<Deferred<DocsTree>> => {
+  const answer = deferred<DocsTree>();
+  await openMenu(treeOf([FINANCE, INVOICES]));
+  await change(async () => await answer.promise);
+  await click(label);
+  return answer;
+};
+const finish = async (answer: Deferred<DocsTree>): Promise<void> => {
+  await act(async () => {
+    answer.resolve(treeOf([FINANCE, INVOICES]));
+  });
+};
+
+describe("when another item is picked while the page still reads", () => {
+  it.each([
+    {
+      meanwhile: async () => {
+        await act(async () => {
+          store.navigate({ kind: "documents" });
+        });
+      },
+      what: "the person left the page",
+    },
+    {
+      meanwhile: async () => {
+        await openMore();
+        await click("Rename folder");
+      },
+      what: "they asked to rename it",
+    },
+  ])("still asks for approval, though $what", async ({ meanwhile }) => {
+    const answer = await pickWaiting("Ask for approval in this folder");
+    await meanwhile();
+    await finish(answer);
+    expect(asked.mock.calls).toStrictEqual([
+      ["docFolderSave", { id: "f2", needsApproval: true }],
+    ]);
+  });
+
+  it("opens nothing over the window of who sees the folder", async () => {
+    const answer = await pickWaiting("Rename folder");
+    await act(async () => {
+      document
+        .querySelector<HTMLButtonElement>('[title="Who sees this folder"]')!
+        .click();
+    });
+    await finish(answer);
+    expect(document.querySelectorAll(".modal")).toHaveLength(1);
+    expect(question()?.textContent).toContain("Who gets into Invoices");
+  });
+
+  it("opens only the window of the last one", async () => {
+    const answer = await pickWaiting("Delete folder");
+    await openMore();
+    await click("Rename folder");
+    await finish(answer);
+    expect(document.querySelectorAll(".modal")).toHaveLength(1);
+    expect(question()?.querySelector("input")?.value).toBe("Invoices");
+  });
+
+  it("asks nothing once the person left the page and came back", async () => {
+    const answer = await pickWaiting("Delete folder");
+    for (const folder of ["f1", "f2"]) {
+      // oxlint-disable-next-line no-await-in-loop -- one page after the other
+      await act(async () => {
+        store.navigate({ folder, kind: "documents" });
+      });
+    }
+    await finish(answer);
+    expect(question()).toBeNull();
+  });
+});
+
 describe("when the folder leaves with its menu open", () => {
   it("closes the menu with the page", async () => {
     await openMenu(treeOf([FINANCE, INVOICES]));
