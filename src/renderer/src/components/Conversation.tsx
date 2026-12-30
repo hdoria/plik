@@ -642,6 +642,12 @@ const rowKey = (row: Shown): string => (row.kind === 'message' ? row.message.id 
 // How far down its list a row is. Not down the window: the whole page rises a few pixels as it opens.
 const downIn = (list: HTMLElement, row: HTMLElement): number => row.getBoundingClientRect().top - list.getBoundingClientRect().top
 
+// To the end of the list. `rest`: how far down that was.
+const goToEnd = (list: HTMLElement, rest: RefObject<number>): void => {
+  list.scrollTop = list.scrollHeight
+  rest.current = list.scrollTop
+}
+
 type MessageListProps = { bare?: boolean; rootId?: string; messages: Message[]; replies?: Map<string, Message[]>; older?: boolean; conversationId: string; empty?: boolean; focus?: string; focusKey?: number; further?: boolean; onMissed?: () => void; lead?: ReactNode; threadOpen?: string }
 
 export function MessageList(props: MessageListProps): ReactNode {
@@ -711,6 +717,8 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
   const calledOnly = useStore((s) => mentionsOnly(s) && s.conversations.find((x) => x.id === conversationId)?.kind === 'channel')
   const ref = useRef<HTMLDivElement>(null)
   const stick = useRef(!saved)
+  // How far down it was the last time it was at its end, or as near as `stick` takes for it.
+  const rest = useRef(-1)
   const restored = useRef(false)
   // It opened at its end because where they stopped is too far back, or the server said no. That is still where they
   // stopped, until they move.
@@ -737,7 +745,9 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
     cancelAnimationFrame(holding.current)
     stick.current = true
     before.current = null
-    ref.current?.scrollTo({ top: ref.current.scrollHeight })
+    if (ref.current) {
+      goToEnd(ref.current, rest)
+    }
   }, [leaveFocus])
   const over = useReturnOver(ref, { focus, looking, mine, name: place, toEnd })
   useLayoutEffect(() => {
@@ -850,7 +860,7 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
     leftThere.current = unreached
     if (!row || back === 'end') {
       // None is near, or that one draws nothing: never a screen with no rows.
-      el.scrollTop = el.scrollHeight
+      goToEnd(el, rest)
       return
     }
     const restore = (): void => { el.scrollTop += downIn(el, row) - back.offset }
@@ -883,13 +893,13 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
   const last = messages.at(-1)
   useLayoutEffect(() => {
     const el = ref.current
-    if (el && stick.current) el.scrollTop = el.scrollHeight
+    if (el && stick.current) goToEnd(el, rest)
   }, [last, messages.length])
   useEffect(() => {
     const el = ref.current
     if (!el) return
     const watch = new ResizeObserver(() => {
-      if (stick.current) el.scrollTop = el.scrollHeight
+      if (stick.current) goToEnd(el, rest)
     })
     for (const row of el.children) watch.observe(row)
     return () => watch.disconnect()
@@ -903,6 +913,11 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
     const was = before.current
     before.current = null
     if (!el || !was) return
+    // At its end it stays there. While its styles are lost nothing scrolls, and what was on screen was not its end.
+    if (stick.current) {
+      goToEnd(el, rest)
+      return
+    }
     if (was.row?.isConnected && was.y !== undefined) {
       el.scrollTop += downIn(el, was.row) - was.y
       return
@@ -971,9 +986,9 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
     const el = ref.current
     if (!lead || !el || focus || saved) return
     stick.current = true
-    el.scrollTop = el.scrollHeight
+    goToEnd(el, rest)
     const frame = requestAnimationFrame(() => {
-      if (stick.current) el.scrollTop = el.scrollHeight
+      if (stick.current) goToEnd(el, rest)
     })
     return () => cancelAnimationFrame(frame)
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1034,8 +1049,15 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
       ref={ref}
       onScroll={(e) => {
         const el = e.currentTarget
+        // The browser tells of the page's own scroll a moment later. Still where that left it, no one went up: what is in it grew.
+        if (stick.current && el.scrollTop === rest.current) {
+          goToEnd(el, rest)
+        }
         const fromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
         stick.current = fromBottom < 60
+        if (stick.current) {
+          rest.current = el.scrollTop
+        }
         if (hand.current && !stick.current) {
           leftThere.current = false
         }
