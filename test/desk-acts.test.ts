@@ -3,7 +3,7 @@
 // order (desk-hands.ts).
 import { setTimeout } from "node:timers/promises";
 
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   added,
@@ -252,6 +252,10 @@ describe("a pointer over the screen of an agent's desktop", () => {
 });
 
 describe("the hands on an agent's desktop", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("ask one thing at a time, in order, and send each repeat of a held key", async () => {
     const { answered, hands, sent } = handsOver();
     const back: Act = { do: "key", key: "backspace", with: [] };
@@ -387,22 +391,28 @@ describe("the hands on an agent's desktop", () => {
   });
 
   it("send where the pointer is a few times a second", async () => {
+    // On a clock that only moves when told to: on a busy machine, more than the
+    // time between two moves can pass from one line here to the next.
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout"] });
     const { answered, hands, sent } = handsOver();
     hands.do(move(0.1));
     await answered(0);
     hands.do(move(0.2));
     hands.do(move(0.3));
+    await vi.advanceTimersByTimeAsync(79);
     expect(sent).toHaveLength(1);
-    await vi.waitFor(() => {
-      expect(sent.slice(1)).toStrictEqual([[move(0.3)]]);
-    });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(sent.slice(1)).toStrictEqual([[move(0.3)]]);
     await answered(1);
-    // A click doesn't wait for that.
-    hands.do(move(0.4));
+    // A click doesn't wait for that: not a moment has passed.
     hands.do(click(0.5));
-    await vi.waitFor(() => {
-      expect(sent.slice(2)).toStrictEqual([[move(0.4), click(0.5)]]);
-    });
+    expect(sent.slice(2)).toStrictEqual([[click(0.5)]]);
+    await answered(2);
+    // Behind a move that waits already, it goes with it, and after it.
+    hands.do(move(0.6));
+    hands.do(click(0.7));
+    await vi.advanceTimersByTimeAsync(80);
+    expect(sent.slice(3)).toStrictEqual([[move(0.6), click(0.7)]]);
   });
 
   it("say how much of a long text is still to be typed, and stop it", async () => {
