@@ -1104,6 +1104,73 @@ describe.skipIf(!ready)("calls on the page", () => {
     expect([...ana.errors(), ...bia.errors()]).toStrictEqual([]);
   }, 120_000);
 
+  it("shows whoever comes in later the last screen to start, whoever's it is", async () => {
+    await server.admin.query(
+      `INSERT INTO people (id, name, role, prefs, created_at) VALUES ('person-duda', 'Duda', 'member', '{"seenVersion":"99.0.0"}', 1)`
+    );
+    const duda = await person("person-duda", 1280);
+    const id = await ask<string>(ana, "createChannel", {
+      name: "duas telas",
+      people: [ana.id, bia.id, duda.id],
+    });
+    await Promise.all(
+      [ana, bia, duda].map(async (one) => {
+        await open(one, id, "duas telas");
+      })
+    );
+    await button(ana, "Reunião").click();
+    await go(ana, "Iniciar");
+    await button(bia, "Entrar").click();
+    await go(bia, "Entrar");
+    const sharers = [
+      { name: "Ana Prado", one: ana },
+      { name: "Bia", one: bia },
+    ] as const;
+    const shares = async (last: 0 | 1): Promise<void> => {
+      const { name, one } = sharers[last];
+      await button(one, "Compartilhar a tela").click();
+      await screenOf(sharers[last === 0 ? 1 : 0].one, name);
+    };
+    // Both are here before looking at which one is shown.
+    const comesTo = async (last: 0 | 1): Promise<void> => {
+      await Promise.all(
+        sharers.map(async ({ name }) => {
+          await seat(duda, name).getByText("Compartilhando a tela:").waitFor();
+        })
+      );
+      await screenOf(duda, sharers[last].name);
+    };
+    await shares(0);
+    await shares(1);
+    await button(duda, "Entrar").click();
+    await go(duda, "Entrar");
+    await comesTo(1);
+    // The screens come to the page in any order: one turn could be right by
+    // chance, and hardly all of them.
+    for (const last of [0, 1, 0, 1] as const) {
+      // oxlint-disable no-await-in-loop -- one after another
+      await button(sharers[last].one, "Parar").click();
+      await seat(duda, sharers[last].name)
+        .getByText("Compartilhando a tela:")
+        .waitFor({ state: "detached" });
+      await shares(last);
+      await comesTo(last);
+      // She comes in anew, with both already there.
+      await reloadToPrepare(duda.tab);
+      await comesTo(last);
+      // oxlint-enable no-await-in-loop
+    }
+    await shot(duda, "9-screen-came-later");
+    expect(duda.errors()).toStrictEqual([]);
+    await Promise.all(
+      [ana, bia, duda].map(async (one) => {
+        await button(one, "Sair da reunião").click();
+        await stage(one).waitFor({ state: "detached" });
+      })
+    );
+    await duda.tab.context().close();
+  }, 180_000);
+
   it("leaves no camera on when someone leaves while it opens", async () => {
     const id = await channel("saida");
     await open(ana, id, "saida");

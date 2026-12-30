@@ -501,11 +501,15 @@ describe("the devices of a call", () => {
   });
 });
 
-// Someone else's screen, shown or not.
-const shows = (id: string, on: boolean): void => {
+// Someone else's screen, shown or not, and when LiveKit says it began.
+const shows = (id: string, on: boolean, began?: bigint): void => {
+  const trackInfo =
+    began === undefined ? {} : { version: { ticks: 0, unixMicro: began } };
   others.set(id, {
     getTrackPublication: (what: string) =>
-      on && what === "screen_share" ? { videoTrack: { id } } : undefined,
+      on && what === "screen_share"
+        ? { trackInfo, videoTrack: { id } }
+        : undefined,
     identity: `u:${id}`,
     isMicrophoneEnabled: false,
     isSpeaking: false,
@@ -627,6 +631,22 @@ describe("the screens in a call", () => {
     expect(news?.seats.get("bia")?.screen).toStrictEqual({ id: "bia" });
     shows("bia", false);
     expect(news?.shown).toBeUndefined();
+    media.leave();
+  });
+
+  it("is the last one LiveKit says began, in whatever order they come", async () => {
+    const media = await come();
+    shows("bia", true, 1_798_000_000_000_002n);
+    shows("ana", true, 1_798_000_000_000_001n);
+    expect(news?.shown).toBe("bia");
+    shows("caio", true, 1_798_000_000_000_003n);
+    expect(news?.shown).toBe("caio");
+    shows("caio", false);
+    expect(news?.shown).toBe("bia");
+    // Another one of hers, later than all.
+    shows("ana", false);
+    shows("ana", true, 1_798_000_000_000_004n);
+    expect(news?.shown).toBe("ana");
     media.leave();
   });
 });
