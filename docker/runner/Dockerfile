@@ -11,7 +11,7 @@ FROM base AS runner
 WORKDIR /program
 COPY src/runner/*.ts runner/
 COPY src/runner/desk runner/desk/
-COPY src/shared/net.ts src/shared/public-address.ts shared/
+COPY src/shared/cut.ts src/shared/net.ts src/shared/public-address.ts shared/
 # Outside the repository nothing else says these are modules.
 RUN echo '{"type":"module"}' > package.json && chmod -R a+rX .
 
