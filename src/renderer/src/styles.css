@@ -11964,6 +11964,8 @@ button.wk-pill.is-on { box-shadow: 0 0 0 1.5px var(--k); background: color-mix(i
 
 /* panes: waiting, sources, care */
 .wk-pane { padding: 30px 32px 40px; display: grid; gap: 14px; align-content: start; }
+/* The name of a file can be one word that no line holds. */
+.wk-panel .field__error { overflow-wrap: anywhere; }
 .wk-pane-head { padding-right: 36px; }
 .wk-pane-head { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start; margin-bottom: 6px; }
 .wk-pane-head__icon { flex: none; width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent); }
@@ -12038,11 +12040,15 @@ button.wk-pill.is-on { box-shadow: 0 0 0 1.5px var(--k); background: color-mix(i
 .wk-add__line input { flex: 1; min-width: 0; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); font: inherit; font-size: 13px; color: var(--text); }
 .wk-add__msg { grid-column: 1 / -1; display: grid; gap: 4px; }
 .wk-sources { display: grid; margin-top: 8px; border-radius: 14px; border: 1px solid var(--border); background: var(--panel); overflow: hidden; }
-.wk-source { display: flex; gap: 12px; align-items: center; padding: 11px 14px; border: 0; border-top: 1px solid var(--border); background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+/* A status goes to a line of its own where it would leave the title less than 52, some six letters, or cover a word under it. Lines
+   start 9 before the title, which is what a status has beside its words, and the badge comes back to its place, 14 from the edge. */
+.wk-source { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; padding: 11px 14px 11px 49px; border: 0; border-top: 1px solid var(--border); background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
 .wk-source:first-child { border-top: 0; }
 .wk-source:hover { background: var(--hover); }
-.wk-source__main { flex: 1; min-width: 0; display: grid; gap: 1px; }
-.wk-source__main b { font-size: 13.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wk-source > .wk-badge-file { margin-left: -35px; }
+.wk-source__main { flex: auto; width: min-content; min-width: 52px; display: grid; gap: 1px; }
+/* It asks for no room of its own: a long title is cut to what the row has, and doesn't send the status under it. */
+.wk-source__main b { width: 0; min-width: 100%; font-size: 13.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .wk-source__main small { color: var(--text-3); font-size: 12px; }
 .wk-status { flex: none; font-size: 12px; font-weight: 600; padding: 3px 9px; border-radius: 10px; display: inline-flex; align-items: center; gap: 6px; }
 .wk-status--reading { color: var(--warn); background: var(--warn-soft); }

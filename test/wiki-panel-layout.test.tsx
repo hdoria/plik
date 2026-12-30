@@ -9,6 +9,7 @@ import { act } from "react";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import type { State } from "../src/renderer/src/store";
+import { MAX_SERVER_DOC_BYTES } from "../src/shared/docs";
 import { LANGS, setLang } from "../src/shared/lang";
 import type { Lang } from "../src/shared/lang";
 import type { Method, Params, Result } from "../src/shared/rpc";
@@ -35,9 +36,17 @@ Object.assign(globalThis, {
 });
 Object.assign(dom.window, { tucano: {} });
 
+// No line of a phone holds it.
+const LONG = "relacionamento".repeat(6);
+const FILE = `${LONG}.pdf`;
+const refuse = (): never => {
+  throw new Error(`${FILE}: couldn't be read.`);
+};
 let changes: WikiChange[] = [];
 let findings: WikiFinding[] = [];
 let sources: WikiSource[] = [];
+let failed = false;
+let unread = false;
 type Answers = { [M in Method]?: (params: Params<M>) => Result<M> };
 const answers: Answers = {
   wiki: () => ({
@@ -52,9 +61,15 @@ const answers: Answers = {
     server: true,
     sources: 0,
   }),
+  wikiApplyChange: refuse,
+  wikiApplyWaiting: refuse,
   wikiChanges: (asked) =>
     changes.filter(({ state: at }) => at === (asked?.state ?? at)),
-  wikiReview: () => ({ at: 1, findings, running: false }),
+  wikiReview: () =>
+    unread
+      ? refuse()
+      : { at: 1, findings, running: false, ...(failed && { error: FILE }) },
+  wikiRunReview: refuse,
   wikiSources: () => sources,
 };
 const fakeCall = async <M extends Method>(
@@ -159,8 +174,6 @@ const METHODS: Method[] = [
   "wikiSource",
   "wikiSources",
 ];
-// No line of a phone holds it.
-const LONG = "relacionamento".repeat(6);
 const proposal = (id: string, word: string): WikiChange => ({
   at: 1,
   by: "ana",
@@ -173,18 +186,52 @@ const proposal = (id: string, word: string): WikiChange => ({
   state: "pending",
 });
 
+// Each status, and none. No kind has a longer word than "conversation".
+const SOURCES: Pick<WikiSource, "changes" | "kind" | "status">[] = [
+  { kind: "note", status: "reading" },
+  { kind: "note", status: "done" },
+  { changes: 1, kind: "note", status: "done" },
+  { changes: 12, kind: "note", status: "done" },
+  { kind: "note", status: "failed" },
+  { kind: "note" },
+  { kind: "conversation", status: "reading" },
+  { changes: 12, kind: "conversation", status: "done" },
+];
+
 type Tab = "pending" | "review" | "sources";
 interface Shown {
   /** How many proposals wait. */
   many?: number;
+  /** After all it was asked to do with a file was refused. */
+  refused?: boolean;
   tab?: Tab;
+  /** With no answer but an error to what its care found. */
+  unread?: boolean;
   /** With the panel over the whole map. */
   wide?: boolean;
   /** What its proposals, findings and sources are about. */
   word?: string;
 }
+// What asks for it in each tab, and how many answers it shows.
+const ASKS: Record<Tab, { on: string; said: number }> = {
+  pending: { on: ".wk-pane .btn--primary", said: 3 },
+  // The last review's own error is there before.
+  review: { on: ".wk-pane-head .btn--primary", said: 2 },
+  sources: { on: "input[type=file]", said: 1 },
+};
+const ask = (at: Element, tab: Tab): void => {
+  for (const what of at.querySelectorAll(ASKS[tab].on)) {
+    // The page itself refuses a file this large, and says its name.
+    const files = [{ name: FILE, size: MAX_SERVER_DOC_BYTES + 1 }];
+    Object.defineProperty(what, "files", { value: files });
+    const does = tab === "sources" ? "change" : "click";
+    what.dispatchEvent(new dom.Event(does, { bubbles: true }));
+  }
+};
 const draw = async (lang: Lang, shown: Shown): Promise<string> => {
   const { many = 4, tab = "pending", wide = false, word = "Holidays" } = shown;
+  failed = shown.refused ?? false;
+  unread = shown.unread ?? false;
   setLang(lang);
   setServed({ postgres: { methods: METHODS, timeZone: "UTC" } });
   changes = Array.from({ length: many }, (_, id) => proposal(`w${id}`, word));
@@ -198,20 +245,15 @@ const draw = async (lang: Lang, shown: Shown): Promise<string> => {
       text: `**${word}** is [[${word}]]`,
     },
   ];
-  sources = [
-    {
-      addedAt: 1,
-      addedBy: "ana",
-      // "became 4 changes" leaves the line under the title less than a word.
-      changes: 4,
-      file: "fontes/manual",
-      id: "s1",
-      kind: "note",
-      origin: {},
-      status: "done",
-      title: word,
-    },
-  ];
+  sources = SOURCES.map((source, id) => ({
+    addedAt: 1,
+    addedBy: "ana",
+    file: "fontes/manual",
+    id: `s${id}`,
+    origin: {},
+    title: word,
+    ...source,
+  }));
   const now = getState();
   state = {
     ...now,
@@ -231,6 +273,11 @@ const draw = async (lang: Lang, shown: Shown): Promise<string> => {
       at.querySelector(".wk-panel__btn")!.dispatchEvent(
         new dom.Event("click", { bubbles: true })
       );
+    });
+  }
+  if (failed) {
+    await act(async () => {
+      ask(at, tab);
     });
   }
   const { innerHTML } = at;
@@ -254,12 +301,23 @@ interface Box {
   right: number;
   top: number;
 }
+interface Source {
+  badge: Box;
+  /** What is under the title, line by line: its kind and its date. */
+  kind: Box[];
+  row: Box;
+  status: Box | undefined;
+  title: Box;
+  /** How wide the longest word of its kind and date is. */
+  word: number;
+}
 interface Panel {
   /** Words of the pane that go on in a second line. */
   broken: string[];
   /** What the head does: "Approve all", or a new review. */
   action: Box | undefined;
   corner: Box;
+  errors: string[];
   icon: Box;
   /** The title and the words under it, line by line. */
   lines: Box[];
@@ -267,6 +325,7 @@ interface Panel {
   lost: string[];
   /** The place of the title and of the words under it. */
   said: Box;
+  sources: Source[];
 }
 // Where each is in the panel. The browser runs it.
 const measured = (panel: Element): Panel => {
@@ -308,16 +367,20 @@ const measured = (panel: Element): Panel => {
     }
   }
   const cards = ".wiki-change, .wk-finding, .wk-source, .wk-add__tile";
+  const written = (words: Element): Box[] => {
+    const range = document.createRange();
+    range.selectNodeContents(words);
+    return [...range.getClientRects()].map(placed);
+  };
   return {
     action: action ? box(action) : undefined,
     broken,
     corner: box(one(".wk-panel__tools")),
+    errors: [...pane.querySelectorAll(".field__error")].map(
+      (error) => error.textContent ?? ""
+    ),
     icon: box(one(".wk-pane-head__icon")),
-    lines: [...said.children].flatMap((words) => {
-      const written = document.createRange();
-      written.selectNodeContents(words);
-      return [...written.getClientRects()].map(placed);
-    }),
+    lines: [...said.children].flatMap(written),
     lost: [...pane.querySelectorAll("*")]
       .filter(
         (thing) =>
@@ -326,18 +389,39 @@ const measured = (panel: Element): Panel => {
       )
       .map((thing) => `${thing.tagName} ${thing.getAttribute("class") ?? ""}`),
     said: box(said),
+    sources: [...pane.querySelectorAll(".wk-source")].map((row) => {
+      const [badge, main, status] = row.children;
+      const [title, kind] = main!.children;
+      const narrowest = document.createElement("small");
+      narrowest.textContent = kind!.textContent;
+      narrowest.style.cssText = "position: absolute; width: min-content";
+      main!.append(narrowest);
+      const word = narrowest.getBoundingClientRect().width;
+      narrowest.remove();
+      return {
+        badge: box(badge!),
+        kind: written(kind!),
+        row: box(row),
+        status: status ? box(status) : undefined,
+        title: box(title!),
+        word,
+      };
+    }),
   };
+};
+const show = async (width: number, lang: Lang, shown: Shown): Promise<void> => {
+  const html = await drawn(lang, shown);
+  await view.setViewportSize({ height: 700, width });
+  await view.locator("main").evaluate((main, inside) => {
+    main.innerHTML = inside;
+  }, html);
 };
 const panelOf = async (
   width: number,
   lang: Lang,
   shown: Shown = {}
 ): Promise<Panel> => {
-  const html = await drawn(lang, shown);
-  await view.setViewportSize({ height: 700, width });
-  await view.locator("main").evaluate((main, inside) => {
-    main.innerHTML = inside;
-  }, html);
+  await show(width, lang, shown);
   return await view
     .locator(".wk-panel")
     .evaluate(measured, undefined, { timeout: 5000 });
@@ -432,12 +516,41 @@ describe.skipIf(!browser)("the panes of the wiki", () => {
     tabs.map((tab) => [width, lang, tab] as const)
   );
 
-  // The list of sources has each title on one line.
-  it.each(panes.filter(([, lang, tab]) => lang === "pt" && tab !== "sources"))(
+  const inPortuguese = panes.filter((pane) => pane[1] === "pt");
+
+  // The list of sources, with each title on one line, cuts it.
+  it.each(inPortuguese)(
     "at %i, in %s, break a word that no line holds, in %s",
     async (width, lang, tab) => {
       const at = await panelOf(width, lang, { tab, word: LONG });
       expect(at.lost).toStrictEqual([]);
+    }
+  );
+
+  it.each(inPortuguese)(
+    "at %i, in %s, break the name of a file that was refused, in %s",
+    async (width, lang, tab) => {
+      const at = await panelOf(width, lang, { many: 2, refused: true, tab });
+      expect(at.errors).toHaveLength(ASKS[tab].said);
+      expect(at.errors.filter((said) => !said.includes(FILE))).toStrictEqual(
+        []
+      );
+      expect(at.lost).toStrictEqual([]);
+    }
+  );
+
+  it.each([320, 390])(
+    "at %i, break it also when the care of it couldn't be read",
+    async (width) => {
+      await show(width, "pt", { tab: "review", unread: true });
+      const panel = view.locator(".wk-panel");
+      await expect(
+        panel.locator(".field__error").textContent()
+      ).resolves.toContain(FILE);
+      const past = await panel.evaluate(
+        ({ clientWidth, scrollWidth }) => scrollWidth - clientWidth
+      );
+      expect(past).toBe(0);
     }
   );
 
@@ -460,6 +573,84 @@ describe.skipIf(!browser)("the panes of the wiki", () => {
       expect(under).toStrictEqual([]);
       expect(at.lost).toStrictEqual([]);
       expect(at.said.top).toBe(at.icon.top);
+    }
+  );
+});
+
+// The least a status leaves of a title beside it.
+const TITLE = 52;
+// What a row has at its two sides, and between what is in it.
+const SIDE = 14;
+const GAP = 12;
+// What a status has beside its words.
+const EDGE = 9;
+const near = (a: number, b: number): boolean => Math.abs(a - b) < 0.5;
+const goesUnder = ({ row, status, title, word }: Source): boolean =>
+  status !== undefined &&
+  row.right - SIDE - widthOf(status) - GAP - title.left < Math.max(TITLE, word);
+
+describe.skipIf(!browser)("the wiki's list of sources", () => {
+  const lists = across([320, 344, 360, 375, 390, 760, 1280]).flatMap(
+    ([width, lang]) =>
+      ["Holidays", LONG].map((word) => [width, lang, word] as const)
+  );
+
+  it.each(lists)(
+    "at %i, in %s, have no status over the title, the kind or the date of %s",
+    async (width, lang, word) => {
+      const at = await panelOf(width, lang, { tab: "sources", word });
+      expect(at.sources).toHaveLength(SOURCES.length);
+      const covered = at.sources.filter(({ kind, status, title }) =>
+        [title, ...kind].some(
+          (words) => status !== undefined && !apart(words, status, 4)
+        )
+      );
+      expect(covered).toStrictEqual([]);
+      const cut = at.sources.filter(({ title }) => widthOf(title) < TITLE);
+      expect(cut).toStrictEqual([]);
+    }
+  );
+
+  it.each(lists)(
+    "at %i, in %s, have a status under the title only where there is no room beside %s",
+    async (width, lang, word) => {
+      const at = await panelOf(width, lang, { tab: "sources", word });
+      const astray = at.sources.filter((source) => {
+        const { badge, row, status, title } = source;
+        const end = row.right - SIDE;
+        const under = goesUnder(source);
+        // Under it, its words begin where the title does.
+        const from = under ? title.left - EDGE : end - widthOf(status ?? title);
+        return !(
+          near(badge.left, row.left + SIDE) &&
+          near(title.left, badge.right + GAP) &&
+          near((status ?? title).left, from) &&
+          near(title.right, status && !under ? status.left - GAP : end)
+        );
+      });
+      expect(astray).toStrictEqual([]);
+    }
+  );
+
+  it.each(LANGS)(
+    "at 320, in %s, have only the status of the one saved beside its title",
+    async (lang) => {
+      const { sources: rows } = await panelOf(320, lang, { tab: "sources" });
+      // The one being read, the one saved, and those that became changes.
+      expect(rows.slice(0, 4).map(goesUnder)).toStrictEqual([
+        true,
+        false,
+        true,
+        true,
+      ]);
+    }
+  );
+
+  it.each(across([760, 1280]))(
+    "at %i, in %s, have every status beside the title",
+    async (width, lang) => {
+      const at = await panelOf(width, lang, { tab: "sources" });
+      expect(at.sources.filter(goesUnder)).toStrictEqual([]);
     }
   );
 });
