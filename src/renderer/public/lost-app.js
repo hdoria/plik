@@ -54,6 +54,24 @@
   ]);
   const home = new URL("./", location.href).href;
 
+  // The call this tab was in (KEPT in src/renderer/src/call-room.ts) waits for a
+  // reload, which brings the person back into it. Whoever left the page and came
+  // back stays out, and any load that the page then does by itself, here or in
+  // the bridge, looks like a reload to the app. So the call goes now, before all
+  // of them, and none has to ask how the person came.
+  try {
+    const [opening] = performance.getEntriesByType("navigation");
+    if (
+      opening instanceof PerformanceNavigationTiming &&
+      opening.type !== "reload"
+    ) {
+      sessionStorage.removeItem("tucano.inCall");
+    }
+  } catch {
+    // This browser keeps nothing for the page, or doesn't say how it was loaded:
+    // the app goes back into no call either.
+  }
+
   // The page has all it needs, or lost something: either way, what comes after
   // changes nothing.
   let known = false;

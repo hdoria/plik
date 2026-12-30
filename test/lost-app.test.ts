@@ -36,6 +36,9 @@ type Answer = Partial<Pick<Response, "ok" | "status" | "type">> | "none";
 
 // The tab: what stays in it from one load of the page to the next.
 let kept = new Map<string, string>();
+// How the browser came to load the page, as it tells it, which is not at all in
+// one that doesn't say.
+let loadedBy: string | undefined;
 let loads = 0;
 let answer: () => Answer = () => ({ ok: true });
 let asked = 0;
@@ -87,6 +90,10 @@ const load = (): void => {
   if (existsSync(FILE)) {
     vm.runInThisContext(readFileSync(FILE, "utf-8"), { filename: FILE });
   }
+};
+const reload = (): void => {
+  loadedBy = "reload";
+  load();
 };
 const networkBack = (): void => {
   browser.dispatchEvent(new Event("online"));
@@ -151,10 +158,15 @@ const network = async (
   };
 };
 const WAITS = [1000, 2000, 4000, 8000, 16_000];
+// A tab that keeps nothing for the page.
+const refuses = (): never => {
+  throw new DOMException("", "SecurityError");
+};
 
 beforeEach(() => {
   vi.useFakeTimers();
   kept = new Map();
+  loadedBy = "navigate";
   loads = 0;
   lasted = [];
   asked = 0;
@@ -172,7 +184,15 @@ beforeEach(() => {
     removeItem: (key: string) => kept.delete(key),
     setItem: (key: string, value: string) => kept.set(key, value),
   });
-  vi.stubGlobal("location", { href: `${SITE}#/c/1`, reload: load });
+  vi.stubGlobal("location", { href: `${SITE}#/c/1`, reload });
+  // What it tells is one of these, and here any object is.
+  vi.stubGlobal("PerformanceNavigationTiming", Object);
+  vi.stubGlobal("performance", {
+    getEntriesByType: (type: string) =>
+      type === "navigation" && loadedBy !== undefined
+        ? [{ type: loadedBy }]
+        : [],
+  });
   vi.stubGlobal("fetch", network);
   load();
 });
@@ -576,5 +596,92 @@ describe("the message", () => {
       hear({ target: page });
     }
     expect(said()).toContain(LOST);
+  });
+});
+
+// The app goes back to it on its own, microphone and camera as they were, when
+// the page was loaded by a reload (takeKept in src/renderer/src/call-room.ts).
+// To the browser, each load that the page does by itself is one.
+describe("the call that the tab was in", () => {
+  const CALL = "tucano.inCall";
+  const DRAFTS = "tucano-drafts";
+
+  // The page opens after the network lost one of its files so many times.
+  const opensAfter = async (losses: number): Promise<void> => {
+    if (losses === 0) {
+      tell("load", APP);
+      return;
+    }
+    tell("error", APP);
+    await vi.runAllTimersAsync();
+    await opensAfter(losses - 1);
+  };
+
+  beforeEach(() => {
+    kept.set(CALL, "c1");
+    kept.set(DRAFTS, "not sent yet");
+    loads = 0;
+  });
+
+  it.each([
+    ["Back", "back_forward", 0],
+    ["Back", "back_forward", 1],
+    ["Back", "back_forward", 3],
+    ["the address, or in a copy of the tab", "navigate", 1],
+  ])(
+    "is over for whoever left the page and came back by %s (%s), with %i files lost on the way",
+    async (_name, by, losses) => {
+      loadedBy = by;
+      load();
+      await opensAfter(losses);
+      expect(loads).toBe(losses + 1);
+      expect(kept.has(CALL)).toBeFalsy();
+      // What they wrote there stays.
+      expect(kept.get(DRAFTS)).toBe("not sent yet");
+    }
+  );
+
+  it.each([0, 1, 2, 3, 5])(
+    "waits for whoever reloaded the page, with %i files lost on the way",
+    async (losses) => {
+      reload();
+      await opensAfter(losses);
+      expect(loads).toBe(losses + 1);
+      expect(kept.get(CALL)).toBe("c1");
+      expect(kept.get(DRAFTS)).toBe("not sent yet");
+    }
+  );
+
+  // They ask for the page, which had already left the call behind.
+  it("is still over when they press the button of the message", async () => {
+    loadedBy = "back_forward";
+    load();
+    await loseForGood(loseApp);
+    reloadButton()?.click();
+    await vi.runAllTimersAsync();
+    expect(loads).toBe(7);
+    await opensAfter(0);
+    expect(kept.has(CALL)).toBeFalsy();
+  });
+
+  it("is left to the app where the browser doesn't say how the page was loaded", () => {
+    loadedBy = undefined;
+    load();
+    expect(kept.get(CALL)).toBe("c1");
+  });
+
+  it("doesn't keep the page from loading again in a tab that refuses to say", async () => {
+    vi.stubGlobal("sessionStorage", {
+      getItem: refuses,
+      removeItem: refuses,
+      setItem: refuses,
+    });
+    loadedBy = "back_forward";
+    load();
+    loseApp();
+    expect(said()).toContain(LOST);
+    reloadButton()?.click();
+    await vi.runAllTimersAsync();
+    expect(loads).toBe(2);
   });
 });

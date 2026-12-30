@@ -839,10 +839,6 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
       const next = [...tried, serverHas].join(' ')
       sessionStorage.setItem(PAGE_TRIES, next)
       if (sessionStorage.getItem(PAGE_TRIES) !== next) return
-      // The call this tab was in (KEPT in src/renderer/src/call-room.ts) is for a reload to come back to. This load is
-      // not the person's: whoever left the page and came back stays out, as before.
-      const [opening] = performance.getEntriesByType('navigation')
-      if (!opening || opening.type !== 'reload') sessionStorage.removeItem('tucano.inCall')
     } catch {
       return
     }
