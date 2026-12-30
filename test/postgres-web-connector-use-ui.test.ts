@@ -23,7 +23,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { fakeRemote, text } from "./helpers/fake-remote-mcp";
 import type { FakeRemote } from "./helpers/fake-remote-mcp";
-import { firstNavigation } from "./helpers/first-navigation";
+import { firstNavigation, reloadToPrepare } from "./helpers/first-navigation";
 import { makeAgent } from "./helpers/make-agent";
 import { pageErrors } from "./helpers/page-errors";
 import { pastTheEdge } from "./helpers/past-the-edge";
@@ -406,7 +406,7 @@ describe.skipIf(!ready)("an agent using a service in the browser", () => {
     await wide();
 
     // Still there after a reload; approved, it runs while the page says so.
-    await page.reload();
+    await reloadToPrepare(page);
     const told = new EventTarget();
     service.answers.create_issue = async () => {
       await once(told, "made");
@@ -474,7 +474,7 @@ describe.skipIf(!ready)("an agent using a service in the browser", () => {
     await openDm();
     await pending.waitFor();
     // Only the one that waits, and none decided before it.
-    await page.reload();
+    await reloadToPrepare(page);
     await pending
       .getByText("Este pedido veio da rotina “Contratos parados”.")
       .waitFor();

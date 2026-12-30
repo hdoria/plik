@@ -15,7 +15,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { agentZip } from "./helpers/agent-zip";
 import { builtServer, builtServerReady } from "./helpers/built-server";
 import type { BuiltServer } from "./helpers/built-server";
-import { firstNavigation } from "./helpers/first-navigation";
+import { firstNavigation, reloadToPrepare } from "./helpers/first-navigation";
 import { withoutFirstSetup } from "./helpers/first-setup";
 import { makeAgent } from "./helpers/make-agent";
 import { pageErrors } from "./helpers/page-errors";
@@ -138,7 +138,7 @@ describe.skipIf(!ready)("a file an agent makes, in the browser", () => {
       await shoot(page, "all");
 
       // The answer's file is there for who comes back to it.
-      await page.reload();
+      await reloadToPrepare(page);
       await word.waitFor();
       await expect(page.locator(".artifact-card").count()).resolves.toBe(3);
       await pdf.getByRole("button", { exact: true, name: "Abrir" }).click();

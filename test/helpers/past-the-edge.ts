@@ -9,7 +9,14 @@ const STYLES_MS = 20_000;
 // Of a page with everything past the edge, the first ones are enough.
 const SAID = 40;
 
-interface Measure {
+// How Chromium tells of a request on its way when the network changed.
+const NETWORK_CHANGED = "net::ERR_NETWORK_CHANGED";
+
+export interface Measure {
+  // The test holds the app back, and only the app asks again for a style that
+  // the network lost: it is asked for here, once. Playwright says why one was
+  // lost only on a page whose losses are heard, as pageErrors does.
+  held?: boolean;
   // Styles that the test loses on purpose, and that never come.
   lost?: RegExp;
   // What has to be inside the window even where it doesn't make the page wider,
@@ -35,9 +42,32 @@ const missingStyles = async (page: Page, lost?: RegExp): Promise<string[]> => {
     const here = new Set(links.filter(came).map(({ href }) => href));
     return links.map(({ href }) => href).filter((href) => !here.has(href));
   });
-  return missing
-    .map((href) => new URL(href).pathname)
-    .filter((file) => lost?.test(file) !== true);
+  return missing.filter((href) => lost?.test(new URL(href).pathname) !== true);
+};
+
+// In the same place, as src/renderer/src/lost-styles.ts does. One that didn't
+// come for any other reason is left as it is. Returns those it asked for.
+const askAgain = async (page: Page, missing: string[]): Promise<string[]> => {
+  const requests = await page.requests();
+  const changed = missing.filter(
+    (href) =>
+      requests.findLast((request) => request.url() === href)?.failure()
+        ?.errorText === NETWORK_CHANGED
+  );
+  await page.evaluate((hrefs) => {
+    for (const lost of document.querySelectorAll<HTMLLinkElement>(
+      'link[rel="stylesheet"]'
+    )) {
+      if (hrefs.includes(lost.href)) {
+        const link = document.createElement("link");
+        link.crossOrigin = lost.crossOrigin;
+        link.href = lost.href;
+        link.rel = "stylesheet";
+        lost.replaceWith(link);
+      }
+    }
+  }, changed);
+  return changed;
 };
 
 // Before reading once what the styles decide, as what a folded section hides or
@@ -46,22 +76,36 @@ const missingStyles = async (page: Page, lost?: RegExp): Promise<string[]> => {
 // the files and never for what they do: what is still wrong with them is said.
 export const stylesCame = async (
   page: Page,
-  { lost, timeout = STYLES_MS }: { lost?: RegExp; timeout?: number } = {}
+  {
+    held = false,
+    lost,
+    timeout = STYLES_MS,
+  }: Omit<Measure, "parts"> & { timeout?: number } = {}
 ): Promise<void> => {
+  const asked = new Set<string>();
   await expect
-    .poll(async () => await missingStyles(page, lost), {
-      message: "the styles that the page still doesn't have",
-      timeout,
-    })
+    .poll(
+      async () => {
+        const missing = await missingStyles(page, lost);
+        if (held) {
+          const once = missing.filter((href) => !asked.has(href));
+          for (const href of await askAgain(page, once)) {
+            asked.add(href);
+          }
+        }
+        return missing.map((href) => new URL(href).pathname);
+      },
+      { message: "the styles that the page still doesn't have", timeout }
+    )
     .toStrictEqual([]);
 };
 
 export const pastTheEdge = async (
   page: Page,
-  { lost, parts }: Measure = {}
+  { held, lost, parts }: Measure = {}
 ): Promise<string[]> => {
   // Nearly all of a page without its styles goes past.
-  await stylesCame(page, { lost });
+  await stylesCame(page, { held, lost });
   return await page.evaluate(
     ({ said, selector }) => {
       const { innerWidth } = window;
