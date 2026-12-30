@@ -146,11 +146,11 @@ function WorkCard({ crew, now, stop, stopping, inChannel }: {
   );
 }
 
-export function FinishedWork({ message }: { message: Message }) {
+export function FinishedWork({ message, threadRootId }: { message: Message; threadRootId: string | null }) {
   const store = useStore();
-  const crew = store.replyWork(message.conversationId, message.id);
+  const crew = store.replyWork(message.conversationId, message.id, undefined, threadRootId);
   const batch = crew[0]?.work?.batch;
-  if (batch && store.replyWork(message.conversationId, message.id, batch).some((r) => r.going)) return null;
+  if (batch && store.replyWork(message.conversationId, message.id, batch, threadRootId).some((r) => r.going)) return null;
   return !message.deleted && crew.length && crew.every((r) => !r.going && r.work?.end != null) ? <WorkCard crew={crew} now={0} /> : null;
 }
 

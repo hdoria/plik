@@ -45,12 +45,13 @@ private func stageTitle(_ stage: ReplyWork.Stage?) -> String {
 
 struct FinishedWork: View {
     let message: Message
+    let thread: String?
     @Environment(Store.self) private var store
 
     var body: some View {
-        let crew = store.replyWork(message.conversationId, requestId: message.id)
+        let crew = store.replyWork(message.conversationId, requestId: message.id, thread: thread)
         let batch = crew.first?.work?.batch
-        let active = batch.map { store.replyWork(message.conversationId, requestId: message.id, batch: $0).contains(where: \.going) } ?? false
+        let active = batch.map { store.replyWork(message.conversationId, requestId: message.id, batch: $0, thread: thread).contains(where: \.going) } ?? false
         if !active && !message.deleted && !crew.isEmpty && crew.allSatisfy({ !$0.going && $0.work?.end != nil }) {
             WorkCard(crew: crew, now: 0)
         }

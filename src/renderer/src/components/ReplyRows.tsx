@@ -246,6 +246,16 @@ function ReplyRow({
 
 const workKey = (r: AgentReplyView): string => r.work?.batch ?? r.requestId;
 
+function replyHere(
+  { threadId }: AgentReplyView,
+  rootId: string | undefined,
+  threadOpen: string | undefined
+): boolean {
+  return rootId === undefined
+    ? threadId === undefined || threadId !== threadOpen
+    : threadId === rootId;
+}
+
 const going = (r: AgentReplyView): boolean =>
   r.status === "pending" || r.status === "running";
 
@@ -416,11 +426,17 @@ function WorkCard({
 export function FinishedWork({
   File,
   message,
+  rootId,
+  threadOpen,
 }: {
   File: FileCard;
   message: Pick<Message, "id" | "conversationId" | "deletedAt">;
+  rootId?: string | undefined;
+  threadOpen?: string | undefined;
 }): ReactNode {
-  const replies = useAgentReplies(message.conversationId);
+  const replies = useAgentReplies(message.conversationId).filter((r) =>
+    replyHere(r, rootId, threadOpen)
+  );
   const crew = replies.filter(
     (r) => r.requestId === message.id && r.work !== undefined
   );
@@ -470,10 +486,8 @@ export function ReplyRows({
   if (access === null) {
     return null;
   }
-  const here = ({ threadId }: AgentReplyView): boolean =>
-    rootId === undefined
-      ? threadId === undefined || threadId !== threadOpen
-      : threadId === rootId;
+  const here = (reply: AgentReplyView): boolean =>
+    replyHere(reply, rootId, threadOpen);
   // The latest comes first from the server, and last in a conversation.
   const open =
     access.service === "available" && !paused

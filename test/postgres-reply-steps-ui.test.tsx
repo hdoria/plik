@@ -73,7 +73,8 @@ const {
 } = await import("../src/renderer/src/postgres-agents");
 const { AgentReplyStatus } =
   await import("../src/renderer/src/components/PostgresAgents");
-const { ReplyRows } = await import("../src/renderer/src/components/ReplyRows");
+const { FinishedWork, ReplyRows } =
+  await import("../src/renderer/src/components/ReplyRows");
 
 const reply = (more: object = {}): AgentReplyView => ({
   agentId: "a1",
@@ -276,6 +277,31 @@ describe("an agent at work, where its answer will be", () => {
       2
     );
     expect(card?.textContent).toContain("Desk · Reading the wiki");
+  });
+
+  it("shows finished work when the active batch sibling is in another view", async () => {
+    const work = { batch: "both", showAt: 1, stages: [] };
+    await hears(
+      reply({ finishedAt: 2, status: "done", threadId: "m1", work }),
+      reply({ id: "r2", requestId: "m2", threadId: "m2", work })
+    );
+    const message = { conversationId: "dm", id: "m1" };
+    const draw = (scope: { rootId?: string; threadOpen?: string }): void => {
+      act(() => {
+        root.render(
+          <FinishedWork File={() => null} message={message} {...scope} />
+        );
+      });
+    };
+
+    draw({ rootId: "m1" });
+    expect(document.querySelector(".reply-work")).not.toBeNull();
+
+    draw({ threadOpen: "m2" });
+    expect(document.querySelector(".reply-work")).not.toBeNull();
+
+    draw({});
+    expect(document.querySelector(".reply-work")).toBeNull();
   });
 
   it.each(["lead", "auto"] as const)(
