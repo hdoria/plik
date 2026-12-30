@@ -284,6 +284,22 @@ export function outOfTime(lookup: Lookup): void {
   lookup.output = NOT_MADE.time;
 }
 
+// A repeated script with the same output still ends the lookups. Only
+// the model's copy gets the fresh references for this run and its pictures.
+function comparable(lookup: Lookup, output: string | undefined): unknown {
+  if (!asksRun(lookup.ask) || output === undefined) {
+    return output;
+  }
+  try {
+    const result: unknown = JSON.parse(output, (key, value: unknown) =>
+      key === "check" || key === "images" ? undefined : value
+    );
+    return result;
+  } catch {
+    return output;
+  }
+}
+
 // The round as the next one replays it, once `reads` says what those reads
 // came to: a result for each call, and each lookup made with what came back.
 export function exchangeOf(
@@ -308,6 +324,8 @@ export function exchangeOf(
         output: outputs.get(l.same ?? l) ?? "",
       })),
     },
-    looked: madeIn(round).map((l) => JSON.stringify([l.ask, outputs.get(l)])),
+    looked: madeIn(round).map((l) =>
+      JSON.stringify([l.ask, comparable(l, outputs.get(l))])
+    ),
   };
 }

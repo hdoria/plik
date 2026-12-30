@@ -137,6 +137,7 @@ import {
 import { askWay } from './OrgSectors'
 import { runStep } from '../board'
 import { ReachNote } from './Reach'
+import { ReplyResultCard } from './ReplyResultCard'
 import { ReplyFiles, ResultCard, TestPictures } from './ResultCard'
 import { LeftRunning } from './LeftRunning'
 import { MiniAppCard } from './MiniApp'
@@ -211,6 +212,8 @@ import { WikiCapture } from './WikiCapture'
 import { ComposerFiles } from './ComposerFiles'
 import { ComposerConsent } from './ComposerConsent'
 import { managesAgents, useAgentAccess, wasDraft } from '../postgres-agents'
+
+const resultPicture = (id: string): ReactNode => <ArtifactCard id={id} />
 
 // Something exact a person may want to check (the raw error, a tool's arguments), folded until asked.
 export function Details({ label, initiallyOpen = false, children }: { label: string; initiallyOpen?: boolean; children: ReactNode }): ReactNode {
@@ -1249,7 +1252,9 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
   }
   // The field takes the focus with it as it closes: it goes back to "Edit", which comes in its place.
   const editFocus = useRequestFocus()
-  const attached = useStore((s) => (message.author.kind === 'routine' ? NO_ATTACHED : attachedTo(s, message.id)))
+  const files = useStore((s) => (message.author.kind === 'routine' ? NO_ATTACHED : attachedTo(s, message.id)))
+  const { result } = message
+  const attached = result ? files.filter(file => file.id !== result.image && file.id !== result.imageBefore) : files
   const where = useStore((s) => {
     const c = s.conversations.find((c) => c.id === message.conversationId)
     if (c?.kind === 'dm') return 'dm'
@@ -1412,6 +1417,7 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
           <SpokenMark message={message} />
           {handedTo.length > 0 && <LeveHanded refs={handedTo} />}
           {run?.reach && <ReachNote message={message} />}
+          {result && <ReplyResultCard result={result} files={files} picture={resultPicture} />}
           {run?.result && <ResultCard message={message} />}
           {run?.appId && <MiniAppCard appId={run.appId} />}
           {questionsOf(run).length > 0 && (hasOpenSteps(run) ? <NextStepsCard message={message} agentName={agent?.name} /> : run?.stepsReplaced ? null : run?.status === 'waiting_input' ? <AnswersSummary message={message} /> : <LeveAnswered message={message} />)}
@@ -1567,6 +1573,7 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
         {(isMe || grouped) && !markInFooter && <SpokenMark message={message} />}
         {onCard && <WorkCard work={followed.work} now={followed.now} />}
         {onCard && <WaitingApprovals refs={stillOut} />}
+        {result && <ReplyResultCard result={result} files={files} picture={resultPicture} />}
         {message.run?.result && <ResultCard message={message} />}
         {message.run?.appId && <MiniAppCard appId={message.run.appId} />}
         {attached.length > 0 && (
