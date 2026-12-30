@@ -42,7 +42,7 @@ vi.mock('../../ui/Components', () => names('MarkdownView'))
 vi.mock('../../ui/Design', () => ({ ...names('GroupLabel', 'Icon', 'IconTile', 'Pill', 'PillButton'), Icons: { AutoMirrored: { Rounded: {} } }, card: () => ({}) }))
 vi.mock('../../ui/Scaffolds', () => names('BarAction', 'Confirm', 'Screen', 'Sheet', 'WholeTitle'))
 vi.mock('../YouForms', () => ({
-  ...names('YouHalfButton', 'YouList', 'YouSearchField', 'YouSection', 'YouSegmented', 'YouSpinner', 'YouSwipeRow', 'YouUnavailable'),
+  ...names('YouHalfButton', 'YouList', 'YouLoading', 'YouSearchField', 'YouSection', 'YouSegmented', 'YouSpinner', 'YouSwipeRow', 'YouUnavailable'),
   YouRows: ({ items, row }: { items: unknown[]; row: (item: unknown) => unknown }) => items.map(row),
   YouSwipe: class { constructor(readonly title: string, readonly icon: unknown, readonly color: unknown, readonly action: () => void) {} },
   rememberYouSuccess: () => () => {},
