@@ -21,6 +21,7 @@ import { linkSchema, provisionLink } from '../src/core/postgres/whatsapp-session
 import { PostgresSkills } from '../src/core/postgres/skills'
 import { PostgresRoutines } from '../src/core/postgres/routines'
 import { answerRpc, answerServer } from '../src/core/postgres/server-messages'
+import { setWikiCapture } from '../src/core/postgres/wiki-capture'
 import { PostgresTasks } from '../src/core/postgres/tasks'
 import type { CoreEvent } from '../src/shared/rpc'
 import { backupInstallation, type BackupManifest, checkBackup, discardBackup, reissueKey, restoreBackup, type RestoreReport } from './helpers/postgres-backup'
@@ -375,7 +376,12 @@ describe.skipIf(!PROOF)('restoring an installation on PostgreSQL', () => {
       const skill = await library.save(FIXTURE.owner, {
         name: 'review', description: 'When reviewing', body: 'Check the dates.', agents: ['active']
       })
+      const chat = new PostgresChat(source, { revocations: revocationsOf(beta), deliver: async () => {} })
+      await setWikiCapture(chat, FIXTURE.owner, FIXTURE.general, true)
+      await chat.sendMessage({ id: FIXTURE.member }, { conversationId: FIXTURE.general, text: 'To read after a pause' })
+      await expect(source.query('SELECT 1 FROM wiki_readings')).resolves.toMatchObject({ rowCount: 1 })
       await backupInstallation(root, 'beta', snapshot)
+      await setWikiCapture(chat, FIXTURE.owner, FIXTURE.general, false)
 
       await library.remove(FIXTURE.owner, skill.id, skill.updatedAt)
       // The registry cannot tell these later revocations from grants still in force on the original.
@@ -386,6 +392,8 @@ describe.skipIf(!PROOF)('restoring an installation on PostgreSQL', () => {
       const { installation } = await restoreBackup(snapshot, target, defaultRevocations(root))
       const back = admin(installation)
       try {
+        await expect(back.query('SELECT 1 FROM wiki_captures')).resolves.toMatchObject({ rowCount: 0 })
+        await expect(back.query('SELECT 1 FROM wiki_readings')).resolves.toMatchObject({ rowCount: 0 })
         expect((await back.query('SELECT id, wiki, web, web_search FROM agents ORDER BY id')).rows).toEqual([
           { id: 'active', wiki: 'none', web: false, web_search: false }, { id: 'archived', wiki: 'none', web: false, web_search: false }
         ])

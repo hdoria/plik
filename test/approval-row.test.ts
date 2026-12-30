@@ -5,6 +5,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { chromium, type Browser } from 'playwright'
 import { afterAll, expect, it, vi } from 'vitest'
+import { closeBrowser } from './helpers/close-browser'
 
 const css = readFileSync(new URL('../src/renderer/src/styles.css', import.meta.url), 'utf8')
 
@@ -26,7 +27,7 @@ const browser = await launch()
 // A real browser: on a busy machine a new page alone can pass the default 5 s.
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 })
 afterAll(async () => {
-  await browser?.close()
+  await closeBrowser(browser)
 })
 
 const markup = (label: string, width: number, inCard: boolean): string => `

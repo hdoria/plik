@@ -1,9 +1,11 @@
-// The page keeps what was written over a proposal, and in the message field,
-// while it reloads, and forgets both, and what was changed on an agent's page,
-// once this device is signed out (src/renderer/src/App.tsx and signed-out.ts).
-// So does the browser with the address someone asked to sign in with.
+// The page keeps what was written over a proposal, which ones were closed or
+// decided, and what is in the message field, while it reloads, and forgets them,
+// and what was changed on an agent's page, once this device is signed out
+// (src/renderer/src/App.tsx and signed-out.ts). So does the browser with the
+// address someone asked to sign in with.
 // What is kept, and for whom, is test/proposal-drafts.test.ts,
-// test/message-retry-identity.test.ts and test/agent-edits.test.ts.
+// test/proposal-cards.test.ts, test/message-retry-identity.test.ts and
+// test/agent-edits.test.ts.
 import { parseHTML } from "linkedom";
 import { act } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -17,6 +19,7 @@ const { document, window } = parseHTML(
   '<html><body><div id="root"></div></body></html>'
 );
 const KEY = "tucano-proposal-drafts";
+const CARDS = "tucano-proposal-cards";
 const MESSAGES = "tucano-drafts";
 const EDITS = "tucano-agent-edits";
 const tab = new Map<string, string>();
@@ -102,6 +105,8 @@ const { editAgent, editsOf } = await import("../src/renderer/src/agent-edits");
 const { App } = await import("../src/renderer/src/App");
 const { composerDraft, setComposerDraft } =
   await import("../src/renderer/src/composer-drafts");
+const { cardsIn, keepCards } =
+  await import("../src/renderer/src/proposal-cards");
 const { keepProposalDraft, proposalDraft } =
   await import("../src/renderer/src/proposal-drafts");
 const { closeWithAccess } = await import("../src/renderer/src/signed-out");
@@ -147,6 +152,7 @@ const agent = toAgent(
 
 beforeEach(async () => {
   tab.set(KEY, JSON.stringify({ account: "someone else", drafts: {} }));
+  tab.set(CARDS, JSON.stringify({ account: "someone else", cards: {} }));
   Object.assign(browser, {
     [`${EMAIL}bia`]: "7",
     [`${EMAIL}bia.asked`]: "0 bia@example.com",
@@ -169,21 +175,26 @@ afterEach(async () => {
 test("keeps them for a reload, and drops them when this device is signed out", async () => {
   // Read, and out of the tab, as soon as the page knows who it is.
   expect(tab.get(KEY)).toBeUndefined();
+  expect(tab.get(CARDS)).toBeUndefined();
   // Someone signed in with a link, after her: hers is not left for them to find.
   expect(emails()).toStrictEqual(["bia", "me", "me.asked"]);
   keepProposalDraft("p1", { words: { title: "Call Ana" } });
+  keepCards("general", { past: new Set(["p2"]) });
   await settle(() => {
     setComposerDraft("general", "On my way");
   });
   editAgent(agent, { instructions: "Be brief" });
   hear("tucano:reloading");
   expect(tab.get(KEY)).toContain("Call Ana");
+  expect(tab.get(CARDS)).toContain("p2");
   expect(tab.get(MESSAGES)).toContain("On my way");
   expect(tab.get(EDITS)).toContain("Be brief");
-  // Written after the line dropped, before the page went.
+  // Written, and closed, after the line dropped, before the page went.
   keepProposalDraft("p1", { words: { title: "Call Bia" } });
+  keepCards("general", { past: new Set(["p3"]) });
   hear("pagehide");
   expect(tab.get(KEY)).toContain("Call Bia");
+  expect(tab.get(CARDS)).toContain("p3");
   await settle(() => {
     hear("tucano:signed-out");
   });
@@ -191,16 +202,19 @@ test("keeps them for a reload, and drops them when this device is signed out", a
   expect(emails()).toStrictEqual(["bia", "me"]);
   expect(browser.theme).toBe("dark");
   expect(proposalDraft("p1")).toStrictEqual({});
+  expect(cardsIn("general").past.size).toBe(0);
   expect(composerDraft("general")).toBe("");
   expect(editsOf("a1")).toStrictEqual({});
   // The page still goes, and leaves nothing, also of what was typed meanwhile.
   keepProposalDraft("p1", { typed: { title: "Call Caio" } });
+  keepCards("general", { past: new Set(["p4"]) });
   await settle(() => {
     setComposerDraft("general", "Almost there");
   });
   editAgent(agent, { instructions: "Be brief and kind" });
   hear("pagehide");
   expect(tab.get(KEY)).toBeUndefined();
+  expect(tab.get(CARDS)).toBeUndefined();
   expect(tab.get(MESSAGES)).toBeUndefined();
   expect(tab.get(EDITS)).toBeUndefined();
 });

@@ -319,7 +319,7 @@ struct RootView: View {
         case .connectors: ConnectorsScreen()
         case .connector(let id): ConnectorScreen(id: id)
         case .wikiChanges: WikiChangesScreen()
-        case .wikiChange(let id): WikiChangeScreen(id: id)
+        case .wikiChange(let id, let waiting): WikiChangeScreen(id: id, waiting: waiting)
         case .skills: SkillsScreen()
         case .skill(let id): SkillScreen(id: id)
         case .inbox: InboxScreen()
@@ -465,7 +465,7 @@ struct MoreScreen: View {
                 VStack(alignment: .leading, spacing: 8) {
                     group {
                         Button { full = true } label: { row(String(localized: "Página completa"), "macwindow", "", trailing: "chevron.right") }
-                        Button(action: switchServer) { row(String(localized: "Trocar de servidor"), "square.stack.fill", "", trailing: "chevron.right") }
+                        Button(action: switchServer) { row(String(localized: "Trocar de espaço"), "square.stack.fill", "", trailing: "chevron.right") }
                     }
                     footnote("A página completa é a tela do seu servidor, como no computador.")
                 }

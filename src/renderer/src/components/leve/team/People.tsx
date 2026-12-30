@@ -21,6 +21,7 @@ import { Cover, YouCard } from './PeopleYou'
 import { accessOf, areasOf, canRevoke, caredBy, coverOf, dayWords, findPeople, inviteWords, keptDays, manages, orderPeople, rowLine, sameAccess, tidyAccess, waitingInvites } from './people-data'
 
 type Removed = Person & { removedAt: number }
+const ROLES = ['owner', 'admin', 'member'] as const
 
 export function PeoplePage({ id }: { id?: string }): ReactNode {
   const keeper = useStore(amAdmin)
@@ -320,6 +321,7 @@ function PersonDetail({ person, onRemove }: { person: Person; onRemove: () => vo
       .finally(() => setBusy(false))
   }
   const give = (role: 'admin' | 'member'): void => run(setRole(person.id, role), role === 'admin' ? L('ui.leve.team.people.nameNowLooksAfterTucano', { name }) : L('ui.leve.team.people.nameNowWorksHereWithoutLooking', { name }))
+  const canGive = (role: Person['role']): role is 'admin' | 'member' => role !== 'owner' && role !== person.role && manages(me, person, role)
   const canSee = person.role === 'member' && manages(me, person)
   const dirty = canSee && !sameAccess(draft, stored)
   const cares = caredBy(agents, people, person.id)
@@ -360,11 +362,13 @@ function PersonDetail({ person, onRemove }: { person: Person; onRemove: () => vo
       <div className="lvt-group">
         <span className="lvt-group__label">{L('ui.leve.team.people.role')}</span>
         <div className="lvt-proles" role="radiogroup" {...radioKeys('moves')} aria-label={L('ui.leve.team.people.role')}>
-          {(['owner', 'admin', 'member'] as const).map((r) => {
+          {/* An option that is disabled loses the keyboard. So the one picked isn't, where another can be, nor is any for being
+              saved: meanwhile it only does nothing. */}
+          {ROLES.map((r) => {
             const on = person.role === r
-            const can = r !== 'owner' && !on && manages(me, person, r)
+            const canBeOn = on ? ROLES.some(canGive) : canGive(r)
             return (
-              <button key={r} type="button" role="radio" aria-checked={on} disabled={!can || busy} className={`lvt-prole ${on ? 'is-on' : ''}`} onClick={() => r !== 'owner' && can && give(r)}>
+              <button key={r} type="button" role="radio" aria-checked={on} disabled={!canBeOn} aria-disabled={busy || undefined} className={`lvt-prole ${on ? 'is-on' : ''}`} onClick={() => !busy && canGive(r) && give(r)}>
                 <strong>{roleWords(r)}</strong>
                 <span>{roleLine(r)}</span>
               </button>

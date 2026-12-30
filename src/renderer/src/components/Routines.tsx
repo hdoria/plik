@@ -1327,7 +1327,7 @@ function RoutineForm({ access, draft, onChange, onClose }: { access: Access; dra
     setSaving(true)
     setError(null)
     try {
-      const conversationId = target || dm?.id || (await dmWith(draft.agentId))
+      const conversationId = target || dm?.id || (await dmWith(draft.agentId, L('ui.routines.notSaved')))
       // Every time it has, even one: without them, the server would keep the ones it had.
       const sorted = cleanTimes(times)
       const schedule = t ? draft.schedule : { ...draft.schedule, time: sorted[0]!, times: sorted }

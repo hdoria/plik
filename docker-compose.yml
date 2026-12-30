@@ -18,6 +18,7 @@ services:
       TUCANO_DATABASE_MIGRATION_URL: ${TUCANO_DATABASE_MIGRATION_URL:-}
       TUCANO_INSTALLATION_ID: ${TUCANO_INSTALLATION_ID:?Set a stable installation ID}
       TUCANO_INSTALLATION_NAME: ${TUCANO_INSTALLATION_NAME:-}
+      TUCANO_WORKSPACE_NAME: ${TUCANO_WORKSPACE_NAME:-}
       TUCANO_URL: ${TUCANO_URL:-http://127.0.0.1:7337}
       TUCANO_TRUST_PROXY: ${TUCANO_TRUST_PROXY:-0}
       # 0 only for a proxy that shares this container's network (network_mode: service:tucano).

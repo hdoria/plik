@@ -273,7 +273,7 @@
   color: var(--lv-card);
   cursor: default;
 }
-.lvt-prole:disabled:not(.is-on) {
+.lvt-prole:is(:disabled, [aria-disabled="true"]):not(.is-on) {
   opacity: 0.45;
   cursor: default;
 }

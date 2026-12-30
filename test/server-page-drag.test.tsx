@@ -8,6 +8,7 @@ import { act } from 'react'
 import type { Root } from 'react-dom/client'
 import { chromium, type Browser } from 'playwright'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { closeBrowser } from './helpers/close-browser'
 
 const { window, document } = parseHTML('<!doctype html><html><body><div id="root"></div></body></html>')
 Object.assign(globalThis, { window, document, HTMLElement: window.HTMLElement, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true })
@@ -81,7 +82,7 @@ const launch = async (): Promise<Browser | undefined> => {
 const browser = await launch()
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 })
 afterAll(async () => {
-  await browser?.close()
+  await closeBrowser(browser)
 })
 
 const css = ['styles.css', 'desktop.css'].map((f) => readFileSync(new URL(`../src/renderer/src/${f}`, import.meta.url), 'utf8')).join('\n')

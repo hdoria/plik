@@ -21,7 +21,7 @@ import type { EnteredCall } from "../src/shared/calls";
 import { builtServer, builtServerReady } from "./helpers/built-server";
 import type { BuiltServer } from "./helpers/built-server";
 import { FAKE_DEVICES, linesOf, watchLines } from "./helpers/call-media";
-import { firstNavigation } from "./helpers/first-navigation";
+import { firstNavigation, reloadToPrepare } from "./helpers/first-navigation";
 import { skipFirstSetup, withoutFirstSetup } from "./helpers/first-setup";
 import { LiveKit, liveKitReady, voiceOn } from "./helpers/livekit";
 import type { Voice } from "./helpers/livekit";
@@ -832,7 +832,7 @@ describe.skipIf(!ready)("calls on the page", () => {
   it("keeps the call at hand, and rings, while the first setup is open", async () => {
     await server.admin.query("DELETE FROM activity WHERE id = 'not-new'");
     try {
-      await ana.tab.reload();
+      await reloadToPrepare(ana.tab);
       await skipFirstSetup(ana.tab);
       const id = await channel("configurando");
       await open(ana, id, "configurando");
@@ -1252,7 +1252,7 @@ describe.skipIf(!ready)("calls on the page", () => {
       // Never asked for anything here: with it, agents answer on this server.
       TUCANO_OPENAI_API_KEY: "fixture-only-not-a-key",
     });
-    await ana.tab.reload();
+    await reloadToPrepare(ana.tab);
     const lia = await ask<{ id: string }>(ana, "createAgent", {
       handle: "lia",
       name: "Lia",

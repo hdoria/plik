@@ -14,6 +14,7 @@ import { postgresSnapshot } from "../src/server/postgres-chat";
 import { setLang } from "../src/shared/lang";
 import type { Method, Params, Result } from "../src/shared/rpc";
 import type { Agent, Message, Settings } from "../src/shared/types";
+import { focusShows } from "./helpers/focus-shows";
 import { keyboardOf } from "./helpers/keyboard";
 
 const noop = (): void => {};
@@ -72,6 +73,7 @@ Object.assign(globalThis, {
   window,
 });
 const { active, focus, press } = keyboardOf({ document, window });
+focusShows(window);
 vi.mock(import("open-bot-avatar/dom"), async (original) => ({
   ...(await original()),
   mountAvatar: () => ({ destroy: noop, update: noop }),

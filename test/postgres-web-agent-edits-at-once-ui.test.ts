@@ -1,7 +1,10 @@
 // Two people on the page of the same agent in Chromium, on the built server
 // (out/): what one saved shows to the other beside what they were typing, who
 // then chooses, from the keyboard and at 390 px. And a save whose answer was
-// lost on the way is not shown to them as someone else's.
+// lost on the way is not shown to them as someone else's. With the server going
+// down in the middle of one, the page starts over by itself, and then says that
+// it may be lost, or nothing at all when it was saved
+// (test/postgres-agent-save-reload-ui.test.tsx has the other ways it may end).
 // Needs `npm run build`, Chromium and Docker: runs only with POSTGRES_PROOF=1.
 import { existsSync } from "node:fs";
 import path from "node:path";
@@ -54,6 +57,21 @@ const press = async (page: Page, name: string): Promise<void> => {
 const saved = async (page: Page): Promise<void> => {
   await bar(page).waitFor({ state: "detached" });
 };
+
+// The next save stays on its way until the page goes, and never gets there.
+const holdSave = async (page: Page): Promise<() => boolean> => {
+  let held = false;
+  await page.route("**/rpc*", async (route) => {
+    const body = route.request().postData() ?? "";
+    if (held || !body.includes('"updateAgent"')) {
+      await route.fallback();
+      return;
+    }
+    held = true;
+  });
+  return () => held;
+};
+const UNSURE = "O servidor não confirmou a mudança.";
 
 describe.skipIf(!builtServerReady || !existsSync(chromium.executablePath()))(
   "two people changing the same agent on PostgreSQL",
@@ -256,5 +274,69 @@ describe.skipIf(!builtServerReady || !existsSync(chromium.executablePath()))(
       await expect(roleKept()).resolves.toBe("Escreve cartas e avisos");
       expect(lost).toBeTruthy();
     }, 180_000);
+
+    // Down and up again, which starts every open page over by itself.
+    const restart = async (whileDown?: () => Promise<unknown>) => {
+      await Promise.all([
+        ...[ana, bruno].map(
+          async (page) => await page.waitForEvent("load", { timeout: 90_000 })
+        ),
+        (async () => {
+          await server.stop();
+          await whileDown?.();
+          await server.start({});
+        })(),
+      ]);
+    };
+
+    it("says that a save may be lost when the server goes down with it on its way, and leads back", async () => {
+      await role(bruno).fill("Guarda livros");
+      const isHeld = await holdSave(bruno);
+      await press(bruno, "Salvar");
+      await expect.poll(isHeld).toBeTruthy();
+      await bruno.locator(".sidebar").getByText("Lia").first().click();
+      await bruno.locator(FIELD).waitFor();
+      await restart();
+      const note = bruno.locator(".toast", {
+        hasText: `Não consegui terminar de salvar Lia. ${UNSURE}`,
+      });
+      await note.waitFor();
+      const back = note.getByRole("button", { name: "Voltar ao agente" });
+      // It waits while someone is on it.
+      await back.focus();
+      await shoot(bruno, "reloaded-1280");
+      await back.press("Enter");
+      await bar(bruno).getByText(UNSURE).waitFor();
+      await expect(role(bruno).inputValue()).resolves.toBe("Guarda livros");
+      // Nothing was sent again by itself.
+      await expect(roleKept()).resolves.toBe("Escreve cartas e avisos");
+      await bruno.reload();
+      await bar(bruno).getByText(UNSURE).waitFor();
+      await press(bruno, "Salvar");
+      await saved(bruno);
+      await expect(roleKept()).resolves.toBe("Guarda livros");
+    }, 240_000);
+
+    it("says nothing of a save that got there before the server went down", async () => {
+      await role(bruno).fill("Conta histórias");
+      const isHeld = await holdSave(bruno);
+      await press(bruno, "Salvar");
+      await expect.poll(isHeld).toBeTruthy();
+      await restart(
+        async () =>
+          await server.admin.query(
+            "UPDATE agents SET role = 'Conta histórias' WHERE handle = 'lia'"
+          )
+      );
+      await role(bruno).waitFor();
+      await expect
+        .poll(async () => await role(bruno).inputValue())
+        .toBe("Conta histórias");
+      await expect(bar(bruno).count()).resolves.toBe(0);
+      await expect(bruno.locator(".toast").count()).resolves.toBe(0);
+      await expect(
+        bruno.evaluate(() => sessionStorage.getItem("tucano-agent-edits"))
+      ).resolves.toBeNull();
+    }, 240_000);
   }
 );

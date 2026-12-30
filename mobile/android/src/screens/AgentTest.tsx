@@ -1,5 +1,4 @@
 import { Text, View } from 'react-native';
-import { useTabShown } from '../app/Nav';
 import { Refusal, useStore } from '../app/Store';
 import { shownInTest } from '../core/AgentForm';
 import type { Agent } from '../core/Models';
@@ -72,12 +71,11 @@ function AgentInTest({ agent, takes }: { agent: Agent; takes: () => boolean }) {
 
 /**
  * On its page, which opens under the finger: the second tap of a double tap on its card releases nobody. Only since when
- * it is there counts, not where: scrolling moves it too.
+ * it is in sight counts, not where: scrolling moves it too.
  */
 export function AgentInTestOnPage({ agent }: { agent: Agent }) {
   const store = useStore();
-  const shown = useTabShown();
-  const takes = useStanding(`${shown} ${store.releases(agent)}`);
+  const takes = useStanding(String(store.releases(agent)));
   return <AgentInTest agent={agent} takes={takes} />;
 }
 

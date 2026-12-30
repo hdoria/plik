@@ -2155,8 +2155,8 @@ p.group-start__title {
   background: var(--hover);
   outline: none;
 }
-.steps__rail:hover + .steps__list,
-.steps__rail:focus-visible + .steps__list {
+.steps__rail:hover ~ .steps__list,
+.steps__rail:focus-visible ~ .steps__list {
   border-left-color: var(--accent);
 }
 /* One row of pills under the chain: a control is a pill in this row, not a row of its own, so the
@@ -11846,9 +11846,10 @@ button.rep-line__who:hover strong {
 .wk-kinds button.is-on { background: color-mix(in srgb, var(--k) 14%, transparent); color: var(--text); font-weight: 600; }
 .wk-kinds button.is-dim { opacity: 0.45; }
 
-.wk-panel { position: absolute; z-index: 3; top: 12px; right: 12px; bottom: 12px; width: 560px; max-width: calc(100% - 24px); overflow-y: auto; background: var(--panel); border-radius: 18px; box-shadow: 0 0 0 1px var(--border), 0 24px 60px -20px rgba(var(--shadow-tint-deep), 0.28), 0 8px 20px -12px rgba(var(--shadow-tint-deep), 0.18); --rise: 0; --rise-x: 24px; animation: rise var(--dur-slow) var(--ease-out) both; }
-.wk-panel__tools { position: sticky; top: 14px; float: right; margin: 14px 14px -44px 0; z-index: 2; display: flex; gap: 2px; border-radius: 9px; background: color-mix(in srgb, var(--panel) 80%, transparent); backdrop-filter: blur(6px); }
-.wk-panel__btn { width: 30px; height: 30px; display: grid; place-items: center; border-radius: 9px; border: 0; background: none; color: var(--text-3); cursor: pointer; }
+/* --corner: what its two buttons take of the right edge, 30 each with 2 between them and 14 of margin. The head of a pane, which is under them, keeps off it. */
+.wk-panel { --corner: 76px; position: absolute; z-index: 3; top: 12px; right: 12px; bottom: 12px; width: 560px; max-width: calc(100% - 24px); overflow-y: auto; background: var(--panel); border-radius: 18px; box-shadow: 0 0 0 1px var(--border), 0 24px 60px -20px rgba(var(--shadow-tint-deep), 0.28), 0 8px 20px -12px rgba(var(--shadow-tint-deep), 0.18); --rise: 0; --rise-x: 24px; animation: rise var(--dur-slow) var(--ease-out) both; }
+.wk-panel__tools { position: sticky; top: 14px; float: right; width: calc(var(--corner) - 14px); margin: 14px 14px -44px 0; z-index: 2; display: flex; gap: 2px; border-radius: 9px; background: color-mix(in srgb, var(--panel) 80%, transparent); backdrop-filter: blur(6px); }
+.wk-panel__btn { flex: 1; height: 30px; display: grid; place-items: center; border-radius: 9px; border: 0; background: none; color: var(--text-3); cursor: pointer; }
 .wk-panel__btn:hover { background: var(--hover); color: var(--text); }
 /* Expanded: over the whole map, the page in a reading column. */
 .wk-panel.is-wide { left: 12px; width: auto; max-width: none; }
@@ -11975,15 +11976,18 @@ button.wk-pill.is-on { box-shadow: 0 0 0 1.5px var(--k); background: color-mix(i
 /* panes: waiting, sources, care */
 .wk-pane { padding: 30px 32px 40px; display: grid; gap: 14px; align-content: start; }
 .wk-pane-head { padding-right: 36px; }
-.wk-pane-head { display: flex; gap: 14px; align-items: flex-start; margin-bottom: 6px; }
+.wk-pane-head { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start; margin-bottom: 6px; }
 .wk-pane-head__icon { flex: none; width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent); }
-.wk-pane-head > div:not(.wk-pane-head__actions) { flex: 1; }
-.wk-pane-head h2 { margin: 0 0 3px; font-size: 20px; letter-spacing: -0.015em; }
+/* Always beside the icon, which takes 54 with the gap. Its button goes under the words where it would leave them less than 180. */
+.wk-pane-head > div:not(.wk-pane-head__actions) { flex: 1 1 min(180px, 100% - 54px); }
+/* The pane and its head already leave 68 at the right edge. A button there keeps 8 more from the corner's. */
+.wk-pane-head h2 { margin: 0 0 3px; padding-right: calc(var(--corner) - 68px); font-size: 20px; letter-spacing: -0.015em; }
 .wk-pane-head p { margin: 0; color: var(--text-2); font-size: 13.5px; line-height: 1.5; max-width: 560px; }
+.wk-pane-head__actions { margin-right: calc(var(--corner) - 60px); }
 .wk-calm { display: flex; gap: 10px; align-items: center; padding: 18px; border-radius: 14px; background: var(--ok-soft); color: var(--ok); font-weight: 600; font-size: 14px; }
 .wk-more { justify-self: start; margin-top: 8px; color: var(--text-2); }
 
-.wiki-change { padding: 16px 18px; border-radius: 14px; background: var(--panel); border: 1px solid var(--border); display: grid; gap: 12px; }
+.wiki-change { padding: 16px 18px; border-radius: 14px; background: var(--panel); border: 1px solid var(--border); display: grid; gap: 12px; overflow-wrap: anywhere; }
 .wiki-change--pending { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); box-shadow: 0 1px 0 var(--accent-soft), 0 8px 24px -14px color-mix(in srgb, var(--accent) 60%, transparent); }
 .wiki-change--conflict { border-color: color-mix(in srgb, var(--danger) 50%, var(--border)); }
 .wiki-change--undone, .wiki-change--refused { opacity: 0.6; }
@@ -12030,7 +12034,7 @@ button.wk-pill.is-on { box-shadow: 0 0 0 1.5px var(--k); background: color-mix(i
 .wk-finding__kind { font-size: 11px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: color-mix(in srgb, var(--tone) 85%, var(--text)); }
 .wk-finding--calm .wk-finding__kind { color: var(--text-3); }
 .wk-finding__text { font-size: 14px; line-height: 1.55; }
-.wk-finding__actions { display: flex; gap: 8px; }
+.wk-finding__actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .wk-finding .wiki-change { padding: 0; border: 0; box-shadow: none; background: transparent; }
 
 .wk-add { display: grid; gap: 10px; }
@@ -17467,7 +17471,13 @@ button.agent-card__now:hover {
 .bd-card { position: relative; padding: 13px 14px 12px; border-radius: 15px; background: var(--panel); box-shadow: var(--bd-shadow1), inset 0 0 0 1px var(--bd-line); cursor: pointer; user-select: none; -webkit-user-select: none; transition: box-shadow var(--dur-hover-out) var(--ease-out), transform var(--dur-hover-out) var(--ease-out), opacity var(--duration-fast) var(--ease-out); outline: none; }
 .bd-card.task { touch-action: none; }
 .bd-card:hover { box-shadow: var(--bd-shadow2), inset 0 0 0 1px var(--bd-line2); transform: translateY(-1px); }
-.bd-card.focus, .bd-card:focus-visible { box-shadow: var(--bd-shadow2), inset 0 0 0 1.5px var(--accent); }
+/* The card the person is on (use-board-focus.ts): with its window open beside the board, or with the keyboard on a
+   button in it. It is the line that the keyboard draws around a card, so one that has both has one line. Never a
+   box-shadow: that is the card's own edge, which each look and each kind of card changes. */
+.bd-card.focus:not(.ghost, .bd-clone) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 .bd-card.ghost { opacity: 0.25; transform: none; }
 .bd-card.routine { background: transparent; box-shadow: inset 0 0 0 1px var(--bd-line); cursor: default; }
 .bd-card.routine:hover { transform: none; }
@@ -17554,7 +17564,8 @@ button.agent-card__now:hover {
 .bd-side { position: fixed; z-index: 41; top: max(10px, env(safe-area-inset-top, 0px)); right: max(10px, env(safe-area-inset-right, 0px)); bottom: max(10px, env(safe-area-inset-bottom, 0px)); width: min(480px, calc(100% - 20px)); border-radius: 22px; background: var(--panel); box-shadow: var(--bd-lift), inset 0 0 0 1px var(--bd-line); display: flex; flex-direction: column; animation: bd-slide var(--duration-slow) var(--ease-smooth-out); overflow: hidden; }
 @keyframes bd-slide { from { transform: translateX(60px); opacity: 0; filter: blur(var(--blur-small)); } } /* a panel: slow and smooth, no bounce */
 @keyframes bd-fade { from { opacity: 0; } }
-.bd-side-body { flex: 1; overflow: auto; padding: 22px 24px 18px; }
+/* Positioned, as .page__scroll is: a note only for a screen reader scrolls with it. */
+.bd-side-body { position: relative; flex: 1; overflow: auto; padding: 22px 24px 18px; }
 .bd-side-top { display: flex; align-items: center; gap: 12px; }
 /* Who does it takes the room that is left, the name in two lines at most: the close button stays in the panel. */
 .bd-side-top > div { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -17691,6 +17702,9 @@ button.agent-card__now:hover {
 .bd.flat .bd-cols { flex: 1; min-height: 0; grid-template-rows: auto minmax(0, 1fr); }
 .bd.flat .bd-ch { position: static; background: none; }
 .bd.flat .bd-col { align-self: stretch; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding-bottom: 12px; }
+/* All of the line around a card (above) fits in a column that scrolls: it takes 4px, and the pointer lifts the card by one. */
+.bd.flat .bd-col:not(.wait-col) { padding-top: 5px; }
+.bd-card { scroll-margin-block: 5px; }
 
 /* Who's on a task: overlapping faces. */
 .bd-crew { display: inline-flex; flex: none; }
@@ -18530,6 +18544,11 @@ button.agent-card__now:hover {
   height: auto;
   min-height: 0;
   animation: rise var(--dur-enter) var(--ease-out) backwards;
+}
+/* What a page only says to a screen reader (components/agent-answer.tsx) isn't the page. */
+.hub__body > .sr-only {
+  height: 1px;
+  animation: none;
 }
 /* The page inside sits under the tabs, from the same left edge as the title. */
 .hub .sheet__drag {
@@ -24510,8 +24529,8 @@ input.onb-card__name:focus, input.onb-card__role:focus { border-color: var(--acc
   color: var(--warn);
   background: none;
 }
-.conversation .steps__rail:hover + .steps__list,
-.conversation .steps__rail:focus-visible + .steps__list {
+.conversation .steps__rail:hover ~ .steps__list,
+.conversation .steps__rail:focus-visible ~ .steps__list {
   border-left-color: var(--border-strong);
 }
 /* Inside a reply's activity each turn's steps show as they are: no second toggle, no second line. */

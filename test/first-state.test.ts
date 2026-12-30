@@ -4,7 +4,8 @@
 // behind it (src/renderer/src/rpc.ts), in a stand-in browser. A server may have
 // taken a request that failed for the page, and then the state still comes on
 // the line of events. Or it takes the request, and says there that it could not
-// read the state. And before any request, the line itself may be refused.
+// read the state. And before any request, the line itself may be refused, or
+// say that the server has another page than this one.
 import { once } from "node:events";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -30,8 +31,9 @@ const BRIDGE = String(
     "RELOAD_SHIM",
     "version",
     "BOOT_SLOW_MS",
+    "changeSpaceUrl",
     `return \`${SERVER.slice(FROM, SERVER.indexOf("\n`\n", FROM))}\``
-  )("", ACCESS_SHIM, RELOAD_SHIM, "0.0.0", 8000)
+  )("", ACCESS_SHIM, RELOAD_SHIM, "0.0.0", 8000, "")
 );
 
 // What the page hears of a request: a status, or 0 when the network went.
@@ -139,6 +141,9 @@ const browserKeeps: Record<string, string> = Object.defineProperty(
   }
 );
 const tries = (): string | undefined => kept.get("tucano:first-state-tries");
+// Which page is loaded, as it says itself, and how the browser came to load it.
+let thisPage: string | undefined;
+let loadedBy = "navigate";
 const settle = async (): Promise<void> => {
   await vi.advanceTimersByTimeAsync(0);
 };
@@ -160,7 +165,10 @@ const start = async (
   const { document, Event: PageEvent } = parseHTML(
     "<html lang='en'><body></body></html>"
   );
-  Object.assign(document, { visibilityState: "visible" });
+  Object.assign(document, {
+    currentScript: { dataset: { page: thisPage } },
+    visibilityState: "visible",
+  });
   // Each line that the page asked for, and how long after it loaded.
   const lines: Line[] = [];
   const linesAt: number[] = [];
@@ -231,6 +239,10 @@ const start = async (
     },
     localStorage: browserKeeps,
     navigator: {},
+    performance: {
+      getEntriesByType: () => [{ type: loadedBy }],
+      now: () => performance.now(),
+    },
     sessionStorage: {
       getItem: (key: string) => kept.get(key) ?? null,
       removeItem: (key: string) => kept.delete(key),
@@ -283,6 +295,11 @@ const start = async (
       await settle();
     },
     heard,
+    // The server says which page it has, right before it lets this one in.
+    has: async (version: string) => {
+      line().says("page", version);
+      await settle();
+    },
     // The first word of the line: the page is let in.
     hello: async (id = "line-1") => {
       line().says("hello", id);
@@ -1114,5 +1131,152 @@ describe("a line refused before its first word", () => {
     await vi.advanceTimersByTimeAsync(MINUTE);
     expect(page.lines).toHaveLength(length);
     expect(page.reloads()).toBe(1);
+  });
+});
+
+// One load of the page on a server that has this version: how many times it loads
+// again, which is once at most, for it is on its way out then. Otherwise it opens.
+const loadsAgain = async (version: string): Promise<number> => {
+  const page = await start(204);
+  await page.has(version);
+  await page.hello();
+  const again = page.reloads();
+  if (again === 0) {
+    expect(page.asked).toStrictEqual(["snapshot"]);
+    await page.stateComes();
+    expect(page.app()).toStrictEqual(STATE);
+  } else {
+    expect(page.asked).toStrictEqual([]);
+  }
+  return again;
+};
+
+// The servers that answer at the address, one after the other, and how many
+// times the page loads again before it opens. It gives up at the tenth.
+const loadsUntilOpen = async (
+  versions: string[],
+  before = 0
+): Promise<number> => {
+  const again = await loadsAgain(versions[before % versions.length] ?? "");
+  return again === 0 || before === 10
+    ? before
+    : await loadsUntilOpen(versions, before + 1);
+};
+
+describe("a page of another version than the server's", () => {
+  const TRIES = "tucano:new-page-tries";
+  const CALL = "tucano.inCall";
+
+  beforeEach(() => {
+    kept = new Map();
+    thisPage = "v1";
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    thisPage = undefined;
+    loadedBy = "navigate";
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("loads again before the app may ask for anything, and asks for no state", async () => {
+    const page = await start(204);
+    const heard = vi.fn<() => void>();
+    window.addEventListener("tucano:reloading", heard);
+    await page.has("v2");
+    await page.hello();
+    expect(page.reloads()).toBe(1);
+    expect(heard).toHaveBeenCalledOnce();
+    expect(page.connected()).toBeFalsy();
+    expect(page.asked).toStrictEqual([]);
+    // It is on its way out: no other line, and no other load.
+    await vi.advanceTimersByTimeAsync(HOUR);
+    page.networkBack();
+    await settle();
+    expect(page.lines).toHaveLength(1);
+    expect(page.reloads()).toBe(1);
+  });
+
+  it("leaves what the page before it kept in the tab", async () => {
+    kept.set("tucano-drafts", "not sent yet");
+    await expect(loadsAgain("v2")).resolves.toBe(1);
+    expect(kept.get("tucano-drafts")).toBe("not sent yet");
+  });
+
+  it.each([
+    ["is the server's", "v1", "v1"],
+    ["doesn't say which it is", undefined, "v2"],
+  ])("opens as it came when it %s", async (_what, mine, version) => {
+    thisPage = mine;
+    await expect(loadsAgain(version)).resolves.toBe(0);
+  });
+
+  it("opens as it came on a server that doesn't say which page it has", async () => {
+    const page = await load(204);
+    await page.stateComes();
+    expect(page.app()).toStrictEqual(STATE);
+    expect(page.reloads()).toBe(0);
+  });
+
+  it.each([
+    ["one server, behind a proxy that keeps the page", ["v2"], 2],
+    ["two servers of other versions", ["v2", "v3"], 4],
+  ])("stops loading again with %s", async (_what, versions, most) => {
+    await expect(loadsUntilOpen(versions)).resolves.toBe(most);
+    // Not for as long as they are the same versions, and again for the next one.
+    await expect(loadsUntilOpen(versions)).resolves.toBe(0);
+    await expect(loadsAgain("v4")).resolves.toBe(1);
+  });
+
+  it("forgets how many times it did once it is the server's", async () => {
+    await expect(loadsAgain("v2")).resolves.toBe(1);
+    await expect(loadsAgain("v2")).resolves.toBe(1);
+    await expect(loadsAgain("v1")).resolves.toBe(0);
+    expect([...kept.keys()]).not.toContain(TRIES);
+    await expect(loadsAgain("v2")).resolves.toBe(1);
+  });
+
+  it.each([
+    [
+      "refuses to keep the count",
+      () => {
+        throw new Error("blocked");
+      },
+    ],
+    ["loses the count", () => kept],
+  ])("never loads again in a tab that %s", async (_what, set) => {
+    kept.set = set;
+    await expect(loadsAgain("v2")).resolves.toBe(0);
+  });
+
+  // The page that was open during the update: it loads again as its line comes
+  // back, and what the server says of its page adds nothing to that.
+  it("loads again once when it was open, and counts nothing", async () => {
+    const page = await load(204);
+    await page.stateComes();
+    page.line.dropped();
+    page.line.back();
+    await page.has("v2");
+    expect(page.reloads()).toBe(0);
+    await page.hello("line-2");
+    expect(page.reloads()).toBe(1);
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    expect(page.reloads()).toBe(1);
+    expect([...kept.keys()]).not.toContain(TRIES);
+  });
+
+  // A reload brings the tab back into its call, and this one isn't the person's.
+  it.each([
+    [
+      "stays out of the call that the person left with the page",
+      "back_forward",
+    ],
+    ["comes back into the call when the person reloaded the page", "reload"],
+  ])("%s", async (_what, by) => {
+    loadedBy = by;
+    kept.set(CALL, "c1");
+    await expect(loadsAgain("v2")).resolves.toBe(1);
+    expect(kept.has(CALL)).toBe(by === "reload");
   });
 });

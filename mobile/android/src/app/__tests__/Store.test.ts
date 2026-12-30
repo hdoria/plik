@@ -163,6 +163,25 @@ describe('archiving a thread', () => {
     expect(store.rows('c', null).map(m => m.id)).toEqual(['root', 'reply'])
   })
 
+  test('checks a lost archive answer without merging just the root', async () => {
+    server.postgres.historyPages = true
+    await store.reload()
+    const call = line.call
+    line.call = (method, params) => {
+      const result = call(method, params)
+      if (method === 'archiveThread') throw new Timeout()
+      if (method !== 'threadMessages') return result
+      const author = { kind: 'person', id: 'me' }
+      if (asked(method).length === 1) return { messages: [{ ...marked, author }], next: root.id }
+      expect(store.messageById(root.id)?.threadArchivedAt).toBeNull()
+      return { messages: [{ ...reply, author }] }
+    }
+    await store.archiveThread(store.messageById(root.id)!, true)
+    expect(asked('threadMessages')).toEqual([{ rootId: root.id, cursor: '' }, { rootId: root.id, cursor: root.id }])
+    expect(store.messageById(root.id)?.threadArchivedAt).toBe(3)
+    expect(store.problem).toBeNull()
+  })
+
   test('says why the server refused without reading again', async () => {
     line.call = () => { throw new Refused('Gone') }
     await store.archiveThread(store.messageById(root.id)!, true)
@@ -1661,16 +1680,30 @@ describe('what goes up', () => {
     server.calls = []
     server.answers.wikiSave = { title: 'Prices', body: '' }
     server.answers.wikiApplyChange = { id: 'w1' }
+    server.answers.wikiChange = { id: 'w2', state: 'applied' }
     await store.saveWikiPage('Prices', 'New', 'fact', 'h1')
     await store.saveWikiPage('Prices', 'New', null, null)
     await store.applyWikiChange('w1')
-    await store.refuseWikiChange('w2')
+    // Refusing says nothing of one that somebody had applied, so what it is now is read.
+    expect((await store.refuseWikiChange('w2'))?.state).toBe('applied')
     expect(sent()).toEqual([
       ['wikiSave', { title: 'Prices', body: 'New', kind: 'fact', expectedHash: 'h1' }],
       ['wikiSave', { title: 'Prices', body: 'New' }],
       ['wikiApplyChange', { id: 'w1' }],
       ['wikiRefuseChange', { id: 'w2' }],
+      ['wikiChange', { id: 'w2' }],
     ])
+  })
+
+  test('the changes of the wiki that wait are asked for with those in conflict, and one that is gone is no error', async () => {
+    server.calls = []
+    server.answers.wikiChanges = []
+    server.answers.wikiChange = null
+    expect(await store.waitingWikiChanges()).toEqual([])
+    expect(await store.wikiChange('w1')).toBeNull()
+    expect(sent()).toEqual([['wikiChanges', { state: 'pending' }], ['wikiChanges', { state: 'conflict' }], ['wikiChange', { id: 'w1' }]])
+    server.answers.wikiChange = 'odd'
+    await expect(store.wikiChange('w1')).rejects.toMatchObject({ why: 'Resposta inesperada do servidor.' })
   })
 
   test('what the wiki is made from, its pages and its review', async () => {

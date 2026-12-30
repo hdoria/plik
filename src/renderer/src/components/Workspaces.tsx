@@ -102,6 +102,7 @@ export function WorkspaceMenu({ leve }: { leve?: { face: ReactNode; who: ReactNo
   // A server's page in the desktop app lists the app's workspaces and servers here, as the app's own
   // menu does, and once it does, the app takes away its bar over the page (src/main/servers.ts).
   const desktop = window.tucano?.places
+  const changeSpace = window.tucano?.changeSpace
   const places = useDesktopPlaces()
   const onServer = windowless()
   // The header wears the selected workspace's own picture; a server's is in its settings (whoever looks
@@ -127,7 +128,7 @@ export function WorkspaceMenu({ leve }: { leve?: { face: ReactNode; who: ReactNo
   const button = useRef<HTMLButtonElement>(null)
   const api = window.tucano.workspaces
   // On a server, someone who can't pause the agents may have nothing here: then it's only the name.
-  const opens = [leve, api, places && !inRail, pauses, omarchy, missionsHidden].some(Boolean)
+  const opens = [leve, api, changeSpace, places && !inRail, pauses, omarchy, missionsHidden].some(Boolean)
   useLayoutEffect(() => (open ? followEnter() : undefined), [open])
   useEffect(() => {
     if (!open) return
@@ -228,6 +229,10 @@ export function WorkspaceMenu({ leve }: { leve?: { face: ReactNode; who: ReactNo
         </>}
         {/* A server's page in the desktop app: the way back, the app's workspaces and the other servers, unless the rail
             has them (such an app has no workspaces of its own). */}
+        {changeSpace && <button type="button" className="menu__item" role="menuitem" onClick={pick(changeSpace)}>
+          <Icon name="globe" size={15} />
+          {L('ui.workspaces.changeSpace')}
+        </button>}
         {!api && desktop && places && !inRail && <>
           {places.workspaces.length > 0 && <div className="workspace-picker__head"><span className="ws-menu__label">{L('ui.workspaces.onThisComputer')}</span></div>}
           {places.workspaces.map((w) => <button key={w.id} className="menu__item" role="menuitem" onClick={pick(() => desktop.go({ kind: 'workspace', id: w.id }))}>
