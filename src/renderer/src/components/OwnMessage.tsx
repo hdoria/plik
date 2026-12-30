@@ -19,6 +19,7 @@ import {
   deleteMessage,
   saveEdit,
   requestVersion,
+  reviewEdit,
   typeEdit,
   useEdit,
 } from "../own-messages";
@@ -182,7 +183,7 @@ function EditOwnMessage({
   askedRef: RefObject<boolean>;
   message: Message;
 }): ReactNode {
-  const { save: sent, text } = useEdit(message.id) ?? CLOSED;
+  const { review, save: sent, text } = useEdit(message.id) ?? CLOSED;
   const saving = sent !== undefined;
   const field = useRef<HTMLTextAreaElement>(null);
   const saveButton = useRef<HTMLButtonElement>(null);
@@ -194,7 +195,8 @@ function EditOwnMessage({
   const canAsk = useStore(
     (s) => serves("showVersion") && conversationOf(s, message)?.pair !== true
   );
-  const ready = !saving && (text.trim() !== "" || hasFiles);
+  const ready =
+    !saving && review === undefined && (text.trim() !== "" || hasFiles);
   useEffect(() => {
     // Back with its row, it takes nobody from what they went on to.
     if (!askedRef.current) {
@@ -270,6 +272,26 @@ function EditOwnMessage({
       <span id={hint} className="muted small">
         {L(canAsk ? "ui.ownMessage.history" : "ui.ownMessage.hint")}
       </span>
+      {review !== undefined && (
+        <div className="small">
+          <p>{L("ui.ownMessage.reviewSelected")}</p>
+          {review !== null && <blockquote>{review.text}</blockquote>}
+          <button
+            type="button"
+            className="btn btn--ghost btn--xs"
+            onKeyDown={hold}
+            onClick={() => {
+              void reviewEdit(message);
+            }}
+          >
+            {L(
+              review === null
+                ? "ui.ownMessage.readSelected"
+                : "ui.ownMessage.editSelected"
+            )}
+          </button>
+        </div>
+      )}
       <div className="msg__edit-row">
         <button type="button" className="link" onClick={leave}>
           {L("ui.conversation.cancel")}
@@ -278,7 +300,7 @@ function EditOwnMessage({
           <button
             type="button"
             className="btn btn--ghost btn--xs"
-            disabled={saving || !text.trim()}
+            disabled={saving || review !== undefined || !text.trim()}
             onKeyDown={hold}
             onClick={() => {
               void requestVersion(message, { text: text.trim() });

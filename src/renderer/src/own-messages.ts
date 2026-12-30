@@ -74,8 +74,12 @@ interface Save {
 
 // A message of mine open to be changed, until it is saved or left. Kept out of its row, which goes from the page with the
 // scroll, or with another conversation, and comes back to the field as it is by then.
+type Review = Pick<Message, "text" | "editedAt" | "version">;
+
 export interface Edit {
   expectedAt?: number;
+  // A read can show what is selected without proving which request wrote it.
+  review?: Review | null;
   versioned?: boolean;
   // What the server is still to answer for. More can be typed meanwhile.
   save?: Save;
@@ -237,27 +241,33 @@ export const closeEdit = (messageId: string): void => {
 
 // An answer is only for the words it was asked with. The field they were sent from may have closed by now, and another
 // be open in its place, or it may have more in it.
+interface Answered {
+  made: boolean;
+  recordedAt?: number;
+  review?: Review | null;
+  versioned?: boolean;
+}
+
 const answered = (
   messageId: string,
   save: Save,
-  isMade: boolean,
-  recordedAt?: number,
-  versioned?: boolean
+  { made, recordedAt, review, versioned }: Answered
 ): void => {
   const edit = edits.get(messageId);
   if (edit === undefined) {
-    if (!isMade) {
+    if (!made) {
       refused.set(messageId, save.text);
       keepUnsaved();
     }
   } else if (edit.save === save) {
-    if (isMade && edit.text.trim() === save.text) {
+    if (made && edit.text.trim() === save.text) {
       closeEdit(messageId);
     } else {
       keep(messageId, {
         text: edit.text,
         expectedAt: recordedAt ?? edit.expectedAt,
         versioned: versioned ?? edit.versioned,
+        review,
       });
     }
   }
@@ -278,12 +288,89 @@ function stillHere(message: Message): () => boolean {
   };
 }
 
+const lostAnswer = (failure?: { error: unknown }): boolean =>
+  failure?.error instanceof NoAnswer || failure?.error instanceof FailedError;
+
+async function selectedMessage(
+  message: Message,
+  current: () => boolean
+): Promise<Message | undefined> {
+  const { id, threadId, conversationId } = message;
+  const page = await readHistory(
+    { rootId: threadId ?? id },
+    (here) => here === conversationId && current()
+  ).catch(() => null);
+  return page?.messages.find(
+    (m) => m.id === id && m.conversationId === conversationId
+  );
+}
+
+const reviewOf = (selected?: Message): Review | null =>
+  selected && selected.deletedAt === undefined
+    ? {
+        text: selected.text,
+        editedAt: selected.editedAt,
+        version: selected.version,
+      }
+    : null;
+
+export async function reviewEdit(message: Message): Promise<void> {
+  const edit = edits.get(message.id);
+  const current = stillHere(message);
+  if (edit?.review === undefined || !current()) {
+    return;
+  }
+  if (edit.review === null) {
+    const selected = await selectedMessage(message, current);
+    if (edits.get(message.id) === edit && current()) {
+      keep(message.id, { ...edit, review: reviewOf(selected) });
+    }
+    return;
+  }
+  // Saving still checks this exact revision at the server.
+  keep(message.id, {
+    text: edit.text,
+    expectedAt: edit.review.editedAt ?? 0,
+    versioned: edit.review.version !== undefined,
+  });
+}
+
+async function uncertainCorrection(
+  message: Message,
+  save: Save,
+  line: Line,
+  current: () => boolean
+): Promise<void> {
+  const selected = await selectedMessage(message, current);
+  if (lines.get(message.id) !== line) {
+    return;
+  }
+  lines.delete(message.id);
+  keepUnsaved();
+  if (!current()) {
+    return;
+  }
+  const last = line.next ?? save;
+  const made =
+    line.next === undefined &&
+    selected?.deletedAt === undefined &&
+    selected?.text === save.text &&
+    selected.version?.n === message.version?.n;
+  // A matching text is useful to confirm the display. It does not identify
+  // this request against other tabs, so require review before saving again.
+  if (!made) {
+    toast(L("ui.ownMessage.unconfirmed"));
+  }
+  answered(message.id, last, { made, review: reviewOf(selected) });
+}
+
 const send = async (
-  messageId: string,
+  message: Message,
   save: Save,
   current: () => boolean,
   expectedAt = save.expectedAt
 ): Promise<void> => {
+  const { id: messageId } = message;
   const line: Line = { sent: save };
   lines.set(messageId, line);
   keepUnsaved();
@@ -300,7 +387,11 @@ const send = async (
         : {}),
     })
   );
-  if (line.next !== undefined && failure?.error instanceof NoAnswer) {
+  if (
+    expectedAt === undefined &&
+    line.next !== undefined &&
+    failure?.error instanceof NoAnswer
+  ) {
     // The network lost it on the way there or back, and it may still be made.
     await passed(until - Date.now());
   }
@@ -309,9 +400,13 @@ const send = async (
   if (lines.get(messageId) !== line) {
     return;
   }
-  if (!current()) {
+  if (expectedAt !== undefined && !current()) {
     lines.delete(messageId);
     keepUnsaved();
+    return;
+  }
+  if (expectedAt !== undefined && lostAnswer(failure)) {
+    await uncertainCorrection(message, save, line, current);
     return;
   }
   const recordedAt = acknowledgedAt(result);
@@ -321,20 +416,27 @@ const send = async (
       line.next.expectedAt === save.expectedAt
         ? (recordedAt ?? expectedAt)
         : line.next.expectedAt;
-    await send(messageId, line.next, current, nextAt);
+    await send(message, line.next, current, nextAt);
     return;
   }
   lines.delete(messageId);
   if (failure !== undefined) {
     say(L("ui.store.iCouldntEditTheMessage"), failure.error);
   }
-  answered(messageId, save, failure === undefined, recordedAt);
+  answered(messageId, save, {
+    made: failure === undefined,
+    recordedAt: recordedAt ?? expectedAt,
+  });
 };
 
 export const saveEdit = async (message: Message): Promise<void> => {
   const { id, text } = message;
   const edit = edits.get(id);
-  if (edit === undefined || edit.save !== undefined) {
+  if (
+    edit === undefined ||
+    edit.save !== undefined ||
+    edit.review !== undefined
+  ) {
     return;
   }
   const save = {
@@ -348,7 +450,7 @@ export const saveEdit = async (message: Message): Promise<void> => {
   keep(id, { ...edit, save });
   const line = lines.get(id);
   if (line === undefined) {
-    await send(id, save, stillHere(message));
+    await send(message, save, stillHere(message));
   } else {
     line.next = save;
     keepUnsaved();
@@ -379,32 +481,24 @@ async function versionResult(
   choice: { text: string } | { n: number },
   failure: { error: unknown } | undefined,
   current: () => boolean
-): Promise<boolean> {
-  const { id: messageId, conversationId } = message;
-  let made = failure === undefined;
-  if (
-    failure?.error instanceof NoAnswer ||
-    failure?.error instanceof FailedError
-  ) {
-    const page = await readHistory(
-      { rootId: message.threadId ?? messageId },
-      (id) => id === conversationId && current()
-    ).catch(() => null);
+): Promise<Answered> {
+  if (lostAnswer(failure)) {
+    const now = await selectedMessage(message, current);
     if (!current()) {
-      return false;
+      return { made: false };
     }
-    const now = page?.messages.find(
-      (m) => m.id === messageId && m.conversationId === conversationId
-    );
     const n = "n" in choice ? choice.n : (message.version?.of ?? 1) + 1;
-    made = now?.version?.n === n && ("n" in choice || now.text === choice.text);
+    const made =
+      now?.version?.n === n && ("n" in choice || now.text === choice.text);
     if (!made) {
       toast(L("ui.ownMessage.unconfirmed"));
     }
-  } else if (failure) {
+    return { made, review: reviewOf(now) };
+  }
+  if (failure) {
     say(L("ui.store.iCouldntEditTheMessage"), failure.error);
   }
-  return made;
+  return { made: failure === undefined };
 }
 
 // A new reply is conditional on the exact edit shown. Even if the response
@@ -420,7 +514,7 @@ export async function requestVersion(
     return;
   }
   const edit = edits.get(messageId);
-  if (edit?.save) {
+  if (edit?.save || edit?.review !== undefined) {
     return;
   }
   const save = "text" in choice ? { text: choice.text } : undefined;
@@ -440,17 +534,15 @@ export async function requestVersion(
   if (!current()) {
     return;
   }
-  const made = await versionResult(message, choice, failure, current);
+  const answer = await versionResult(message, choice, failure, current);
   if (!current()) {
     return;
   }
-  if (save && edits.get(messageId)?.save === save) {
-    answered(
-      messageId,
-      save,
-      made,
-      acknowledgedAt(result),
-      made ? true : undefined
-    );
+  if (save && edits.has(messageId)) {
+    answered(messageId, save, {
+      ...answer,
+      recordedAt: acknowledgedAt(result),
+      versioned: answer.made ? true : undefined,
+    });
   }
 }

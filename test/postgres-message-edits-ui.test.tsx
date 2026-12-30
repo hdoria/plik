@@ -801,10 +801,13 @@ describe("changing", () => {
   it("uses the acknowledged revision for a correction saved while another was pending", async () => {
     await show([{ ...mine, editedAt: 24, version: { n: 2, of: 2 } }]);
     const held = latch();
-    edit.mockImplementationOnce(async () => {
-      await held.opened;
-      return 25;
-    });
+    edit
+      .mockImplementationOnce(async () => {
+        await held.opened;
+        return 25;
+      })
+      .mockRejectedValueOnce(new Error("Please retry"));
+
     await click(editButton());
     await type("Thursday");
     await press("Enter");
@@ -817,6 +820,15 @@ describe("changing", () => {
       held.open();
       await held.opened;
     });
+    expect(edit).toHaveBeenLastCalledWith({
+      messageId: mine.id,
+      text: "Friday",
+      expectedAt: 25,
+      answerAgain: false,
+    });
+    expect(field()?.value).toBe("Friday");
+    await press("Enter");
+    expect(edit).toHaveBeenCalledTimes(3);
     expect(edit).toHaveBeenLastCalledWith({
       messageId: mine.id,
       text: "Friday",
@@ -840,6 +852,51 @@ describe("changing", () => {
     expect(field()).toBeNull();
     expect(store.getState().toasts.at(-1)?.id).toBe(before);
   });
+
+  it.each([false, true])(
+    "holds the draft for explicit review after a lost acknowledgement, answerAgain=%s",
+    async (answerAgain) => {
+      await show([{ ...mine, editedAt: 24, version: { n: 2, of: 2 } }]);
+      const held = latch();
+      edit.mockImplementationOnce(async () => {
+        await held.opened;
+        throw new NoAnswer();
+      });
+      inThread.mockResolvedValueOnce([
+        {
+          ...mine,
+          editedAt: 25,
+          text: "Thursday",
+          version: { n: answerAgain ? 3 : 2, of: answerAgain ? 3 : 2 },
+        },
+      ]);
+      await click(editButton());
+      await type("Thursday");
+      await (answerAgain
+        ? click(within(row(mine.id), L("ui.ownMessage.again")))
+        : press("Enter"));
+      await type("Friday");
+      await act(async () => {
+        held.open();
+        await held.opened;
+      });
+      expect(inThread).toHaveBeenCalledOnce();
+      expect(field()?.value).toBe("Friday");
+      expect(row(mine.id)?.querySelector("blockquote")?.textContent).toBe(
+        "Thursday"
+      );
+      await press("Enter");
+      expect(edit).toHaveBeenCalledOnce();
+      await click(within(row(mine.id), L("ui.ownMessage.editSelected")));
+      await press("Enter");
+      expect(edit).toHaveBeenLastCalledWith({
+        messageId: mine.id,
+        text: "Friday",
+        expectedAt: 25,
+        answerAgain: false,
+      });
+    }
+  );
 
   it("checks all history pages for a lost version confirmation", async () => {
     const reply = { ...theirs, threadId: mine.id };
