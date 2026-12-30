@@ -26,6 +26,20 @@ struct RepliesTests {
         #expect(b.going("other", thread: nil).isEmpty)
     }
 
+    @Test("a command shows on the stoppable reply only while the server says it is running")
+    func runningCode() throws {
+        var running = try reply("r", "running", #""step":{"kind":"computer"}"#)
+        var b = book(running)
+        #expect(b.going("c", thread: nil).map(\.runningCode) == [true])
+        b.heard("c", [try reply("r", "running")])
+        #expect(b.going("c", thread: nil).map(\.runningCode) == [false])
+        running.status = "cancelled"
+        #expect(!running.runningCode)
+        #expect(try !reply("r", "running", #""step":"computer""#).runningCode)
+        b.forget("c")
+        #expect(b.going("c", thread: nil).isEmpty)
+    }
+
     @Test("a thread has its own; the conversation has them all")
     func threads() throws {
         let b = book(try reply("r2", "running", #""threadId":"t""#), try reply("r1", "running"))

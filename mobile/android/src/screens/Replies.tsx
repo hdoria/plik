@@ -27,6 +27,7 @@ function goingText(store: Store, reply: AgentReply): string {
   if (reply.choosing) return t('Escolhendo quem responde…');
   if (reply.considering) return t('%@ está vendo se responde…', nameOf(store, reply));
   if (reply.status === 'pending') return t('%@ vai responder em instantes: está na fila.', nameOf(store, reply));
+  if (reply.runningCode) return t('%@ está executando código…', nameOf(store, reply));
   return t('%@ está trabalhando…', nameOf(store, reply));
 }
 

@@ -65,6 +65,7 @@ struct GoingReplies: View {
         if reply.choosing { return String(localized: "Escolhendo quem responde…") }
         if reply.considering { return String(localized: "\(store.name(of: reply)) está vendo se responde…") }
         if reply.status == "pending" { return String(localized: "\(store.name(of: reply)) vai responder em instantes: está na fila.") }
+        if reply.runningCode { return String(localized: "\(store.name(of: reply)) está executando código…") }
         return String(localized: "\(store.name(of: reply)) está trabalhando…")
     }
 

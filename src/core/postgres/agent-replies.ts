@@ -1756,19 +1756,28 @@ export class AgentReplies implements ChatAgents {
   }
 
   // The scripts of one round, in the order they were asked for, once each.
-  private async runAll(state: Reading, round: Round): Promise<void> {
+  private async runAll(row: ReplyRow, state: Reading, round: Round): Promise<void> {
     let begun = false
-    for (const lookup of madeIn(round)) {
-      if (!asksRun(lookup.ask) || !state.computer) {
-        continue
+    try {
+      for (const lookup of madeIn(round)) {
+        if (!asksRun(lookup.ask) || !state.computer) {
+          continue
+        }
+        if (begun ? this.short(state) : this.left(state, true) <= 0) {
+          outOfTime(lookup)
+          continue
+        }
+        if (!begun && this.steps.went(row.id, { kind: 'computer' })) {
+          this.tell(row.requested_by, row.conversation_id)
+        }
+        begun = true
+        // oxlint-disable-next-line eslint/no-await-in-loop -- each one finds what the one before it left
+        lookup.output = await state.computer.run(lookup.ask, () => Math.min(RUN_LIMITS.mostMs, Math.max(RUN_LIMITS.leastMs, Math.floor(this.left(state, true) - this.reserve(state)))))
       }
-      if (begun ? this.short(state) : this.left(state, true) <= 0) {
-        outOfTime(lookup)
-        continue
+    } finally {
+      if (begun && this.steps.delete(row.id) && !this.stopped && !this.cancelled.has(row.id)) {
+        this.tell(row.requested_by, row.conversation_id)
       }
-      begun = true
-      // oxlint-disable-next-line eslint/no-await-in-loop -- each one finds what the one before it left
-      lookup.output = await state.computer.run(lookup.ask, () => Math.min(RUN_LIMITS.mostMs, Math.max(RUN_LIMITS.leastMs, Math.floor(this.left(state, true) - this.reserve(state)))))
     }
   }
 
@@ -1870,7 +1879,8 @@ export class AgentReplies implements ChatAgents {
 
   // What one answer asked for, before the next call to the model: true to go on, or the reply ended here.
   private async look(row: ReplyRow, call: AbortController, state: Reading, round: Round, { connected, dm }: { connected: readonly string[]; dm: boolean }): Promise<boolean> {
-    const [first] = madeIn(round)
+    const lookups = madeIn(round)
+    const [first] = lookups
     if (first?.ask === undefined) {
       // All of it goes alone or makes no sense, and it was told so before, or nobody is left to hear it.
       if (state.turned || state.last) {
@@ -1881,11 +1891,15 @@ export class AgentReplies implements ChatAgents {
       state.next = round
       return true
     }
-    const { ask } = first
-    if (this.steps.went(row.id, stepOf(ask, connected))) {
+    await this.runAll(row, state, round)
+    if (this.stopped || this.cancelled.has(row.id)) {
+      return false
+    }
+    // Scripts run before the other lookups, irrespective of the model's order.
+    const next = lookups.find(({ ask }) => !asksRun(ask))?.ask
+    if (next !== undefined && this.steps.went(row.id, stepOf(next, connected))) {
       this.tell(row.requested_by, row.conversation_id)
     }
-    await this.runAll(state, round)
     const served = await this.openAll(row, call, state, round) ? await this.serveAll(row, call, state, round) : 'revoked'
     if (this.stopped || this.cancelled.has(row.id)) {
       return false

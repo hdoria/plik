@@ -313,7 +313,15 @@ While it answers, the agent may write a bash script and get back what it printed
 | Files attached to an answer | 6, up to 5 MB each and 10 MB in all, as in any message. The agent is told of the ones there is no room for, and the script runs all the same |
 | Scripts in an answer | They count as [lookups](postgres-agents.md#limits-of-an-answer-that-looks-things-up), 12 in all |
 
-While a script runs, the person sees **Running code** beside the agent's name. The receipt of the round says `run_code`, never the script or what it printed. Migration `0094_agent_runs_code.sql` lets it, and keeps on the reply whether the person agreed to send any file.
+While the reply waits for its script, the person who asked sees **Running code** on the web, desktop, Android and iPhone. The label clears before the model's next round. **Stop** cancels the reply and closes its computer. The receipt of the round says `run_code`. Migration `0094_agent_runs_code.sql` enables that receipt and records whether the person agreed to send files.
+
+### Commands that outlive a reply
+
+The [Tucano reference](https://github.com/eduwxyz/tucano/commit/74fc333664e49e21221ca274f1c588bdb328e64d) detaches the command, keeps its output and exit code with the command, and shows a waiting line with elapsed time and its own Stop. It watches the command again after restart and calls the agent back with the result. The work stays open while the command runs. In the reference, pausing can defer the callback while the command continues. [PopOS #1311](https://github.com/hdoria/popos/issues/1311) requires a pause to stop the command.
+
+PopOS currently keeps the reply running until its script returns. The command uses the box's memory limit and script deadline, with one environment per person and at most the configured number of boxes in the installation. Stop, lost access, archiving the agent and pausing agents end the active environment. Work that was still queued can start after a restart. Work that had already started is interrupted, and the runner closes environments the restarted server no longer holds.
+
+Finishing #1311 requires two persistent handoffs. The isolated runner must retain the command's identity and completion across a server restart. The [agent work loop in #142](https://github.com/hdoria/popos/issues/142) must consume that completion and commit one continuation of the same work, with fresh access checks and a record of completed actions. The current queue can claim an unstarted reply and preserve an approval or question in PostgreSQL. The active round, its output and the runner lease are transient. A receipt records that a tool was requested and cannot serve as a record of where to resume. Those gaps leave the detached command, its stop control, and the work's open state after a reply pending.
 
 ## When the connection drops
 

@@ -54,7 +54,7 @@ public struct AgentReply: Decodable, Identifiable, Hashable, Sendable {
     public var considering: Bool // an agent still deciding whether it answers
     public var leadOut: Bool // why the channel's lead stayed out, not a reply of its own
     public var draft: String? // its words so far, only while it is written
-    public var searching: Bool // looking on the web right now
+    private let stepKind: String?
     public internal(set) var proposal: ToolProposal? // what its answer proposed, for this person to decide
     var truncated: Bool
     var unavailable: Bool
@@ -76,7 +76,11 @@ public struct AgentReply: Decodable, Identifiable, Hashable, Sendable {
         considering = c.value(.considering, false)
         leadOut = c.value(.leadOut, false)
         draft = c.maybe(.draft)
-        if case .object(let step)? = c.maybe(.step) as JSON? { searching = step["kind"] == .string("web") } else { searching = false }
+        if case .object(let step)? = c.maybe(.step) as JSON?, case .string(let kind)? = step["kind"] {
+            stepKind = kind
+        } else {
+            stepKind = nil
+        }
         proposal = c.maybe(.proposal)
         truncated = c.value(.truncated, false)
         unavailable = c.value(.unavailable, false)
@@ -86,6 +90,8 @@ public struct AgentReply: Decodable, Identifiable, Hashable, Sendable {
 
     public var choosing: Bool { picked == "choosing" }
     public var going: Bool { !leadOut && (status == "pending" || status == "running") }
+    public var searching: Bool { stepKind == "web" }
+    public var runningCode: Bool { status == "running" && stepKind == "computer" }
 
     /// The failures that stay until someone sees to the AI service (src/shared/agents.ts LASTING_FAILURES).
     private static let lastingReasons: Set = [

@@ -71,8 +71,7 @@ export class AgentReply {
     readonly leadOut: boolean,
     /** Its words so far, only while it is written. */
     readonly draft: string | null,
-    /** Looking on the web right now. */
-    readonly searching: boolean,
+    private readonly stepKind: string | undefined,
     private readonly truncated: boolean,
     private readonly unavailable: boolean,
     /** What its answer proposed, for this person to decide. */
@@ -85,7 +84,7 @@ export class AgentReply {
   with(p: { readonly draft?: string; readonly status?: string; readonly proposal?: null }): AgentReply {
     return new AgentReply(
       this.id, this.agentId, this.conversationId, this.requestId, this.threadId, this.answerId, p.status ?? this.status, this.picked, this.reason,
-      this.considering, this.leadOut, p.draft ?? this.draft, this.searching, this.truncated, this.unavailable,
+      this.considering, this.leadOut, p.draft ?? this.draft, this.stepKind, this.truncated, this.unavailable,
       p.proposal === undefined ? this.proposal : p.proposal, this.now, this.rest,
     )
   }
@@ -96,6 +95,14 @@ export class AgentReply {
 
   get going(): boolean {
     return !this.leadOut && (this.status === 'pending' || this.status === 'running')
+  }
+
+  get searching(): boolean {
+    return this.stepKind === 'web'
+  }
+
+  get runningCode(): boolean {
+    return this.status === 'running' && this.stepKind === 'computer'
   }
 
   /** Nothing the person does in the conversation helps: someone has to see to the AI service. */
@@ -134,7 +141,7 @@ export class AgentReply {
       c.bool('reading', false),
       c.bool('leadOut', false),
       c.str('draft'),
-      str(at(obj(c.maybe('step', Decodable.json)), 'kind')) === 'web',
+      str(at(obj(c.maybe('step', Decodable.json)), 'kind')),
       c.bool('truncated', false),
       c.bool('attemptUnavailable', false),
       c.maybe('proposal', ToolProposal),

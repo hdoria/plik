@@ -3029,6 +3029,22 @@
         }
       }
     },
+    "%@ está executando código…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ is running code…"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ está executando código…"
+          }
+        }
+      }
+    },
     "%@ está trabalhando…": {
       "localizations": {
         "en": {

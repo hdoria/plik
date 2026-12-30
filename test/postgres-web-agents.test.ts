@@ -16,8 +16,10 @@ import type { Pool } from 'pg'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { hashSecret } from '../src/core/people-rules'
 import { PostgresAdministration } from '../src/core/postgres/administration'
+import { PostgresComputers } from '../src/core/postgres/computers'
 import { type HttpAnswer, openAiService, type Transport } from '../src/core/postgres/openai-responses'
 import { PostgresPeople } from '../src/core/postgres/people'
+import { Runners } from '../src/core/runners/runners'
 import { PostgresChatPages } from '../src/server/postgres-chat'
 import { serveKnowledge } from '../src/server/postgres-knowledge'
 import { MEMBER_DEFAULTS } from '../src/shared/administration'
@@ -25,8 +27,11 @@ import { type AgentLimits, type AgentReplyView, failureNote, REFUSALS } from '..
 import { setLang } from '../src/shared/lang'
 import type { CoreEvent, Snapshot, Wire } from '../src/shared/rpc'
 import type { Agent, Message } from '../src/shared/types'
+import { FakeBox } from './helpers/fake-box'
 import { phoneApp } from './helpers/phone-app'
 import { cleanProof, connection, defaultRevocations, discardRevocations, FIXTURE, loadProof, prepareProof, type ProofInstallation, revocationsOf, startInstallation } from './helpers/postgres-proof'
+import { says } from './helpers/provider-answers'
+import { runnerDoor } from './helpers/runner-door'
 
 const PROOF = process.env['POSTGRES_PROOF'] === '1'
 const KEY = 'fixture-only-not-a-key'
@@ -161,11 +166,11 @@ describe.skipIf(!PROOF)('agents in the web chat on PostgreSQL', () => {
 
   // A web server of an installation, as src/server/index.ts makes it on PostgreSQL: its chat pages with the given
   // AI service (or none), started, behind a sign-in by key.
-  const serve = async (installation: ProofInstallation, agents: { service?: ReturnType<typeof fakeService>['service']; limits?: Partial<AgentLimits>; wrap?: (pool: Pool) => Pool } = {}) => {
+  const serve = async (installation: ProofInstallation, agents: { computers?: PostgresComputers; service?: ReturnType<typeof fakeService>['service']; limits?: Partial<AgentLimits>; wrap?: (pool: Pool) => Pool } = {}) => {
     const pool = await startInstallation(installation)
     pools.push(pool)
     const people = new PostgresPeople(pool)
-    const pages = new PostgresChatPages(agents.wrap ? agents.wrap(pool) : pool, revocationsOf(installation), { installation: { name: installation.identity.name }, log: (line) => void logs.push(line), agents: { limits: { timeoutMs: 5_000, ...agents.limits }, ...(agents.service ? { service: agents.service } : {}) } })
+    const pages = new PostgresChatPages(agents.wrap ? agents.wrap(pool) : pool, revocationsOf(installation), { installation: { name: installation.identity.name }, log: (line) => void logs.push(line), agents: { limits: { timeoutMs: 5_000, ...agents.limits }, ...(agents.service ? { service: agents.service } : {}), ...(agents.computers ? { computers: agents.computers } : {}) } })
     serveKnowledge(pages, pool, agents.service)
     await pages.start()
     const http = createServer((req, res) => {
@@ -234,6 +239,52 @@ describe.skipIf(!PROOF)('agents in the web chat on PostgreSQL', () => {
     if (root && existsSync(join(root, 'proof.json'))) await cleanProof(root)
     if (root) discardRevocations(defaultRevocations(root))
   }, 120_000)
+
+  it('shows a running script to its asker and stops it from the Android reply list', async () => {
+    const pool = await startInstallation(alpha)
+    pools.push(pool)
+    const runners = new Runners()
+    const computers = new PostgresComputers(pool, { runners, server: 'http://127.0.0.1' })
+    const fake = fakeService()
+    const s = await serve(alpha, { computers, service: fake.service })
+    const owner = await s.page(FIXTURE.owner)
+    const other = await s.page(FIXTURE.member)
+    const agent = await owner.call<Agent>('createAgent', { name: 'Calculator', handle: 'calculator' })
+    await computers.setAccess(FIXTURE.owner, { agentId: agent.id, allowed: true })
+    const { id, key } = await computers.add(FIXTURE.owner, 'Calculator runner')
+    const app = await phoneApp()
+    const phone = new app.Link(s.base, await keyFor(alpha, FIXTURE.owner), null, undefined, app.fetchHttp)
+    const quiet = phone.incoming(() => {})
+    const door = await runnerDoor(computers, runners)
+    try {
+      const box = new FakeBox('code')
+      door.link(key, [box], false)
+      await waitFor('the runner is ready', () => runners.line(id).free('code') === 1)
+      const conversationId = FIXTURE.general
+      await owner.call('sendMessage', { conversationId, text: '@calculator add up the fictional numbers' })
+      const turn = await fake.next(1)
+      turn.reply(200, await says('openai', { calls: [{ id: 'call_work', name: 'run_code', args: { attach: [], script: 'wait' } }] }).json())
+      await waitFor('the box is running the script', () => box.ran.length === 1)
+      await waitFor('the page sees the command', () => lastReply(owner, conversationId)?.step?.kind === 'computer')
+      await expect(other.call('agentReplies', { conversationId })).resolves.toStrictEqual([])
+
+      const [reply] = await phone.call('agentReplies', { conversationId }, app.AgentReply.list)
+      if (reply === undefined) {
+        throw new Error('The phone has no running reply')
+      }
+      expect(reply).toMatchObject({ runningCode: true, status: 'running' })
+      await phone.call('cancelAgentReply', { id: reply.id })
+      await waitFor('the web page sees the stop', () => lastReply(owner, conversationId)?.status === 'cancelled')
+      await waitFor('the runner closed the box', () => box.env === undefined)
+      const [stopped] = await phone.call('agentReplies', { conversationId }, app.AgentReply.list)
+      expect(stopped).toMatchObject({ runningCode: false, status: 'cancelled' })
+      expect(fake.calls).toHaveLength(1)
+    } finally {
+      quiet()
+      phone.stop()
+      await door.close()
+    }
+  }, 60_000)
 
   it('lets whoever manages agents make and edit them from the page, and shows their instructions to no one else, even after a change with the page open', async () => {
     const s = await serve(alpha, { service: fakeService(() => 'ok').service })
