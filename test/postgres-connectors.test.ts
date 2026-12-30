@@ -153,6 +153,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       o: {
         // Another name for the same service, as where its sign-in is renewed.
         alias?: string;
+        also?: readonly FakeRemote[];
         installation?: ProofInstallation;
         serverKey?: Buffer;
       } = {}
@@ -161,7 +162,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const pool = await startInstallation(installation);
       pools.push(pool);
       const { alias } = o;
-      const internal = fakes.map((remote) => remote.origin);
+      const internal =
+        fake === undefined
+          ? []
+          : [fake.origin, ...(o.also ?? []).map((remote) => remote.origin)];
       const real = remoteFetch({ internal });
       const changed = vi.fn<() => void>();
       const key =
@@ -1153,7 +1157,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         auth: { token: OTHER_TOKEN },
         tools: [READ],
       });
-      const s = await server(old);
+      const s = await server(old, { also: [next] });
       const admin = await s.joins("admin");
       const member = await s.joins("member");
       const id = idOf(await s.connectors.connect(owner, byToken(old)));
@@ -1303,7 +1307,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     it("leaves a manual edit unsaved when its destination is blocked, access is lost or a newer edit wins", async () => {
       const old = await service();
       const next = await service();
-      const s = await server(old);
+      const s = await server(old, { also: [next] });
       const admin = await s.joins("admin");
       const id = idOf(
         await s.connectors.connect(owner, { auth: "none", url: old.url })
@@ -1411,7 +1415,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     it("takes a new OAuth sign-in before saving and rejects stale callbacks", async () => {
       const old = await service({ auth: "oauth" });
       const next = await service({ auth: "oauth" });
-      const s = await server(old);
+      const s = await server(old, { also: [next] });
       const admin = await s.joins("admin");
       const app = {
         clientId: "old-app",
