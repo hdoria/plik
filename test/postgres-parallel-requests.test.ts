@@ -328,6 +328,60 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       }
     }, 60_000);
 
+    it("uses a direction accepted before a failed round is published", async () => {
+      const turns: string[] = [];
+      const fresh = agentChat(pool, {
+        revocations: revocationsOf(installation),
+        service: {
+          efforts: AGENT_EFFORTS,
+          model: "failed-round-test",
+          reply: async (request) => {
+            const text = request.input.at(-1)?.text ?? "";
+            turns.push(text);
+            return text === "Try again with tea."
+              ? { cut: false, ok: true, text: "Tea is ready." }
+              : { ok: false, reason: "unavailable" };
+          },
+        },
+      });
+      try {
+        await fresh.replies.stop();
+        const agent = await fresh.agents.create(owner, {
+          handle: "failed-round",
+          name: "Nina",
+        });
+        const { id } = await fresh.agents.openDm(member, agent.id);
+        const sent = await fresh.chat.sendMessage(
+          { id: member },
+          { conversationId: id, text: "Make coffee." }
+        );
+        const pending = await fresh.replies.replies(member, id);
+        const reply = pending.find((item) => item.requestId === sent?.id);
+        const publish = fresh.chat.agentMessage.bind(fresh.chat);
+        vi.spyOn(fresh.chat, "agentMessage").mockImplementationOnce(
+          async (...args) => {
+            await answerRpc(fresh.chat, { id: member }, "sendMessage", {
+              clientId: "direction-before-failure",
+              conversationId: id,
+              mode: "steer",
+              steerTo: reply?.id,
+              text: "Try again with tea.",
+            });
+            return await publish(...args);
+          }
+        );
+        await fresh.replies.start();
+        await fresh.replies.idle();
+        const ended = await fresh.replies.replies(member, id);
+        expect(turns).toStrictEqual(["Make coffee.", "Try again with tea."]);
+        expect(ended.find((item) => item.id === reply?.id)?.status).toBe(
+          "done"
+        );
+      } finally {
+        await fresh.replies.stop();
+      }
+    }, 60_000);
+
     it("never supplies a summary of parallel work to a request that already waits", async () => {
       await server.replies.stop();
       const prompts: ReplyRequest[] = [];
