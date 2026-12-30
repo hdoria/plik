@@ -389,6 +389,70 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
     });
 
+    it("keeps the result and only removes its image evidence when freeing files", async () => {
+      const { chat, heard, room } = open();
+      const person = await newcomer();
+      const dm = await dmOf(person);
+      const link = "https://example.org/result";
+      const cases = [
+        {
+          before: { status: "checked", passed: true, run: 2, link },
+          after: { status: "checked", passed: true, run: 2, link },
+        },
+        {
+          before: { status: "checked" },
+          after: { status: "unchecked" },
+        },
+        {
+          before: { status: "stopped", needs: "Needs a decision" },
+          after: { status: "stopped", needs: "Needs a decision" },
+        },
+        {
+          before: { status: "unchecked", unchecked: "Preview was unavailable" },
+          after: { status: "unchecked", unchecked: "Preview was unavailable" },
+        },
+      ];
+      const messages = await Promise.all(
+        cases.map(async ({ before, after }, index) => {
+          const id = await wrote(dm, { agent: true, id: AGENT }, [10, 20]);
+          const result =
+            index === 0
+              ? before
+              : { ...before, image: `${id} 2`, imageBefore: `${id} 1` };
+          await sql.query(
+            "UPDATE messages SET reply_result = $2 WHERE id = $1",
+            [id, result]
+          );
+          return { id, result: after };
+        })
+      );
+
+      const asked = await partFor(room, person);
+      await expect(room.release(owner, asked)).resolves.toStrictEqual({
+        bytes: 120,
+        files: 8,
+      });
+      await chat.idle();
+
+      const page = await openingFor(pool, { id: person });
+      for (const { id, result } of messages) {
+        const message = page.messages.find((one) => one.id === id);
+        expect(message?.filesRemoved).toBe(2);
+        expect(message?.attachments).toBeUndefined();
+        expect(message?.result).toStrictEqual(result);
+        const changed = heard.find(
+          ({ event, to }) =>
+            to === person &&
+            event.type === "message_changed" &&
+            event.message.id === id
+        )?.event;
+        expect(changed).toMatchObject({
+          type: "message_changed",
+          message: { id, result },
+        });
+      }
+    });
+
     it("frees all that only the team has, with what someone left behind", async () => {
       const { room } = open();
       const [ana, bia] = [await newcomer(), await newcomer()];

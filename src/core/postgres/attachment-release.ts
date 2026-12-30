@@ -245,7 +245,14 @@ async function takeAway(
                          WHERE a.kind = m.author_kind AND a.id IS NOT DISTINCT FROM m.author_id)
          RETURNING f.message_id
        ), each AS (SELECT message_id, count(*)::int AS files FROM gone GROUP BY message_id)
-       UPDATE messages m SET files_removed = each.files, reply_result = NULL FROM each WHERE m.id = each.message_id
+       UPDATE messages m SET files_removed = each.files,
+         reply_result = CASE
+           WHEN jsonb_typeof(m.reply_result) IS DISTINCT FROM 'object' THEN NULL
+           WHEN m.reply_result->>'status' = 'checked' AND m.reply_result->'passed' IS DISTINCT FROM 'true'::jsonb
+             THEN jsonb_set(m.reply_result - ARRAY['image', 'imageBefore'], '{status}', '"unchecked"')
+           ELSE m.reply_result - ARRAY['image', 'imageBefore']
+         END
+       FROM each WHERE m.id = each.message_id
        RETURNING m.id, m.files_removed AS files`,
       [
         id,
