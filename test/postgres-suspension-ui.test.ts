@@ -24,8 +24,8 @@ const ready = PROOF && (process.env['GITHUB_ACTIONS'] === 'true' || (existsSync(
 const FIELD = '.composer__field textarea'
 
 // The server refuses the reload and gives its page to sign in, which says that this device was signed out. Only then is
-// the field counted: in the app it comes with the state, a little after the load, so until then someone who got in has
-// none either.
+// the field counted: in the app it comes with the state, which the load doesn't wait for, so where the state is slow
+// someone who got in has none yet either.
 const staysOutside = async (page: Page): Promise<void> => {
   const answer = await reloadToPrepare(page)
   expect(answer?.status()).toBe(401)
