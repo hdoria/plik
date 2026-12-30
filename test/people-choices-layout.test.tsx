@@ -1,14 +1,16 @@
-// The bars of choices of People and roles: the theme, the language and the notices with the app closed. On a narrow phone
-// a bar with long names was wider than its card, and the last choice stood over the edge. How much room each one gets is
-// the stylesheets' alone, so it needs a browser.
+// The bars of choices of People and roles: the theme, the language, the notices with the app closed, and the two sides of a
+// team's window. On a narrow phone a bar with long names was wider than its card, and the last choice stood over the edge.
+// How much room each one gets is the stylesheets' alone, so it needs a browser.
 import { existsSync, readFileSync } from "node:fs";
 
 import { parseHTML } from "linkedom";
 import { chromium } from "playwright";
 import type { Browser } from "playwright";
+import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
+import type { State } from "../src/renderer/src/store";
 import { L, LANGS, setLang } from "../src/shared/lang";
 import { closeBrowser } from "./helpers/close-browser";
 
@@ -23,6 +25,15 @@ Object.assign(window, {
 Object.assign(globalThis, { document, window });
 vi.stubGlobal("Notification", { permission: "granted" });
 vi.stubGlobal("navigator", { serviceWorker: {}, userAgent: "Chrome" });
+// The page is drawn once, as it is before anyone has entered: the bars don't wait for the server.
+vi.mock(import("../src/renderer/src/store"), async (original) => {
+  const real = await original();
+  return {
+    ...real,
+    useStore: <T,>(select: (s: State) => T): T => select(real.getState()),
+  };
+});
+const { Modal } = await import("../src/renderer/src/components/Modal");
 const { PeopleRolesPage } =
   await import("../src/renderer/src/components/PeopleRoles");
 const { setServed } = await import("../src/renderer/src/served");
@@ -79,8 +90,26 @@ afterAll(async () => {
   await closeBrowser(browser);
 });
 
-const PHONES = [320, 360, 390] as const;
-const SCREENS = [...PHONES, 700, 1280] as const;
+const SCREENS = [320, 360, 390, 700, 1280] as const;
+
+const nothing = (): void => undefined;
+const title = (name: string, n: number): string =>
+  L("ui.teams.titleCount", { n, title: name });
+// Where the bars are, and how many each has. The window of a team only opens with a server, so its bar is written here.
+const PLACES: Record<string, { bars: number; draw: () => ReactNode }> = {
+  "a team's window": {
+    bars: 1,
+    draw: () => (
+      <Modal className="team-dialog" onClose={nothing} title="Vendas">
+        <div className="segmented teams__tabs">
+          <button type="button">{title(L("ui.peopleRoles.people"), 12)}</button>
+          <button type="button">{title(L("ui.teams.gives"), 25)}</button>
+        </div>
+      </Modal>
+    ),
+  },
+  "the page": { bars: 3, draw: () => <PeopleRolesPage /> },
+};
 
 interface Choice {
   height: number;
@@ -95,7 +124,6 @@ interface Bar {
   choices: Choice[];
   chosen: string;
   height: number;
-  label: string;
   // The place the card has for the bar, from one side to the other.
   left: number;
   right: number;
@@ -105,7 +133,7 @@ interface Bar {
 }
 
 // Every bar of the page, once with each of its choices as the chosen one: its name is bolder, and so wider.
-const drawn = async (screen: number): Promise<Bar[]> => {
+const drawn = async (where: string, screen: number): Promise<Bar[]> => {
   const phone = screen < 700;
   const view = await browser?.newPage({
     hasTouch: phone,
@@ -120,9 +148,8 @@ const drawn = async (screen: number): Promise<Bar[]> => {
     <style>${fonts}${css} * { animation: none !important; transition: none !important }</style>
     ${renderToStaticMarkup(
       <div className="app">
-        <main className="main">
-          <PeopleRolesPage />
-        </main>
+        <aside className="sidebar" />
+        <main className="main">{PLACES[where]?.draw()}</main>
       </div>
     )}</html>`);
   await view.evaluate(async () => {
@@ -134,7 +161,9 @@ const drawn = async (screen: number): Promise<Bar[]> => {
         for (const choice of bar.children) {
           choice.classList.toggle("is-active", choice === chosen);
         }
-        const place = bar.parentElement!.getBoundingClientRect();
+        const card = bar.parentElement!;
+        const { paddingLeft, paddingRight } = getComputedStyle(card);
+        const edge = card.getBoundingClientRect();
         const { height, width } = bar.getBoundingClientRect();
         const choices = [...bar.children].map((choice): Choice => {
           const box = choice.getBoundingClientRect();
@@ -161,9 +190,12 @@ const drawn = async (screen: number): Promise<Bar[]> => {
           chosen: chosen.textContent,
           free,
           height,
-          label: bar.getAttribute("aria-label") ?? "",
-          left: place.left,
-          right: place.right,
+          left:
+            edge.left + card.clientLeft + Number(paddingLeft.replace("px", "")),
+          right:
+            edge.right -
+            card.clientLeft -
+            Number(paddingRight.replace("px", "")),
           width,
         };
       })
@@ -173,24 +205,23 @@ const drawn = async (screen: number): Promise<Bar[]> => {
   return bars;
 };
 
-const EACH = LANGS.flatMap((lang) =>
-  SCREENS.map((screen) => [lang, screen] as const)
+const fits = ({ free, left, right }: Bar): boolean =>
+  free.width <= right - left;
+const EACH = Object.keys(PLACES).flatMap((where) =>
+  LANGS.flatMap((lang) =>
+    SCREENS.map((screen) => [where, lang, screen] as const)
+  )
 );
 
 describe.skipIf(!browser)("the choices of People and roles", () => {
   it.each(EACH)(
-    "are whole inside their card, in %s at %i",
-    async (lang, screen) => {
+    "are whole inside their card, on %s in %s at %i",
+    async (where, lang, screen) => {
       setLang(lang);
-      const bars = await drawn(screen);
-      expect(new Set(bars.map(({ label }) => label))).toStrictEqual(
-        new Set([
-          L("ui.pages.theme"),
-          "Idioma · Language",
-          L("ui.pushCard.title"),
-        ])
+      const bars = await drawn(where, screen);
+      expect(new Set(bars.map(({ choices }) => choices[0]?.name)).size).toBe(
+        PLACES[where]?.bars
       );
-      expect(bars).toHaveLength(9);
       for (const { choices, free, left, right } of bars) {
         for (const choice of choices) {
           expect(choice.left).toBeGreaterThanOrEqual(left);
@@ -204,33 +235,31 @@ describe.skipIf(!browser)("the choices of People and roles", () => {
   );
 
   it.each(EACH)(
-    "stay on one line where they fit, in %s at %i",
-    async (lang, screen) => {
+    "take a second line only where they don't fit, and in one name, on %s in %s at %i",
+    async (where, lang, screen) => {
       setLang(lang);
-      const bars = await drawn(screen);
-      const fit = bars.filter(
-        ({ free, left, right }) => free.width <= right - left
-      );
-      expect(fit.length).toBeGreaterThanOrEqual(screen < 700 ? 1 : 9);
-      for (const { choices, free, height, width } of fit) {
+      const bars = await drawn(where, screen);
+      for (const { choices, free, height, width } of bars.filter(fits)) {
         expect(width).toBeCloseTo(free.width, 1);
         expect(height).toBeCloseTo(free.bar, 1);
-        expect(choices.map(({ lines }) => lines)).toStrictEqual([1, 1, 1]);
+        expect(choices.every(({ lines }) => lines === 1)).toBeTruthy();
       }
+      for (const { choices } of bars.filter((bar) => !fits(bar))) {
+        const taller = choices.filter(({ lines }) => lines > 1);
+        expect(taller.map(({ lines }) => lines)).toStrictEqual([2]);
+      }
+      // From 360 on, every bar has the room it needs.
+      expect(screen < 360 || bars.every(fits)).toBeTruthy();
     }
   );
 
-  it("break only the longest name where they don't fit", async () => {
-    setLang("tr");
-    const mine = L("ui.pushCard.mine");
-    const bars = await drawn(320);
-    const notices = bars.find(({ chosen }) => chosen === mine);
-    expect(
-      notices?.choices.map(({ lines, name }) => [name, lines])
-    ).toStrictEqual([
-      [L("ui.pushCard.all"), 1],
-      [mine, 2],
-      [L("ui.pushCard.off"), 1],
-    ]);
+  // What the two above have to say of a bar that doesn't fit, they say of these.
+  it.each([
+    ["the page", "tr"],
+    ["a team's window", "pt"],
+  ] as const)("don't fit at 320 on %s in %s", async (where, lang) => {
+    setLang(lang);
+    const bars = await drawn(where, 320);
+    expect(bars.every(fits)).toBeFalsy();
   });
 });

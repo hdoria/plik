@@ -78,12 +78,14 @@
 .people-roles__theme > .grow {
   flex: 1 1 220px;
 }
-/* A choice wider than the card takes a second line in its longest name, and the short ones stay whole. */
-.people-roles__theme > .segmented {
+/* A bar of choices wider than its card takes a second line in its longest name, and the short ones stay whole. */
+.people-roles__theme > .segmented,
+.teams__tabs.segmented {
   display: inline-grid;
   grid-auto-flow: column;
 }
-.people-roles__theme > .segmented button {
+.people-roles__theme > .segmented button,
+.teams__tabs.segmented button {
   text-align: center;
   white-space: normal;
 }
