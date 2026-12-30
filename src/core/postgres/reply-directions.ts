@@ -1,6 +1,6 @@
 import type { Pool, PoolClient } from "pg";
 
-import { AGENT_LIMITS, refuseAgent } from "../../shared/agents";
+import { refuseAgent } from "../../shared/agents";
 import type { AgentLimits, ReplyStatus } from "../../shared/agents";
 import type { ReplyTurn } from "../ai/service";
 import { stillAsked } from "./agent-access";
@@ -80,17 +80,11 @@ async function readDirections(
     return [];
   }
   const { rows } = await c.query<Direction>(
-    `SELECT id, left(text, $5) AS text FROM messages
+    `SELECT id, text FROM messages
        WHERE steer_reply_id = $1 AND conversation_id = $2 AND author_id = $3
          AND author_kind = 'person' AND deleted_at IS NULL
        ORDER BY seq LIMIT $4`,
-    [
-      row.id,
-      row.conversation_id,
-      row.requested_by,
-      MAX_DIRECTIONS,
-      AGENT_LIMITS.retryNote,
-    ]
+    [row.id, row.conversation_id, row.requested_by, MAX_DIRECTIONS]
   );
   return rows;
 }

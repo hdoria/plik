@@ -394,6 +394,10 @@ describe.skipIf(!ready)("following a request on PostgreSQL", () => {
         { direction: "Capa marrom", request: "Cartaz do café" },
         { direction: "Capa azul", request: "Cartaz do gelo" },
       ]);
+      await card.locator(":scope > button[aria-expanded]").click();
+      const details = card.locator(".reply-work__panel");
+      await details.getByText("Cartaz do café", { exact: true }).waitFor();
+      await details.getByText("Cartaz do gelo", { exact: true }).waitFor();
       const shots = process.env.WORK_SHOTS;
       if (shots !== undefined) {
         await page.screenshot({ path: path.join(shots, "parallel.png") });

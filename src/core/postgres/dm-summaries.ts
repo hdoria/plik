@@ -37,7 +37,7 @@ interface Read { input: ReplyTurn[]; last?: number }
 interface Made { reopenings: number; read: Read; version: number | null }
 async function recent(c: PoolClient, id: string, through?: number): Promise<Read> {
   const rows = await drizzleOn(c).select({ kind: messages.authorKind, body: messages.text, seq: messages.seq }).from(messages)
-    .where(and(eq(messages.conversationId, id), through === undefined ? undefined : lte(messages.seq, through), isNull(messages.threadId), ne(messages.authorKind, 'system'), ne(messages.text, '')))
+    .where(and(eq(messages.conversationId, id), through === undefined ? undefined : lte(messages.seq, through), isNull(messages.threadId), isNull(messages.steerReplyId), ne(messages.authorKind, 'system'), ne(messages.text, '')))
     .orderBy(desc(messages.seq)).limit(AGENT_LIMITS.contextMessages)
   const input: ReplyTurn[] = []
   let room: number = AGENT_LIMITS.context

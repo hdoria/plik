@@ -17,3 +17,7 @@ Reference commit `cd641a3b7c57b8839011f94a5111fd8d7de05193`. Its `test/side-by-s
 - **Files.** Tucano uses separate subject folders for delegated work. PopOS isolates the computer by reply and stores each delivered file on its answer message. Two files with the same name have separate attachment IDs and bytes. The person must choose any earlier file they want to share again.
 - **Stops and changes.** Stop targets one reply ID. Directing a reply uses the same identity and only text. It takes effect on the next provider round and does not restart a completed tool call. A server restart keeps pending directions with their messages. An already running call follows the existing interruption rule.
 - **Limits.** Parallel work uses the existing PostgreSQL queue and computer allocation. Concurrent provider or runner capacity does not change any per-person limits. Natural-language routing of a direction through a lead or to delegated parts remains pending with #166.
+
+The context chosen on the first read stays anchored to that request. Retrying a different, older request cannot change which messages a provider call was allowed to read. Edits to directions have the same size limit as their original send. A direction is omitted from generated conversation and thread summaries and from the agent's earlier-thread lookup. A published answer remains part of the ordinary chat history.
+
+The [work card in Chromium](images/pt/parallel-requests.png) is from the disposable server proof.

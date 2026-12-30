@@ -2632,6 +2632,8 @@ export class AgentReplies implements ChatAgents {
     // channel nothing from before whoever called came in, nor from before whoever wrote the routine did.
     const joined = conv.people?.find((p) => p.id === a.person.id)?.since ?? 0
     const floor = channel ? await historyLimit(c) : 0
+    // The first read excludes other open work as of this send. Further
+    // rounds keep the same source IDs, even if an earlier request is retried.
     // Only the server can write a receipt with a space in its id. A typed @mention stays in the input.
     const { rows: read } = await c.query<{ id: string; author_kind: string; author_id: string | null; text: string; deleted: boolean; edited_at: string | null; named: boolean; files: AttachmentKind[]; moved: AttachmentKind[]; got: boolean; removed: number; task: boolean }>(
       `SELECT id, author_kind, author_id, text, deleted_at IS NOT NULL AS deleted, edited_at,
@@ -2646,15 +2648,16 @@ export class AgentReplies implements ChatAgents {
           AND (author_kind IN ('person', 'agent') OR (id = $8 AND author_kind = 'routine'))
           AND (NOT $9::boolean OR id = $8)
           AND (deleted_at IS NULL OR id = ANY($12)) AND steer_reply_id IS NULL
-          AND (id = $8 OR NOT EXISTS (
+          AND (id = $8 OR CASE WHEN $16::boolean THEN id = ANY($12) ELSE NOT EXISTS (
             SELECT 1 FROM agent_replies other
             WHERE other.request_id = messages.id AND other.requested_by = $14 AND other.agent_id = $10
-              AND (other.finished_at IS NULL OR other.finished_at >= $15)))
+              AND (other.created_at < $15 OR (other.created_at = $15 AND other.parent_reply_id IS NULL))
+              AND (other.finished_at IS NULL OR other.finished_at >= $15)) END)
           AND (id = $8 OR CASE WHEN $6::bigint IS NULL THEN at > $7 ELSE at >= $7 AND seq > $6 END)
           AND (($4::text IS NULL AND thread_id IS NULL) OR id = $4 OR thread_id = $4)
         ORDER BY seq DESC LIMIT $5`,
       // Read where the person wrote. A new thread for the answer has no earlier context.
-      [conv.id, a.seq, floor, a.requestThreadId, this.limits.contextMessages, a.joinedAfter, joined || -1, row.request_id, !!a.routine && !channel, a.agent.id, row.id, [...(state.words?.keys() ?? [])], row.chosen_files, row.requested_by, row.created_at]
+      [conv.id, a.seq, floor, a.requestThreadId, this.limits.contextMessages, a.joinedAfter, joined || -1, row.request_id, !!a.routine && !channel, a.agent.id, row.id, [...(state.words?.keys() ?? [])], row.chosen_files, row.requested_by, row.created_at, state.words !== undefined]
     )
     let found = read
     if (a.routine) {

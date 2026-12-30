@@ -80,10 +80,10 @@ final class Store: PreferenceKeeper {
                 for shelf in sources.allObjects { shelf.forget() }
                 ownWords = [:]
                 typedWords = [:]
+                directionSends.removeAll()
                 asking = Turns()
                 todaySends.clear()
                 suggestedSends.clear()
-                directionSends.removeAll()
                 visit += 1
                 lives.removeAll()
                 replyNews += 1

@@ -301,6 +301,9 @@ function WorkDetails({
   const end = reply.finishedAt ?? now;
   return (
     <section>
+      {reply.work?.batch !== undefined && (
+        <p className="reply-work__request">{reply.work.requestText}</p>
+      )}
       <strong>{name ?? L("ui.postgresAgents.theAgent")}</strong>
       <ol>
         {stages.map(({ at, kinds }, i) => (

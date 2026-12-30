@@ -8,7 +8,10 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import type { AgentService, ReplyRequest } from "../src/core/ai/service";
 import { agentChat } from "../src/core/postgres/agent-chat";
+import { DmSummaries } from "../src/core/postgres/dm-summaries";
+import { PostgresMessageEdits } from "../src/core/postgres/message-edits";
 import { answerRpc } from "../src/core/postgres/server-messages";
+import { ThreadSummaries } from "../src/core/postgres/thread-summaries";
 import { AGENT_EFFORTS } from "../src/shared/effort";
 import {
   cleanProof,
@@ -29,6 +32,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     let pool: Pool;
     let server: ReturnType<typeof agentChat>;
     let conversationId: string;
+    let installation: ReturnType<typeof loadProof>[number];
     let release: (() => void) | undefined;
     const firstRound = new Promise<void>((resolve) => {
       release = resolve;
@@ -42,6 +46,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       if (!alpha) {
         throw new Error("Missing installation");
       }
+      installation = alpha;
       pool = await startInstallation(alpha);
       const service: AgentService = {
         efforts: AGENT_EFFORTS,
@@ -161,6 +166,24 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(
         directed.find((r) => r.id === direction.steerTo)?.steer?.receipts
       ).toStrictEqual(["direction-once"]);
+      const {
+        rows: [sentDirection],
+      } = await pool.query<{ id: string }>(
+        "SELECT id FROM messages WHERE steer_reply_id = $1",
+        [direction.steerTo]
+      );
+      expect(sentDirection).toBeDefined();
+      const edits = new PostgresMessageEdits(pool, server.chat, () => {});
+      await expect(
+        edits.edit(
+          member,
+          {
+            messageId: sentDirection?.id ?? "",
+            text: `${"n".repeat(1000)} then stop`,
+          },
+          Date.now()
+        )
+      ).rejects.toMatchObject({ code: "too-long" });
       const interrupted = pending.find(
         (r) => r.work?.requestText === "interruption"
       );
@@ -215,6 +238,92 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(
         answerRpc(server.chat, { id: member }, "sendMessage", direction)
       ).resolves.toBeUndefined();
+      const summaries: ReplyRequest[] = [];
+      const model: AgentService = {
+        efforts: AGENT_EFFORTS,
+        model: "summary-test",
+        reply: async (request) => {
+          summaries.push(request);
+          return { cut: false, ok: true, text: "The poster requests." };
+        },
+      };
+      await new DmSummaries(pool, server.chat, model).generate(
+        member,
+        conversationId
+      );
+      expect(summaries).toHaveLength(1);
+      expect(summaries[0]?.input.map((turn) => turn.text)).toContain("coffee");
+      expect(summaries[0]?.input.map((turn) => turn.text)).not.toContain(
+        "black cover"
+      );
+      await expect(
+        new ThreadSummaries(pool, model).summarize(
+          member,
+          sentDirection?.id ?? ""
+        )
+      ).rejects.toBeDefined();
+      expect(summaries).toHaveLength(1);
+    }, 60_000);
+
+    it("preserves a request's context when an older cancelled request is retried during provider admission", async () => {
+      await server.replies.stop();
+      let resume: (() => void) | undefined;
+      const parked = new Promise<void>((resolve) => {
+        resume = resolve;
+      });
+      let context: string[] | undefined;
+      let admitted: boolean | undefined;
+      const fresh = agentChat(pool, {
+        revocations: revocationsOf(installation),
+        service: {
+          efforts: AGENT_EFFORTS,
+          model: "admission-test",
+          reply: async (request) => {
+            const text = request.input.at(-1)?.text ?? "";
+            if (text === "new request") {
+              context = request.input.map((turn) => turn.text);
+              await parked;
+              admitted = await request.still?.();
+              if (admitted === false) {
+                return { ok: false, reason: "unavailable", unsent: true };
+              }
+            }
+            return { ok: true, cut: false, text: "Done." };
+          },
+        },
+      });
+      try {
+        const agent = await fresh.agents.create(owner, {
+          handle: "racing",
+          name: "Tom",
+        });
+        const dm = await fresh.agents.openDm(member, agent.id);
+        const send = async (text: string) =>
+          await fresh.chat.sendMessage(
+            { id: member },
+            { conversationId: dm.id, text }
+          );
+        const old = await send("old request");
+        const [prior] = await fresh.replies.replies(member, dm.id);
+        expect(prior?.requestId).toBe(old?.id);
+        await fresh.replies.cancel(member, prior?.id ?? "");
+        const next = await send("new request");
+        await fresh.replies.start();
+        await vi.waitFor(() => {
+          expect(context).toStrictEqual(["old request", "new request"]);
+        });
+        await fresh.replies.retry(member, prior?.id ?? "");
+        resume?.();
+        await fresh.replies.idle();
+        expect(admitted).toBeTruthy();
+        const ended = await fresh.replies.replies(member, dm.id);
+        expect(
+          ended.find((reply) => reply.requestId === next?.id)?.status
+        ).toBe("done");
+      } finally {
+        resume?.();
+        await fresh.replies.stop();
+      }
     }, 60_000);
   }
 );
