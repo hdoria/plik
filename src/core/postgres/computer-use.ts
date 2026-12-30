@@ -219,6 +219,7 @@ export class ComputerUse {
     this.close();
     this.used = false;
     this.ran = false;
+    this.runs = 0;
     this.attachments.clear();
     this.current.clear();
     this.check = undefined;
