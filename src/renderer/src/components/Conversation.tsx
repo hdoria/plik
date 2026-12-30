@@ -204,6 +204,7 @@ import { isZip } from '../../../shared/agent-files'
 import { filesReach, filesWords, stands, useFilesChoice } from '../files-choice'
 import { agentIds, searchesWeb, useSearchChoice } from '../search-choice'
 import { openable, reachHere, useChosenFiles, useConversationFiles } from '../conversation-files'
+import { WikiCapture } from './WikiCapture'
 import { ComposerFiles } from './ComposerFiles'
 import { ComposerConsent } from './ComposerConsent'
 import { managesAgents, useAgentAccess, wasDraft } from '../postgres-agents'
@@ -5146,6 +5147,7 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
         </div>
       )}
       {notice}
+      {onPostgres() && serves('setWikiCapture') && <WikiCapture key={conversationId} id={conversationId} />}
       {/* Only where it can take you to the card: the intro's short chats have it in plain sight. */}
       {strip && onJump && !calling && !cardInView && !askInSight && <AskStrip asked={strip.q} who={strip.who} inThread={!asked && !isDm} more={strip.n - 1} onOpen={() => onJump(strip.q.id, strip.q.threadId)} />}
       <div className={`composer ${plain ? 'composer--plain' : ''}`}>

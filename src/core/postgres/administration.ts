@@ -62,7 +62,7 @@ import { emailOf, emailTaken, forgetEmailOf } from './person-emails'
 import { pendingInvites } from './pending-invites'
 import { NAME_LOCK, nameTaken } from './person-names'
 import { clearPrivateContext, purgeRemoved } from './person-purge'
-import { openSince, reopen, revokeKeysOf, type Stopped, stopEverythingOf, stopWorkOf } from './person-suspension'
+import { openSince, reopen, revokeKeysOf, type Stopped, stopEverythingOf, stopWikiOf, stopWorkOf } from './person-suspension'
 import { people as peopleTable, workspacePicture } from './schema'
 import { transaction } from './transaction'
 
@@ -727,13 +727,14 @@ export class PostgresAdministration {
       // Managing a team goes with the custom roles: made a member again, they manage one only if someone says so again.
       await c.query('UPDATE team_people SET manager = false WHERE person_id = $1 AND manager', [personId])
       // So does lending their own subscription to everyone, which they could no longer take back.
+      const channels = role === 'member' ? await stopWikiOf(c, personId) : []
       if (role === 'member') {
         await narrowAccountsOf(drizzleOn(c), personId, { at: now, by: actor.id })
       }
       const after = await holders(c)
       const invitesRevoked = await sweepInvites(c, actor.id, after, now)
       await audit(c, { actor: actor.id, kind: 'person.role', target: personId, detail: { from: target!.role, to: role }, at: now })
-      return { notices: changedBetween(before, after, [personId]), invitesRevoked, ...(rows[0]!.mode === 'picked' ? { reopenFor: personId } : {}) }
+      return { notices: changedBetween(before, after, [personId]), invitesRevoked, ...(channels.length ? { changedChannels: channels } : {}), ...(rows[0]!.mode === 'picked' ? { reopenFor: personId } : {}) }
     })
   }
 

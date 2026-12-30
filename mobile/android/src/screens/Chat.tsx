@@ -342,6 +342,7 @@ export function ChatScreen({ conversationId, threadRootId }: { conversationId: s
         <Text style={[body(15,'semibold'),{color:T.actionText}]}>{t('Parar leitura')}</Text>
       </Pressable>}
       {dmAgent != null && shownInTest(dmAgent) ? <AgentInTestOver agent={dmAgent} /> : null}
+      {here && conversation?.wikiCapture && <Text style={[body(13), { color: T.text2, paddingHorizontal: 16, paddingVertical: 6 }]}>{t('A IA lê as mensagens deste canal para propor mudanças na wiki.')}</Text>}
       {here ? (
         <>
           <ChatProposal conversationId={conversationId} threadRootId={threadRootId} />
