@@ -2,6 +2,14 @@
 // src/server/index.ts joinPage), and what it takes from the answers. Nothing
 // here knows Electron, so a test can talk to a real server.
 import { displayNameProblem } from "../shared/product";
+import {
+  CLOUD_ORIGIN,
+  selectionOf,
+  spaceOrigin,
+  validToken,
+} from "./cloud-spaces";
+import type { Selection } from "./cloud-spaces";
+import { signOut } from "./sign-out";
 
 const TIMEOUT = 15_000;
 // What the door says of a link for several people that lets nobody in anymore.
@@ -9,6 +17,7 @@ const CLOSED = "invite";
 // And at any step, once its server sends no email.
 const NO_EMAIL = "no-email";
 const KEY = /^[\w-]{16,256}$/u;
+const CLOUD_KEY = /^p_[\w-]{43}$/u;
 const FLOW = /^[\w-]{16,256}$/u;
 
 export interface Hello {
@@ -42,10 +51,11 @@ export type Asked =
   | { retryIn: number; status: "limited" }
   | { status: "bad-email" | "closed" | "no-email" | "unreachable" };
 export type Used =
+  | (Selection & { status: "spaces" })
   | { flow: string; invite: InviteWords; status: "join" }
   | { key: string; status: "in" }
   | { left: number; status: "wrong" }
-  | { status: "closed" | "gone" | "no-email" | "unreachable" };
+  | { status: "closed" | "gone" | "no-email" | "unavailable" | "unreachable" };
 export type Joined =
   | { key: string; status: "in" }
   | { message?: string; status: "refused" }
@@ -65,6 +75,24 @@ const textOf = (value: unknown, max: number): string | undefined =>
     : undefined;
 const secondsOf = (value: unknown): number =>
   typeof value === "number" && Number.isFinite(value) ? Math.max(0, value) : 0;
+
+function cloudProof(
+  answer: { body: Answer; status: number } | undefined
+): Used {
+  if (answer?.status === 200) {
+    const choice = selectionOf(answer.body.selection, answer.body.spaces);
+    if (choice) {
+      return { ...choice, status: "spaces" };
+    }
+  }
+  if (answer?.status === 400 && answer.body.error === "code") {
+    const { left } = answer.body;
+    if (typeof left === "number" && Number.isSafeInteger(left) && left >= 0) {
+      return { left, status: "wrong" };
+    }
+  }
+  return { status: answer?.status === 410 ? "gone" : "unavailable" };
+}
 
 function inviteOf(sent: unknown): InviteWords | undefined {
   if (typeof sent !== "object" || sent === null || !("role" in sent)) {
@@ -93,6 +121,7 @@ function inviteOf(sent: unknown): InviteWords | undefined {
 
 export class ServerDoor {
   readonly origin: string;
+  #cloud = false;
   readonly #device: Device;
   readonly #fetcher: typeof fetch;
 
@@ -135,6 +164,7 @@ export class ServerDoor {
   // Whose server answers there: undefined when none does, false when what
   // answers isn't one of ours.
   async hello(): Promise<Hello | false | undefined> {
+    this.#cloud = false;
     const answer = await this.#call("/sign-in");
     if (!answer) {
       return undefined;
@@ -148,6 +178,12 @@ export class ServerDoor {
       return false;
     }
     const isShown = displayNameProblem(name, "name", 40) === undefined;
+    if (this.origin === CLOUD_ORIGIN) {
+      if (answer.body.cloud !== true || email !== true || !isShown) {
+        return false;
+      }
+      this.#cloud = true;
+    }
     return { email: email === true, ...(isShown ? { name } : {}) };
   }
 
@@ -170,6 +206,9 @@ export class ServerDoor {
     });
     if (answer?.status === 200) {
       const { flow: sent, resendIn } = answer.body;
+      if (this.#cloud && !validToken(sent)) {
+        return { status: "unreachable" };
+      }
       return {
         ...(typeof sent === "string" && FLOW.test(sent) ? { flow: sent } : {}),
         resendIn: secondsOf(resendIn),
@@ -196,10 +235,13 @@ export class ServerDoor {
       do: "code",
       flow,
       lang,
-      ...this.#device,
+      ...(this.#cloud ? { platform: this.#device.platform } : this.#device),
     });
+    if (this.#cloud) {
+      return cloudProof(answer);
+    }
     const { error, flow: next, join, key, left } = answer?.body ?? {};
-    if (typeof key === "string" && KEY.test(key)) {
+    if (answer?.status === 200 && typeof key === "string" && KEY.test(key)) {
       return { key, status: "in" };
     }
     const invite = inviteOf(join);
@@ -220,6 +262,56 @@ export class ServerDoor {
       return { status: NO_EMAIL };
     }
     return { status: error === "gone" ? "gone" : "unreachable" };
+  }
+
+  // The directory gets the selection but no device key. Its one-use ticket
+  // goes only to the address constructed from a verified space id.
+  async ticket(
+    selection: string,
+    id: string
+  ): Promise<{ ticket: string } | "gone" | "unreachable"> {
+    if (
+      !this.#cloud ||
+      !validToken(selection) ||
+      spaceOrigin(id) === undefined
+    ) {
+      return "gone";
+    }
+    const answer = await this.#call("/sign-in", { do: "space", id, selection });
+    if (answer?.status === 410) {
+      return "gone";
+    }
+    const ticket = answer?.body.ticket;
+    return answer?.status === 200 && validToken(ticket)
+      ? { ticket }
+      : "unreachable";
+  }
+
+  async enter(
+    id: string,
+    ticket: string
+  ): Promise<{ key: string } | "gone" | "unreachable"> {
+    if (spaceOrigin(id) !== this.origin || !validToken(ticket)) {
+      return "gone";
+    }
+    const answer = await this.#call("/cloud/enter", {
+      ticket,
+      ...this.#device,
+    });
+    if (answer?.status === 410) {
+      return "gone";
+    }
+    const key = answer?.body.key;
+    return answer?.status === 200 &&
+      typeof key === "string" &&
+      CLOUD_KEY.test(key)
+      ? { key }
+      : "unreachable";
+  }
+
+  // A key made just as the person left, or which this computer couldn't seal.
+  async discard(key: string): Promise<void> {
+    await signOut(this.origin, key, this.#fetcher);
   }
 
   static #joined(
