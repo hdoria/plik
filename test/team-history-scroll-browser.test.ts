@@ -97,6 +97,10 @@ describe.skipIf(!browser)("the team's history, read far down", () => {
           await page.goto(`${FIXTURE_PAGE}?lang=pt&history`);
           await entries(page).first().waitFor();
         });
+        // A font that comes later gives the rows another height.
+        await page.evaluate(async () => {
+          await document.fonts.ready;
+        });
         const older = page.getByRole("button", {
           exact: true,
           name: "Mais antigos",
@@ -124,7 +128,10 @@ describe.skipIf(!browser)("the team's history, read far down", () => {
         await page.locator(".activity-list:not([data-before])").waitFor();
         await thereAre(page, 3);
         await expect(page.getByRole("alert").count()).resolves.toBe(0);
-        await expect(reading(page)).resolves.toStrictEqual(before);
+        // The browser makes up for what left the page above only as it draws the next frame.
+        await expect
+          .poll(async () => await reading(page))
+          .toStrictEqual(before);
         expect(errors).toStrictEqual([]);
       } finally {
         await context?.close();

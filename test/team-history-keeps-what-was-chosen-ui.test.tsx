@@ -595,6 +595,18 @@ describe("until the server says who reads", () => {
     expect(height()).toBe(`${HEIGHT}px`);
   });
 
+  it("starts the tries over when the team changes between them", async () => {
+    fails.set("peopleAndRoles", "silent");
+    await people();
+    await seconds(1);
+    await people();
+    await seconds(12.9);
+    nothingOfIt();
+    expect(height()).toBe(`${HEIGHT}px`);
+    await seconds(0.1);
+    expect(height()).toBeFalsy();
+  });
+
   it("lets its height go at once with a refusal, also after a lost answer", async () => {
     fails.set("peopleAndRoles", "silent");
     await people();
