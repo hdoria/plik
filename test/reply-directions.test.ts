@@ -8,7 +8,14 @@ describe("building the context of a directed reply", () => {
   it("keeps all directions and the start of an oversized request without splitting Unicode", () => {
     const requestStart = "a".repeat(8999);
     const request: ReplyTurn = {
-      files: [{ data: Buffer.from("example"), kind: "pdf", name: "a.pdf" }],
+      files: [
+        {
+          data: Buffer.from("example"),
+          kind: "pdf",
+          mime: "application/pdf",
+          name: "a.pdf",
+        },
+      ],
       role: "user",
       text: `${requestStart}🚀${"b".repeat(2500)}`,
     };
