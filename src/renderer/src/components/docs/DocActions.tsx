@@ -134,10 +134,14 @@ const fileToWiki = (doc: Doc, tree: DocsTree): void => {
   void sendToWiki([doc], tree.forAll.includes(doc.folderId))
 }
 
+// How many files went to the trash: what waits for a file gives way to it, and what waits for a folder doesn't.
+let trashed = 0
+
 // The open menu keeps the file from when it opened, and someone else may have renamed it, moved it, deleted it or
 // sent another version since: what goes by its name, its version or its folder reads it again.
 const withFileNow = async (doc: Doc, act: (now: Doc, latest: DocsTree) => void): Promise<void> => {
   const isTurn = newTurn()
+  const before = trashed
   let latest: DocsTree
   try {
     latest = await treeNow()
@@ -145,7 +149,7 @@ const withFileNow = async (doc: Doc, act: (now: Doc, latest: DocsTree) => void):
     // The page says that the documents couldn't be read.
     return
   }
-  if (!isTurn()) {
+  if (!isTurn() || trashed !== before) {
     return
   }
   const now = liveDocs(latest).find((d) => d.id === doc.id)
@@ -165,8 +169,7 @@ export function useDocActions(onGone?: (doc: Doc) => void, search?: string): { i
   const [moving, setMoving] = useState<Doc | null>(null)
   const move = useDocMove(tree, (path) => toast(L('ui.docs.docActions.movedToTheFolder', { pathText: path || L('ui.docs.docActions.folder'), hasTree: !!tree, pathText2: path || undefined })))
 
-  // What a pick opens doesn't come up once the person left the page, searched for something else or sent a file to the
-  // trash.
+  // What a pick opens doesn't come up once the person left the page or searched for something else.
   useLayoutEffect(
     () => () => {
       newTurn()
@@ -176,7 +179,7 @@ export function useDocActions(onGone?: (doc: Doc) => void, search?: string): { i
   )
 
   const trash = (doc: Doc): void => {
-    newTurn()
+    trashed += 1
     call('docTrash', { id: doc.id }).then(
       () => {
         toast(L('ui.docs.docActions.nameWentToTheTrash', { name: doc.name }), {

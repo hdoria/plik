@@ -86,7 +86,6 @@ export function DocAbout({ asked, doc, folder, tree, words, may, history, histor
   const uploadVersion = async (next: File): Promise<void> => {
     const why = refusalFor(next)
     if (why) return toast(why)
-    newTurn()
     if (!await confirmDialog({
       title: L('ui.docs.docAbout.addVersion'),
       body: L('ui.docs.docAbout.versionAudience', { file: next.name, document: doc.name, folder: folder.name }),
@@ -190,7 +189,7 @@ export function DocAbout({ asked, doc, folder, tree, words, may, history, histor
           {!history && <p className="muted small">{historyError || L('ui.docs.docAbout.openingTheVersions')}</p>}
           {may && onPostgres() && serves('docAddVersion') && (
             <>
-              <input hidden type="file" ref={file} accept={ACCEPT} onChange={(e) => {
+              <input hidden type="file" ref={file} accept={ACCEPT} onClick={() => { newTurn() }} onChange={(e) => {
                 const picked = e.currentTarget.files?.[0]
                 e.currentTarget.value = ''
                 if (picked) void uploadVersion(picked)

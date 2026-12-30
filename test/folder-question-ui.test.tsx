@@ -399,6 +399,35 @@ describe("when another item is picked while the page still reads", () => {
     expect(question()?.querySelector("input")?.value).toBe("Invoices");
   });
 
+  it("says on another page that the folder it was to ask for is gone", async () => {
+    const answer = await pickWaiting("Ask for approval in this folder");
+    await act(async () => {
+      store.navigate({ kind: "documents" });
+    });
+    await act(async () => {
+      answer.resolve(treeOf([FINANCE]));
+    });
+    expect(asked).not.toHaveBeenCalled();
+    expect(told()).toStrictEqual([
+      "That file or folder isn't here anymore, or you don't have access to it.",
+    ]);
+  });
+
+  it("still opens to rename the folder once a file went to the trash", async () => {
+    const answer = deferred<DocsTree>();
+    await openMenu(treeOf([FINANCE, INVOICES], [FILE]));
+    await change(async () => await answer.promise);
+    await click("Rename folder");
+    await act(async () => {
+      document
+        .querySelector<HTMLButtonElement>('[aria-label="More options"]')!
+        .click();
+    });
+    await click("Send to the trash");
+    await finish(answer);
+    expect(question()?.querySelector("input")?.value).toBe("Invoices");
+  });
+
   it("says nothing of it on another page", async () => {
     const answer = await pickWaiting("Rename folder");
     await act(async () => {

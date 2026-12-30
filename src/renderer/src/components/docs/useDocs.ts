@@ -35,7 +35,7 @@ const readTree = async (): Promise<DocsTree> => await call('docs')
 export const treeNow = async (): Promise<DocsTree> => await once(trees, getState().docsRev, readTree)
 
 // The person's turn to have a window open in Documents. One that waits for `treeNow` comes up only if this still says
-// so by then: not once they asked for another window, left the page, searched or sent the file to the trash.
+// so by then: not once they asked for another window, left the page or searched.
 let turns = 0
 export const newTurn = (): (() => boolean) => {
   turns += 1

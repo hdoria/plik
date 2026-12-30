@@ -7,7 +7,7 @@ import type { DocFolder, DocsTree } from '../../../../shared/docs'
 import { createFolderOnce } from '../../made-once'
 import { call } from '../../rpc'
 import { onPostgres, serves } from '../../served'
-import { amAdmin, navigate, toast, useStore } from '../../store'
+import { amAdmin, getState, navigate, toast, useStore } from '../../store'
 import { message } from '../Invite'
 import { confirmDialog, ContextMenu, type MenuItem, type MenuState } from '../Dialogs'
 import { Modal } from '../Modal'
@@ -20,6 +20,11 @@ import { DocTrash } from './DocTrash'
 import { DocRow, NameDialog, Sending, menuAt } from './doc-ui'
 import { ACCEPT, type useDocUpload } from './upload'
 import { childFolders, countIn, docsIn, folderColor, folderOf, mayEdit, newTurn, trail, treeNow, type AccessWords } from './useDocs'
+
+const isHere = (folderId: string): boolean => {
+  const { view } = getState()
+  return view?.kind === 'documents' && view.folder === folderId
+}
 
 export function DocFolderView({ tree, folder, words, upload }: { tree: DocsTree; folder: DocFolder; words: AccessWords; upload: ReturnType<typeof useDocUpload> }): ReactNode {
   const admin = useStore(amAdmin)
@@ -61,7 +66,8 @@ export function DocFolderView({ tree, folder, words, upload }: { tree: DocsTree;
   const canMenu = may && !(folder.privateTo && !folder.parentId)
   // The open menu keeps its items from when it opened, and someone else may have renamed, filled, emptied, moved or
   // deleted the folder since: what is picked there reads it again.
-  // Undefined: there is nothing to do anymore. The folder is gone, and the page says so, or the person can only read it.
+  // Undefined: there is nothing to do anymore. The folder is gone, which its own page says by itself, or the person can
+  // only read it.
   const folderNow = async (isTurn = (): boolean => true): Promise<{ now: DocFolder; latest: DocsTree } | undefined> => {
     const latest = await treeNow()
     const now = folderOf(latest, folder.id)
@@ -70,6 +76,9 @@ export function DocFolderView({ tree, folder, words, upload }: { tree: DocsTree;
         toast(L('ui.docs.docFolder.youCanOnlyReadThisFolder'))
       }
       return undefined
+    }
+    if (!now && isTurn() && !isHere(folder.id)) {
+      toast(L('ui.docs.documents.thatFileOrFolderIsntHere'))
     }
     return now && { latest, now }
   }
@@ -273,7 +282,7 @@ export function DocFolderView({ tree, folder, words, upload }: { tree: DocsTree;
         </div>
       )}
       <ContextMenu menu={menu} onClose={() => setMenu(null)} />
-      <input ref={input} type="file" multiple hidden accept={ACCEPT} onChange={(e) => (keep([...(e.target.files ?? [])]), (e.target.value = ''))} />
+      <input ref={input} type="file" multiple hidden accept={ACCEPT} onClick={() => { newTurn() }} onChange={(e) => (keep([...(e.target.files ?? [])]), (e.target.value = ''))} />
       {actions.dialogs}
       {naming && <NameDialog title={L('ui.docs.docFolder.newFolderInName', { name: folder.name })} label={L('ui.docs.docFolder.folderName')} confirm={L('ui.docs.docFolder.createFolder')} onSubmit={newFolder} onClose={() => setNaming(false)} />}
       {renaming !== null && (
