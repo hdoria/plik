@@ -295,15 +295,17 @@ async function erase(
   const unread = await c.query("DELETE FROM unread WHERE message_id = $1", [
     message.id,
   ]);
-  const { rows: ended } = await c.query<Ended>(
+  await c.query(
     `UPDATE agent_replies SET status = 'cancelled', reason = NULL, finished_at = $2
-      WHERE request_id = $1 AND status IN ('pending', 'running')
-      RETURNING id, requested_by AS "requestedBy", conversation_id AS "conversationId"`,
+      WHERE request_id = $1 AND status IN ('pending', 'running')`,
     [message.id, now]
   );
-  await c.query(
-    `UPDATE agent_replies SET retry_note = NULL, picked_why = NULL, web_searches = NULL
-      WHERE request_id = $1 AND (retry_note IS NOT NULL OR picked_why IS NOT NULL OR web_searches IS NOT NULL)`,
+  // Even an answer with no tools can have a work card. Every requester
+  // needs a fresh reply list after deletion, including for finished work.
+  const changed = await c.query<Ended>(
+    `UPDATE agent_replies SET retry_note = NULL, picked_why = NULL, web_searches = NULL, work_stages = NULL
+      WHERE request_id = $1
+      RETURNING id, requested_by AS "requestedBy", conversation_id AS "conversationId"`,
     [message.id]
   );
   // The AI that chose who answers wrote why from these words, for everyone there to read, and the addresses of the pages an
@@ -331,7 +333,7 @@ async function erase(
   return {
     answers: answers.rows.map(({ id }) => id),
     ended: [
-      ...ended,
+      ...changed.rows,
       ...asked.rows,
       ...proposed.rows,
       ...unmade,

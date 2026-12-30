@@ -69,7 +69,7 @@ vi.mock("../AgentTest", () => ({}));
 vi.mock("../Artifacts", () => ({}));
 vi.mock("../Channels", () => ({}));
 vi.mock("../Proposals", () => ({}));
-vi.mock("../Replies", () => named("GoingReplies"));
+vi.mock("../Replies", () => named("FinishedWork", "GoingReplies"));
 vi.mock("../TalkComposer", () => ({}));
 vi.mock("../TalkText", () => ({}));
 

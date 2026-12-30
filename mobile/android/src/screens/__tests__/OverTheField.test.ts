@@ -54,6 +54,7 @@ vi.mock("../../ui/L10n", () => ({
 }));
 vi.mock("../../ui/Scaffolds", () => ({ Sheet: "Sheet" }));
 vi.mock("../../ui/Theme", () => ({ body: () => ({}), useTheme: () => ({}) }));
+vi.mock("../Artifacts", () => ({ ArtifactStrip: "ArtifactStrip" }));
 vi.mock("../TalkText", () => ({ TalkText: "TalkText" }));
 vi.mock("../TeamKit", () => ({
   FormColumn: "FormColumn",
