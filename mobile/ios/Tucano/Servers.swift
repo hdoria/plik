@@ -73,10 +73,11 @@ final class Servers {
 
     /// The directory knows no account already on this phone. Never change one of its keys.
     func addSpace(_ space: CloudSignIn.Space, key: String) -> Bool {
-        guard !index.accounts(including: list).contains(where: { $0.origin == space.origin }) else { return false }
+        guard let outdated = index.replacementIDs(including: list, matches: { $0.origin == space.origin },
+                                                   keyIsMissing: { Keychain.isMissing(for: $0.id) }) else { return false }
         let server = Server(id: UUID(), origin: space.origin)
         Keychain.setToken(key, for: server.id)
-        guard token(for: server) == key, index.write(list + [server]) else {
+        guard token(for: server) == key, index.write(list + [server], removing: outdated) else {
             Keychain.deleteToken(for: server.id)
             return false
         }
@@ -116,6 +117,16 @@ enum Keychain {
     }
 
     static func token(for id: UUID) -> String? {
+        let (status, data) = readToken(for: id)
+        guard status == errSecSuccess, let data else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    static func isMissing(for id: UUID) -> Bool {
+        readToken(for: id).0 == errSecItemNotFound
+    }
+
+    private static func readToken(for id: UUID) -> (OSStatus, Data?) {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -124,8 +135,8 @@ enum Keychain {
             kSecMatchLimit as String: kSecMatchLimitOne,
         ]
         var out: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &out) == errSecSuccess, let data = out as? Data else { return nil }
-        return String(data: data, encoding: .utf8)
+        let status = SecItemCopyMatching(query as CFDictionary, &out)
+        return (status, out as? Data)
     }
 
     static func deleteToken(for id: UUID) {

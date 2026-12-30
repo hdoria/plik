@@ -48,9 +48,19 @@ public final class ServerIndex<Record: Codable & Identifiable> {
         return hidden.filter { !ids.contains($0.id) }
     }
 
-    @discardableResult public func write(_ next: [Record]) -> Bool {
+    /// Only replace stale metadata when the vault can confirm each old key is gone.
+    public func replacementIDs(
+        including current: [Record], matches: (Record) -> Bool, keyIsMissing: (Record) -> Bool
+    ) -> Set<Record.ID>? {
+        guard !current.contains(where: matches) else { return nil }
+        let old = accounts(including: current).filter(matches)
+        guard old.allSatisfy(keyIsMissing) else { return nil }
+        return Set(old.map(\.id))
+    }
+
+    @discardableResult public func write(_ next: [Record], removing outdated: Set<Record.ID> = []) -> Bool {
         guard (defaults.object(forKey: key) as? NSObject) == snapshot else { return false }
-        let retained = retained(excluding: next)
+        let retained = retained(excluding: next).filter { !outdated.contains($0.id) }
         guard let data = try? JSONEncoder().encode(retained + next) else { return false }
         if damaged, let snapshot {
             let archive = key + ".unreadable." + UUID().uuidString

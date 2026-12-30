@@ -243,6 +243,11 @@ it("keeps partial records while adding a space, and recovers a readable account 
   const damaged = { id: "bad" };
   const hidden = [oldAccount, damaged];
   storage.set(index, JSON.stringify(hidden));
+  const getItem = SecureStore.getItem;
+  const locked = vi.spyOn(SecureStore, "getItem").mockImplementation((key) => {
+    if (key === "server-token.existing") throw new Error("locked");
+    return getItem(key);
+  });
   const servers = await Servers.load();
   expect(servers.list).toEqual([]);
   expect(await servers.addSpace(west, second)).toBe(false);
@@ -253,6 +258,7 @@ it("keeps partial records while adding a space, and recovers a readable account 
   ]);
   expect(vault.size).toBe(1);
 
+  locked.mockRestore();
   vault.set("server-token.existing", first);
   const reopened = await Servers.load();
   expect(reopened.list.map((server) => server.origin)).toEqual([
@@ -334,6 +340,38 @@ it("re-pairs with the original id when forgetting and saving both fail", async (
   const reopened = await Servers.load();
   expect(reopened.at(west.origin)?.id).toBe(original.id);
   expect(reopened.token(repaired)).toBe(second);
+});
+
+it("signs in by email again when a forgotten space is still in storage", async () => {
+  storage.set(index, prior);
+  vault.set("server-token.existing", first);
+  const servers = await Servers.load();
+  const original = servers.at(west.origin);
+  if (!original) throw new Error("missing space");
+  const setItem = AsyncStorage.setItem;
+  let failures = 2;
+  vi.spyOn(AsyncStorage, "setItem").mockImplementation((key, value) => {
+    if (key === index && failures > 0) {
+      failures--;
+      return Promise.reject(new Error("full"));
+    }
+    return setItem(key, value);
+  });
+  servers.forget(original);
+
+  // The new key must not open the old record while its replacement is unsaved.
+  expect(await servers.addSpace(west, second)).toBe(false);
+  expect(storage.get(index)).toBe(prior);
+  expect((await Servers.load()).list).toEqual([]);
+  expect(vault.size).toBe(0);
+
+  const reloaded = await Servers.load();
+  expect(await reloaded.addSpace(west, second)).toBe(true);
+  const [added] = (await Servers.load()).list;
+  expect(added?.origin).toBe(west.origin);
+  expect(added?.id).not.toBe(original.id);
+  expect(JSON.parse(storage.get(index) ?? "[]")).toEqual([added]);
+  expect([...vault.values()]).toEqual([second]);
 });
 
 it.each(["broken", "{}"])(

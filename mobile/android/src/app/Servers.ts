@@ -199,13 +199,15 @@ export class Servers {
 
   private async append(space: CloudSpace, key: string, current: () => boolean): Promise<boolean> {
     const list = this.list;
-    if (this.saved().some((server) => sameURI(server.origin, space.origin))) return false;
+    if (this.at(space.origin)) return false;
     if (!(await this.readyToWrite())) return false;
     if (!current() || this.list !== list) return false;
     const previous = this.snapshot;
+    const old = this.saved().filter((server) => sameURI(server.origin, space.origin));
+    if (old.some((server) => !Secrets.isMissing(server.id))) return false;
     const server = new Server(randomUUID(), space.origin);
     const next = [...list, server];
-    const hidden = this.retained(next);
+    const hidden = this.retained([...next, ...old]);
     const text = JSON.stringify([...hidden, ...next]);
     let kept = false;
     try {

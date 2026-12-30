@@ -59,6 +59,25 @@ struct ServerIndexTests {
         #expect(defaults.data(forKey: "servers") == stored)
     }
 
+    @Test("email sign-in replaces metadata only when the old key is confirmed missing")
+    func replacesOnlyMissingKeys() throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let west = Space(id: "west"), east = Space(id: "east"), replacement = Space(id: "new-west")
+        let start = ServerIndex<Space>(defaults: defaults, readable: { _ in true })
+        #expect(start.write([west, east]))
+        let stated = { (record: Space) in record == west }
+        #expect(start.replacementIDs(including: [west, east], matches: stated, keyIsMissing: { _ in true }) == nil)
+        #expect(start.replacementIDs(including: [east], matches: stated, keyIsMissing: { _ in false }) == nil)
+        #expect(start.replacementIDs(including: [east], matches: stated, keyIsMissing: { _ in true }) == Set(["west"]))
+
+        let reopened = ServerIndex<Space>(defaults: defaults, readable: { $0 == east })
+        let outdated = try #require(reopened.replacementIDs(including: [east], matches: stated, keyIsMissing: { _ in true }))
+        #expect(reopened.write([east, replacement], removing: outdated))
+        #expect(ServerIndex<Space>(defaults: defaults, readable: { _ in true }).list == [east, replacement])
+    }
+
     @Test("keeps a copy of damaged data while saving usable records")
     func archivesDamage() throws {
         let suite = UUID().uuidString
