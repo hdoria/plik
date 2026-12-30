@@ -357,8 +357,16 @@ describe.skipIf(!builtServerReady)("the page in each one's language", () => {
     "stays in the language it has when the choice doesn't get to the server",
     async () => {
       const { page } = await device();
+      const english = async (): Promise<void> => {
+        await opened(page, "en");
+      };
       await firstNavigation(page, `${server.url}/#/people`);
       await opened(page, "pt");
+      // It has the texts of both from here on: only the choice can be lost.
+      await pickLanguage(page, "English", english);
+      await pickLanguage(page, "Português", async () => {
+        await opened(page, "pt");
+      });
       let sent = 0;
       await page.route("**/rpc?*", async (route) => {
         const body = route.request().postData() ?? "";
@@ -369,11 +377,7 @@ describe.skipIf(!builtServerReady)("the page in each one's language", () => {
         sent += 1;
         await route.abort("internetdisconnected");
       });
-      await expect(
-        pickLanguage(page, "English", async () => {
-          await opened(page, "en");
-        })
-      ).rejects.toThrow(
+      await expect(pickLanguage(page, "English", english)).rejects.toThrow(
         "it was not the network that cut it: net::ERR_INTERNET_DISCONNECTED"
       );
       expect(sent).toBe(1);
