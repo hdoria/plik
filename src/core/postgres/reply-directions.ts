@@ -2,6 +2,7 @@ import type { Pool, PoolClient } from "pg";
 
 import { refuseAgent } from "../../shared/agents";
 import type { AgentLimits, ReplyStatus } from "../../shared/agents";
+import { cut } from "../../shared/cut";
 import { L } from "../../shared/lang";
 import type { ReplyTurn } from "../ai/service";
 import { stillAsked } from "./agent-access";
@@ -126,8 +127,15 @@ export async function directions(
 }
 
 function recent(input: ReplyTurn[], room: number, count: number): ReplyTurn[] {
+  const last = input.at(-1);
+  if (!last || room <= 0 || count <= 0) {
+    return [];
+  }
+  if (last.text.length > room) {
+    return [{ ...last, text: cut(last.text, room).text }];
+  }
   let first = input.length - 1;
-  let remaining = room - (input[first]?.text.length ?? 0);
+  let remaining = room - last.text.length;
   while (first > 0 && input.length - first < count) {
     const size = input[first - 1]?.text.length ?? 0;
     if (size > remaining) {
@@ -136,7 +144,7 @@ function recent(input: ReplyTurn[], room: number, count: number): ReplyTurn[] {
     remaining -= size;
     first -= 1;
   }
-  return input.slice(Math.max(0, first));
+  return input.slice(first);
 }
 
 export function directedInput(
@@ -147,14 +155,21 @@ export function directedInput(
   if (current.length === 0) {
     return { input: original, steerRule: "" };
   }
+  // Reserve room for directions before fitting the original request and history.
+  const additions = recent(
+    current.map(({ text }): ReplyTurn => ({ role: "user", text })),
+    limits.context,
+    limits.contextMessages
+  );
   const room =
     limits.context -
-    current.reduce((size, direction) => size + direction.text.length, 0);
+    additions.reduce((size, turn) => size + turn.text.length, 0);
   return {
     input: [
-      ...recent(original, room, limits.contextMessages - current.length),
-      ...current.map((d): ReplyTurn => ({ role: "user", text: d.text })),
+      ...recent(original, room, limits.contextMessages - additions.length),
+      ...additions,
     ],
-    steerRule: `\n${L("core.replyDirections.useLatest")}`,
+    steerRule:
+      additions.length === 0 ? "" : `\n${L("core.replyDirections.useLatest")}`,
   };
 }
