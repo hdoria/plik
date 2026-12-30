@@ -158,8 +158,9 @@ interface Asked {
 }
 // What the page asked to be saved, in the order it came.
 let asked: [string, Asked][] = [];
-// What happens to a save whose answer never comes: it gets there or not.
-let lost: "done" | "never" | undefined;
+// What happens to a save whose answer never comes: it gets there or not, or it
+// does and the page gives up waiting ("unsaid").
+let lost: "done" | "never" | "unsaid" | undefined;
 // How it says what a save made: at once, once `say` is called, never, or not at
 // all, as one from before that question.
 let says: "later" | "never" | "not yet" | "now" = "now";
@@ -315,8 +316,11 @@ const call = async (method: string, params: Asked = {}): Promise<unknown> => {
     asked.push([method, params]);
   }
   if (lost !== undefined && method.startsWith("save")) {
-    if (lost === "done") {
+    if (lost !== "never") {
       answer(method, params);
+    }
+    if (lost === "unsaid") {
+      throw new Error("No confirmation");
     }
     return await new Promise(noop);
   }
@@ -900,6 +904,16 @@ describe("a skill being written as the page starts over", () => {
     expect(form()).toBeNull();
     await hear("pagehide");
     expect(tab.has(KEY)).toBeFalsy();
+
+    role = "admin";
+    await reload();
+    await openSkill("List what is late.");
+    role = "member";
+    await settle(() => {
+      const people = [person(you, role), person("oak", "owner")];
+      hears({ former: [], people, type: "people" });
+    });
+    expect(form()).toBeNull();
   });
 
   it("leaves the page as it was when the tab has no room, or something else in it", async () => {
@@ -1145,6 +1159,24 @@ describe("a routine being written as the page starts over", () => {
       "Say what is wet.",
     ]);
     expect(last()).toStrictEqual({ id: routines[4]?.id, on: true });
+  });
+
+  it("is a change to the last one made when more than one save went unsaid", async () => {
+    await writeRoutine();
+    lost = "unsaid";
+    await createRoutine();
+    expect(formText()).toContain("No confirmation");
+    await type("textarea", "Say what is wet.");
+    await createRoutine();
+    await type("textarea", "Say what is wet, and where.");
+    await reload();
+    await click(L("ui.routines.save"));
+    expect(form()).toBeNull();
+    expect(routines.map((r) => r.prompt)).toStrictEqual([
+      SEEDS.prompt,
+      "Say what is dry.",
+      "Say what is wet, and where.",
+    ]);
   });
 
   it("asks to be told of its runs when only that was left of a save", async () => {
