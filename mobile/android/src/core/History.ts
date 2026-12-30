@@ -1,5 +1,5 @@
 import { MessageIndex } from './MessageIndex'
-import type { Conversation, Message, Snapshot } from './Models'
+import { type Conversation, type JSON, Message, type Snapshot, at, num, obj } from './Models'
 
 /** A page of older messages on its way. `asked` is when it was asked for: what happened since is newer than it. */
 export interface OlderPage {
@@ -8,6 +8,55 @@ export interface OlderPage {
   readonly asked: number
   /** Back to this message, for a page already here that is read again. */
   readonly through?: string
+}
+
+/** Older servers omit some fields. A paged response must have the same message fields the web client requires. */
+function validRow(row: JSON): boolean {
+  const o = obj(row)
+  const author = obj(at(o, 'author'))
+  const kind = at(author, 'kind')
+  return typeof at(o, 'text') === 'string' && Number.isSafeInteger(at(o, 'at')) &&
+    (kind === 'system' || ((kind === 'person' || kind === 'agent' || kind === 'routine') && typeof at(author, 'id') === 'string'))
+}
+
+/** One logical page or thread can take several answers. Nothing is joined or advances the boundary until all arrive. */
+export async function readHistory(
+  page: OlderPage | { conversationId: string; asked: number; rootId: string },
+  paged: boolean,
+  current: () => boolean,
+  ask: (cursor: Record<string, JSON>) => Promise<JSON>,
+): Promise<{ messages: Message[]; since: number | null }> {
+  const thread = 'rootId' in page
+  const messages: Message[] = []
+  const seen = new Set<string>()
+  let cursor = ''
+  // Even at one message per part, allow the root and 100,000 replies. A server that never stops cannot keep us here.
+  while (seen.size < 100_001) {
+    if (!current()) throw new Error('Stale history')
+    const raw = await ask(paged ? { cursor } : {})
+    if (!current()) throw new Error('Stale history')
+    // A legacy thread is a whole answer. It cannot finish a paginated read.
+    const legacy = thread && !cursor && Array.isArray(raw)
+    const part = obj(raw)
+    const rows = legacy ? raw : at(part, 'messages')
+    const next = at(part, 'next')
+    const since = num(at(part, 'since')) ?? null
+    if (!Array.isArray(rows) || (cursor && !rows.length)) throw new Error('Invalid history')
+    const far = at(part, 'far')
+    if (far !== undefined && (far !== true || thread || cursor || rows.length || since !== page.before)) throw new Error('Invalid history')
+    if (!thread && (paged || at(part, 'since') !== undefined) && !Number.isSafeInteger(since)) throw new Error('Invalid boundary')
+    for (const row of rows) {
+      if (paged && !validRow(row)) throw new Error('Invalid message')
+      const message = Message.decode(row)
+      if (!message.id || message.conversationId !== page.conversationId) throw new Error('Invalid message')
+      messages.push(message)
+    }
+    if (next === undefined) return { messages, since }
+    if (!paged || !rows.length || typeof next !== 'string' || !next || next.length > 1000 || seen.has(next)) throw new Error('Invalid continuation')
+    seen.add(next)
+    cursor = next
+  }
+  throw new Error('Too many history pages')
 }
 
 /**

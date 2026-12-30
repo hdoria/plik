@@ -91,7 +91,10 @@ beforeEach(async () => {
     if (method === 'agentsWithComputer') return computing
     if (method === 'agentComputers') return computers
     // No thread here is on the phone: a reply asks for it before it goes.
-    if (method === 'threadMessages') return ['c', 'd'].map((conversationId) => ({ id: (params as { rootId: string }).rootId, conversationId, author: { kind: 'person', id: 'me' }, text: 'first', at: 1 }))
+    if (method === 'threadMessages') {
+      const { rootId } = params as { rootId: string }
+      return [{ id: rootId, conversationId: rootId === 'root-c' ? 'c' : 'd', author: { kind: 'person', id: 'me' }, text: 'first', at: 1 }]
+    }
     if (method === 'sendMessage') {
       sent.push(params as Json)
       return answer()
@@ -116,11 +119,11 @@ describe('a message with files', () => {
   test('carries the leave as it was given, in a thread too, and is gone from the queue', async () => {
     store.enqueue('d', null, 'read', media, leave)
     await settled()
-    store.enqueue('c', 'root', '@lia read', media, { any: true, to: ['lia'] })
+    store.enqueue('c', 'root-c', '@lia read', media, { any: true, to: ['lia'] })
     await settled()
     expect(sent).toEqual([
       { conversationId: 'd', text: 'read', files, clientId: expect.any(String), shareFiles: true, shareFilesWith: ['lia'] },
-      { conversationId: 'c', threadId: 'root', text: '@lia read', files, clientId: expect.any(String), shareFiles: true, shareFilesWith: ['lia'], shareAnyFile: true },
+      { conversationId: 'c', threadId: 'root-c', text: '@lia read', files, clientId: expect.any(String), shareFiles: true, shareFilesWith: ['lia'], shareAnyFile: true },
     ])
     expect(store.offline.pending).toEqual([])
   })
@@ -363,6 +366,21 @@ describe.each([
     expect(sent).toHaveLength(4)
     expect(store.offline.pending).toMatchObject([{ text: 'ok', state: 'failed', doubt: true }])
     expect(store.problem).toBe('Envio sem confirmação. Confira a conversa antes de repetir.')
+  })
+
+  test('looks for a send on the last part before checking its receipt', async () => {
+    postgres = { ...postgres, historyPages: true }
+    await store.reload()
+    whole = () => ({ messages: [written('read')] })
+    pages = (): Json => reads().length === 1
+      ? { messages: [written('other', { id: 'm8' })], since: 0, next: 'm8' }
+      : { messages: [written('read')], since: 0 }
+    onceLost()
+    store.enqueue('d', null, 'read', media)
+    await settled()
+    const page = { conversationId: 'd', before: Number.MAX_SAFE_INTEGER }
+    expect(reads()).toEqual([{ ...page, cursor: '' }, { ...page, cursor: 'm8' }])
+    expect([store.offline.pending, store.problem, sent.length]).toEqual([[], null, 2])
   })
 
   test('is never sent twice by itself to a server that keeps no id', async () => {
