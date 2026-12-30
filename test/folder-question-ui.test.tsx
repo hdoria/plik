@@ -449,16 +449,22 @@ describe("when another item is picked while the page still reads", () => {
     expect(question()?.querySelector("input")?.value).toBe("Invoices");
   });
 
-  it("says nothing of it on another page", async () => {
+  it.each([
+    {
+      now: {
+        ...treeOf([FINANCE, INVOICES]),
+        can: { f1: "view", f2: "view" },
+      } satisfies DocsTree,
+      what: "the person can only read the folder",
+    },
+    { now: treeOf([FINANCE]), what: "the folder is gone" },
+  ])("says nothing on another page once $what", async ({ now }) => {
     const answer = await pickWaiting("Rename folder");
     await act(async () => {
       store.navigate({ kind: "documents" });
     });
     await act(async () => {
-      answer.resolve({
-        ...treeOf([FINANCE, INVOICES]),
-        can: { f1: "view", f2: "view" },
-      });
+      answer.resolve(now);
     });
     expect(told()).toStrictEqual([]);
   });

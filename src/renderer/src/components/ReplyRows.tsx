@@ -30,14 +30,14 @@ const STEPS: Record<Exclude<ReplyStep["kind"], "service">, [string, string]> = {
   wiki: ["ui.replyRows.wiki", "ui.postgresAgents.stepWiki"],
 };
 
-function doing(reply: AgentReplyView): [string, string] {
+function doing(reply: AgentReplyView, place: "row" | "card"): [string, string] {
   const { picked, status, step } = reply;
   // Whose answer it is isn't known yet.
   if (picked === "choosing") {
     return ["ui.replyRows.choosing", "ui.channelAnswers.choosing"];
   }
-  // It may have nothing to add: nobody asked it.
-  if (picked !== undefined) {
+  // The short row says why it may have nothing to add. The card shows its progress.
+  if (place === "row" && picked !== undefined) {
     return ["ui.replyRows.considering", "ui.channelAnswers.considering"];
   }
   if (status === "pending") {
@@ -107,7 +107,7 @@ function ReplyRow({
   const waited = useVisibleClock(true) - reply.createdAt;
   const name = agent?.name ?? L("ui.postgresAgents.theAgent");
   const service = reply.step?.kind === "service" ? reply.step.name : "";
-  const [short, sentence] = doing(reply);
+  const [short, sentence] = doing(reply, "row");
   return (
     <article aria-busy={writing(reply)} className="msg msg--agent">
       <div className="msg__gutter">
@@ -172,7 +172,7 @@ function current(reply: AgentReplyView): string {
       ? L("ui.executions.interrupted")
       : L("ui.work.didNotFinish");
   }
-  return L(doing(reply)[0], {
+  return L(doing(reply, "card")[0], {
     service: reply.step?.kind === "service" ? reply.step.name : "",
   });
 }
