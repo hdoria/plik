@@ -144,6 +144,13 @@ const seatOf = (one: Participant): Omit<Seat, "unheard"> => {
   };
 };
 
+// When LiveKit began to get their screen, by its own clock, in microseconds: the
+// same for everyone in the call, whenever they came in. None before it says.
+const beganOf = (one: Participant): number => {
+  const screen = one.getTrackPublication(Track.Source.ScreenShare);
+  return Number(screen?.trackInfo?.version?.unixMicro ?? 0);
+};
+
 const doingOf = ({ attributes }: Participant): AgentDoing => {
   const { state } = attributes;
   // It heard its turn, and is about to think of an answer.
@@ -200,7 +207,8 @@ export async function openMedia(
   // Whoever has the microphone on, while this page has a line to hear them by.
   const speaks = (one: RemoteParticipant): boolean =>
     line === "on" && one.isMicrophoneEnabled;
-  // Of the others, in the order they started.
+  // Of the others, in the order they started, or that this page saw them where
+  // LiveKit doesn't say: to whoever comes in, the screens come in any order.
   let sharing: string[] = [];
   // It ended, and the page was told: what comes after, as a device that only
   // then opened, would tell it again, and draw anew the button to come back.
@@ -235,10 +243,16 @@ export async function openMedia(
     const share = [...seats].flatMap(([id, { screen }]) =>
       screen === undefined || `u:${id}` === me.identity ? [] : [id]
     );
+    const began = new Map(
+      [...room.remoteParticipants.values()].map((one) => [
+        one.identity.slice(2),
+        beganOf(one),
+      ])
+    );
     sharing = [
       ...sharing.filter((id) => share.includes(id)),
       ...share.filter((id) => !sharing.includes(id)),
-    ];
+    ].toSorted((one, two) => (began.get(one) ?? 0) - (began.get(two) ?? 0));
     const agents = new Map(
       [...room.remoteParticipants.values()]
         .filter(({ identity }) => identity.startsWith("a:"))

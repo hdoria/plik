@@ -793,17 +793,19 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
   setTimeout(saySlow, Math.max(0, ${BOOT_SLOW_MS} - performance.now()))
   ${ACCESS_SHIM}
   ${RELOAD_SHIM}
-  access.unread = true
   let client = null
   // The conversation open on this page, told to the server once the line is up (and on each change),
   // so what arrives there is read already, as on the desktop. Out of sight (another tab, a locked phone)
   // it isn't being read: what arrives stays unread, and the person's devices are told.
   let looking = null
+  // In the desktop app, only the window the person is in is in sight: behind another, or minimized, the page still
+  // counts as visible. The app says it (below), and one from before doesn't.
+  let front = true
   let word = 0
   const tellViewing = () => {
     if (!client) return
     word += 1
-    fetch('./viewing?c=' + encodeURIComponent(client), { method: 'POST', keepalive: true, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ conversationId: looking, hidden: document.visibilityState === 'hidden', word }) }).catch(() => {})
+    fetch('./viewing?c=' + encodeURIComponent(client), { method: 'POST', keepalive: true, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ conversationId: looking, hidden: document.visibilityState === 'hidden' || !front, word }) }).catch(() => {})
   }
   document.addEventListener('visibilitychange', () => looking && tellViewing())
   // Starting fresh is how this page reconnects, once the server answers (reloader). What's typed in
@@ -1044,7 +1046,18 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
     else if (to && to.conversationId) toConversation(to.conversationId, to.threadId || undefined)
   }
   if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', (e) => openPush(e.data && e.data.openPush))
-  if (desktop) desktop.onOpen((n) => (n.conversationId ? toConversation(n.conversationId, n.threadId) : (n.page === 'skills' || n.page === 'connectors') && toPage(n.page)))
+  if (desktop) desktop.onOpen((n) => (n.page === 'skills' || n.page === 'connectors' ? toPage(n.page) : openPush(n)))
+  if (desktop && desktop.onFront) {
+    // Until the app answers, nothing here counts as read.
+    front = false
+    const hear = (now) => {
+      if (now === front) return
+      front = now
+      if (looking) tellViewing()
+    }
+    desktop.onFront((now) => hear(now === true))
+    desktop.front().then((now) => hear(now === true), () => hear(true))
+  }
   const notifyState = () =>
     desktop ? 'on' : !('Notification' in window) ? 'unsupported' : !window.isSecureContext ? 'insecure' : Notification.permission === 'granted' ? 'on' : Notification.permission === 'denied' ? 'blocked' : 'ask'
   const notify = (n) => {
@@ -1148,7 +1161,6 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
   window.tucano = {
     connect: () => {
       wanted = true
-      access.unread = false
       give()
     },
     isSignedOut: () => access.gone,

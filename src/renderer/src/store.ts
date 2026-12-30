@@ -101,7 +101,7 @@ import type { PeopleChange } from './channel-choice'
 import { FailedError, NoAnswer, Refused } from './rpc-errors'
 import { addMemoryOnce } from './made-once'
 import { onPostgres, serves, setServed } from './served'
-import { refreshPush } from './push'
+import { noticeArrived, refreshPush } from './push'
 import { heardMessage, heardTyping } from './typists'
 import { heardCall, lostConversation, openedCalls } from './call-room'
 import { TYPING } from '../../shared/typing'
@@ -114,6 +114,7 @@ import { hashToNotice, hashToThread, hashToView, viewToHash } from './address'
 import type { InboxFileRoom, InboxLimit, InboxNotice, MiniApp } from '../../shared/types'
 import type { ExecutionPage, ExecutionQuery, ExecutionStep, HookCheck, HookService, Routine as RoutineRow, RoutineCalls, TracesTest, TracesView } from '../../shared/types'
 import { FELT_LOOK } from '../../shared/felt'
+import { closeBesideLater } from './keep-keyboard'
 import type { Arrival } from '../../shared/arrival'
 import type { FirstSetup } from '../../shared/first-setup'
 export * from '../../shared/types'
@@ -1201,6 +1202,10 @@ function apply(e: CoreEvent): void {
   if (e.type === 'tasks') return void (e.for === state.you && (state.tasks || state.view?.kind === 'board') && loadTasks())
   if (e.type === 'typing') {
     heardTyping(e, messagesIn(state, e.conversationId))
+    return
+  }
+  if (e.type === 'notice') {
+    void noticeArrived(e, state.view?.kind === 'conversation' ? state.view.id : undefined).catch(() => null)
     return
   }
   if (e.type === 'message') {
@@ -2724,7 +2729,7 @@ export const archiveThread = async (rootId: string, archived: boolean): Promise<
     }
   }
   if (!archived || !current()) { return }
-  if (state.panel?.kind === 'thread' && state.panel.id === rootId) { openPanel(null) }
+  if (state.panel?.kind === 'thread' && state.panel.id === rootId) { closeBesideLater(() => { openPanel(null) }) }
   toast(L('ui.store.threadArchived'), { label: L('ui.store.undo'), run: () => { if (current()) { void archiveThread(rootId, false) } } })
 }
 export const cancelRequest = (id: string): Promise<void> => fire(L('ui.delegationActions.couldNotCancel'), 'cancelRequest', { id })
