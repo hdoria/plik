@@ -13,7 +13,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { PostgresPeople } from "../src/core/postgres/people";
 import { builtServer, builtServerReady } from "./helpers/built-server";
 import type { BuiltServer } from "./helpers/built-server";
-import { firstNavigation } from "./helpers/first-navigation";
+import { firstNavigation, joinByInvite } from "./helpers/first-navigation";
 import { withoutFirstSetup } from "./helpers/first-setup";
 import { pageErrors } from "./helpers/page-errors";
 import { openPage } from "./helpers/postgres-page";
@@ -277,9 +277,11 @@ describe.skipIf(!ready)("coming back to a conversation on a server", () => {
       const invite = await people.createInvite(owner, { role: "member" });
       const hers = await newContext();
       const door = await newPage(hers);
-      await firstNavigation(door, `${server.url}/?invite=${invite.code}`);
-      await door.locator("#name").fill("Bia Lima");
-      await door.locator('form[action="./join"] button').click();
+      await joinByInvite(
+        door,
+        `${server.url}/?invite=${invite.code}`,
+        "Bia Lima"
+      );
       await door.locator(FIELD).waitFor();
       const [bia] = await hers.cookies();
       await hers.close();

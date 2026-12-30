@@ -22,7 +22,7 @@ import { Store } from "../src/runner/store.ts";
 import { builtServer, builtServerReady } from "./helpers/built-server";
 import type { BuiltServer } from "./helpers/built-server";
 import { FakeDesk } from "./helpers/fake-desk";
-import { firstNavigation } from "./helpers/first-navigation";
+import { firstNavigation, joinByInvite } from "./helpers/first-navigation";
 import { withoutFirstSetup } from "./helpers/first-setup";
 import { makeAgent } from "./helpers/make-agent";
 import { errorsByCase } from "./helpers/page-errors";
@@ -247,9 +247,7 @@ describe.skipIf(!ready)("an agent's desktop, in the browser", () => {
     ): Promise<Page> => {
       const invite = await people.createInvite(owner, { role });
       const page = await newPage();
-      await firstNavigation(page, `${server.url}/?invite=${invite.code}`);
-      await page.locator("#name").fill(name);
-      await page.locator('form[action="./join"] button').click();
+      await joinByInvite(page, `${server.url}/?invite=${invite.code}`, name);
       await page.locator(FIELD).waitFor();
       return page;
     };

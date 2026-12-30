@@ -23,7 +23,11 @@ import type { Browser, Locator, Page } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { PostgresPeople } from "../src/core/postgres/people";
-import { firstNavigation, reloadToPrepare } from "./helpers/first-navigation";
+import {
+  firstNavigation,
+  joinByInvite,
+  reloadToPrepare,
+} from "./helpers/first-navigation";
 import { keptFirstSetup } from "./helpers/first-setup";
 import { pageErrors } from "./helpers/page-errors";
 import { pastTheEdge } from "./helpers/past-the-edge";
@@ -262,12 +266,7 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
     }
     const invite = await people.createInvite(owner, { role: "member" });
     const page = await open(PHONE);
-    await firstNavigation(page, `${url()}/?invite=${invite.code}`);
-    await page.locator("#name").fill(name);
-    await Promise.all([
-      page.waitForURL(`${url()}/`),
-      page.locator('form[action="./join"] button').click(),
-    ]);
+    await joinByInvite(page, `${url()}/?invite=${invite.code}`, name);
     await page.locator(FIELD).waitFor();
     return page;
   };
