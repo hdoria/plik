@@ -453,6 +453,11 @@ main[tabindex="-1"]:focus {
     flex-wrap: wrap;
     padding-left: 40px;
   }
+  /* A Mac's window, zoomed in until the page is this narrow: its own buttons come
+     before the menu's (styles.css), in focus too. */
+  :root[data-os="mac"] .main > .call-stage > .call-stage__bar {
+    padding-left: calc(var(--buttons-w) + 32px);
+  }
   /* The menu's button is over the call, not over the header below it. */
   .main > .call-stage ~ .split .topbar {
     padding-left: 12px;

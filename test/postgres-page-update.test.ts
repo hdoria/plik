@@ -93,6 +93,8 @@ const nobody = (): void => {
   throw new Error("Nobody is at the address");
 };
 let take: (asked: unknown) => void = nobody;
+// Whether the network loses the next opening that the page asks for.
+let losesOpening = false;
 
 const listen = async (
   answer: (at: string, res: ServerResponse) => void
@@ -256,6 +258,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
       );
       await stop();
       port = 0;
+      losesOpening = false;
       loads = 0;
       cut.clear();
     });
@@ -291,7 +294,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
           );
         })
       );
-      let losesOpening = opening;
+      losesOpening = opening;
       await page.exposeFunction("askServer", (asked: string) => {
         if (losesOpening) {
           losesOpening = false;
@@ -372,6 +375,63 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
       await says(page, "page new, opening new");
       expect(wholeLoads()).toBe(2);
       expect(openings).toBe(1);
+    });
+
+    // The app goes back into the call that it finds in the tab when the page was
+    // loaded by a reload, and to it these loads are reloads too: the bridge's
+    // for a new version, and its other one for an opening that was lost.
+    describe("in a tab that was in a call", () => {
+      const CALL = "tucano.inCall";
+
+      const openInCall = async (): Promise<Page> => {
+        await serve("old");
+        const page = await open();
+        await says(page, "page old, opening old");
+        await page.evaluate((key) => {
+          sessionStorage.setItem(key, "c1");
+        }, CALL);
+        return page;
+      };
+      const callIn = async (page: Page): Promise<string | null> =>
+        await page.evaluate((key) => sessionStorage.getItem(key), CALL);
+
+      it("leaves the call behind when Back brings the page of the version before", async () => {
+        const page = await openInCall();
+        await comesBack(page, "new");
+        await says(page, "page new, opening new");
+        expect(wholeLoads()).toBe(2);
+        await expect(callIn(page)).resolves.toBeNull();
+      });
+
+      it("leaves the call behind when Back brings the page and its opening is lost", async () => {
+        const page = await openInCall();
+        losesOpening = true;
+        await comesBack(page, "old");
+        await expect.poll(wholeLoads, SOON).toBe(2);
+        await says(page, "page old, opening old");
+        await expect(callIn(page)).resolves.toBeNull();
+      });
+
+      it("brings the call to whoever reloaded the page, with its opening lost on the way", async () => {
+        const page = await openInCall();
+        losesOpening = true;
+        await page.reload({ waitUntil: "commit" });
+        await expect.poll(wholeLoads, SOON).toBe(3);
+        await says(page, "page old, opening old");
+        await expect(callIn(page)).resolves.toBe("c1");
+      });
+
+      it("brings the call to whoever reloaded the page, behind a proxy that keeps the older one", async () => {
+        const page = await openInCall();
+        await stop();
+        await serve("new", { gives: "old" });
+        await page.reload({ waitUntil: "commit" });
+        await says(page, "page old, opening new");
+        // The first one, theirs, and the two by the page itself, with one more
+        // if its line came back before they reloaded it.
+        expect(wholeLoads()).toBeGreaterThanOrEqual(4);
+        await expect(callIn(page)).resolves.toBe("c1");
+      });
     });
 
     it("stays as it came when the browser brings it back and the server only started again", async () => {
