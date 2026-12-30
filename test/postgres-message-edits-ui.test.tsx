@@ -961,6 +961,268 @@ describe("changing", () => {
     }
   );
 
+  const pendingVersion = { n: 2, of: 2 };
+
+  it.each([false, true])(
+    "saves after reopening while a confirmation is outstanding versioned %s",
+    async (history) => {
+      const details = history ? { version: pendingVersion, editedAt: 24 } : {};
+      await show([{ ...mine, ...details }]);
+      const first = latch();
+      edit.mockImplementationOnce(async () => {
+        await first.opened;
+        return 25;
+      });
+      await click(editButton());
+      await type("Thursday");
+      await press("Enter");
+      await press("Escape");
+      await click(editButton());
+      expect(openedWith()).toBe("Thursday");
+      await type("Friday");
+      await changed({ ...details, editedAt: 25, text: "Thursday" });
+      await act(async () => {
+        first.open();
+        await first.opened;
+      });
+      await press("Enter");
+      expect(edit).toHaveBeenLastCalledWith({
+        messageId: mine.id,
+        text: "Friday",
+        answerAgain: false,
+        expectedAt: 25,
+      });
+    }
+  );
+
+  it("keeps another tab from lending its revision to a queued correction", async () => {
+    await show([{ ...mine, editedAt: 24, version: pendingVersion }]);
+    const first = latch();
+    edit.mockImplementationOnce(async () => {
+      await first.opened;
+      return 25;
+    });
+    await click(editButton());
+    await type("Thursday");
+    await press("Enter");
+    await press("Escape");
+    await click(editButton());
+    await type("Friday");
+    await press("Enter");
+    await changed({
+      editedAt: 26,
+      text: "other tab",
+      version: { n: 1, of: 2 },
+    });
+    await act(async () => {
+      first.open();
+      await first.opened;
+    });
+    expect(edit).toHaveBeenLastCalledWith({
+      messageId: mine.id,
+      text: "Friday",
+      answerAgain: false,
+      expectedAt: 25,
+    });
+  });
+
+  it("ignores a deletion refusal after revoked access", async () => {
+    await show([mine]);
+    const first = latch();
+    erase.mockImplementationOnce(async () => {
+      await first.opened;
+      throw new Error("Gone");
+    });
+    await click(deleteButton());
+    await click(confirm());
+    expect(erase).toHaveBeenCalledOnce();
+    await news({ type: "conversation_removed", id: room.id });
+    const before = store.getState().toasts.at(-1)?.id;
+    await act(async () => {
+      first.open();
+      await first.opened;
+    });
+    expect(store.getState().toasts.at(-1)?.id).toBe(before);
+  });
+
+  it("does not issue a second correction after lost confirmation without review", async () => {
+    await show([mine]);
+    const first = latch();
+    edit.mockImplementationOnce(async () => {
+      await first.opened;
+      throw new NoAnswer();
+    });
+    inThread.mockResolvedValueOnce([
+      { ...mine, editedAt: 25, text: "Thursday" },
+    ]);
+    await click(editButton());
+    await type("Thursday");
+    await press("Enter");
+    await press("Escape");
+    await click(editButton());
+    await type("Friday");
+    await press("Enter");
+    await act(async () => {
+      first.open();
+      await first.opened;
+    });
+    expect(inThread).toHaveBeenCalledOnce();
+    await press("Enter");
+    expect(edit).toHaveBeenCalledOnce();
+    expect(field()?.value).toBe("Friday");
+    await click(within(row(mine.id), L("ui.ownMessage.editSelected")));
+    await press("Enter");
+    expect(edit).toHaveBeenLastCalledWith({
+      messageId: mine.id,
+      text: "Friday",
+      answerAgain: false,
+      expectedAt: 25,
+    });
+  });
+
+  it("advances a third correction opened over 25, submitted after the second acknowledgement", async () => {
+    await show([{ ...mine, editedAt: 24, version: pendingVersion }]);
+    const first = latch();
+    const second = latch();
+    edit
+      .mockImplementationOnce(async () => {
+        await first.opened;
+        return 25;
+      })
+      .mockImplementationOnce(async () => {
+        await second.opened;
+        return 26;
+      });
+    await click(editButton());
+    await type("Thursday");
+    await press("Enter");
+    await press("Escape");
+    await click(editButton());
+    await type("Friday");
+    await press("Enter");
+    await press("Escape");
+    await act(async () => {
+      first.open();
+      await first.opened;
+    });
+    await changed({ editedAt: 25, text: "Thursday", version: pendingVersion });
+    await click(editButton());
+    expect(openedWith()).toBe("Friday");
+    await type("Saturday");
+    await changed({ editedAt: 26, text: "Friday", version: pendingVersion });
+    await act(async () => {
+      second.open();
+      await second.opened;
+    });
+    await press("Enter");
+    expect(edit).toHaveBeenLastCalledWith({
+      messageId: mine.id,
+      text: "Saturday",
+      answerAgain: false,
+      expectedAt: 26,
+    });
+  });
+
+  it("does not discard the original text after reopening, acknowledgement and no event yet", async () => {
+    await show([mine]);
+    const first = latch();
+    edit.mockImplementationOnce(async () => {
+      await first.opened;
+      return 25;
+    });
+    await click(editButton());
+    await type("Thursday");
+    await press("Enter");
+    await press("Escape");
+    await click(editButton());
+    expect(openedWith()).toBe("Thursday");
+    await type(mine.text);
+    await act(async () => {
+      first.open();
+      await first.opened;
+    });
+    await press("Enter");
+    expect(edit).toHaveBeenCalledTimes(2);
+  });
+
+  it("offers review for a lost answer while editing the pending text in a reopened editor", async () => {
+    await show([mine]);
+    const first = latch();
+    edit.mockImplementationOnce(async () => {
+      await first.opened;
+      throw new NoAnswer();
+    });
+    inThread.mockResolvedValueOnce([
+      { ...mine, editedAt: 25, text: "Thursday" },
+    ]);
+    await click(editButton());
+    await type("Thursday");
+    await press("Enter");
+    await press("Escape");
+    await click(editButton());
+    expect(openedWith()).toBe("Thursday");
+    await type("Friday");
+    await act(async () => {
+      first.open();
+      await first.opened;
+    });
+    expect(inThread).toHaveBeenCalledOnce();
+    expect(field()?.value).toBe("Friday");
+    await press("Enter");
+    expect(edit).toHaveBeenCalledOnce();
+    expect(row(mine.id)?.querySelector("blockquote")?.textContent).toBe(
+      "Thursday"
+    );
+  });
+
+  it.each([false, true])(
+    "tracks asking again across a reopened editor when the answer is lost=%s",
+    async (lost) => {
+      await show([mine]);
+      const held = latch();
+      edit.mockImplementationOnce(async () => {
+        await held.opened;
+        if (lost) {
+          throw new NoAnswer();
+        }
+        return 25;
+      });
+      if (lost) {
+        inThread.mockResolvedValueOnce([
+          { ...mine, text: "Thursday", editedAt: 25, version: { n: 2, of: 2 } },
+        ]);
+      }
+      await click(editButton());
+      await type("Thursday");
+      await click(within(row(mine.id), L("ui.ownMessage.again")));
+      await press("Escape");
+      await click(editButton());
+      expect(openedWith()).toBe("Thursday");
+      await type("Friday");
+      await press("Enter");
+      expect(edit).toHaveBeenCalledOnce();
+      await act(async () => {
+        held.open();
+        await held.opened;
+      });
+      expect(field()?.value).toBe("Friday");
+      if (lost) {
+        await press("Enter");
+      }
+      expect(edit).toHaveBeenCalledOnce();
+      if (lost) {
+        await click(within(row(mine.id), L("ui.ownMessage.editSelected")));
+      }
+      await press("Enter");
+      expect(edit).toHaveBeenLastCalledWith({
+        messageId: mine.id,
+        text: "Friday",
+        expectedAt: 25,
+        answerAgain: false,
+      });
+    }
+  );
+
   it("confirms a lost version change from the thread without a second send", async () => {
     await show([mine]);
     await click(editButton());
