@@ -1,7 +1,7 @@
 // What an agent asks to send to a connected service, read from the keyboard on its card, in a real browser
 // (test/fixtures/sent-text.tsx). Chromium puts a box that scrolls on Tab's way by itself, which not every browser does:
-// here it doesn't, so Tab stops only where the page says. Playwright's Chromium when this machine has it, otherwise the
-// Chrome installed; with neither, skipped, and test/postgres-tool-approvals-ui.test.tsx has the rule.
+// besides where Tab stops, this reads whether the page asked for it. Playwright's Chromium when this machine has it,
+// otherwise the Chrome installed; with neither, skipped, and test/postgres-tool-approvals-ui.test.tsx has the rule.
 import { existsSync } from "node:fs";
 
 import { chromium } from "playwright";
@@ -22,12 +22,9 @@ declare global {
 
 const FIXTURE = "test/fixtures/sent-text.tsx";
 const launch = async (): Promise<Browser | undefined> => {
-  const args = ["--disable-blink-features=KeyboardFocusableScrollers"];
   try {
     return await chromium.launch(
-      existsSync(chromium.executablePath())
-        ? { args }
-        : { args, channel: "chrome" }
+      existsSync(chromium.executablePath()) ? {} : { channel: "chrome" }
     );
   } catch {
     return undefined;
@@ -125,6 +122,10 @@ const visit = async (
 const boxOf = (page: Page): Locator =>
   page.getByRole("region", { exact: true, name: SENT });
 
+// Whether the page itself puts the box on Tab's way.
+const asked = async (page: Page): Promise<boolean> =>
+  (await boxOf(page).last().getAttribute("tabindex")) === "0";
+
 // Everywhere Tab stops from one button to the other, by name.
 const stops = async (page: Page): Promise<string[]> => {
   await page.getByRole("button", { name: "Before" }).focus();
@@ -175,6 +176,7 @@ describe.skipIf(!browser)("what goes to a service, from the keyboard", () => {
   it("is on Tab's way when it is longer than its box, and the arrows go through it", async () => {
     await visit(async (page) => {
       await show(page, asks("long", lines(40)));
+      await expect(asked(page)).resolves.toBeTruthy();
       await expect(stops(page)).resolves.toStrictEqual([SENT, APPROVE, REFUSE]);
 
       const box = boxOf(page);
@@ -197,6 +199,7 @@ describe.skipIf(!browser)("what goes to a service, from the keyboard", () => {
   it("is off Tab's way when all of it shows", async () => {
     await visit(async (page) => {
       await show(page, asks("short", lines(8)));
+      await expect(asked(page)).resolves.toBeFalsy();
       await expect(stops(page)).resolves.toStrictEqual([APPROVE, REFUSE]);
     });
   });
@@ -204,6 +207,7 @@ describe.skipIf(!browser)("what goes to a service, from the keyboard", () => {
   it("comes to Tab's way once it gives its room to another card", async () => {
     await visit(async (page) => {
       await show(page, asks("short", lines(8), 2));
+      await expect(asked(page)).resolves.toBeFalsy();
       await expect(stops(page)).resolves.toStrictEqual([APPROVE, REFUSE]);
       await show(
         page,
@@ -211,6 +215,7 @@ describe.skipIf(!browser)("what goes to a service, from the keyboard", () => {
         asks("other", lines(8))
       );
       // The other one first, whole, and the one that ran under it.
+      await expect(asked(page)).resolves.toBeTruthy();
       await expect(stops(page)).resolves.toStrictEqual([
         APPROVE,
         REFUSE,
