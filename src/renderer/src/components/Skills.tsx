@@ -51,6 +51,10 @@ function Skills({ admin, at }: { admin: boolean; at: string | undefined }): Reac
   }))
   const [place, setPlace] = useState<Place>(at === undefined ? { kind: 'list' } : { kind: 'skill', id: at })
   const [draft, setDraft] = useFormDraft('skill')
+  // It is kept outside this page, so the `key` above isn't enough.
+  if (!admin && draft) {
+    setDraft(null)
+  }
   const [adding, setAdding] = useState(false)
   const [showArchived, setShowArchived] = useState(false)
   const [stats, setStats] = useState<SkillReport[]>([])

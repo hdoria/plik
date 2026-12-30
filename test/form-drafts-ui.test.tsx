@@ -644,6 +644,38 @@ describe("a skill being written as the page starts over", () => {
     expect(skills).toHaveLength(2);
   });
 
+  it.each([{ body: "Someone else's" }, { state: "archived" }] as const)(
+    "doesn't come back over what someone else did to what its save made: %o",
+    async (to) => {
+      await writeSkill();
+      lost = "done";
+      await createSkill();
+      await reload(() => {
+        skillChanges(skills[1]!.id, to);
+      });
+      expect(form()).toBeNull();
+      expect(skills[1]).toMatchObject(to);
+    }
+  );
+
+  it("doesn't take what its save made out of the archive with what was typed since", async () => {
+    await writeSkill();
+    lost = "done";
+    await createSkill();
+    await type("textarea", "List only the doubts.");
+    await reload(() => {
+      skillChanges(skills[1]!.id, { state: "archived" });
+    });
+    expect(fields()[2]).toBe("List only the doubts.");
+    await saveOpenSkill();
+    expect(formText()).toContain("This page changed");
+    expect(skills).toHaveLength(2);
+    expect(skills[1]).toMatchObject({
+      body: "List the decisions.",
+      state: "archived",
+    });
+  });
+
   it("comes back when the save never got there, and goes with the same id", async () => {
     await writeSkill();
     lost = "never";
@@ -757,9 +789,12 @@ describe("a skill being written as the page starts over", () => {
     ]);
   });
 
-  it("waits for the page to have what its save made", async () => {
+  it("waits for the page to have the last of what its saves made", async () => {
     says = "later";
     await writeSkill();
+    lost = "unsaid";
+    await createSkill();
+    await type(".grid2 .field:nth-child(1) input", "Our notes");
     lost = "never";
     await createSkill();
     const { clientId, skill } = last()!;
@@ -772,11 +807,12 @@ describe("a skill being written as the page starts over", () => {
     await settle(() => {
       hears({ type: "skills_changed" });
     });
-    expect(formText()).toContain("Edit Meeting notes");
+    expect(formText()).toContain("Edit Our notes");
     await saveOpenSkill();
     expect(form()).toBeNull();
     expect(skills.map((k) => k.body)).toStrictEqual([
       WEEKLY.body,
+      "List the decisions.",
       "List only the doubts.",
     ]);
   });
@@ -800,6 +836,45 @@ describe("a skill being written as the page starts over", () => {
     await go("routines");
     await go("skills");
     expect(form()).toBeNull();
+  });
+
+  it("comes back after another window that a second reload caught open", async () => {
+    says = "later";
+    await writeSkill();
+    lost = "never";
+    await createSkill();
+    await reload();
+    await openSkill("List what is late.");
+    await reload();
+    await settle(say);
+    await reload();
+    expect(fields()[2]).toBe("List what is late.");
+    await saveOpenSkill();
+    expect(form()).toBeNull();
+    // Nothing typed in this one, which leaves nothing to come back.
+    await click(L("ui.skills.newSkill"));
+    await reload();
+    expect(form()).toBeNull();
+    await settle(say);
+    expect(fields()).toStrictEqual(NEW_SKILL);
+  });
+
+  it("comes back after another one that has nothing left to save", async () => {
+    says = "later";
+    await writeSkill();
+    await type(".grid2 .field:nth-child(1) input", "Our notes");
+    lost = "never";
+    await createSkill();
+    await reload();
+    await writeSkill();
+    lost = "done";
+    await createSkill();
+    await reload();
+    await click(L("ui.skills.newSkill"));
+    await settle(say);
+    expect(fields()).toStrictEqual(["", "", ""]);
+    await click(L("ui.skills.skillForm.cancel"));
+    expect(fields()).toStrictEqual(["Our notes", ...NEW_SKILL.slice(1)]);
   });
 
   it("isn't shown to who came, or once signed out, before what its save made is known", async () => {
@@ -909,10 +984,16 @@ describe("a skill being written as the page starts over", () => {
     await reload();
     await openSkill("List what is late.");
     role = "member";
-    await settle(() => {
+    const hearsPeople = (): void => {
       const people = [person(you, role), person("oak", "owner")];
       hears({ former: [], people, type: "people" });
-    });
+    };
+    await settle(hearsPeople);
+    expect(form()).toBeNull();
+    await hear("tucano:reloading");
+    expect(tab.has(KEY)).toBeFalsy();
+    role = "admin";
+    await settle(hearsPeople);
     expect(form()).toBeNull();
   });
 
@@ -930,10 +1011,13 @@ describe("a skill being written as the page starts over", () => {
       "null",
       JSON.stringify({ account }),
       JSON.stringify({ account, routine: 3, skill: { input: "text" } }),
+      JSON.stringify({ account, routine: [3], skill: [{ input: "text" }] }),
       JSON.stringify({
         account,
-        routine: { input: { ...SEEDS, prompt: "Changed", schedule: {} } },
-        skill: { input: { body: "Text", description: "When", name: "A name" } },
+        routine: [{ input: { ...SEEDS, prompt: "Changed", schedule: {} } }],
+        skill: [
+          { input: { body: "Text", description: "When", name: "A name" } },
+        ],
       }),
     ]) {
       // oxlint-disable-next-line no-await-in-loop -- one page after another
@@ -1208,6 +1292,51 @@ describe("a routine being written as the page starts over", () => {
       "watchRoutine",
     ]);
     expect(last()).toStrictEqual({ id: routines[2]?.id, on: true });
+  });
+
+  it("asks for nothing while someone else has the page", async () => {
+    says = "later";
+    await writeRoutine();
+    await click(L("ui.routines.channels"));
+    await click(L("ui.routines.letMeKnow"));
+    lost = "done";
+    await createRoutine();
+    await reload();
+    asked = [];
+    you = "ivy";
+    await act(store.start);
+    await settle(say);
+    expect(asked).toStrictEqual([]);
+    you = "fern";
+    await act(store.start);
+    await settle();
+    expect(form()).toBeNull();
+    expect(asked).toStrictEqual([
+      ["watchRoutine", { id: routines[1]?.id, on: true }],
+    ]);
+  });
+
+  it("doesn't come back over what someone else did to what its save made", async () => {
+    await writeRoutine();
+    lost = "done";
+    await createRoutine();
+    await reload(() => {
+      routineChanges(routines[1]!.id, { prompt: "Someone else's" });
+    });
+    expect(form()).toBeNull();
+    expect(routines[1]?.prompt).toBe("Someone else's");
+  });
+
+  it("is another one for the team, after one of their own was made", async () => {
+    await writeRoutine();
+    lost = "done";
+    await createRoutine();
+    await click(L("ui.routines.channels"));
+    await reload();
+    expect(formText()).toContain(L("ui.routines.createRoutine"));
+    await createRoutine();
+    expect(form()).toBeNull();
+    expect(routines.map((r) => r.scope)).toStrictEqual(["me", "me", "channel"]);
   });
 
   it("says that someone else changed it meanwhile", async () => {

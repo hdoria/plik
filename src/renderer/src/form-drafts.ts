@@ -69,8 +69,10 @@ interface Late {
   open?: () => void;
 }
 interface Held extends FormDrafts {
-  late: Map<keyof FormDrafts, Late>;
+  late: Record<keyof FormDrafts, Late[]>;
 }
+// What the saves of a new one made: the words of each, and the id.
+type Made = ReadonlyMap<string, string>;
 
 const KEY = TAB_TEXTS.formDrafts;
 
@@ -152,13 +154,19 @@ export const dmWithAgent = (
 
 // What is left to save of a draft that says `now`, with what the server `has`
 // where it would be saved: nothing, once the server has it all, or when nothing
-// was typed or sent since the window opened.
+// was typed or sent since the window opened. Nor when a save of these words made
+// one, whatever was changed in it since.
 const leftOf = <T extends Draft<unknown>>(
   draft: T,
   now: string,
-  has: string | undefined
+  has: string | undefined,
+  made: Made
 ): T | null => {
-  if (has === now || (draft.sent.size === 0 && now === draft.was)) {
+  if (
+    has === now ||
+    made.has(now) ||
+    (draft.sent.size === 0 && now === draft.was)
+  ) {
     return null;
   }
   const isTheirs =
@@ -170,37 +178,36 @@ const leftOf = <T extends Draft<unknown>>(
 // that its own saves made (`made`), as what was typed since is a change to it.
 const placeOf = <T extends { id: string }>(
   { id }: { id?: string },
-  made: readonly string[],
+  made: Made,
   all: readonly T[]
 ): T | undefined =>
-  (id === undefined ? made : [id])
+  (id === undefined ? [...made.values()] : [id])
     .map((one) => all.find((there) => there.id === one))
     .findLast((there) => there !== undefined);
 
-// One that was archived, or that is gone, keeps the revision they read, and the
-// server refuses the save, as in an open window. Whoever can't write skills any
-// more has none.
-function settledSkill(draft: SkillDraft, made: string[]): SkillDraft | null {
+// One that was archived, or that is gone, keeps the revision they read, if any,
+// and the server refuses the save, as in an open window. Whoever can't write
+// skills any more has none.
+function settledSkill(draft: SkillDraft, made: Made): SkillDraft | null {
+  const { skills } = getState();
   if (!reportAdmin(getState())) {
     return null;
   }
-  const { input } = draft;
-  const active = getState().skills.filter((k) => k.state === "active");
-  const there = placeOf(input, made, active);
-  const left = leftOf(draft, wordsOfSkill(input), there && wordsOfSkill(there));
+  const { expectedAt = 0, input } = draft;
+  const there = placeOf(input, made, skills);
+  const active = there?.state === "active" ? there : undefined;
+  const has = active && wordsOfSkill(active);
+  const left = leftOf(draft, wordsOfSkill(input), has, made);
   return left && there
     ? {
         ...left,
-        expectedAt: there.updatedAt,
+        expectedAt: active?.updatedAt ?? expectedAt,
         input: { ...input, id: there.id },
       }
     : left;
 }
 
-function settledRoutine(
-  draft: RoutineDraft,
-  made: string[]
-): RoutineDraft | null {
+function settledRoutine(draft: RoutineDraft, made: Made): RoutineDraft | null {
   const { conversations, routines, you } = getState();
   const { input } = draft;
   const source = input.id ?? input.copiedFrom;
@@ -208,7 +215,13 @@ function settledRoutine(
   if (source !== undefined && !routines.some((r) => r.id === source)) {
     return null;
   }
-  const there = placeOf(input, made, routines);
+  // One of a person's own never becomes the team's, nor the other way: asked
+  // for so, it is another one.
+  const there = placeOf(
+    input,
+    made,
+    routines.filter(({ scope = "me" }) => scope === (input.scope ?? "me"))
+  );
   // To be told of the runs of a new one goes in a request of its own, after the
   // answer that got lost.
   if (
@@ -223,12 +236,10 @@ function settledRoutine(
     input.conversationId === ""
       ? (dmWithAgent(conversations, input.agentId, you)?.id ?? "")
       : input.conversationId;
-  const typed = wordsOfRoutine(input);
-  const left = leftOf(
-    draft,
-    typed === draft.was ? typed : wordsOfRoutine({ ...input, conversationId }),
-    there && wordsOfRoutine(there)
+  const now = wordsOfRoutine(
+    draft.sent.size === 0 ? input : { ...input, conversationId }
   );
+  const left = leftOf(draft, now, there && wordsOfRoutine(there), made);
   if (left === null || there === undefined) {
     return left;
   }
@@ -254,6 +265,7 @@ const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 const isTexts = (v: unknown): v is string[] =>
   Array.isArray(v) && v.every((one) => typeof one === "string");
+const listOf = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 const isNumbers = (v: unknown): v is number[] =>
   Array.isArray(v) && v.every((one) => typeof one === "number");
 
@@ -263,10 +275,8 @@ const readRest = (
   v: Record<string, unknown>
 ): Omit<Draft<unknown>, "input"> => {
   const sent: Sent = new Map();
-  const pairs: unknown[] = Array.isArray(v.sent) ? v.sent : [];
-  for (const pair of pairs) {
-    const both: unknown[] = Array.isArray(pair) ? pair : [];
-    const [words, clientId] = both;
+  for (const pair of listOf(v.sent)) {
+    const [words, clientId] = listOf(pair);
     if (typeof words === "string") {
       sent.set(words, typeof clientId === "string" ? clientId : undefined);
     }
@@ -388,7 +398,11 @@ const writtenRoutine = (draft: RoutineDraft) => {
 const accountOf = (you: string): string =>
   JSON.stringify([sessionScope(), you]);
 
-const noDrafts = (): Held => ({ late: new Map(), routine: null, skill: null });
+const noDrafts = (): Held => ({
+  late: { routine: [], skill: [] },
+  routine: null,
+  skill: null,
+});
 // By account: another one in this window starts with none of these.
 const drafts = new Map<string, Held>();
 const heldBy = (you: string): Held => {
@@ -403,33 +417,38 @@ const pages = new Set<() => void>();
 
 // With no answer in this long, what a save made isn't known.
 const ANSWER_MS = 10_000;
-// The ids of what the saves of a new one made, by the receipt that each left
-// (made-once.ts). None when the server doesn't say, as one from before this
+// What the saves of a new one made, by the receipt that each left
+// (made-once.ts). Nothing when the server doesn't say, as one from before this
 // question: then it comes back as a new one.
 const madeBy = async (
   method: "routineMade" | "skillMade",
   { sent }: Draft<unknown>
-): Promise<string[]> => {
-  const asked = [...sent.values()].filter((clientId) => clientId !== undefined);
-  const answers = await Promise.allSettled(
-    asked.map(
-      async (clientId) => await callWithTimeout(ANSWER_MS, method, { clientId })
-    )
+): Promise<Made> => {
+  const answers = await Promise.all(
+    [...sent].map(async ([words, clientId]): Promise<[string, string][]> => {
+      if (clientId === undefined) {
+        return [];
+      }
+      try {
+        const id = await callWithTimeout(ANSWER_MS, method, { clientId });
+        return id === null ? [] : [[words, id]];
+      } catch {
+        return [];
+      }
+    })
   );
-  return answers.flatMap((answer) =>
-    answer.status === "fulfilled" && answer.value !== null ? [answer.value] : []
-  );
+  return new Map(answers.flat());
 };
 
 // The page's list may come a moment after what the server says, and an edit is
-// only of one that is there.
+// only of one that is there: the last one made.
 const untilListed = async (
   form: keyof FormDrafts,
-  made: string[]
+  made: Made
 ): Promise<void> => {
+  const last = [...made.values()].at(-1);
   const isListed = (): boolean =>
-    made.length === 0 ||
-    getState()[`${form}s`].some(({ id }) => made.includes(id));
+    last === undefined || getState()[`${form}s`].some(({ id }) => id === last);
   if (isListed()) {
     return;
   }
@@ -453,15 +472,21 @@ const untilListed = async (
 // Not while another account has the page.
 function openLate(form: keyof FormDrafts, you: string): void {
   const held = heldBy(you);
-  const open = held.late.get(form)?.open;
-  if (getState().you !== you || held[form] !== null || open === undefined) {
+  const next = held.late[form].find(({ open }) => open !== undefined);
+  if (
+    getState().you !== you ||
+    held[form] !== null ||
+    next?.open === undefined
+  ) {
     return;
   }
-  held.late.delete(form);
-  open();
+  held.late[form] = held.late[form].filter((late) => late !== next);
+  next.open();
   for (const tell of pages) {
     tell();
   }
+  // Another one that waits, when this had nothing left to save.
+  openLate(form, you);
 }
 
 // What the last reload kept, once the page knows who it is, and with it what the
@@ -483,14 +508,14 @@ function restore(): void {
     const comeBack = (
       form: keyof FormDrafts,
       draft: Draft<{ id?: string }>,
-      open: (made: string[]) => void
+      late: Late,
+      open: (made: Made) => void
     ): void => {
       if (draft.input.id !== undefined || draft.sent.size === 0) {
-        open([]);
+        open(new Map());
         return;
       }
-      const late: Late = { kept: kept[form] };
-      held.late.set(form, late);
+      held.late[form].push(late);
       void (async () => {
         const made = await madeBy(`${form}Made`, draft);
         await untilListed(form, made);
@@ -500,17 +525,21 @@ function restore(): void {
         openLate(form, you);
       })();
     };
-    const skill = readSkill(kept.skill);
-    if (skill) {
-      comeBack("skill", skill, (made) => {
-        held.skill = settledSkill(skill, made);
-      });
+    for (const one of listOf(kept.skill)) {
+      const skill = readSkill(one);
+      if (skill) {
+        comeBack("skill", skill, { kept: one }, (made) => {
+          held.skill = settledSkill(skill, made);
+        });
+      }
     }
-    const routine = readRoutine(kept.routine);
-    if (routine) {
-      comeBack("routine", routine, (made) => {
-        held.routine = settledRoutine(routine, made);
-      });
+    for (const one of listOf(kept.routine)) {
+      const routine = readRoutine(one);
+      if (routine) {
+        comeBack("routine", routine, { kept: one }, (made) => {
+          held.routine = settledRoutine(routine, made);
+        });
+      }
     }
   } catch {
     // Nothing kept, or storage is off: no window opens.
@@ -568,12 +597,19 @@ export function stashFormDrafts(): void {
     return;
   }
   const { late, routine, skill } = mine();
+  // The one in the window first, and those that still wait for theirs.
   const kept = {
-    routine: routine ? writtenRoutine(routine) : late.get("routine")?.kept,
-    skill: skill ? written(skill) : late.get("skill")?.kept,
+    routine: [
+      ...(routine ? [writtenRoutine(routine)] : []),
+      ...late.routine.map((one) => one.kept),
+    ],
+    skill: [
+      ...(skill ? [written(skill)] : []),
+      ...late.skill.map((one) => one.kept),
+    ],
   };
   try {
-    if (kept.routine === undefined && kept.skill === undefined) {
+    if (kept.routine.length + kept.skill.length === 0) {
       sessionStorage.removeItem(KEY);
     } else {
       sessionStorage.setItem(
