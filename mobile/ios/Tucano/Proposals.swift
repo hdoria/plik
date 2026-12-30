@@ -228,7 +228,7 @@ struct ProposalView: View {
                     Button("Ver tudo") { opened = words.map(Opened.init) }.buttonStyle(.quiet).accessibilityLabel(named(String(localized: "Ver tudo"), shown))
                 }
             }
-            .sheet(item: $opened) { whole in
+            .sheet(item: $opened, onDismiss: { standing.uncovered(at: ProcessInfo.processInfo.systemUptime) }) { whole in
                 NavigationStack {
                     ScrollView { ProposalView(reply: reply, wholeOf: whole.id, among: "", staysToTell: staysToTell) { opened = nil }.padding(20) }
                         .background(Theme.bg)

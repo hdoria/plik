@@ -2,9 +2,14 @@ import SwiftUI
 import TucanoCore
 
 extension View {
-    /// Tells `standing` what this is in a list with, so a tap meant for the one that was in its place decides nothing.
-    func stands(_ standing: Binding<Standing>, among: String) -> some View {
-        onChange(of: among, initial: true) { standing.wrappedValue.seen(among, at: ProcessInfo.processInfo.systemUptime) }
+    /// Tells `standing` what this is in a list with, so a tap meant for the one that was in its place decides nothing. Nor
+    /// does one meant for the screen that was over this one: that may go by itself, and this was there all along, unseen.
+    func stands(_ standing: Binding<Standing>, among: String) -> some View { modifier(Stands(standing: standing, among: among)) }
+
+    /// A screen of a tab: as it comes up, and once it is gone, what is under the finger is another one. The screens say so,
+    /// and not the cards: one also appears when a list scrolls to it, and nothing was over it then.
+    func countsAsScreen(_ changes: Binding<Int>) -> some View {
+        onAppear { changes.wrappedValue += 1 }.onDisappear { changes.wrappedValue += 1 }
     }
 
     /// Tells `place` where this ends, for a card over the field: it goes up and down with all that is under it, as the line
@@ -13,6 +18,26 @@ extension View {
     func ends(_ place: Binding<Standing>) -> some View {
         onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY.rounded() } action: { place.wrappedValue.seen("\($0)", at: ProcessInfo.processInfo.systemUptime) }
     }
+}
+
+private struct Stands: ViewModifier {
+    @Binding var standing: Standing
+    let among: String
+    @Environment(\.tabShown) private var tabShown // the tabs behind this one stay on screen, unseen (Root.swift)
+    @Environment(\.screenChanges) private var screenChanges
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: among, initial: true) { standing.seen(among, at: ProcessInfo.processInfo.systemUptime) }
+            .onChange(of: tabShown) { standing.uncovered(at: ProcessInfo.processInfo.systemUptime) }
+            .onChange(of: screenChanges) { standing.uncovered(at: ProcessInfo.processInfo.systemUptime) }
+    }
+}
+
+extension EnvironmentValues {
+    /// How many times what is under the finger may have become another screen: in this tab (Root.swift), and with what
+    /// covers all the app (Home.swift).
+    @Entry var screenChanges = 0
 }
 
 extension Standing {

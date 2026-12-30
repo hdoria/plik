@@ -75,14 +75,11 @@ private struct AgentInTest: View {
 struct AgentInTestOnPage: View {
     let agent: Agent
     @Environment(Store.self) private var store
-    @Environment(\.tabShown) private var tabShown // the tabs behind this one stay on screen, unseen (Root.swift)
     @State private var standing = Standing()
-    @State private var shows = 0 // each time it is back from under another screen is one more
 
     var body: some View {
         AgentInTest(agent: agent) { standing.takes(store) }
-            .stands($standing, among: "\(shows) \(tabShown) \(store.releases(agent))")
-            .onAppear { shows += 1 }
+            .stands($standing, among: "\(store.releases(agent))")
     }
 }
 
