@@ -122,15 +122,17 @@ struct WikiWaitingTests {
         #expect(all.map(\.id) == ["b", "c", "a"] && all.map(\.state) == ["conflict", "conflict", "pending"])
     }
 
-    @Test("is for who administers to decide, by the list it is in, and for nobody else", arguments: [
-        ("pending", "pending", [WikiDecision.apply, .refuse]),
+    static let decided: [(String, String, [WikiDecision])] = [
+        ("pending", "pending", [.apply, .refuse]),
         ("conflict", "pending", [.refuse]),
         ("conflict", "conflict", [.redo]),
         ("applied", "applied", [.undo]),
         ("applied", "pending", []),
         ("refused", "pending", []),
         ("undone", "pending", []),
-    ])
+    ]
+
+    @Test("is for who administers to decide, by the list it is in, and for nobody else", arguments: decided)
     func decisions(state: String, list: String, may: [WikiDecision]) throws {
         let change = try Self.change("w1", state)
         #expect(change.decisions(admin: true, in: list) == may)

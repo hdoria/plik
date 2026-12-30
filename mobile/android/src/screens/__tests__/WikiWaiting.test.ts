@@ -17,7 +17,11 @@ vi.mock('react-native', () => ({
   ...names('ActivityIndicator', 'Modal', 'Pressable', 'RefreshControl', 'ScrollView', 'Text', 'View'),
   Animated: { View: 'Animated.View', Value: class {} },
   PanResponder: { create: () => ({ panHandlers: { drags: true } }) },
+  Platform: { OS: 'android' },
 }))
+vi.mock('expo-clipboard', () => ({}))
+vi.mock('expo-haptics', () => ({}))
+vi.mock('expo-web-browser', () => ({}))
 vi.mock('expo-document-picker', () => ({}))
 vi.mock('expo-file-system', () => ({}))
 vi.mock('../../app/Nav', async (original) => ({ ...(await original<object>()), useNav: () => phone.nav, useTabShown: () => true }))
@@ -345,8 +349,10 @@ describe('who doesn’t administer', () => {
   }
   /** The list of one of the tabs. */
   const tab = async (state: string): Promise<Piece[]> => {
-    const before = await shown(h(WikiChangesScreen))
-    ;(before.find((p) => p.type === 'YouSegmented')!.props as { onSelect?: (state: string) => void }).onSelect!(state)
+    const first = await shown(h(WikiChangesScreen))
+    if (state === 'pending') return first
+    const tabs = first.find((p) => p.type === 'YouSegmented')!.props as { onSelect?: (state: string) => void }
+    tabs.onSelect!(state)
     return shown(h(WikiChangesScreen))
   }
   const rows = (all: Piece[]): Row[] => all.filter((p) => p.type === 'YouSwipeRow').map((p) => p.props as Row)
@@ -369,6 +375,21 @@ describe('who doesn’t administer', () => {
     const line = all.find((p) => p.type === 'Pressable')!
     line.props.onPress!()
     expect(opened).toHaveBeenLastCalledWith(Route.WikiChange(pages[0].slice(-1)))
+  })
+
+  // The app keeps who this is, and forgets the people: whoever administered no longer seems to.
+  test('and lost the access with it open, is told that, and not that they don’t administer', async () => {
+    const GONE = 'O acesso a este servidor não vale mais'
+    for (const isAdmin of [true, false]) {
+      for (const place of [h(WikiChangesScreen), h(WikiChangeScreen, { id: 'a' })]) {
+        clearScreen()
+        Object.assign(phone.store, { isAdmin: true, phase: 'live' })
+        await shown(place)
+        Object.assign(phone.store, { isAdmin, phase: 'signedOut' })
+        const all = await shown(place)
+        expect([texts(all).filter((x) => x === GONE || x === ADMINS), swipes(all).flat(), buttons(all)]).toEqual([[GONE], [], []])
+      }
+    }
   })
 
   test('isn’t told, with none waiting, that they come to be approved', async () => {
@@ -452,12 +473,13 @@ test('the iPhone asks the same of its core', () => {
   expect(review).toContain('if over { WikiChangesScreen(decided: true).lineNotice(at: .bottom) } else { one }')
   expect(review).toContain('asked == "pending" ? try await store.waitingWikiChanges()')
   expect(review).toContain('if waiting, let out {')
-  expect(review).toContain('store.phase == .signedOut ? "O acesso a este servidor não vale mais" : !store.isAdmin ? "Só quem administra decide as mudanças da wiki." : nil')
+  expect(review).toContain('phase == .signedOut ? "O acesso a este servidor não vale mais" : !isAdmin ? "Só quem administra decide as mudanças da wiki." : nil')
+  expect(review.split('private var out: LocalizedStringKey? { store.keptFromDeciding }')).toHaveLength(3)
   expect(review).toContain('if done?.state != (apply ? "applied" : "refused") {')
   expect(review).toContain('if store.phase == .live { error = nil }')
   // Only who administers has what decides a change, and what was on its way when they stopped asks nothing.
-  expect(review).toContain('let may = c.decisions(admin: store.isAdmin, in: state)')
-  expect(review).toContain('foot(c.decisions(admin: store.isAdmin))')
+  expect(review).toContain('let may = c.decisions(admin: out == nil, in: state)')
+  expect(review).toContain('foot(c.decisions(admin: out == nil))')
   expect(review.match(/Button(?:\("(?:Aplicar|Descartar|Desfazer|Refazer)"| \{ Task \{ await decide\().*/gu)?.map((line) => line.trim())).toHaveLength(6)
   for (const [may, button] of [
     ['apply', 'Button("Aplicar", systemImage: "checkmark") { decide { await apply(c) } }'],
@@ -467,11 +489,12 @@ test('the iPhone asks the same of its core', () => {
     ['refuse', '\n                    Button { Task { await decide(false) } }'],
     ['apply', '\n                    Button { Task { await decide(true) } }'],
   ]) expect(review).toContain(`if may.contains(.${may}) {${button.startsWith('\n') ? '' : ' '}${button}`)
-  expect(review).toContain('decide(_ work: @escaping @MainActor () async -> Void) {\n        guard store.isAdmin else { return }')
-  expect(review).toMatch(/func decide\(_ apply: Bool\) async \{\n(?: +\/\/.*\n)? +guard store\.isAdmin else \{ return \}/u)
-  expect(review).toContain(`if !store.isAdmin { Text("${ADMINS}")`)
-  expect(review).toContain(`if may.isEmpty {\n            Text("${ADMINS}")`)
-  expect(review).toContain('if store.isAdmin { Text("Arraste pra direita')
+  expect(review).toContain('decide(_ work: @escaping @MainActor () async -> Void) {\n        guard out == nil else { return }')
+  expect(review).toMatch(/func decide\(_ apply: Bool\) async \{\n(?: +\/\/.*\n)? +guard out == nil else \{ return \}/u)
+  expect(review).toContain('            if let out { Text(out).foregroundStyle(Theme.text2)')
+  expect(review).toContain('        if let out {\n            Text(out).font(.callout)')
+  expect(review).toContain('if out == nil { Text("Arraste pra direita')
+  expect(review).toMatch(/description: out == nil\n +\? Text\("Quando[^"]+ pra você aprovar\."\)\n +: Text\("Quando[^"]+ aparece aqui\."\)/u)
   expect(swift('WikiScreens')).toContain('store.isAdmin ? "\\(count) mudanças esperando sua aprovação" : "\\(count) mudanças esperando aprovação"')
   // Both read again when the wiki changes and when the line is back.
   expect(review.split('.task(id: "\\(store.wikiRevision)\\(store.phase == .live)")')).toHaveLength(3)

@@ -2,6 +2,13 @@ import SwiftUI
 import TucanoCore
 import UIKit
 
+extension Store {
+    /// Why this person decides none of the wiki's changes now. nil: they do.
+    fileprivate var keptFromDeciding: LocalizedStringKey? {
+        phase == .signedOut ? "O acesso a este servidor não vale mais" : !isAdmin ? "Só quem administra decide as mudanças da wiki." : nil
+    }
+}
+
 /// What the curator wants to put in the wiki, waiting for a yes: swipe right to apply, left to discard. Who doesn't
 /// administer reads it.
 struct WikiChangesScreen: View {
@@ -16,7 +23,7 @@ struct WikiChangesScreen: View {
     var body: some View {
         List {
             if decided { Text("Essa mudança já foi decidida.").foregroundStyle(Theme.text2).listRowBackground(Color.clear) }
-            if !store.isAdmin { Text("Só quem administra decide as mudanças da wiki.").foregroundStyle(Theme.text2).listRowBackground(Color.clear) }
+            if let out { Text(out).foregroundStyle(Theme.text2).listRowBackground(Color.clear) }
             Picker("", selection: $state) {
                 Text("Esperando").tag("pending"); Text("Aplicadas").tag("applied"); Text("Em conflito").tag("conflict")
             }
@@ -45,11 +52,13 @@ struct WikiChangesScreen: View {
         .animation(.spring(duration: 0.3), value: changes)
     }
 
+    private var out: LocalizedStringKey? { store.keptFromDeciding }
+
     @ViewBuilder private func waiting(_ changes: [WikiChange]) -> some View {
         if changes.isEmpty {
             ContentUnavailableView(
                 "Nada esperando", systemImage: "checkmark.seal",
-                description: store.isAdmin
+                description: out == nil
                     ? Text("Quando o curador quiser guardar algo novo na wiki, aparece aqui pra você aprovar.")
                     : Text("Quando o curador quiser guardar algo novo na wiki, aparece aqui.")
             ).listRowBackground(Color.clear)
@@ -57,14 +66,14 @@ struct WikiChangesScreen: View {
             Section {
                 ForEach(changes) { line($0) }
             } footer: {
-                if store.isAdmin { Text("Arraste pra direita pra aplicar, pra esquerda pra descartar. Toque pra ver o que muda.") }
+                if out == nil { Text("Arraste pra direita pra aplicar, pra esquerda pra descartar. Toque pra ver o que muda.") }
             }
         }
     }
 
     /// The change's line. Without a swipe, it neither moves nor offers one to VoiceOver.
     private func line(_ c: WikiChange) -> some View {
-        let may = c.decisions(admin: store.isAdmin, in: state)
+        let may = c.decisions(admin: out == nil, in: state)
         return NavigationLink(value: Route.wikiChange(c.id)) { WikiChangeRow(change: c) }
             .listRowBackground(Theme.panel)
             .swipeActions(edge: .leading) {
@@ -81,7 +90,7 @@ struct WikiChangesScreen: View {
 
     /// A swipe that was on its way when this person stopped being an administrator asks nothing of the server.
     private func decide(_ work: @escaping @MainActor () async -> Void) {
-        guard store.isAdmin else { return }
+        guard out == nil else { return }
         Task { await work() }
     }
 
@@ -175,9 +184,7 @@ struct WikiChangeScreen: View {
     }
 
     /// It was brought to who decides it: not to who no longer does.
-    private var out: LocalizedStringKey? {
-        store.phase == .signedOut ? "O acesso a este servidor não vale mais" : !store.isAdmin ? "Só quem administra decide as mudanças da wiki." : nil
-    }
+    private var out: LocalizedStringKey? { store.keptFromDeciding }
 
     private var one: some View {
         ScrollView {
@@ -208,7 +215,7 @@ struct WikiChangeScreen: View {
         .lineNotice(at: .bottom)
         .safeAreaInset(edge: .bottom) {
             if let c = WikiChange.stillWaiting(change) {
-                foot(c.decisions(admin: store.isAdmin))
+                foot(c.decisions(admin: out == nil))
                     .padding(.horizontal, 20).padding(.vertical, 12)
                     .background(.bar)
             }
@@ -224,8 +231,8 @@ struct WikiChangeScreen: View {
     }
 
     @ViewBuilder private func foot(_ may: [WikiDecision]) -> some View {
-        if may.isEmpty {
-            Text("Só quem administra decide as mudanças da wiki.").font(.callout).foregroundStyle(Theme.text2).frame(maxWidth: .infinity, alignment: .leading)
+        if let out {
+            Text(out).font(.callout).foregroundStyle(Theme.text2).frame(maxWidth: .infinity, alignment: .leading)
         } else {
             HStack(spacing: 12) {
                 if may.contains(.refuse) {
@@ -290,7 +297,7 @@ struct WikiChangeScreen: View {
 
     private func decide(_ apply: Bool) async {
         // A tap that was on its way when this person stopped being an administrator: the buttons are gone, and say why.
-        guard store.isAdmin else { return }
+        guard out == nil else { return }
         guard standing.takes(store) else { return }
         busy = true
         error = nil

@@ -47,9 +47,9 @@ The phone apps show the same in **Needs you**, on Today and in its whole list: o
 
 ## Who only reads them
 
-On the phone apps, **Changes** in the wiki shows its three lists to everyone, and each proposal opens whole. Only the owner and the administrators have **Apply**, **Discard**, **Undo** and **Redo**, on the list and on the proposal. For everyone else, both say that only admins decide the wiki's changes, a line of the list can't be swiped, and the wiki says how many wait for approval, not for their approval. Someone who stops being an administrator with one of these screens open loses the actions at once, and a tap that was on its way asks nothing of the server.
+On the phone apps, **Changes** in the wiki shows its three lists to everyone, and each proposal opens whole. Only the owner and the administrators can swipe a line to **Apply**, **Discard**, **Undo** or **Redo** it, and only they have **Apply** and **Discard** on a proposal that waits. For everyone else, the list and that proposal say that only admins decide the wiki's changes, and the wiki says how many wait for approval, not for their approval. Someone who stops being an administrator with one of these screens open, or whose access ends, loses the actions at once and reads why, and a tap that was on its way asks nothing of the server.
 
-The page differs: it lists them only for who decides, and tells the others that an administrator does. The phones keep the list for everyone because the server lets every present person read a proposal, and the team is told so when the reading of conversations is turned on. Without the list, whoever isn't an administrator would lose something they already read there.
+The page differs: it lists them only for who decides, and tells the others that an administrator does. The phones keep the list for everyone because the server lets every present person read a proposal, and whoever turns on the reading of a channel is told so. Without the list, whoever isn't an administrator would lose something they already read there.
 
 ## Verification
 

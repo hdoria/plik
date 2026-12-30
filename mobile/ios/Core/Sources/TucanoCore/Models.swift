@@ -405,9 +405,10 @@ public struct SkillVersion: Decodable, Identifiable, Hashable, Sendable {
     }
 }
 
-/// One change the wiki's curator (or the person) wants to make: pages to write, sections to add, passages to swap.
+/// What a person may do with a change of the wiki.
 public enum WikiDecision: Sendable { case apply, refuse, undo, redo }
 
+/// One change the wiki's curator (or the person) wants to make: pages to write, sections to add, passages to swap.
 public struct WikiChange: Decodable, Identifiable, Hashable, Sendable {
     public let id: String
     public var at: Double
