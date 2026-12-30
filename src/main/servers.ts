@@ -160,7 +160,9 @@ export class Servers {
   private readonly asked = new Set<string>()
   // The question about a camera that is open now.
   private cameraAsked: { access: string; answer: Promise<boolean> } | undefined
-  private screenAsked = false
+  // How far a page's request for the screen is: a question is in front of the person, the choice or the notice that
+  // it failed, or what they picked is about to be shown, with nothing for them to answer.
+  private screen: 'asking' | 'starting' | undefined
   private readonly share = new ScreenShare()
   private readonly refusals = new Refusals()
   private readonly cameraOff = new CameraOff()
@@ -690,7 +692,10 @@ export class Servers {
     // About this access: paired again meanwhile, the yes isn't the new one's. And one question at a time: a server
     // can change its own access, and would have another each time.
     const access = `${id} ${saved.token}`
-    if (this.asking() ? this.cameraAsked?.access !== access : this.refusals.holds(id) || isCovered(window)) {
+    if (this.screen === 'asking') {
+      return false
+    }
+    if (this.cameraAsked ? this.cameraAsked.access !== access : this.refusals.holds(id) || isCovered(window)) {
       return false
     }
     this.cameraAsked ??= { access, answer: askForCamera(window, serverName(saved.origin)).finally(() => { this.cameraAsked = undefined }) }
@@ -711,7 +716,7 @@ export class Servers {
     if (window === null || !this.seen(id) || this.refusals.holds(id) || this.asking() || isCovered(window)) {
       return undefined
     }
-    this.screenAsked = true
+    this.screen = 'asking'
     try {
       const picked = await chooseScreen(window, serverName(origin))
       if (picked === undefined) {
@@ -720,22 +725,27 @@ export class Servers {
       if (picked === undefined || !this.seen(id)) {
         return undefined
       }
+      this.screen = 'starting'
       try {
         return await this.share.start(picked, serverName(origin), window)
       } catch {
+        // The camera may have been asked for meanwhile: they answer that before they are told of this.
+        await Promise.allSettled([this.cameraAsked?.answer])
+        this.screen = 'asking'
         if (!window.isDestroyed()) {
           await sayNotShared(window)
         }
         return undefined
       }
     } finally {
-      this.screenAsked = false
+      this.screen = undefined
     }
   }
 
-  // Whether the person has a question about the camera or the screen in front of them: no other comes over it.
+  // Whether the person has a question about the camera or the screen in front of them, or may be told any moment now
+  // that the screen couldn't be shown: no other comes over it.
   private asking(): boolean {
-    return this.cameraAsked !== undefined || this.screenAsked
+    return this.cameraAsked !== undefined || this.screen !== undefined
   }
 
   // The server whose page this is: its main frame, on its own address. Anything else, none.
