@@ -7,29 +7,40 @@ import { call as rpc } from '../rpc'
 import { Refused } from '../rpc-errors'
 import { serves } from '../served'
 import { toast, useStore, type Agent } from '../store'
+import { NoAnswerCame, WhatCame } from './agent-answer'
 import { confirmDialog } from './Dialogs'
 import { Modal } from './Modal'
 import { Card } from './Pages'
 import { Qr } from './People'
 import { AddNumber, ChatPicker } from './WhatsAppAdd'
 import { CloudCard } from './WhatsAppCloud'
-import { AccessCard, BanRisk, DraftText, InboundCard, LimitsCard, StatusTag, TeamSession, WaIcon, errText, phoneText, useWhatsApp } from './WhatsAppParts'
+import { AccessCard, BanRisk, DraftText, InboundCard, LimitsCard, StatusTag, TeamSession, WaIcon, errText, inBox, phoneText, underReason, useWhatsApp } from './WhatsAppParts'
 import { AgentAvatar, Icon } from './ui'
 
 // People and roles mounts this only while the server confirms the reader is an admin.
 // A possible loss of access anywhere (even in the picker) discards the entire panel. Retry only reads.
 export function TeamWhatsApp(): ReactNode {
   const [failed, setFailed] = useState('')
-  if (!failed) return <VerifiedNumbers fail={setFailed} />
+  const [waits, setWaits] = useState(false)
+  const retry = (): void => {
+    setFailed('')
+    setWaits(true)
+  }
+  const title = L('ui.whatsApp.whatsappNumbers')
   return (
-    <Card title={L('ui.whatsApp.whatsappNumbers')}>
-      <p className="note note--error" role="alert">{failed}</p>
-      <button className="btn" onClick={() => setFailed('')}>{L('ui.whatsApp.tryAgain')}</button>
-    </Card>
+    <WhatCame lost={failed ? 1 : 0} name={title} waits={waits}>
+      {failed ? (
+        <Card title={title}>
+          <NoAnswerCame buttonClassName="btn" lost={1} onRetry={retry} render={underReason} text={failed} tryAgain={L('ui.whatsApp.tryAgain')} />
+        </Card>
+      ) : (
+        <VerifiedNumbers fail={setFailed} setWaits={setWaits} />
+      )}
+    </WhatCame>
   )
 }
 
-function VerifiedNumbers({ fail }: { fail: (message: string) => void }): ReactNode {
+function VerifiedNumbers({ fail, setWaits }: { fail: (message: string) => void; setWaits: (waits: boolean) => void }): ReactNode {
   const live = useRef(true)
   useLayoutEffect(() => {
     live.current = true
@@ -44,6 +55,7 @@ function VerifiedNumbers({ fail }: { fail: (message: string) => void }): ReactNo
         throw new Refused(L('shared.whatsapp.changed'), 'changed')
       const result = await rpc(method, ...params)
       if (!live.current) throw new Error()
+      if (method === 'whatsappState') setWaits(false)
       return result
     } catch (error) {
       // The code says which refusal it is. Its words are in the server's language, so the reader gets this page's.
@@ -54,7 +66,7 @@ function VerifiedNumbers({ fail }: { fail: (message: string) => void }): ReactNo
       live.current = false
       throw new Error(L('ui.peopleRoles.couldntLoad'))
     }
-  }, [fail])
+  }, [fail, setWaits])
   return <TeamSession.Provider value={call}><WhatsAppPane /></TeamSession.Provider>
 }
 
@@ -93,6 +105,8 @@ export function WhatsAppPane({ onOpen }: { onOpen?: (open: boolean) => void }): 
   const agents = useStore((s) => s.agents)
   const [state, setState] = useState<WhatsAppState | null>(null)
   const [error, setError] = useState('')
+  // How many times it didn't come since it last did.
+  const [lost, setLost] = useState(0)
   const [openKey, setOpenKey] = useState<string | null>(null)
   const [adding, setAdding] = useState(false)
   const seq = useRef(0)
@@ -104,9 +118,11 @@ export function WhatsAppPane({ onOpen }: { onOpen?: (open: boolean) => void }): 
       const next = await call('whatsappState')
       if (mine !== seq.current) return
       setState(readOnly ? { numbers: next.numbers.filter((n) => n.kind === 'qr') } : next)
-      setError('')
+      setLost(0)
     } catch (e) {
-      if (mine === seq.current) setError(errText(e))
+      if (mine !== seq.current) return
+      setError(errText(e))
+      setLost((n) => n + 1)
     }
   }, [call, readOnly])
   useEffect(() => {
@@ -128,23 +144,27 @@ export function WhatsAppPane({ onOpen }: { onOpen?: (open: boolean) => void }): 
     onOpen?.(isOpen)
     return () => onOpen?.(false)
   }, [isOpen, onOpen])
+  const title = L('ui.whatsApp.whatsappNumbers')
+  const failure = { lost, onRetry: () => void load(), text: error, tryAgain: L('ui.whatsApp.tryAgain') }
+  // Around each of its screens: the answer may put another one in the place of the one that failed.
+  const around = (screen: ReactNode): ReactNode => <WhatCame lost={lost} name={title}>{screen}</WhatCame>
   if (!state)
-    return error ? (
-      <Card title={L('ui.whatsApp.whatsappNumbers')}>
-        <p className="note note--error" role="alert">{error}</p>
-        <button className="btn" onClick={() => void load()}>{L('ui.whatsApp.tryAgain')}</button>
+    return around(lost > 0 ? (
+      <Card title={title}>
+        <NoAnswerCame {...failure} buttonClassName="btn" render={underReason} />
       </Card>
     ) : (
-      <Card title={L('ui.whatsApp.whatsappNumbers')} lead={L('ui.whatsApp.loadingYourNumbers')}>
+      <Card title={title} lead={L('ui.whatsApp.loadingYourNumbers')}>
         <div className="wa-skeleton" aria-hidden />
         <div className="wa-skeleton" aria-hidden />
       </Card>
-    )
+    ))
 
+  const stale = lost > 0 && <NoAnswerCame {...failure} buttonClassName="btn btn--sm" render={inBox} />
   if (open) {
     // A new account on the same slot starts with no draft or contact selection.
     const account = readOnly ? accountKey(open) : openKey
-    return <NumberScreen key={account} n={open} agents={agents} replace={replace} reload={load} loadError={error} onBack={() => setOpenKey(null)} />
+    return around(<NumberScreen key={account} n={open} agents={agents} replace={replace} reload={load} stale={stale} onBack={() => setOpenKey(null)} />)
   }
 
   const add = serves('whatsappAdd') && (
@@ -153,15 +173,10 @@ export function WhatsAppPane({ onOpen }: { onOpen?: (open: boolean) => void }): 
       {L('ui.whatsApp.addANumber')}
     </button>
   )
-  return (
+  return around(
     <>
-      {error && (
-        <div className="note note--error" role="alert">
-          <p>{error}</p>
-          <button className="btn btn--sm" onClick={() => void load()}>{L('ui.whatsApp.tryAgain')}</button>
-        </div>
-      )}
-      <Card title={L('ui.whatsApp.whatsappNumbers')} lead={readOnly ? L('ui.whatsApp.teamNumbersLead') : L('ui.whatsApp.giveYourAgentsANumberEach')} action={state.numbers.length > 0 ? add : undefined}>
+      {stale}
+      <Card title={title} lead={readOnly ? L('ui.whatsApp.teamNumbersLead') : L('ui.whatsApp.giveYourAgentsANumberEach')} action={state.numbers.length > 0 ? add : undefined}>
         {state.numbers.length === 0 ? (
           <div className="empty empty--card wa-empty">
             <span className="wa-mark"><WaIcon size={22} /></span>
@@ -265,12 +280,13 @@ function NumberRow({ n, agents, onOpen, onChanged }: { n: WhatsAppNumber; agents
 
 // ---------- one number ----------
 
-function NumberScreen({ n: snapshot, agents, replace, reload, loadError, onBack }: {
+function NumberScreen({ n: snapshot, agents, replace, reload, stale, onBack }: {
   n: WhatsAppNumber
   agents: Agent[]
   replace: (n: WhatsAppNumber) => void
   reload: () => Promise<void>
-  loadError: string
+  // What says that this may be old.
+  stale: ReactNode
   onBack: () => void
 }): ReactNode {
   const { call, readOnly, target } = useWhatsApp()
@@ -439,12 +455,7 @@ function NumberScreen({ n: snapshot, agents, replace, reload, loadError, onBack 
         <span className="grow" />
         {saved && <span className="tag tag--ok wa-saved" role="status"><Icon name="check" size={11} />{L('ui.whatsApp.saved')}</span>}
       </div>
-      {loadError && (
-        <div className="note note--error" role="alert">
-          <p>{loadError}</p>
-          <button className="btn btn--sm" onClick={() => void reload()}>{L('ui.whatsApp.tryAgain')}</button>
-        </div>
-      )}
+      {stale}
       {error && <p className="note note--error" role="alert">{error}</p>}
       {n.kind !== 'cloud' && <BanRisk />}
 

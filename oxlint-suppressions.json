@@ -17888,7 +17888,7 @@
       "count": 1
     },
     "react/button-has-type": {
-      "count": 90
+      "count": 89
     },
     "react/capitalized-calls": {
       "count": 1
@@ -22616,7 +22616,7 @@
       "count": 5
     },
     "no-void": {
-      "count": 9
+      "count": 7
     },
     "prefer-destructuring": {
       "count": 1
@@ -22637,7 +22637,7 @@
       "count": 1
     },
     "react/button-has-type": {
-      "count": 15
+      "count": 11
     },
     "react/exhaustive-effect-dependencies": {
       "count": 2
@@ -22655,7 +22655,7 @@
       "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 23
+      "count": 22
     },
     "typescript/no-unsafe-type-assertion": {
       "count": 1
@@ -22714,7 +22714,7 @@
       "count": 1
     },
     "react/button-has-type": {
-      "count": 2
+      "count": 1
     },
     "react/exhaustive-effect-dependencies": {
       "count": 1
@@ -22726,7 +22726,7 @@
       "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 13
+      "count": 12
     },
     "typescript/no-deprecated": {
       "count": 1
@@ -22782,7 +22782,7 @@
       "count": 1
     },
     "react/button-has-type": {
-      "count": 4
+      "count": 3
     },
     "react/exhaustive-effect-dependencies": {
       "count": 1
@@ -22870,7 +22870,7 @@
       "count": 1
     },
     "react/button-has-type": {
-      "count": 5
+      "count": 4
     },
     "react/exhaustive-effect-dependencies": {
       "count": 1
@@ -23874,13 +23874,10 @@
       "count": 1
     },
     "react/button-has-type": {
-      "count": 4
+      "count": 3
     },
     "react/exhaustive-effect-dependencies": {
       "count": 2
-    },
-    "react/jsx-handler-names": {
-      "count": 1
     },
     "react/set-state-in-effect": {
       "count": 2
@@ -24169,7 +24166,7 @@
   },
   "src/renderer/src/components/docs/Documents.tsx": {
     "curly": {
-      "count": 7
+      "count": 6
     },
     "import/consistent-type-specifier-style": {
       "count": 3
@@ -24260,7 +24257,7 @@
       "count": 3
     },
     "react/button-has-type": {
-      "count": 8
+      "count": 7
     },
     "react/set-state-in-effect": {
       "count": 1
@@ -24908,7 +24905,7 @@
       "count": 1
     },
     "react/button-has-type": {
-      "count": 9
+      "count": 7
     },
     "react/exhaustive-effect-dependencies": {
       "count": 2
@@ -28054,7 +28051,7 @@
       "count": 3
     },
     "typescript/no-confusing-void-expression": {
-      "count": 44
+      "count": 43
     },
     "typescript/no-meaningless-void-operator": {
       "count": 4
