@@ -1,7 +1,8 @@
 // Why a box did not do what the link asked.
 import type { BoxRefusal } from "./protocol.ts";
 
-// away: nobody answers there. broken: it answered something else.
+// away: nobody answers there. broken: it answered something else, or ended in the
+// middle of what it was asked.
 export type BoxProblem = BoxRefusal | "away" | "broken";
 
 export class BoxError extends Error {

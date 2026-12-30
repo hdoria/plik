@@ -12,6 +12,7 @@ import { navigate, useStore } from '../../store'
 import { message } from '../Invite'
 import { Modal } from '../Modal'
 import { Icon } from '../ui'
+import { NoAnswerCame, WhatCame } from '../agent-answer'
 import { DocRow } from './doc-ui'
 import { pathText } from './useDocs'
 
@@ -176,7 +177,7 @@ function AnswerText({ text, known, onChip }: { text: string; known: Set<number>;
   )
 }
 
-export function AskAnswer({ asking, tree, withFiles = true }: { asking: Asking; tree?: DocsTree; withFiles?: boolean }): ReactNode {
+function AnswerBody({ asking, tree, withFiles = true, onRetry }: { asking: Asking; tree?: DocsTree; withFiles?: boolean; onRetry: () => void }): ReactNode {
   const [lit, setLit] = useState<number | null>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   useEffect(() => () => clearTimeout(timer.current), [])
@@ -192,14 +193,21 @@ export function AskAnswer({ asking, tree, withFiles = true }: { asking: Asking; 
     )
   if (state.status === 'error')
     return (
-      <>
-        <p className="note note--error" role="alert">
-          {state.text}
-        </p>
-        <button className="btn btn--sm btn--ghost" onClick={asking.retry}>
-          {L('ui.docs.docAsk.tryAgain')}
-        </button>
-      </>
+      <NoAnswerCame
+        buttonClassName="btn btn--sm btn--ghost"
+        lost={1}
+        onRetry={onRetry}
+        render={(reason, again) => (
+          <>
+            <p className="note note--error" role="alert">
+              {reason}
+            </p>
+            {again}
+          </>
+        )}
+        text={state.text}
+        tryAgain={L('ui.docs.docAsk.tryAgain')}
+      />
     )
   const { answer } = state
   if (!answer.found)
@@ -237,6 +245,24 @@ export function AskAnswer({ asking, tree, withFiles = true }: { asking: Asking; 
         </>
       )}
     </>
+  )
+}
+
+export function AskAnswer(props: { asking: Asking; tree?: DocsTree; withFiles?: boolean }): ReactNode {
+  const { state, retry } = props.asking
+  const place = useRef<HTMLParagraphElement>(null)
+  // The keyboard goes to that place at the press: the question asked before it is sent (QuestionConsent) opens over the
+  // page then, and gives the keyboard back there, when the button is gone. A tap may have left it in the field.
+  const askAgain = (): void => {
+    if (document.activeElement?.tagName === 'BUTTON') {
+      place.current?.focus({ preventScroll: true })
+    }
+    retry()
+  }
+  return (
+    <WhatCame lost={state.status === 'error' ? 1 : 0} name={L('ui.docs.docAsk.answer')} place={place} waits={state.status !== 'done'}>
+      <AnswerBody {...props} onRetry={askAgain} />
+    </WhatCame>
   )
 }
 

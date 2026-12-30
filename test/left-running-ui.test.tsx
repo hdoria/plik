@@ -2,7 +2,7 @@
 // that work finished while it waits.
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { setLang } from '../src/shared/lang'
 import type { Agent, BackgroundRef, Message, Run } from '../src/shared/types'
 import type { State } from '../src/renderer/src/store'
@@ -14,12 +14,20 @@ const { endedUnseen } = await import('../src/renderer/src/components/Sidebar')
 const { boardCards } = await import('../src/renderer/src/board')
 const { doneOf } = await import('../src/renderer/src/components/leve/leve-data')
 
-const NOW = Date.now()
+// The board keeps what ended today, and this work ended minutes ago: just after midnight, that was yesterday. So it is
+// noon here, in any time zone, for the clock on the line too.
+const NOW = new Date(2026, 0, 7, 12).getTime()
 const left = (state: BackgroundRef['state'], id = 'b'): BackgroundRef => ({ id, what: 'os testes do GitHub', state, startedAt: NOW - 180_000 })
 const reply = (background: BackgroundRef[], run: Partial<Run> = {}): Message => ({ id: 'm', conversationId: 'dm', author: { kind: 'agent', id: 'lia' }, text: 'Deixei os testes rodando.', at: NOW - 200_000, run: { status: 'done', steps: [], endedAt: NOW - 170_000, background, ...run } })
 const line = (m: Message): string => renderToStaticMarkup(createElement(LeftRunning, { message: m }))
 
-beforeEach(() => setLang('pt'))
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'], now: NOW })
+  setLang('pt')
+})
+afterEach(() => {
+  vi.useRealTimers()
+})
 
 describe('the line under the reply', () => {
   it('says what it waits for, for how long, and stops it', () => {

@@ -18,7 +18,7 @@ import {
   it,
 } from "vitest";
 
-import { firstNavigation } from "./helpers/first-navigation";
+import { firstNavigation, reloadToPrepare } from "./helpers/first-navigation";
 import {
   errorsByCase,
   onScreenReload,
@@ -34,6 +34,8 @@ const BRIDGE = "window.bridge = true;";
 let bridge = (_load: number): string => BRIDGE;
 let reloads = (_load: number): boolean => false;
 let loads = 0;
+// While it does, whatever is asked for gets no answer.
+let drops = false;
 // A screen that loads when it opens, as the app's do.
 let screen = (): string => "export default () => 'The screen';";
 
@@ -63,6 +65,10 @@ const APP = `
   if (location.hash === "#/screen") show();`;
 
 const server = createServer((req, res) => {
+  if (drops) {
+    req.socket.destroy();
+    return;
+  }
   if (req.url === "/bridge.js") {
     res.writeHead(200, { "content-type": "text/javascript" });
     res.end(bridge(loads));
@@ -145,6 +151,33 @@ const losing = (times: number): Parameters<typeof firstNavigation>[0] => {
   };
 };
 
+// The server drops the first reloads, as many as said: Chromium does the same
+// as for a network that changed, and only the reason is another.
+const droppingReloads = (
+  times: number
+): Parameters<typeof reloadToPrepare>[0] & { asked: () => number } => {
+  let asked = 0;
+  return {
+    asked: () => asked,
+    reload: async () => {
+      asked += 1;
+      drops = asked <= times;
+      try {
+        return await page.reload();
+      } catch (error) {
+        throw new Error(
+          String(error).replace(
+            /^Error: page\.reload: net::ERR_EMPTY_RESPONSE/u,
+            "page.reload: net::ERR_NETWORK_CHANGED"
+          ),
+          { cause: error }
+        );
+      }
+    },
+    waitForURL: page.waitForURL.bind(page),
+  };
+};
+
 describe.skipIf(!existsSync(chromium.executablePath()))(
   "a page that the network lost something of as it opened",
   // Opening a browser can take longer than vitest's 5 s.
@@ -167,6 +200,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
       reloads = () => false;
       screen = () => "export default () => 'The screen';";
       loads = 0;
+      drops = false;
       page = await browser.newPage();
       page.setDefaultTimeout(20_000);
     });
@@ -196,6 +230,48 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
         expect(answer?.status()).toBe(200);
       }
     );
+
+    it("comes back on the second reload, at the same address and with what the tab keeps", async () => {
+      const address = `${origin}#/people`;
+      await firstNavigation(page, address);
+      await page.evaluate(() => {
+        sessionStorage.setItem("draft", "Half a word");
+      });
+      const answer = await reloadToPrepare(droppingReloads(1));
+      expect(answer?.status()).toBe(200);
+      await shows(2);
+      expect(page.url()).toBe(address);
+      await expect(
+        page.evaluate(() => sessionStorage.getItem("draft"))
+      ).resolves.toBe("Half a word");
+      // Why a test that measures the reload itself doesn't come this way.
+      await expect(
+        page.evaluate(() =>
+          performance
+            .getEntriesByType("navigation")
+            .map((e) => e instanceof PerformanceNavigationTiming && e.type)
+        )
+      ).resolves.toStrictEqual(["navigate"]);
+    });
+
+    it("isn't reloaded a third time", async () => {
+      await firstNavigation(page, origin);
+      const lost = droppingReloads(9);
+      await expect(reloadToPrepare(lost)).rejects.toThrow(
+        "page.reload: net::ERR_NETWORK_CHANGED"
+      );
+      expect(lost.asked()).toBe(2);
+    });
+
+    it("hears of a reload that the network lost in the words it looks for", async () => {
+      await expect(page.goto(NETWORK_CHANGED)).rejects.toThrow(
+        "net::ERR_NETWORK_CHANGED"
+      );
+      await page.waitForURL("chrome-error://chromewebdata/");
+      await expect(page.reload()).rejects.toThrow(
+        /^page\.reload: net::ERR_NETWORK_CHANGED/u
+      );
+    });
 
     it("isn't tried a third time", async () => {
       await expect(firstNavigation(losing(2), origin)).rejects.toThrow(

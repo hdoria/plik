@@ -32,8 +32,8 @@ import { Route, useNav } from '../app/Nav'
 import { Notifications } from '../app/Notifications'
 import { Refusal, useStore, type Store } from '../app/Store'
 import { emphasized, markdownSafe } from '../app/TabBar'
-import { Agent, Question, Routine, WaitingDocument } from '../core/Models'
-import type { AgentReply } from '../core/Replies'
+import { Agent, Question, Routine } from '../core/Models'
+import { type Need, needId } from '../core/Needs'
 import { DocumentReview } from './Documents'
 import { AgentFace } from '../ui/Components'
 import { card, Field, Icon, IconTile, Icons } from '../ui/Design'
@@ -48,27 +48,11 @@ import { AgentsPaused } from './Paused'
 import { Proposal } from './Proposals'
 import { FirstSteps } from './StartFirstSteps'
 import { rememberDictation, type Dictation } from './TalkDictation'
+import { WikiWaitingCard } from './WikiWaiting'
 
 // The first tab, quiet on purpose (Hoje.dc.html, Today.swift): a greeting, the team at work in one
 // line, the first steps while they matter, what needs you one card at a time, and a field to ask
 // the team.
-
-/** Something that waits on this person, as a card on Hoje. */
-type Need =
-  | { readonly kind: 'ask'; readonly q: Question }
-  | { readonly kind: 'document'; readonly d: WaitingDocument }
-  | { readonly kind: 'proposal'; readonly r: AgentReply }
-
-function needId(n: Need): string {
-  switch (n.kind) {
-    case 'ask':
-      return 'k' + n.q.id
-    case 'document':
-      return 'd' + n.d.id
-    case 'proposal':
-      return 'm' + n.r.id
-  }
-}
 
 const WHITE = '#ffffff'
 
@@ -90,12 +74,7 @@ export function TodayScreen({ openConversation }: { openConversation: (id: strin
     }
   }, [dictation.problem]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Questions first: an agent is paused until someone answers. Documents last: nothing waits on them to go on.
-  const needs: Need[] = [
-    ...store.asked.map((q): Need => ({ kind: 'ask', q })),
-    ...store.proposals().map((r): Need => ({ kind: 'proposal', r })),
-    ...store.waitingDocuments.map((d): Need => ({ kind: 'document', d })),
-  ]
+  const needs = store.needs
   const anyoneWorking = store.team.some((a) => store.isWorking(a.id))
 
   return (
@@ -418,6 +397,7 @@ export function NeedsYou({
   const [current, setCurrent] = useState<string | null>(null) // the card on screen, by its need's id
   const ids = all.map(needId)
   const idsKey = ids.join('\n')
+  const listed = all.reduce((n, need) => (need.kind === 'wiki' ? need.w.newest.length : n), 0)
   const index = Math.max(0, current != null ? ids.indexOf(current) : 0)
   const [tallest, setTallest] = useState(0) // every card as tall as the tallest, as the iPhone's
   const page = useRef(0)
@@ -438,6 +418,9 @@ export function NeedsYou({
     const i = c != null ? ids.indexOf(c) : -1
     if (i >= 0 && i !== page.current) scrollTo(i, true)
   }, [idsKey]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // The wiki's card is the same one with fewer changes in it: the others don't keep the height it had.
+  useEffect(() => setTallest(0), [listed])
 
   const settled = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
     const i = Math.round(e.nativeEvent.contentOffset.x / Math.max(1, width))
@@ -500,6 +483,8 @@ export function NeedsYou({
                 <QuestionCard q={n.q} among={idsKey} openConversation={openConversation} answer={answer} />
               ) : n.kind === 'document' ? (
                 <DocumentReview document={n.d} among={idsKey} big />
+              ) : n.kind === 'wiki' ? (
+                <WikiWaitingCard wiki={n.w} />
               ) : (
                 <>
                   <Proposal reply={n.r} among={idsKey} />
@@ -892,7 +877,10 @@ function option(line: string): string | null {
   return o.length > 0 ? o : null
 }
 
-/** Everything that needs you, in full: each proposal and document to decide here, each question to answer in its conversation. */
+/**
+ * Everything that needs you, in full: each proposal and document to decide here, each question to answer in its
+ * conversation, and the changes of the wiki to open and decide.
+ */
 export function InboxScreen() {
   const store = useStore()
   const nav = useNav()
@@ -917,6 +905,11 @@ export function InboxScreen() {
             <DocumentReview document={d} among={among} />
           </View>
         ))}
+        {store.inbox?.wiki != null ? (
+          <View style={[{ alignSelf: 'stretch' }, card(T)]}>
+            <WikiWaitingCard wiki={store.inbox.wiki} />
+          </View>
+        ) : null}
         <View style={{ height: 12 }} />
       </ScrollView>
       {answering != null ? <AnswerSheet question={answering} openConversation={(id: string) => store.go(Route.Chat(id))} onDismiss={() => setAnswering(null)} /> : null}

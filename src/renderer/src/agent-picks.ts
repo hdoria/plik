@@ -60,7 +60,7 @@ export interface ServiceRow {
 }
 export type AnyRow = PickRow | ServiceRow;
 
-type Seen = Pick<
+export type Seen = Pick<
   State,
   "agents" | "conversations" | "people" | "services" | "skills" | "you"
 >;
@@ -187,6 +187,17 @@ const rowsOf = (s: Seen, agent: Agent): PickRow[] => [
   ...channelRows(s, agent),
   ...skillRows(s, agent),
 ];
+
+// Whether the server has it so. One that isn't here has the agent no more, but of
+// a service nobody can tell before what is connected came.
+export const hasPick = (s: Seen, agent: Agent, [key, on]: Picked): boolean => {
+  if (isService(key)) {
+    const service = s.services?.find((c) => `service:${c.id}` === key);
+    const access = service?.access.find((a) => a.agentId === agent.id);
+    return s.services !== null && (access?.level ?? "none") === on;
+  }
+  return (rowsOf(s, agent).find((row) => row.key === key)?.on ?? false) === on;
+};
 
 // What the server has now, of what this person may change.
 export const picksNow = (agent: Agent): Picks =>

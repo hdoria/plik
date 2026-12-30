@@ -1,5 +1,5 @@
 // People and roles, whole, over a server that answers from lists: for a browser to lay it out and use it by mouse,
-// keyboard and touch (test/people-row-actions-ui.test.ts). Made-up people.
+// keyboard and touch (test/people-row-actions-ui.test.ts). Made-up people. `?marks`: the rows that say the most too.
 import { createRoot } from "react-dom/client";
 
 import { Dialogs } from "../../src/renderer/src/components/Dialogs";
@@ -76,6 +76,30 @@ const invite = {
   role: "member",
 } as const;
 
+// Each mark an invite can have, and none, with names and addresses of every length.
+const marked: Result<"openInvites"> = [
+  {
+    ...invite,
+    about: "Cuida do financeiro",
+    email: "lia@pomar.example.test",
+    id: "lia",
+    mail: "failed",
+    name: "Lia Fictícia",
+  },
+  {
+    ...invite,
+    about: "Cuida do atendimento de todas as lojas da região",
+    email: `${UNBROKEN.toLowerCase()}@pomar.example.test`,
+    id: "long",
+    mail: "failed",
+    name: LONG,
+    role: "admin",
+  },
+  { ...invite, id: "another", name: UNBROKEN, needsAnother: true },
+  { ...invite, expired: true, id: "expired", name: LONG, role: "admin" },
+  { ...invite, id: "sent", mail: "sent", name: LONG },
+];
+
 // What was asked of the server that changes something, in order.
 const asked: string[] = [];
 const changes: Partial<Record<Method, (id: string) => unknown>> = {
@@ -145,6 +169,7 @@ const answers = {
   openInvites: () => [
     { ...invite, id: "carla", name: "Carla Fictícia" },
     { ...invite, email: "elisa@pomar.example.test", id: "elisa" },
+    ...(query.has("marks") ? marked : []),
   ],
   peopleAndRoles: () => ({
     access: {
@@ -193,7 +218,27 @@ const answers = {
     },
   ],
 } satisfies { [M in Method]?: () => Result<M> };
-const reads = new Map<string, () => unknown>(Object.entries(answers));
+// Rows with written buttons, which take more room than icons.
+const written = {
+  agentComputers: () => ({
+    agents: [],
+    reaches: true,
+    runners: [
+      {
+        connected: true,
+        id: "runner",
+        name: LONG,
+        ready: 2,
+        refused: 0,
+        silent: 0,
+      },
+    ],
+    server: "https://pomar.example.test",
+  }),
+  webSearch: () => ({ key: { checkedAt: 1, last4: "0000", state: "ready" } }),
+} satisfies { [M in Method]?: () => Result<M> };
+const served = { ...answers, ...(query.has("marks") ? written : {}) };
+const reads = new Map<string, () => unknown>(Object.entries(served));
 
 const snapshot = (): Snapshot => ({
   agents: [],
@@ -211,7 +256,7 @@ const snapshot = (): Snapshot => ({
   people: people.map(profile),
   platform: "linux",
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the keys of what this server answers
-  postgres: { methods: Object.keys({ ...answers, ...changes }) as Method[] },
+  postgres: { methods: Object.keys({ ...served, ...changes }) as Method[] },
   routines: [],
   settings: { ...getState().settings, language },
   skills: [],

@@ -15,7 +15,7 @@ import { builtServer, builtServerReady } from "./helpers/built-server";
 import type { BuiltServer } from "./helpers/built-server";
 import { fakeSmtp } from "./helpers/fake-smtp";
 import type { FakeMail, FakeSmtp } from "./helpers/fake-smtp";
-import { firstNavigation } from "./helpers/first-navigation";
+import { firstNavigation, reloadToPrepare } from "./helpers/first-navigation";
 import { withoutFirstSetup } from "./helpers/first-setup";
 import { losingDoor } from "./helpers/lost-answer";
 import { errorsByCase } from "./helpers/page-errors";
@@ -328,12 +328,12 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
         .locator(".table__row")
         .filter({ hasText: "Chrome" })
         .filter({ hasNotText: "este" });
-      await desk.reload();
+      await reloadToPrepare(desk);
       await openPeople(desk);
       await phones.getByRole("button", { name: "Desconectar" }).click();
       await phones.waitFor({ state: "detached" });
       await expect(knownBrowsers()).resolves.toBe(0);
-      await phone.reload();
+      await reloadToPrepare(phone);
       await phone.locator("#email").waitFor();
       await shoot(phone, "phone-disconnected");
       await desk.context().close();
@@ -376,16 +376,16 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
       expect(told?.code).toBeUndefined();
       expect(told?.text).not.toContain(ANA_NEW);
       // It is there after a reload too, until the person answers it.
-      await there.reload();
+      await reloadToPrepare(there);
       await there.getByRole("button", { name: "Fui eu" }).click();
       await notice.waitFor({ state: "detached" });
-      await there.reload();
+      await reloadToPrepare(there);
       await there.locator(APP).waitFor();
       await expect(there.locator(".email-banner").count()).resolves.toBe(0);
       await older.goto(server.url);
       await older.getByRole("alert").getByText(ANA_NEW).waitFor();
       // The one that made the change, and one that came in after it, hear nothing.
-      await here.reload();
+      await reloadToPrepare(here);
       const newer = await newPage();
       await signIn(newer, ANA_NEW);
       await newer.locator(APP).waitFor();
@@ -437,7 +437,7 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
         );
         return rowCount === 1;
       });
-      await door.reload();
+      await reloadToPrepare(door);
       await door.locator("#code").waitFor();
       await expect(door.getByRole("alert").count()).resolves.toBe(0);
       await expect(door.locator("body").textContent()).resolves.not.toContain(
@@ -1008,7 +1008,7 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
       expect(rows).toStrictEqual([{ name: "Rui Antigo" }, { name: null }]);
 
       // The page asks it for the address instead.
-      await desk.reload();
+      await reloadToPrepare(desk);
       await desk.getByRole("button", { name: "Pessoas e papéis" }).click();
       const row = desk
         .locator(".people-roles__invite")
