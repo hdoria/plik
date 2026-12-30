@@ -16,6 +16,7 @@
 // through lets go of its connection, waits (LargePage) and is then read from the start, access included.
 //
 // Searches don't take the local core's 'busy' pause.
+import { createHash } from 'node:crypto'
 import { inArray } from 'drizzle-orm'
 import type { Pool, PoolClient } from 'pg'
 import { seesAgent } from '../../shared/access'
@@ -146,7 +147,12 @@ function checkEnd(cursor: string | undefined): void {
   }
 }
 
-type Slice = { root: string } | { oldest: number; before: number }
+interface PageRange {
+  oldest: number
+  before: number
+}
+
+type Slice = { root: string } | PageRange
 
 // The whole range stays in SQL, including replies to roots tied at either edge. The legacy
 // reader weighs the same range before reading any text, even on a jump across years.
@@ -207,6 +213,20 @@ async function partOf(c: PoolClient, r: Reader, conv: Conversation, range: Slice
   return { messages, hidden, ...(next === undefined ? {} : { next }) }
 }
 
+// A deletion can move the hundredth root or remove the target of a jump while leaving the
+// cursor in place. Reject the continuation before it can advance since over unread messages.
+// Keep the boundary (which may predate the reader's access) out of the clear. Access and the
+// range are always determined afresh from the database, never taken from the cursor.
+async function pagePart(c: PoolClient, r: Reader, conv: Conversation, range: PageRange, cursor: string, count: (bytes: number) => void): Promise<HistoryPart & { hidden: number }> {
+  const bounds = [conv.id, range.oldest, range.before, floorFor(r, conv)]
+  const prefix = `${createHash('sha256').update(JSON.stringify(bounds)).digest('base64url')}.`
+  if (cursor && (!cursor.startsWith(prefix) || cursor.length === prefix.length)) {
+    throw new Error('History changed during pagination')
+  }
+  const { next, ...part } = await partOf(c, r, conv, range, cursor.slice(prefix.length), count)
+  return next === undefined ? part : { ...part, next: prefix + next }
+}
+
 async function pageEdge(c: PoolClient, conv: Conversation, p: { before: number; through?: string }): Promise<{ from?: number; edge?: number }> {
   const target = p.through ? await messageAt(c, p.through) : undefined
   const start = target?.threadId ? await messageAt(c, target.threadId) : target
@@ -237,6 +257,7 @@ export function olderMessages(pool: Pool, who: Pick<Person, 'id'>, p: { conversa
     if (most !== null && ids.length > PAGE) {
       const replies = await repliesTo(c, ids.map((m) => m.id), most)
       if (ids.length + replies >= most) {
+        checkEnd(p.cursor)
         count(0)
         return { messages: [], since: p.before, far: true }
       }
@@ -250,7 +271,7 @@ export function olderMessages(pool: Pool, who: Pick<Person, 'id'>, p: { conversa
       return { messages: [], since }
     }
     if (p.cursor !== undefined) {
-      const { hidden, ...part } = await partOf(c, r, conv, { oldest, before: p.before }, p.cursor, count)
+      const { hidden, ...part } = await pagePart(c, r, conv, { oldest, before: p.before }, p.cursor, count)
       return { ...part, since: hidden > 1 ? 0 : since }
     }
     const floor = floorFor(r, conv)

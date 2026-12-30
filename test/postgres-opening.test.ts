@@ -76,6 +76,13 @@ const waits = (above: number, meanwhile?: () => Promise<unknown>): { large: Larg
   return { large: { above, count: () => {}, wait: async (bytes) => { told.push(bytes); await meanwhile?.() } }, told }
 }
 
+function nextOf(part: unknown): string {
+  if (part === null || typeof part !== 'object' || !('next' in part) || typeof part.next !== 'string' || !part.next) {
+    throw new Error('Expected a continuation')
+  }
+  return part.next
+}
+
 describe.skipIf(!PROOF)('a chat opening on PostgreSQL', () => {
   let root = ''
   let alpha: ProofInstallation
@@ -389,6 +396,33 @@ describe.skipIf(!PROOF)('a chat opening on PostgreSQL', () => {
         expect(sent.find((q) => q.sql.startsWith('SELECT id, at FROM messages'))?.values.at(-1)).toBe(100)
       })
 
+      it('rejects a shifted history range when removing a root brings an older message ahead of the cursor', async () => {
+        const all = roots(101)
+        const reply = post('last', { threadId: all[2]!.id })
+        await open()
+        const first = await chat.olderMessages(owner, firstPart)
+        expect(first.messages).toStrictEqual(all.slice(1))
+        const cursor = nextOf(first)
+        await admin.query('DELETE FROM messages WHERE id = $1', [all[1]!.id])
+        await expect(chat.olderMessages(owner, { ...firstPart, cursor })).rejects.toThrow('History changed during pagination')
+        const retry = await chat.olderMessages(owner, firstPart)
+        expect(retry.messages).toStrictEqual([all[0], ...all.slice(2)])
+        await expect(chat.olderMessages(owner, { ...firstPart, cursor: nextOf(retry) })).resolves.toStrictEqual({ messages: [reply], since: 0 })
+      })
+
+      it('rejects a shifted history range when a jump target disappears but the cursor survives', async () => {
+        const all = roots(60)
+        const target = post('jump here', { threadId: all[5]!.id })
+        const replies = Array.from({ length: 60 }, () => post('later', { threadId: all[6]!.id }))
+        await open()
+        const params = { ...firstPart, through: target.id }
+        const first = await chat.olderMessages(owner, params)
+        expect(first.messages.at(-1)).toStrictEqual(replies[43])
+        const cursor = nextOf(first)
+        await admin.query('DELETE FROM messages WHERE id = $1', [target.id])
+        await expect(chat.olderMessages(owner, { ...params, cursor })).rejects.toThrow('History changed during pagination')
+      })
+
       it('pages history across a tie at the boundary and keeps a numeric reading place for both clients', async () => {
         const earlier = post('earlier')
         const first = post('same')
@@ -397,8 +431,9 @@ describe.skipIf(!PROOF)('a chat opening on PostgreSQL', () => {
         await open()
         const since = first.at
         await expect(older(firstPart.before)).resolves.toStrictEqual({ messages: all, since })
-        const next = all[99]!.id
-        await expect(answerRpc(chat, owner, 'olderMessages', firstPart)).resolves.toStrictEqual({ messages: all.slice(0, 100), since, next })
+        const page = await answerRpc(chat, owner, 'olderMessages', firstPart)
+        const next = nextOf(page)
+        expect(page).toStrictEqual({ messages: all.slice(0, 100), since, next })
         await expect(answerRpc(chat, owner, 'olderMessages', { ...firstPart, cursor: next })).resolves.toStrictEqual({ messages: all.slice(100), since })
         await expect(answerRpc(chat, owner, 'olderMessages', { ...firstPart, before: since })).resolves.toStrictEqual({ messages: [earlier], since: 0 })
       })
@@ -409,8 +444,9 @@ describe.skipIf(!PROOF)('a chat opening on PostgreSQL', () => {
         await open()
         const params = method === 'olderMessages' ? firstPart : { rootId: start.id, cursor: '' }
         const since = method === 'olderMessages' ? { since: 0 } : {}
-        const next = replies[98]!.id
-        await expect(answerRpc(chat, owner, method, params)).resolves.toStrictEqual({ messages: [start, ...replies.slice(0, 99)], next, ...since })
+        const page = await answerRpc(chat, owner, method, params)
+        const next = nextOf(page)
+        expect(page).toStrictEqual({ messages: [start, ...replies.slice(0, 99)], next, ...since })
         await expect(answerRpc(chat, owner, method, { ...params, cursor: next })).resolves.toStrictEqual({ messages: replies.slice(99), ...since })
         await expect(answerRpc(chat, owner, method, { ...params, cursor: 'missing' })).rejects.toThrow('History changed during pagination')
         await expect(answerRpc(chat, owner, method, { ...params, cursor: 3 })).rejects.toBeInstanceOf(Refusal)
@@ -421,10 +457,9 @@ describe.skipIf(!PROOF)('a chat opening on PostgreSQL', () => {
         const replies = Array.from({ length: 5 }, () => post('界'.repeat(330_000), { threadId: start.id }))
         await open(1)
         const params = method === 'olderMessages' ? { ...firstPart, through: replies[4]!.id } : { rootId: start.id, cursor: '' }
-        const next = replies[3]!.id
         const since = method === 'olderMessages' ? { since: 0 } : {}
         const page = await answerRpc(chat, owner, method, params)
-        expect(page).toHaveProperty('next', next)
+        const next = nextOf(page)
         expect(page).toStrictEqual({ messages: [start, ...replies.slice(0, 4)], next, ...since })
         await expect(answerRpc(chat, owner, method, { ...params, cursor: next })).resolves.toStrictEqual({ messages: replies.slice(4), ...since })
       })
