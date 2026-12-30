@@ -36,11 +36,11 @@ describe('what the person deciding is told goes', () => {
 
 describe('a command that only looks', () => {
   it('and one that may change something', () => {
-    for (const c of ['cd ~/a && cat x.ts | head -20 2>/dev/null', 'git -C ~/a log --oneline -3; git diff', "sed -n '1,9p' x.ts 2>&1", 'grep -n "() => x" a.ts', 'for f in a b; do echo $f; cat $f; done', 'if [ -f a ]; then cat a; else echo no; fi', 'cat l | while IFS= read -r f; do wc -l "$f"; done', 'if [[ -f a ]]; then cat a; else exit 1; fi', 'while :; do cat a; break; done', 'if command -v rg; then rg x; fi', 'find . -name x | xargs grep y', 'ls | xargs -n 1', 'sleep 10 && cat x.ts', 'until grep -q ok x.log; do sleep 1; done', 'time cat x.ts']) expect(onlyLooks(c), c).toBe(true)
+    for (const c of ['cd ~/a && cat x.ts | head -20 2>/dev/null', 'git -C ~/a log --oneline -3; git diff', "sed -n '1,9p' x.ts 2>&1", 'grep -n "() => x" a.ts', 'for f in a b; do echo $f; cat $f; done', 'if [ -f a ]; then cat a; else echo no; fi', 'cat l | while IFS= read -r f; do wc -l "$f"; done', 'if [[ -f a ]]; then cat a; else exit 1; fi', 'while :; do cat a; break; done', 'if command -v rg; then rg x; fi', 'find . -name x | xargs grep y', 'ls | xargs -n 1', 'sleep 10 && cat x.ts', 'until grep -q ok x.log; do sleep 1; done', 'time cat x.ts', 'time -p cat x.ts']) expect(onlyLooks(c), c).toBe(true)
     for (const c of ['cat > x.ts <<EOF\na\nEOF', 'echo a >> x.ts', "sed -i '' s/a/b/ x.ts", 'python3 x.py', 'git checkout x.ts', 'cat a | tee x.ts', 'npm test', 'find . -delete', 'for f in *.ts; do sed -i s/a/b/ $f; done', 'if [ -f a ]; then rm a; else touch a; fi', 'while read f; do prettier --write $f; done < l', 'until make; do sleep 1; done', '! make', 'time make', 'grep -rl a . | xargs sed -i s/a/b/', 'sort -uo x.ts x.ts', "awk -i inplace '{print}' x.ts", 'git diff --output=x.ts', 'command make', 'find . -name x -fprint out', '']) expect(onlyLooks(c), c).toBe(false)
   })
 
-  it.each(['npx vitest run a.test.ts', 'CI=1 npm test -- a.ts | tail -5', 'npm run lint', 'pnpm typecheck && cat a', './node_modules/.bin/eslint a.ts', 'npx playwright test a', 'go test ./...', "git add -A && git commit -qm 'a b'", 'python3 -m pytest a.py', 'for f in a b; do npx tsc --noEmit; done', 'timeout -k 5 120 npx vitest run a > /tmp/out.log 2>&1', 'env CI=1 npx jest a | tee out.log', 'source .venv/bin/activate && pytest a.py', 'uv run pytest a.py', 'node --test a.mjs', 'npx prettier --check a.ts'])('known, when it at most tests, lints or saves in Git: %s', (c) => {
+  it.each(['npx vitest run a.test.ts', 'CI=1 npm test -- a.ts | tail -5', 'npm run lint', 'pnpm typecheck && cat a', './node_modules/.bin/eslint a.ts', 'npx playwright test a', 'go test ./...', "git add -A && git commit -qm 'a b'", 'python3 -m pytest a.py', 'for f in a b; do npx tsc --noEmit; done', 'timeout -k 5 120 npx vitest run a > /tmp/out.log 2>&1', 'env CI=1 npx jest a | tee out.log', 'source .venv/bin/activate && pytest a.py', 'uv run pytest a.py', 'node --test a.mjs', 'npx prettier --check a.ts', 'time -p npx vitest run a.ts'])('known, when it at most tests, lints or saves in Git: %s', (c) => {
     expect(onlyChecks(c)).toBeTruthy()
   })
 
@@ -55,6 +55,10 @@ describe('a command that only looks', () => {
     expect(writesTo('git -C repo mv a.ts b.ts && rm -f c.ts')).toStrictEqual(['a.ts', 'b.ts', 'c.ts'])
     expect(writesTo('cp x/a.ts b.ts lib/; mv c.ts d.ts')).toStrictEqual(['lib/a.ts', 'lib/b.ts', 'd.ts', 'c.ts'])
     expect(writesTo('sed -n 1p a.ts; grep x b.ts')).toStrictEqual([])
+    expect(writesTo('cp -t lib x/a.ts b.ts')).toStrictEqual(['lib/a.ts', 'lib/b.ts'])
+    expect(writesTo('install --target-directory=lib/ a.ts')).toStrictEqual(['lib/a.ts'])
+    expect(writesTo('npx prettier -w a.ts; gofmt -w b.go; npx biome check --apply c.ts')).toStrictEqual(['prettier', 'a.ts', 'b.go', 'biome', 'check', 'c.ts'])
+    expect(writesTo('wc -w a.ts; npm -w web test b.ts')).toStrictEqual([])
     expect(writesTo("node - <<'E'\nconst f = () => b.ts\nE")).toStrictEqual([])
   })
 

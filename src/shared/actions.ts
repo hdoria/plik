@@ -527,7 +527,7 @@ const looks = (words: string[]): boolean => {
   const head = w[0] ?? ''
   if (/^[A-Za-z_]\w*=/.test(head) || /^(for|done|fi|in)$/.test(head)) return true
   if (BEFORE_COMMAND.has(head)) {
-    return w.length === 1 || looks(w.slice(1))
+    return w.length === 1 || looks(w.slice(head === 'time' && w[1] === '-p' ? 2 : 1))
   }
   if (head === 'command') {
     return w[1] === '-v' || looks(w.slice(1))
@@ -558,7 +558,7 @@ export const onlyLooks = (command: string): boolean => each(command, looks)
 
 // The words of a command without what comes before it: a loop's `do`, a variable set for it, `timeout 60`, `env`.
 const bare = (command: string[]): string[] => {
-  const at = command.findIndex((x) => !BEFORE_COMMAND.has(x) && !/^[A-Za-z_]\w*=/u.test(x))
+  const at = command.findIndex((x, i) => !BEFORE_COMMAND.has(x) && !(x === '-p' && command[i - 1] === 'time') && !/^[A-Za-z_]\w*=/u.test(x))
   const w = at === -1 ? [] : command.slice(at)
   const [head = ''] = w
   const valued = ['env', 'nice', 'nohup', 'timeout'].includes(head) ? WRAPPERS[head] : undefined
@@ -619,6 +619,11 @@ const checks = (command: string[]): boolean => {
 // does), and seldom the file it names. Where it sends what it prints is told by `writesTo`.
 export const onlyChecks = (command: string): boolean => each(sends(command).left, (one) => looks(one) || checks(one))
 
+// For these `-w` is to write, not a word or a workspace.
+const FORMATS = new Set(['gofmt', 'goimports', 'prettier'])
+// Whether a command waits: what was left at work may write meanwhile.
+export const waits = (command: string): boolean => simpleCommands(command).some((one) => bare(one)[0] === 'sleep')
+
 // The files a command says it writes or takes away: where it sends what it prints, and what the commands that do so are
 // given. What a script does by itself isn't told.
 export function writesTo(command: string): string[] {
@@ -630,13 +635,18 @@ export function writesTo(command: string): string[] {
       out.push(...given)
     } else if (['cp', 'install', 'mv'].includes(head)) {
       // Into a folder, each with the name it had.
+      const into = rest.findIndex((x) => /^(?:-t|--target-directory(?:=.*)?)$/u.test(x))
+      const told = rest[into]?.includes('=') === true ? rest[into].slice(rest[into].indexOf('=') + 1) : (rest[into + 1] ?? '')
+      if (into !== -1) {
+        given.splice(0, given.length, ...given.filter((x) => x !== told), `${told}/`)
+      }
       const last = given.pop() ?? ''
-      const folder = last === '.' ? './' : last
+      const folder = last === '.' ? './' : last.replace(/\/+$/u, '/')
       out.push(...(folder.endsWith('/') ? given.map((x) => folder + base(x)) : [last]), ...(head === 'mv' ? given : []))
     } else if (head === 'git') {
       const { sub, rest: of } = gitSub(rest)
       out.push(...(['checkout', 'mv', 'restore', 'rm'].includes(sub) ? of : []))
-    } else if (rest.some((x) => ((head === 'sed' || head === 'perl') && /^-[a-zA-Z]*i/u.test(x)) || /^--(?:fix|in-place|write)/u.test(x))) {
+    } else if (rest.some((x) => ((head === 'sed' || head === 'perl') && /^-[a-zA-Z]*i/u.test(x)) || /^--(?:apply|fix|in-place|write)/u.test(x)) || (rest.includes('-w') && [head, ...rest].some((x) => FORMATS.has(base(x))))) {
       out.push(...given)
     }
   }
