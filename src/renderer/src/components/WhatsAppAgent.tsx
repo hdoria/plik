@@ -7,9 +7,10 @@ import { L, locale } from '../../../shared/lang'
 import { ALL_CHATS, isGroupChat, pausesOnHuman, type WhatsAppAccess, type WhatsAppChat, type WhatsAppNumber, type WhatsAppState, type WhatsAppWake } from '../../../shared/whatsapp'
 import { call } from '../rpc'
 import { amOwner, navigate, setTab, useStore, type Agent } from '../store'
+import { NoAnswerCame, WhatCame } from './agent-answer'
 import { Section } from './Pages'
 import { ChatPicker } from './WhatsAppAdd'
-import { AloneWarning, ChatWho, errText, holderName, levelOf, ModeChoice, modeOf, phoneText, StatusTag, WaIcon, WakeChoice, type AccessMode } from './WhatsAppParts'
+import { AloneWarning, ChatWho, errText, holderName, levelOf, ModeChoice, modeOf, phoneText, StatusTag, underReason, WaIcon, WakeChoice, type AccessMode } from './WhatsAppParts'
 import { Icon } from './ui'
 
 export function AgentWhatsApp({ agent }: { agent: Agent }): ReactNode {
@@ -18,6 +19,8 @@ export function AgentWhatsApp({ agent }: { agent: Agent }): ReactNode {
   const owner = useStore(amOwner)
   const [state, setState] = useState<WhatsAppState | null>(null)
   const [loadError, setLoadError] = useState('')
+  // How many times it didn't come since it last did.
+  const [lost, setLost] = useState(0)
   const [error, setError] = useState('')
   const [pickOn, setPickOn] = useState<string | null>(null)
   const seq = useRef(0)
@@ -29,9 +32,11 @@ export function AgentWhatsApp({ agent }: { agent: Agent }): ReactNode {
       const next = await call('whatsappState')
       if (mine !== seq.current) return
       setState(next)
-      setLoadError('')
+      setLost(0)
     } catch (e) {
-      if (mine === seq.current) setLoadError(errText(e))
+      if (mine !== seq.current) return
+      setLoadError(errText(e))
+      setLost((n) => n + 1)
     }
   }, [])
   useEffect(() => {
@@ -79,16 +84,17 @@ export function AgentWhatsApp({ agent }: { agent: Agent }): ReactNode {
       <p>{L('ui.whatsAppAgent.inAGroupTheAgentIsCalled')}</p>
     </>
   )
+  // Around what it says and what comes: only the first answer that doesn't come is told of here.
+  const around = (section: ReactNode): ReactNode => <WhatCame lost={state ? 0 : lost} name={title}>{section}</WhatCame>
   if (!state)
-    return loadError ? (
+    return around(lost > 0 && (
       <Section title={title} help={help}>
-        <p className="note note--error" role="alert">{loadError}</p>
-        <button className="btn btn--sm" onClick={() => void load()}>{L('ui.whatsApp.tryAgain')}</button>
+        <NoAnswerCame buttonClassName="btn btn--sm" lost={lost} onRetry={() => void load()} render={underReason} text={loadError} tryAgain={L('ui.whatsApp.tryAgain')} />
       </Section>
-    ) : null
+    ))
 
   if (state.numbers.length === 0)
-    return (
+    return around(
       <Section title={title} help={help}>
         <p className="muted small">
           {L('ui.whatsAppAgent.noWhatsappNumberLinkedYet')}{' '}
@@ -105,7 +111,7 @@ export function AgentWhatsApp({ agent }: { agent: Agent }): ReactNode {
   const uses = (n: WhatsAppNumber): boolean => n.access.some((a) => a.agentId === agent.id)
   const numbers = [...state.numbers.filter(uses), ...state.numbers.filter((n) => !uses(n))]
   const picking = pickOn ? state.numbers.find((n) => n.id === pickOn) : undefined
-  return (
+  return around(
     <Section title={title} help={help}>
       {error && <p className="note note--error" role="alert">{error}</p>}
       {numbers.map((n) => {

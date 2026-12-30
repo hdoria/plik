@@ -8,7 +8,10 @@ let kept = new Map<string, unknown[]>()
 let own: unknown[] = []
 let next = 0
 let changed = false
-let effects: (() => void)[] = []
+type When = 'as it is drawn' | 'later'
+/** What runs after the drawing, and what a test says comes between the two: a tap that was waiting is heard before what runs later. */
+let effects: Record<When, (() => void)[]> = { 'as it is drawn': [], later: [] }
+let between: (() => void) | null = null
 /** What each context holds where the drawing is. */
 const given = new Map<unknown, unknown>()
 
@@ -18,12 +21,12 @@ const slot = (first: () => unknown): [unknown[], number] => {
   return [own, i]
 }
 /** Runs after the drawing, when what it depends on changed, and what the last one left is cleaned up first, as when it leaves the screen. */
-const useEffect = (run: () => unknown, on?: unknown[]): void => {
-  const [mine, i] = slot(() => ({ on: null, clean: null }))
+const effect = (when: When) => (run: () => unknown, on?: unknown[]): void => {
+  const [mine, i] = slot(() => ({ when, on: null, clean: null }))
   const last = mine[i] as { on: unknown[] | null; clean: unknown }
   if (last.on !== null && on?.every((x, n) => Object.is(x, last.on?.[n]))) return
   last.on = on ?? []
-  effects.push(() => {
+  effects[when].push(() => {
     if (typeof last.clean === 'function') last.clean()
     last.clean = run()
   })
@@ -56,12 +59,12 @@ export const hooks = {
   /** What it follows is read at each drawing. */
   useSyncExternalStore: (_: unknown, now: () => unknown) => now(),
   useReducer: (_: unknown, first: unknown) => [first, (): void => { changed = true }],
-  useEffect,
-  /** Here nothing happens between the drawing and what comes after it. */
-  useLayoutEffect: useEffect,
+  useEffect: effect('later'),
+  useLayoutEffect: effect('as it is drawn'),
 }
 
-const cleans = (slot: unknown): slot is { clean: () => void } => typeof slot === 'object' && slot !== null && typeof (slot as { clean?: unknown }).clean === 'function'
+const cleans = (slot: unknown, when: When): slot is { clean: () => void } =>
+  typeof slot === 'object' && slot !== null && (slot as { when?: unknown }).when === when && typeof (slot as { clean?: unknown }).clean === 'function'
 
 export interface Props {
   children?: ReactNode
@@ -136,15 +139,18 @@ function draw(node: ReactNode, path: string, within: readonly Piece[], seen: Set
 export function onScreen(node: ReactNode): Piece[] {
   for (let i = 0; i < 10; i++) {
     changed = false
-    effects = []
+    effects = { 'as it is drawn': [], later: [] }
     const seen = new Set<string>()
     const pieces = draw(node, '', [], seen)
-    for (const [path, slots] of kept) {
-      if (seen.has(path)) continue
-      kept.delete(path)
-      for (const slot of slots) if (cleans(slot)) slot.clean()
+    const gone = [...kept].filter(([path]) => !seen.has(path))
+    for (const [path] of gone) kept.delete(path)
+    for (const when of ['as it is drawn', 'later'] as const) {
+      for (const slot of gone.flatMap(([, slots]) => slots)) if (cleans(slot, when)) slot.clean()
+      for (const run of effects[when]) run()
+      const waiting = between
+      between = null
+      waiting?.()
     }
-    for (const run of effects) run()
     if (!changed) return pieces
   }
   throw new Error('It never stops drawing')
@@ -168,6 +174,12 @@ export function spoken(pieces: readonly Piece[]): string[] {
 /** Something asked for another drawing since the last one: a phone would show it by itself. */
 export const drawsAgain = (): boolean => changed
 
+/** Something that was waiting, as a tap, and is heard as soon as the next drawing is on screen. */
+export const waits = (does: () => void): void => {
+  between = does
+}
+
 export function clearScreen(): void {
   kept = new Map()
+  between = null
 }

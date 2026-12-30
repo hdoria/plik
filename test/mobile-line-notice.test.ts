@@ -35,7 +35,11 @@ test("the iPhone keeps the reconnect notice away from the title and fixed contro
     /\.lineNotice\(at: \.bottom\)\s+\.safeAreaInset\(edge: \.bottom, spacing: 0\) \{ if asks \{ askBar \} \}/u
   );
   expect(read("WikiReview.swift")).toMatch(
-    /\.lineNotice\(at: \.bottom\)\s+\.safeAreaInset\(edge: \.bottom\) \{\s+if change\?\.state == "pending"/u
+    /\.lineNotice\(at: \.bottom\)\s+\.safeAreaInset\(edge: \.bottom\) \{\s+if let c = WikiChange\.stillWaiting\(change\)/u
+  );
+  // What takes the change's place on its screen says it too.
+  expect(read("WikiReview.swift")).toMatch(
+    /if waiting, let out \{[^{}]+\.lineNotice\(at: \.bottom\)\s+\} else if over \{ WikiChangesScreen\(decided: true\)\.lineNotice\(at: \.bottom\) \} else \{ one \}/u
   );
   expect(read("Chat.swift")).toContain(".lineNotice(at: .top)");
 });

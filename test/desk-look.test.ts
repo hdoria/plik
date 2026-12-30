@@ -9,12 +9,13 @@ import { FOLDER_LIMITS, folderOf } from "../src/runner/desk/files-said.ts";
 import { HIDDEN, LOOK_LIMITS, lookOf } from "../src/runner/desk/look.ts";
 import type { Item, Look, Titled } from "../src/runner/desk/look.ts";
 import { isFileName, STARTS, wordsFor } from "../src/runner/desk/opens.ts";
-import { focusOf, lookFrom } from "../src/runner/desk/sight.ts";
+import { focusOf, lookFrom, titled } from "../src/runner/desk/sight.ts";
 import { Tree, TREE_LIMITS } from "../src/runner/desk/tree.ts";
 import type { Node } from "../src/runner/desk/tree.ts";
 import type { Place } from "../src/runner/desk/windows.ts";
 import { BusWindows, nodeOf, PID } from "./helpers/bus-windows.ts";
 import type { Said } from "./helpers/bus-windows.ts";
+import { keptAt, longAt } from "./helpers/cuts.ts";
 
 // By the numbers the bus has for them.
 const ROLE = {
@@ -91,6 +92,13 @@ const focus = (whole: boolean, ...items: Item[]): string | undefined =>
   focusOf({ front: FRONT, items, whole, windows: [] })?.name;
 const itemsOf = (...kids: Said[]): string[] =>
   said(lookAt({ at: ALL, kids, role: ROLE.window }));
+// Of a paragraph with each, what is told and whether it says it is cut.
+const textsOf = (...all: string[]): [string, boolean][] =>
+  lookAt({
+    at: ALL,
+    kids: all.map((text) => ({ at: ALL, role: ROLE.paragraph, text })),
+    role: ROLE.window,
+  }).items.map(({ is, text }) => [text, is.includes("cut")]);
 
 describe("the windows, as their programs say them", () => {
   it("are read down to what shows, with what is written", async () => {
@@ -435,6 +443,44 @@ describe("what an agent is told of them", () => {
     expect(Buffer.byteLength(JSON.stringify(look))).toBeLessThan(
       LOOK_LIMITS.size
     );
+  });
+
+  it("has no half of an emoji where a name or a title is cut", () => {
+    const { name: most } = LOOK_LIMITS;
+    const names = [
+      // The spaces before it don't count.
+      ...longAt(most).map((name) => `  ${name}`),
+      // What is before the emoji is a space, which goes too.
+      `${"x".repeat(most - 2)} 😀 and more`,
+    ];
+    const kept = [...keptAt(most), "x".repeat(most - 2)];
+    const { items } = lookAt({
+      at: ALL,
+      kids: names.map((name) => ({ at: ALL, name, role: ROLE.button })),
+      role: ROLE.window,
+    });
+    expect(items.map(({ name }) => name)).toStrictEqual(kept);
+    expect(names.map((name) => titled({ name }, "text").title)).toStrictEqual(
+      kept
+    );
+  });
+
+  it("has no half of an emoji where a text is cut, and says it is", () => {
+    const { text: most, texts } = LOOK_LIMITS;
+    expect(textsOf(...longAt(most))).toStrictEqual(
+      keptAt(most).map((text) => [text, true])
+    );
+    // Only the emoji doesn't fit.
+    const short = "x".repeat(most - 1);
+    expect(textsOf(`${short}😀`)).toStrictEqual([[short, true]]);
+    // Nor in the one place left of all of them, which the next one has.
+    const before = Array.from({ length: texts / most }, (_none, nth) =>
+      "x".repeat(nth === 0 ? most - 1 : most)
+    );
+    expect(textsOf(...before, "😀", "yz").slice(-2)).toStrictEqual([
+      ["", true],
+      ["y", true],
+    ]);
   });
 
   it("knows what is typed in", () => {

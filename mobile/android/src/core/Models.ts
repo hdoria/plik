@@ -1023,6 +1023,17 @@ export class WikiChange {
     return [...new Set(this.ops.map((o) => o.page))]
   }
 
+  /** `read`, when nobody decided it yet. One in conflict waits too, to be refused or suggested again. null: it is gone. */
+  static stillWaiting(read: WikiChange | null): WikiChange | null {
+    return read?.state === 'pending' || read?.state === 'conflict' ? read : null
+  }
+
+  /** All that wait, the newest first. The server lists them by state, and one may go from a list to the other meanwhile. */
+  static waiting(pending: readonly WikiChange[], conflict: readonly WikiChange[]): WikiChange[] {
+    const moved = new Set(conflict.map((c) => c.id))
+    return [...pending.filter((c) => !moved.has(c.id)), ...conflict].sort((a, b) => b.at - a.at)
+  }
+
   copy(p: Partial<WikiChangeInit> = {}): WikiChange {
     return new WikiChange({ ...this, ...p })
   }
@@ -1443,6 +1454,8 @@ export class Inbox {
   readonly documents: WaitingDocument[]
   /** Members' Tuca cards waiting for an admin (shown on the page). */
   readonly proposals: number
+  /** The changes proposed to the wiki. null: none waits, this person doesn't decide them, or the server doesn't say. */
+  readonly wiki: WaitingWiki | null
   /** The server's clock when it sent this, for the deadlines above: the phone's own may be wrong. null: it doesn't say. */
   readonly serverNow: number | null
 
@@ -1450,6 +1463,7 @@ export class Inbox {
     this.questions = f.questions ?? []
     this.documents = f.documents ?? []
     this.proposals = f.proposals ?? 0
+    this.wiki = f.wiki ?? null
     this.serverNow = f.serverNow ?? null
   }
 
@@ -1467,11 +1481,89 @@ export class Inbox {
       questions: c.value('questions', [], Question.list),
       documents: c.value('documents', [], WaitingDocument.lenientList),
       proposals: c.value('proposals', [], listOf(Decodable.json)).length,
+      wiki: c.maybe('wiki', WaitingWiki),
       serverNow: clockOf(obj(json)),
     })
   }
 
   static list: Decodable<Inbox[]> = (json) => listOf(Inbox)(json)
+}
+
+/** The list, skipping one that can't be read rather than losing them all. */
+function lenient<T>(read: (json: JSON) => T): Decodable<T[]> {
+  return (json) => {
+    if (!Array.isArray(json)) throw new DecodingError('not an array')
+    return json.flatMap((j) => {
+      try {
+        return [read(j)]
+      } catch {
+        return []
+      }
+    })
+  }
+}
+
+export type WaitingWikiInit = Init<WaitingWiki, never, 'others'>
+
+/** The changes proposed to the wiki that wait, for whoever decides them: how many, and the newest ones (InboxWiki in src/shared/types.ts). */
+export class WaitingWiki {
+  readonly total: number
+  readonly newest: WaitingWikiChange[]
+
+  constructor(f: WaitingWikiInit = {}) {
+    this.newest = f.newest ?? []
+    this.total = Math.max(f.total ?? 0, this.newest.length)
+  }
+
+  /** The ones that are only in the wiki. */
+  get others(): number {
+    return this.total - this.newest.length
+  }
+
+  static decode(json: JSON): WaitingWiki {
+    const c = keyed(json)
+    const wiki = new WaitingWiki({ total: c.int('total', 0), newest: c.value('newest', [], WaitingWikiChange.list) })
+    if (wiki.total === 0) throw new DecodingError('nothing waits')
+    return wiki
+  }
+}
+
+export type WaitingWikiChangeInit = Init<WaitingWikiChange, 'id'>
+
+/** One of them, without what it writes. */
+export class WaitingWikiChange {
+  readonly id: string
+  readonly at: number
+  /** The titles of the first pages it changes, and how many others. */
+  readonly pages: string[]
+  readonly more: number
+  /** The title of what it came from. */
+  readonly source: string | null
+  /** A page changed since, so it can only be refused or suggested again. */
+  readonly conflict: boolean
+
+  constructor(f: WaitingWikiChangeInit) {
+    this.id = f.id
+    this.at = f.at ?? 0
+    this.pages = f.pages ?? []
+    this.more = f.more ?? 0
+    this.source = f.source ?? null
+    this.conflict = f.conflict ?? false
+  }
+
+  static decode(json: JSON): WaitingWikiChange {
+    const c = keyed(json)
+    return new WaitingWikiChange({
+      id: c.need('id', Decodable.string),
+      at: c.dbl('at', 0),
+      pages: c.strs('pages'),
+      more: c.int('more', 0),
+      source: c.str('source'),
+      conflict: c.bool('conflict', false),
+    })
+  }
+
+  static list: Decodable<WaitingWikiChange[]> = (json) => lenient(WaitingWikiChange.decode)(json)
 }
 
 export type WaitingDocumentInit = Init<WaitingDocument, 'id', 'agentId' | 'personId' | 'path'>
@@ -1545,17 +1637,7 @@ export class WaitingDocument {
 
   static list: Decodable<WaitingDocument[]> = (json) => listOf(WaitingDocument)(json)
 
-  /** The list, skipping one that can't be read rather than losing them all. */
-  static lenientList: Decodable<WaitingDocument[]> = (json) => {
-    if (!Array.isArray(json)) throw new DecodingError('not an array')
-    const out: WaitingDocument[] = []
-    for (const j of json) {
-      try {
-        out.push(WaitingDocument.decode(j))
-      } catch {}
-    }
-    return out
-  }
+  static lenientList: Decodable<WaitingDocument[]> = (json) => lenient(WaitingDocument.decode)(json)
 }
 
 export type WikiPageInfoInit = Init<WikiPageInfo, never, 'id'>

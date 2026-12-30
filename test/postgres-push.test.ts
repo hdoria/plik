@@ -406,6 +406,41 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       got
         .filter(({ endpoint }) => endpoint === device.endpoint)
         .map(({ note }) => note);
+    // Sends five, and holds the first on its way to `device` until the other
+    // four are in line behind it. A call answers before it is read whom to tell,
+    // so the calls alone don't say when that is. `other` does: it is told of the
+    // same, nothing holds it there, and each is put in line for both at once.
+    const fiveBehindOne = async (
+      device: Device,
+      other: Device,
+      send: () => Promise<string>
+    ): Promise<string[]> => {
+      const line = new EventTarget();
+      let free = false;
+      service = async (endpoint) => {
+        if (endpoint === device.endpoint && !free) {
+          await once(line, "free");
+        }
+        return new Response(null, { status: 201 });
+      };
+      const sent: string[] = [];
+      try {
+        sent.push(await send());
+        await expect.poll(() => notesOf(device)).toHaveLength(1);
+        for (let i = 0; i < 4; i += 1) {
+          sent.push(await send());
+        }
+        await expect
+          .poll(() => JSON.stringify(notesOf(other)))
+          .toContain(sent[4]);
+      } finally {
+        // Also when it fails: the server stops only once nothing is held.
+        free = true;
+        line.dispatchEvent(new Event("free"));
+      }
+      await settle();
+      return sent;
+    };
 
     const APPROVE = "Something is waiting for your approval.";
     const ASKED = "An agent asked you a question.";
@@ -964,29 +999,16 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         const bia = await newcomer();
         const editor = await on(bia, "off");
         await boss.subscribe("mine");
+        const other = await on(await admin(), "mine");
         const asks = await folder(true, bia);
-        const line = new EventTarget();
-        let free = false;
-        service = async () => {
-          if (!free) {
-            await once(line, "free");
-          }
-          return new Response(null, { status: 201 });
-        };
-        const sent = [await add(editor, asks.id)];
-        await vi.waitFor(() => {
-          expect(got).toHaveLength(1);
+        const sent = await fiveBehindOne(boss, other, async () => {
+          const { id } = await add(editor, asks.id);
+          return id;
         });
-        for (let i = 0; i < 4; i += 1) {
-          sent.push(await add(editor, asks.id));
-        }
         // Until the first is delivered, the others wait in the same place.
-        free = true;
-        line.dispatchEvent(new Event("free"));
-        await settle();
         expect(notesOf(boss)).toMatchObject([
-          { documentId: sent[0]?.id, tag: "document" },
-          { documentId: sent[4]?.id, tag: "document" },
+          { documentId: sent[0], tag: "document" },
+          { documentId: sent[4], tag: "document" },
         ]);
       });
 
@@ -1106,6 +1128,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         await add(editor, asks.id);
         await settle();
         expect(went()).toBe("ok");
+        // The move came with the first notice on its way, too late for that
+        // `settle` to wait for the one it brings.
+        await settle();
         const folders = notesOf(phone).map((note) =>
           typeof note === "object" && note !== null && "folderId" in note
             ? note.folderId
@@ -1249,26 +1274,14 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
 
       it("has one place for many, which opens the last", async () => {
-        const other = await on(await admin(), "off");
+        const asker = await on(await admin(), "off");
         await boss.subscribe("mine");
-        const line = new EventTarget();
-        let free = false;
-        service = async () => {
-          if (!free) {
-            await once(line, "free");
-          }
-          return new Response(null, { status: 201 });
-        };
-        const sent = [await proposes(other)];
-        await vi.waitFor(() => {
-          expect(got).toHaveLength(1);
-        });
-        for (let i = 0; i < 4; i += 1) {
-          sent.push(await proposes(other));
-        }
-        free = true;
-        line.dispatchEvent(new Event("free"));
-        await settle();
+        const other = await on(await admin(), "mine");
+        const sent = await fiveBehindOne(
+          boss,
+          other,
+          async () => await proposes(asker)
+        );
         expect(notesOf(boss)).toMatchObject([
           { changeId: sent[0], tag: "wiki" },
           { changeId: sent[4], tag: "wiki" },

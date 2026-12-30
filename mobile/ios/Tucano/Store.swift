@@ -772,9 +772,11 @@ final class Store: PreferenceKeeper {
     /// Questions agents asked this person.
     var asked: [Question] { (inbox?.questions ?? []).filter { $0.state == "open" }.sorted { $0.createdAt > $1.createdAt } }
 
-    /// Everything that waits on this person.
     var waitingDocuments: [WaitingDocument] { (inbox?.documents ?? []).sorted { $0.updatedAt < $1.updatedAt } }
-    var waitingCount: Int { asked.count + waitingDocuments.count + proposals().count }
+
+    /// Everything that waits on this person, in the order it is shown.
+    var needs: [Need] { Need.all(asked: asked, proposals: proposals(), documents: waitingDocuments, wiki: inbox?.wiki) }
+    var waitingCount: Int { Need.count(needs) }
 
     /// Who is at work on what this person asked. Without the line, nobody knows.
     var working: [AtWork] {
@@ -1522,8 +1524,23 @@ final class Store: PreferenceKeeper {
 
     // the wiki's pending changes
     func wikiChanges(state: String = "pending") async throws -> [WikiChange] { try await request(.wikiChanges(state), as: [WikiChange].self) }
+    /// The ones nobody decided yet, those in conflict too.
+    func waitingWikiChanges() async throws -> [WikiChange] {
+        async let pending = wikiChanges()
+        async let conflict = wikiChanges(state: "conflict")
+        return try await WikiChange.waiting(pending, conflict)
+    }
+    /// nil: it is gone.
+    func wikiChange(_ id: String) async throws -> WikiChange? {
+        guard let json = try await request(.wikiChange(id)), json != .null else { return nil }
+        do { return try json.decode(WikiChange.self) } catch is DecodingError { throw Refusal(String(localized: "Resposta inesperada do servidor."), code: "failed") }
+    }
     func applyWikiChange(_ id: String) async throws -> WikiChange { try await request(.wikiApplyChange(id), as: WikiChange.self) }
-    func refuseWikiChange(_ id: String) async throws { try await request(.wikiRefuseChange(id)) }
+    /// What it is then, since the server says nothing when somebody had decided it first. nil: it is gone.
+    func refuseWikiChange(_ id: String) async throws -> WikiChange? {
+        try await request(.wikiRefuseChange(id))
+        return try await wikiChange(id)
+    }
     func saveWikiPage(title: String, body: String, kind: String?, expectedHash: String?) async throws -> WikiPage {
         try await request(.wikiSave(title, body: body, kind: kind, expectedHash: expectedHash), as: WikiPage.self)
     }

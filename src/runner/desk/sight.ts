@@ -1,6 +1,7 @@
 // What the windows say of themselves (tree.ts), as an agent is told it
 // (look.ts): what can be read or used and nothing of how it is laid out, each
 // where it really is on the screen. Nothing of a password field leaves here.
+import { cut } from "../../shared/cut.ts";
 import { HIDDEN, LOOK_LIMITS } from "./look.ts";
 import type { Item, Kind, Look, Mark, Spot, Titled } from "./look.ts";
 import { SIZE } from "./picture.ts";
@@ -154,7 +155,8 @@ const shiftOf = (node: Node, { parent, shift }: Inside): Shift => {
   return off.x === -shift.x && off.y === -shift.y ? NONE : shift;
 };
 
-const short = (v: string): string => v.trim().slice(0, LOOK_LIMITS.name).trim();
+const short = (v: string): string =>
+  cut(v.trim(), LOOK_LIMITS.name).text.trim();
 
 const marksOf = (node: Node, kind: Kind): Mark[] => {
   const writes = isIn(node, "editable");
@@ -295,7 +297,7 @@ class Sight {
   }
 
   private takes(all: string, marks: Mark[]): string {
-    const text = all.slice(0, Math.min(LOOK_LIMITS.text, this.left));
+    const { text } = cut(all, Math.min(LOOK_LIMITS.text, this.left));
     this.left -= text.length;
     if (text.length < all.length && !marks.includes("cut")) {
       marks.unshift("cut");

@@ -459,6 +459,17 @@ public struct WikiChange: Decodable, Identifiable, Hashable, Sendable {
     }
     /// The pages it touches, each once.
     public var pages: [String] { ops.reduce(into: [String]()) { if !$0.contains($1.page) { $0.append($1.page) } } }
+
+    /// `read`, when nobody decided it yet. One in conflict waits too, to be refused or suggested again. nil: it is gone.
+    public static func stillWaiting(_ read: WikiChange?) -> WikiChange? {
+        read?.state == "pending" || read?.state == "conflict" ? read : nil
+    }
+
+    /// All that wait, the newest first. The server lists them by state, and one may go from a list to the other meanwhile.
+    public static func waiting(_ pending: [WikiChange], _ conflict: [WikiChange]) -> [WikiChange] {
+        let moved = Set(conflict.map(\.id))
+        return (pending.filter { !moved.contains($0.id) } + conflict).sorted { $0.at > $1.at }
+    }
 }
 
 public struct WikiOp: Decodable, Hashable, Sendable {
@@ -648,15 +659,18 @@ public struct Inbox: Decodable, Hashable, Sendable {
     public var questions: [Question]
     public var documents: [WaitingDocument]
     public var proposals: Int // members' Tuca cards waiting for an admin (shown on the page)
+    /// The changes proposed to the wiki. nil: none waits, this person doesn't decide them, or the server doesn't say.
+    public var wiki: WaitingWiki?
     /// The server's clock when it sent this, for the deadlines above: the phone's own may be wrong. nil: it doesn't say.
     public var serverNow: Double?
 
-    enum K: String, CodingKey { case questions, proposals, documents, joined, toolProposals, refreshInMs }
+    enum K: String, CodingKey { case questions, proposals, documents, wiki, joined, toolProposals, refreshInMs }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
         questions = c.value(.questions, [])
         documents = c.value(.documents, [JSON]()).compactMap { try? $0.decode(WaitingDocument.self) }
         proposals = (c.value(.proposals, [JSON]())).count
+        wiki = c.maybe(.wiki)
         serverNow = Self.clock(c)
     }
 
@@ -676,6 +690,43 @@ public struct Inbox: Decodable, Hashable, Sendable {
     }
 
     public init() { questions = []; documents = []; proposals = 0 }
+}
+
+/// The changes proposed to the wiki that wait, for whoever decides them: how many, and the newest ones (InboxWiki in src/shared/types.ts).
+public struct WaitingWiki: Decodable, Hashable, Sendable {
+    public var total: Int
+    public var newest: [WaitingWikiChange]
+    /// The ones that are only in the wiki.
+    public var others: Int { total - newest.count }
+
+    enum K: String, CodingKey { case total, newest }
+    public init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: K.self)
+        newest = c.value(.newest, [JSON]()).compactMap { try? $0.decode(WaitingWikiChange.self) }
+        total = max(c.value(.total, 0), newest.count)
+        if total == 0 { throw DecodingError.dataCorrupted(.init(codingPath: d.codingPath, debugDescription: "nothing waits")) }
+    }
+}
+
+/// One of them, without what it writes.
+public struct WaitingWikiChange: Decodable, Identifiable, Hashable, Sendable {
+    public let id: String
+    public var at: Double
+    public var pages: [String] // the titles of the first pages it changes
+    public var more: Int // how many others
+    public var source: String? // the title of what it came from
+    public var conflict: Bool // a page changed since, so it can only be refused or suggested again
+
+    enum K: String, CodingKey { case id, at, pages, more, source, conflict }
+    public init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: K.self)
+        id = try c.decode(String.self, forKey: .id)
+        at = c.value(.at, 0)
+        pages = c.value(.pages, [])
+        more = c.value(.more, 0)
+        source = c.maybe(.source)
+        conflict = c.value(.conflict, false)
+    }
 }
 
 public struct WikiPageInfo: Decodable, Identifiable, Hashable, Sendable {

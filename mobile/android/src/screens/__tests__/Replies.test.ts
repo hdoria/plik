@@ -9,7 +9,7 @@ import { clearScreen, onScreen } from './onScreen'
 const { phone } = vi.hoisted(() => ({ phone: { store: {} as Record<string, unknown> } }))
 vi.mock('react', async (original) => ({ ...(await original<object>()), ...(await import('./onScreen')).hooks }))
 vi.mock('react-native', () => ({ Pressable: 'Pressable', ScrollView: 'ScrollView', Text: 'Text', View: 'View' }))
-vi.mock('../../app/Nav', () => ({ Route: {} }))
+vi.mock('../../app/Nav', () => ({ Route: {}, useTabShown: () => true }))
 vi.mock('../../app/Store', () => ({ Refusal: class {}, useLive: () => '', useStore: () => phone.store, useStoreRef: () => phone.store }))
 vi.mock('../../ui/Components', () => ({ AgentFace: 'AgentFace' }))
 vi.mock('../../ui/Design', () => ({ Field: 'Field', Icon: 'Icon', Icons: {}, PillButton: 'PillButton', WorkingDots: 'WorkingDots' }))

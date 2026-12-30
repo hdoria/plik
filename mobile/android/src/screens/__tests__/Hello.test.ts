@@ -35,7 +35,7 @@ vi.mock("expo-haptics", () => ({
   performAndroidHapticsAsync: async () => await Promise.resolve(),
 }));
 vi.mock("../../app/Help", () => ({ Help: {} }));
-vi.mock("../../app/Nav", () => ({ Route: {} }));
+vi.mock("../../app/Nav", () => ({ Route: {}, useTabShown: () => true }));
 vi.mock("../../app/ReadAloud", () => ({}));
 vi.mock("../../app/Store", () => ({ useStore: () => phone.store }));
 vi.mock("../../ui/Components", () => named("AgentFace"));
