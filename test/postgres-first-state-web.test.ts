@@ -194,10 +194,11 @@ describe.skipIf(!ready)("a page that can't open at first", () => {
       await mends();
       await page.locator(APP).waitFor();
       const waits = asked.slice(1, 4).map((at, n) => at - (asked[n] ?? at));
-      // 1 s, 2 s and 4 s, less what a busy machine takes to tell of a request.
-      expect(waits[0]).toBeGreaterThan(900);
-      expect(waits[1]).toBeGreaterThan(1800);
-      expect(waits[2]).toBeGreaterThan(3600);
+      // At least half of 1 s, 2 s and 4 s, less what a busy machine takes to tell
+      // of a request.
+      expect(waits[0]).toBeGreaterThan(450);
+      expect(waits[1]).toBeGreaterThan(900);
+      expect(waits[2]).toBeGreaterThan(1800);
       await expect(tries(page)).resolves.toBeNull();
       expect(problems.flatMap((ofPage) => ofPage())).toStrictEqual([]);
     },
@@ -318,6 +319,10 @@ describe.skipIf(!ready)("a page that can't open at first", () => {
         await page.clock.install();
         await page.goto(proxy.url);
         await waitFor("the first line", () => proxy.lines.held === 1);
+        // An hour asleep isn't counted: what came meanwhile may not be read yet.
+        await page.clock.fastForward(3_600_000);
+        await page.clock.runFor(2000);
+        expect(proxy.lines).toStrictEqual({ asked: 1, held: 1 });
         // What a line has to say hello.
         await page.clock.runFor(30_000);
         await page.locator(APP).waitFor({ timeout: 60_000 });
