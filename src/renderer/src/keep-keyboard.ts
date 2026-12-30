@@ -181,7 +181,9 @@ const PROPOSED = ".approval__title, .proposal-editor";
 // was: the name of the next section, or the word that nothing waits. Asked before.
 const placeAfter = (card: HTMLElement): (() => HTMLElement | undefined) => {
   const page = card.closest(".page-body");
-  const parts = (): Element[] => [...(page?.children ?? [])];
+  // Not a section that is empty by now (useDismissal in NearRow.tsx).
+  const parts = (): Element[] =>
+    [...(page?.children ?? [])].filter((part) => part.textContent !== "");
   const before = parts();
   return () => {
     const at = before.findIndex((part) => !part.isConnected);
