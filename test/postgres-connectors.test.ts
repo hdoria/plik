@@ -1412,6 +1412,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const old = await service({ auth: "oauth" });
       const next = await service({ auth: "oauth" });
       const s = await server(old);
+      const admin = await s.joins("admin");
       const app = {
         clientId: "old-app",
         clientSecret: "fixture-old-app-secret",
@@ -1444,15 +1445,15 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         url: next.url,
       };
       const back = async () =>
-        await signInAt(pageOf(await s.connectors.edit(owner, p)));
+        await signInAt(pageOf(await s.connectors.edit(admin, p)));
       const first = await back();
       const late = await back();
       await expect(savedConnection(s, before.id)).resolves.toStrictEqual(
         before
       );
-      await s.connectors.finish(owner, first);
+      await s.connectors.finish(admin, first);
       const requests = next.asked.length;
-      await expect(refusal(s.connectors.finish(owner, late))).resolves.toBe(
+      await expect(refusal(s.connectors.finish(admin, late))).resolves.toBe(
         L("core.remote.configurationChanged")
       );
       expect(next.asked).toHaveLength(requests);
@@ -1466,8 +1467,13 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         origin: next.origin,
       });
       await expect(
-        s.connectors.editDone(owner, p.clientId)
+        s.connectors.editDone(admin, p.clientId)
       ).resolves.toBeTruthy();
+      await s.admin.setBaseRole(owner, admin, "member");
+      await expect(refusal(s.connectors.finish(admin, first))).resolves.toBe(
+        "not-allowed"
+      );
+      expect(next.asked).toHaveLength(requests);
     }, 60_000);
 
     it("keeps the setup of a catalog connector fixed", async () => {

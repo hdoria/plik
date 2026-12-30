@@ -383,7 +383,14 @@ export class PostgresConnectors {
   // each, and for a way back given again.
   private readonly landed = new Map<
     string,
-    { at: number; name: string; personId: string; state: string }
+    {
+      at: number;
+      device?: string;
+      name: string;
+      personId: string;
+      reopenings: number;
+      state: string;
+    }
   >();
   // Those that ended with a no, by their id: for the window waiting on each.
   private readonly refused = new Map<
@@ -1020,6 +1027,9 @@ export class PostgresConnectors {
         Date.now() - l.at <= SIGN_IN_MS
     );
     if (landed !== undefined) {
+      await transaction(this.pool, async (c) => {
+        await administrator(c, personId, landed.reopenings, landed.device);
+      });
       return { name: landed.name };
     }
     const signIn = this.signIns.get(state);
@@ -1084,7 +1094,15 @@ export class PostgresConnectors {
       : this.replace(personId, reopenings, replacement, secret));
     const { name } = wanted;
     const { state } = back;
-    this.landed.set(signIn.id, { at: Date.now(), name, personId, state });
+    const device = replacement?.device;
+    this.landed.set(signIn.id, {
+      ...(device === undefined ? {} : { device }),
+      at: Date.now(),
+      name,
+      personId,
+      reopenings,
+      state,
+    });
     return { name };
   }
 
