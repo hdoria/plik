@@ -56,6 +56,25 @@ private func catalog(_ language: ServiceCatalog.Language = .en) throws -> Servic
         #expect(tools.map(\.name) == ["find", "drop"] && tools.map(\.reads) == [true, false] && tools[1].description == "")
         #expect(throws: (any Error).self) { try JSON.null.decode([ConnectionTool].self) }
     }
+
+    @Test func editsAManualConnectorWithoutReadingItsSavedAddressOrToken() throws {
+        let connection = try one(["catalog": .null, "auth": .string("token"), "revision": .number(42)])
+        let edit = ServiceTarget.edit(connection)
+        #expect(connection.edits)
+        #expect(!(try one(["revision": .number(42)]).edits))
+        #expect(!(try one(["catalog": .null]).edits))
+        #expect(ServiceForm(edit).typed == ["auth": "token"])
+        #expect(edit.params(["auth": "token", "token": " "]) == [
+            "id": .string("c1"), "revision": .number(42), "auth": .string("token")
+        ])
+        let typed = ["auth": "oauth", "url": "https://NEXT.example:443/mcp", "confirmedOrigin": "https://next.example"]
+        #expect(connection.changedOrigin(typed) == "https://next.example")
+        #expect(edit.atItsPage(typed))
+        #expect(edit.params(typed) == [
+            "id": .string("c1"), "revision": .number(42), "auth": .string("oauth"),
+            "url": .string("https://NEXT.example:443/mcp"), "confirmedOrigin": .string("https://next.example")
+        ])
+    }
 }
 
 /// A change or a read of an older session, against what is under way in this one.

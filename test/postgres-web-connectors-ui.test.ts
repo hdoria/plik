@@ -108,6 +108,7 @@ describe.skipIf(!ready)("connectors in the browser on PostgreSQL", () => {
   let browser: Browser;
   let server: ChildProcess | undefined;
   let service: FakeRemote;
+  let moved: FakeRemote;
   let data = "";
   let revocations = "";
   let port = 0;
@@ -127,7 +128,9 @@ describe.skipIf(!ready)("connectors in the browser on PostgreSQL", () => {
     return {
       ...kept,
       // The operator names the one address inside the network agents may reach.
-      TUCANO_CONNECTOR_INTERNAL_ORIGINS: service.origin,
+      TUCANO_CONNECTOR_INTERNAL_ORIGINS: [service.origin, moved.origin].join(
+        ","
+      ),
       TUCANO_DATA: data,
       TUCANO_DATABASE_URL: `postgres://${c.user}:${db.secrets.adminPassword}@${c.host}:${String(c.port)}/${c.database}`,
       TUCANO_HOST: "127.0.0.1",
@@ -212,6 +215,10 @@ describe.skipIf(!ready)("connectors in the browser on PostgreSQL", () => {
   };
   beforeAll(async () => {
     service = await fakeRemote({ auth: "oauth", tools: TOOLS });
+    moved = await fakeRemote({
+      auth: { token: TOKEN },
+      tools: [TOOLS[0] ?? { name: "search_issues" }],
+    });
     root = path.join(mkdtempSync(path.join(tmpdir(), "pg-mcp-ui-")), "proof");
     mkdirSync(root);
     const ground = ensureRoot(root);
@@ -243,6 +250,7 @@ describe.skipIf(!ready)("connectors in the browser on PostgreSQL", () => {
     await stop();
     await admin?.end();
     await service?.close();
+    await moved?.close();
     if (root !== "" && existsSync(path.join(root, "proof.json"))) {
       await cleanProof(root);
     }
@@ -511,8 +519,43 @@ describe.skipIf(!ready)("connectors in the browser on PostgreSQL", () => {
     service.auth = { token: TOKEN };
     await manage(owner, "Aberto");
     await dialog.getByRole("button", { name: "Conferir" }).click();
-    await dialog.getByText("Remova o conector e conecte").waitFor();
-    await row(owner, "Aberto").getByText("Remova o conector").waitFor();
+    await dialog
+      .getByText("Edite o endereço e a entrada do conector.")
+      .waitFor();
+    await row(owner, "Aberto")
+      .getByText("Edite o endereço e a entrada do conector.")
+      .waitFor();
+    const connectionId = async () =>
+      await row(owner, "Aberto").evaluate(
+        (element) => element.dataset.connection
+      );
+    const manualId = await connectionId();
+    await dialog
+      .getByRole("button", { name: "Editar endereço e entrada" })
+      .click();
+    const editAddress = dialog.getByLabel("Endereço do servidor MCP");
+    await expect(editAddress.inputValue()).resolves.toBe("");
+    await editAddress.fill(moved.url);
+    await dialog.locator("select").selectOption("token");
+    const confirmOrigin = dialog.getByRole("checkbox", {
+      name: `Manter o acesso dos agentes em ${moved.origin}.`,
+    });
+    await expect(confirmOrigin.isChecked()).resolves.toBeFalsy();
+    await fits(owner);
+    await shot(owner, "edit-connector-origin");
+    await confirmOrigin.check();
+    const editToken = dialog.getByLabel("Token", { exact: true });
+    await editToken.fill("fixture-invalid-moved-token");
+    const saveEdit = dialog.getByRole("button", { name: "Testar e salvar" });
+    await saveEdit.click();
+    await dialog.getByRole("alert").waitFor();
+    await editToken.fill(TOKEN);
+    await saveEdit.click();
+    await dialog.waitFor({ state: "detached" });
+    await row(owner, "Aberto").getByText("Conectado").waitFor();
+    await expect(connectionId()).resolves.toBe(manualId);
+    await manage(owner, "Aberto");
+    await dialog.getByText(moved.origin, { exact: true }).waitFor();
     await dialog.getByRole("button", { name: "Remover" }).click();
     await owner
       .getByRole("dialog")

@@ -254,6 +254,84 @@ describe.skipIf(!builtServerReady)("connected services on a phone", () => {
     expect(signedIn).toContain(out.signIn);
   }, 60_000);
 
+  it("edits the same connector through the phone's form and sign-in return", async () => {
+    await owner.call(
+      "connectService",
+      app.connectParams(
+        { kind: "address" },
+        { auth: "token", name: "Balcão", token: TOKEN, url: keyed.url }
+      ),
+      app.connectOutcome
+    );
+    const original = await listed(admin);
+    const connector = original.list.find((c) => c.name === "Balcão");
+    if (connector === undefined) {
+      throw new Error("The original connector is missing");
+    }
+    const { id, revision } = connector;
+    expect(revision).toBeTypeOf("number");
+    const entered = { auth: "oauth", url: signsIn.url };
+    const params = app.connectParams(
+      { connection: connector, kind: "edit" },
+      entered
+    );
+    const clientId = "phone-edit";
+    await expect(
+      admin.call("editConnection", { ...params, clientId })
+    ).rejects.toMatchObject({
+      message: "Confirme a nova origem para manter o acesso dos agentes nela.",
+    });
+    const edit = app.connectParams(
+      { connection: connector, kind: "edit" },
+      {
+        ...entered,
+        confirmedOrigin: signsIn.origin,
+      }
+    );
+    const out = await admin.call(
+      "editConnection",
+      { ...edit, clientId },
+      app.connectOutcome
+    );
+    if (out.kind !== "page") {
+      throw new Error("No page to sign in at");
+    }
+    await expect(
+      admin.call("connectionEditDone", { clientId })
+    ).resolves.toBeFalsy();
+    const pending = await listed(admin);
+    expect(pending.find(id)?.origin).toBe(keyed.origin);
+    const browser = await fetch(out.page, {
+      redirect: "manual",
+      signal: AbortSignal.timeout(5000),
+    });
+    const at = new URL(browser.headers.get("location") ?? "");
+    const back = app.SignInReturn.parse(
+      `popos://sign-in-return?url=${encodeURIComponent(server.url)}&${at.searchParams}`
+    );
+    if (back === null) {
+      throw new Error("Not a way back");
+    }
+    await expect(admin.finishSignIn(back, "pt-BR")).resolves.toStrictEqual({
+      kind: "connected",
+      name: "Balcão",
+    });
+    await expect(
+      admin.call("connectionEditDone", { clientId })
+    ).resolves.toBeTruthy();
+    await expect(
+      owner.call("connectionEditDone", { clientId })
+    ).resolves.toBeFalsy();
+    const edited = await listed(admin);
+    expect(edited.find(id)).toMatchObject({
+      id,
+      name: "Balcão",
+      origin: signsIn.origin,
+    });
+    expect(JSON.stringify(signsIn.asked)).not.toContain(TOKEN);
+    await owner.call("removeConnection", { id });
+  }, 60_000);
+
   it("are told of a no at the service's page, which ends that sign-in alone", async () => {
     const finish = async (at: URL) => {
       const back = app.SignInReturn.parse(

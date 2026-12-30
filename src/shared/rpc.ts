@@ -15,7 +15,7 @@ import type { FirstSetup } from './first-setup'
 import type { ReadyTeam } from './ready-team'
 import type { FolderAccessChange } from './folder-change'
 import type { Call, CallEnd, EnteredCall } from './calls'
-import type { ConnectionApp, ConnectionAuth, ConnectionLevel, ConnectionTool, ConnectionsView, ConnectOutcome } from './connections'
+import type { ConnectionApp, ConnectionAuth, ConnectionEdit, ConnectionLevel, ConnectionTool, ConnectionsView, ConnectOutcome } from './connections'
 import type { DestinationRules } from './destinations'
 import type { ComputersView } from './computers'
 import type { DeskStep, DeskView } from './desks'
@@ -663,6 +663,8 @@ export interface Api {
   connectService: (p: { catalog?: string; values?: Record<string, string>; url?: string; name?: string; auth?: ConnectionAuth; token?: string; app?: ConnectionApp; clientId?: string }) => ConnectOutcome
   // The same service, signed in to again. Which agents use it stays.
   reconnectService: (p: { id: string; token?: string; app?: ConnectionApp }) => ConnectOutcome
+  editConnection: (p: ConnectionEdit) => ConnectOutcome
+  connectionEditDone: (p: { clientId: string }) => boolean
   // Asked for its tools again. What a restored copy waits for.
   checkConnection: (p: { id: string }) => void
   renameConnection: (p: { id: string; name: string }) => void

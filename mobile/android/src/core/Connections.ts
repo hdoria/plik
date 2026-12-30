@@ -29,6 +29,7 @@ export type Connection = {
   readonly auth: ConnectionAuth | Unknown
   readonly state: (typeof STATES)[number] | Unknown
   readonly checkedAt: number
+  readonly revision?: number
   /** How many of its tools only read, how many change things, and how many were left out. */
   readonly reads: number
   readonly writes: number
@@ -57,6 +58,7 @@ function decodeConnection(json: JSON): Connection {
     if (level === 'read' || level === 'write') access[text(a, 'agentId')] = level
   }
   const blocked = arr(at(o, 'blocked'))
+  const revision = num(at(o, 'revision'))
   return {
     id: text(json, 'id'),
     name: text(json, 'name'),
@@ -65,6 +67,7 @@ function decodeConnection(json: JSON): Connection {
     auth: oneOf(AUTHS, text(json, 'auth')),
     state: oneOf(STATES, text(json, 'state')),
     checkedAt: num(at(o, 'checkedAt')) ?? 0,
+    ...(revision === undefined ? {} : { revision }),
     reads: num(at(o, 'reads')) ?? 0,
     writes: num(at(o, 'writes')) ?? 0,
     leftOut: num(at(o, 'leftOut')) ?? 0,
@@ -165,6 +168,7 @@ export type AskedOfConnections =
   | { readonly kind: 'check' | 'again'; readonly id: string; readonly since: number }
   | { readonly kind: 'rename'; readonly id: string; readonly name: string }
   | { readonly kind: 'remove'; readonly id: string }
+  | { readonly kind: 'edit'; readonly id: string }
   | { readonly kind: 'access'; readonly id: string; readonly agentId: string; readonly level: ConnectionLevel }
   | { readonly kind: 'connect'; readonly catalog: string | null; readonly origin: string | null; readonly had: readonly string[] | null }
 
@@ -181,6 +185,7 @@ export function howItWent(asked: AskedOfConnections, has: Connections | null): '
     return has.list.some(isIt) ? 'done' : 'unknown'
   }
   const c = has.find(asked.id)
+  if (asked.kind === 'edit') return 'unknown'
   if (asked.kind === 'remove') return c === null ? 'done' : 'unknown'
   if (c === null) return 'undone'
   switch (asked.kind) {
@@ -215,6 +220,7 @@ export function connectionStatus(c: Connection): ConnectionStatus {
 /** What may be asked of a service: with no sign-in there is none to do again, and one that can't be read can't be checked. */
 export const reconnects = (c: Connection): boolean => c.auth !== 'none' && c.auth !== 'unknown'
 export const checks = (c: Connection): boolean => c.state !== 'unreadable'
+export const edits = (c: Connection): boolean => c.catalog === null && c.revision !== undefined && c.auth !== 'unknown'
 
 // MARK: connecting
 
@@ -226,6 +232,7 @@ export type ServiceTarget =
   | { readonly kind: 'service'; readonly entry: CatalogService }
   | { readonly kind: 'address' }
   | { readonly kind: 'again'; readonly connection: Connection; readonly entry: CatalogService | null }
+  | { readonly kind: 'edit'; readonly connection: Connection }
 
 /** What was typed, by field. It lives in the form and goes with it. */
 export type Typed = Readonly<Record<string, string>>
@@ -237,6 +244,7 @@ const TOKEN: ServiceField = { id: 'token', label: null, placeholder: '', hint: n
 /** The fields of a service: by its address, a token when that is how it signs in; connecting again asks only for the token. */
 export function serviceFields(target: ServiceTarget, typed: Typed = {}): readonly ServiceField[] {
   if (target.kind === 'address') return typed.auth === 'token' ? [TOKEN] : []
+  if (target.kind === 'edit') return (typed.auth ?? target.connection.auth) === 'token' ? [TOKEN] : []
   if (target.kind === 'service') return target.entry.fields
   if (target.connection.auth !== 'token') return []
   const known = (target.entry?.fields ?? []).filter((f) => f.id === 'token')
@@ -246,6 +254,7 @@ export function serviceFields(target: ServiceTarget, typed: Typed = {}): readonl
 /** Whether connecting is expected to go through the service's own page: said before the tap, which opens it. */
 export function atItsPage(target: ServiceTarget, typed: Typed): boolean {
   if (target.kind === 'address') return (typed.auth ?? 'oauth') === 'oauth'
+  if (target.kind === 'edit') return (typed.auth ?? target.connection.auth) === 'oauth'
   return (target.kind === 'again' ? target.connection : target.entry).auth === 'oauth'
 }
 
@@ -282,11 +291,19 @@ export function connectParams(target: ServiceTarget, typed: Typed): Record<strin
     }
     case 'again':
       return { ...app, id: target.connection.id, ...(target.connection.auth === 'token' && token) }
+    case 'edit': {
+      const { id, revision } = target.connection
+      const auth = AUTHS.find((a) => a === (typed.auth ?? target.connection.auth)) ?? 'oauth'
+      const url = typed.url?.trim() ?? ''
+      const confirmedOrigin = typed.confirmedOrigin ?? ''
+      return { ...app, id, revision: revision ?? null, auth, ...(url && { url }), ...(confirmedOrigin && { confirmedOrigin }), ...(auth === 'token' && token.token.trim() && token) }
+    }
   }
 }
 
 /** The same, for when its answer never comes; `has`: what was connected before it, null when that was never read. */
 export function askedToConnect(target: ServiceTarget, typed: Typed, has: Connections | null): AskedOfConnections {
+  if (target.kind === 'edit') return { kind: 'edit', id: target.connection.id }
   if (target.kind === 'again') {
     const { id, checkedAt } = target.connection
     return { kind: 'again', id, since: has?.find(id)?.checkedAt ?? checkedAt }
@@ -300,6 +317,17 @@ export function askedToConnect(target: ServiceTarget, typed: Typed, has: Connect
 function placeOf(address: string): string | null {
   const place = /^https?:\/\/[^/?#\s]+/i.exec(address)?.[0]
   return place === undefined ? null : Pairing.origin(place)
+}
+
+export function changedOrigin(c: Connection, typed: Typed): string | null {
+  const address = typed.url?.trim() ?? ''
+  const parsed = parseURI(address)
+  const scheme = parsed?.scheme?.toLowerCase()
+  const host = parsed?.host?.toLowerCase()
+  if (parsed === null || parsed.rawUserInfo !== null || !host || (scheme !== 'http' && scheme !== 'https')) return null
+  const port = parsed.port === (scheme === 'https' ? 443 : 80) ? -1 : parsed.port
+  const origin = `${scheme}://${host}${port === -1 ? '' : `:${port}`}`
+  return origin === c.origin ? null : origin
 }
 
 /** Connected; or the service's page to sign in at, and this sign-in's name on the server; or it needs the company's own app. */
@@ -405,7 +433,7 @@ export type ServiceForm = {
 }
 export const ServiceForm = {
   open(target: ServiceTarget | null): ServiceForm {
-    return { target, typed: {}, pageNeedsApp: target?.kind === 'service' && target.entry.app !== null, wentWithout: false, waited: null, unopened: false }
+    return { target, typed: target?.kind === 'edit' ? { auth: target.connection.auth } : {}, pageNeedsApp: target?.kind === 'service' && target.entry.app !== null, wentWithout: false, waited: null, unopened: false }
   },
   /** With another way to sign in, the company's own app waits in the form as it was typed: whoever comes back to the page has it again. */
   asksApp(form: ServiceForm): boolean {
@@ -415,7 +443,7 @@ export const ServiceForm = {
     return form.wentWithout && ServiceForm.asksApp(form)
   },
   typing(form: ServiceForm, id: string, value: string): ServiceForm {
-    return { ...form, typed: { ...form.typed, [id]: value } }
+    return { ...form, typed: { ...form.typed, ...(id === 'url' && { confirmedOrigin: '' }), [id]: value } }
   },
   answered(form: ServiceForm, out: ConnectOutcome, now: number): ServiceForm {
     if (out.kind === 'needsApp') return { ...form, pageNeedsApp: true, wentWithout: form.pageNeedsApp }

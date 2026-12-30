@@ -56,6 +56,7 @@ import { presentPerson } from "./agents";
 import {
   catalogValues,
   connectionApp,
+  connectionEdit,
   connectionName,
   credential,
 } from "./connector-request";
@@ -66,10 +67,18 @@ import {
   saveDestinations,
   tellBlocked,
 } from "./destinations";
+import { keepsDevice } from "./devices";
 import { drizzleOn } from "./drizzle";
 import type { Tx } from "./drizzle";
-import { alreadyMade, askedBy, madeBefore, recordMade } from "./made-once";
+import {
+  alreadyMade,
+  askedBy,
+  madeBefore,
+  recordMade,
+  wasMade,
+} from "./made-once";
 import type { Asked } from "./made-once";
+import { isClientId } from "./message-receipts";
 import { reopeningsNow } from "./person-suspension";
 import { Refusal } from "./refusal";
 import { SaidRefusal } from "./said-refusal";
@@ -124,6 +133,13 @@ interface Wanted {
   entry?: CatalogEntry;
 }
 
+interface Replacement {
+  device?: string;
+  id: string;
+  revision: number;
+  edit?: Asked;
+}
+
 // A person sent to a service's page, until they come back from it. Kept in
 // memory only: a restart means starting again.
 interface SignIn {
@@ -135,8 +151,8 @@ interface SignIn {
   reopenings: number;
   wanted: Wanted;
   app?: ConnectionApp;
-  // Unset: a connector there already, being signed in to again.
-  connectorId?: string;
+  // Set when replacing the sign-in of a connector that already exists.
+  replacement?: Replacement;
   pending: PendingSignIn;
 }
 
@@ -214,6 +230,10 @@ const typedToken = (p: Record<string, unknown>): string =>
   credential(p.token ?? catalogValues(p.values).token) ??
   refuse("invalid", L("core.remote.tokenInvalid"));
 
+const missingToken = (): never => {
+  throw new SaidRefusal(() => L("core.remote.tokenInvalid"));
+};
+
 const entryNamed = (id: unknown): CatalogEntry | undefined =>
   CATALOG.find((e) => e.id === id && e.local === undefined);
 
@@ -221,10 +241,15 @@ const entryNamed = (id: unknown): CatalogEntry | undefined =>
 async function administrator(
   c: PoolClient,
   actorId: string,
-  reopenings?: number
+  reopenings?: number,
+  device?: string
 ): Promise<void> {
   const here = await presentPerson(c, actorId, reopenings);
-  if (here === undefined || !isAdmin(await actorOf(c, actorId))) {
+  if (
+    here === undefined ||
+    !isAdmin(await actorOf(c, actorId)) ||
+    (device !== undefined && !(await keepsDevice(c, actorId, device)))
+  ) {
     refuse("not-allowed");
   }
 }
@@ -239,6 +264,14 @@ async function rowOf(db: Tx, id: unknown): Promise<Row> {
       ? await db.select().from(connectors).where(eq(connectors.id, id))
       : [];
   return row ?? refuse("not-found", L("core.remote.gone"));
+}
+
+async function replacementRow(db: Tx, next: Replacement): Promise<Row> {
+  const row = await rowOf(db, next.id);
+  if (row.signedInAt !== next.revision) {
+    throw new SaidRefusal(() => L("core.remote.configurationChanged"));
+  }
+  return row;
 }
 
 // The one the same request connected before, whatever its name or its sign-in
@@ -507,16 +540,17 @@ export class PostgresConnectors {
     row: Row,
     kept: Secret & { auth: "oauth" }
   ): Promise<Held> {
-    const under = this.renewing.get(row.id);
+    const key = `${row.id}:${row.signedInAt}`;
+    const under = this.renewing.get(key);
     if (under !== undefined) {
       return await under;
     }
     const renewal = this.renew(row, kept);
-    this.renewing.set(row.id, renewal);
+    this.renewing.set(key, renewal);
     try {
       return await renewal;
     } finally {
-      this.renewing.delete(row.id);
+      this.renewing.delete(key);
     }
   }
 
@@ -534,6 +568,9 @@ export class PostgresConnectors {
     });
     if (now === null) {
       throw new SaidRefusal(() => L("core.remote.gone"));
+    }
+    if (now.signedInAt !== row.signedInAt) {
+      throw new RemoteError("unauthorized");
     }
     if (now.sealed !== row.sealed) {
       const newer = this.unseal(now);
@@ -648,6 +685,7 @@ export class PostgresConnectors {
             name: row.name,
             origin: row.origin,
             reads: counted(row.id, true),
+            revision: row.signedInAt,
             state: secret === undefined ? "unreadable" : row.status,
             writes: counted(row.id, false),
             ...(row.catalog === null ? {} : { catalog: row.catalog }),
@@ -880,7 +918,7 @@ export class PostgresConnectors {
       throw await this.stopped(error, {
         actor: from.personId,
         name: wanted.name,
-        target: from.connectorId ?? "connectors",
+        target: from.replacement?.id ?? "connectors",
       });
     });
     if (
@@ -995,7 +1033,7 @@ export class PostgresConnectors {
     signIn: SignIn,
     back: { state: string; code: string | null; iss: string | null }
   ): Promise<{ name: string }> {
-    const { app, askedAt, connectorId, pending, personId, reopenings, wanted } =
+    const { app, askedAt, pending, personId, reopenings, replacement, wanted } =
       signIn;
     if (Date.now() - askedAt > SIGN_IN_MS) {
       throw new SaidRefusal(() => L("core.remote.signInUnknown"));
@@ -1005,12 +1043,15 @@ export class PostgresConnectors {
       throw new SaidRefusal(() => L("core.remote.signInDenied"));
     }
     await transaction(this.pool, async (c) => {
-      await administrator(c, personId, reopenings);
+      await administrator(c, personId, reopenings, replacement?.device);
+      if (replacement !== undefined) {
+        await replacementRow(drizzleOn(c), replacement);
+      }
     });
     const by = {
       actor: personId,
       name: wanted.name,
-      target: connectorId ?? "connectors",
+      target: replacement?.id ?? "connectors",
     };
     const grant = await this.reaching(
       wanted.url,
@@ -1025,9 +1066,9 @@ export class PostgresConnectors {
       url: wanted.url,
       ...(app === undefined ? {} : { app }),
     };
-    await (connectorId === undefined
+    await (replacement === undefined
       ? this.keep(personId, reopenings, wanted, secret)
-      : this.replace(personId, reopenings, connectorId, secret));
+      : this.replace(personId, reopenings, replacement, secret));
     const { name } = wanted;
     const { state } = back;
     this.landed.set(signIn.id, { at: Date.now(), name, personId, state });
@@ -1113,6 +1154,90 @@ export class PostgresConnectors {
 
   // ---------- changing ----------
 
+  async edit(
+    actorId: string,
+    p: Record<string, unknown>,
+    device?: string
+  ): Promise<ConnectOutcome> {
+    const { app, auth, clientId, confirmedOrigin, id, revision, token, url } =
+      connectionEdit(p);
+    const askedAt = Date.now();
+    const reopenings = await reopeningsNow(this.pool);
+    const content = this.o.sealer.mark(
+      [actorId, clientId],
+      canonical([id, revision, url, auth, token, app, confirmedOrigin])
+    );
+    const edit: Asked = {
+      content,
+      request: { clientId, method: "editConnection", personId: actorId },
+    };
+    const next = {
+      ...(device === undefined ? {} : { device }),
+      edit,
+      id,
+      revision,
+    };
+    const row = await transaction(this.pool, async (c) => {
+      await administrator(c, actorId, reopenings, device);
+      if (await alreadyMade(c, edit.request, content)) {
+        return null;
+      }
+      return await replacementRow(drizzleOn(c), next);
+    });
+    if (row === null) {
+      return { id };
+    }
+    if (row.catalog !== null) {
+      throw new SaidRefusal(() => L("core.remote.manualOnly"));
+    }
+    const kept = this.unseal(row);
+    const address = url === undefined ? kept?.url : this.address(url);
+    if (address === undefined) {
+      throw new SaidRefusal(() => L("core.remote.unreadable"));
+    }
+    const { origin } = new URL(address);
+    const moved = row.origin !== origin;
+    if (moved && confirmedOrigin !== origin) {
+      throw new SaidRefusal(() => L("core.remote.confirmOrigin"));
+    }
+    if (auth === "oauth") {
+      return await this.sendToSignIn({
+        ...(app === null ? {} : { app }),
+        askedAt,
+        personId: actorId,
+        reopenings,
+        replacement: next,
+        wanted: { auth, name: row.name, url: address },
+      });
+    }
+    const secret: Secret =
+      auth === "none"
+        ? { auth, url: address }
+        : {
+            auth,
+            token:
+              token ??
+              (!moved && kept?.auth === "token" ? kept.token : missingToken()),
+            url: address,
+          };
+    await this.replace(actorId, reopenings, next, secret);
+    return { id };
+  }
+
+  async editDone(actorId: string, clientId: unknown): Promise<boolean> {
+    if (!isClientId(clientId)) {
+      refuse("invalid");
+    }
+    return await transaction(this.pool, async (c) => {
+      await administrator(c, actorId);
+      return await wasMade(c, {
+        clientId,
+        method: "editConnection",
+        personId: actorId,
+      });
+    });
+  }
+
   // A new token, or a new sign-in, for a connector there already. Which agents
   // use it stays.
   async reconnect(
@@ -1122,6 +1247,7 @@ export class PostgresConnectors {
     const askedAt = Date.now();
     const reopenings = await reopeningsNow(this.pool);
     const row = await this.read(actorId, p.id);
+    const replacement = { id: row.id, revision: row.signedInAt };
     const kept = this.unseal(row);
     const entry = entryNamed(row.catalog);
     // Sealed under another key, the address is gone too, unless it is the
@@ -1136,7 +1262,7 @@ export class PostgresConnectors {
         row.auth === "token"
           ? { auth: "token", token: typedToken(p), url }
           : { auth: "none", url };
-      await this.replace(actorId, reopenings, row.id, secret);
+      await this.replace(actorId, reopenings, replacement, secret);
       return { id: row.id };
     }
     const typed = connectionApp(p.app);
@@ -1148,9 +1274,9 @@ export class PostgresConnectors {
     return await this.sendToSignIn(
       {
         askedAt,
-        connectorId: row.id,
         personId: actorId,
         reopenings,
+        replacement,
         wanted: {
           auth: "oauth",
           name: row.name,
@@ -1166,29 +1292,58 @@ export class PostgresConnectors {
   private async replace(
     actorId: string,
     reopenings: number,
-    id: string,
+    next: Replacement,
     secret: Secret
   ): Promise<void> {
+    const { id, edit } = next;
     let ended: { conversationId: string; personId: string }[] = [];
-    const { catalog, name: known } = await this.read(actorId, id);
-    const found = await this.inspect(secret, catalog, {
+    const before = await transaction(this.pool, async (c) => {
+      await administrator(c, actorId, reopenings, next.device);
+      if (
+        edit !== undefined &&
+        (await alreadyMade(c, edit.request, edit.content))
+      ) {
+        return null;
+      }
+      return await replacementRow(drizzleOn(c), next);
+    });
+    if (before === null) {
+      return;
+    }
+    const found = await this.inspect(secret, before.catalog, {
       actor: actorId,
-      name: known,
+      name: before.name,
       target: id,
     });
     await this.change(
       actorId,
       async (c, db, now) => {
-        const { name } = await rowOf(db, id);
+        if (
+          edit !== undefined &&
+          (await madeBefore(c, edit.request, edit.content, now))
+        ) {
+          return;
+        }
+        const { name, signedInAt } = await replacementRow(db, next);
+        if (edit !== undefined) {
+          const rules = await destinationRules(db);
+          const blocked = reachedBy(new URL(secret.url).origin, secret)
+            .map((at) => new URL(at))
+            .find((at) => !mayReach(rules, at));
+          if (blocked !== undefined) {
+            throw blockedRefusal(placeOf(blocked));
+          }
+        }
         await db
           .update(connectors)
           .set({
+            auth: secret.auth,
             checkedAt: now,
             leftOut: found.leftOut,
             // The catalog's address may have moved since it was connected.
             origin: new URL(secret.url).origin,
             sealed: this.seal(id, secret),
-            signedInAt: now,
+            signedInAt: Math.max(now, signedInAt + 1),
             status: "ready",
           })
           .where(eq(connectors.id, id));
@@ -1197,7 +1352,8 @@ export class PostgresConnectors {
           actor: actorId,
           at: now,
           detail: { name },
-          kind: "connector.reconnected",
+          kind:
+            edit === undefined ? "connector.reconnected" : "connector.updated",
           target: id,
         });
         // It may be another account now: what waits was asked of the one before.
@@ -1215,8 +1371,12 @@ export class PostgresConnectors {
             conversationId: toolApprovals.conversationId,
             personId: toolApprovals.requestedBy,
           });
+        if (edit !== undefined) {
+          await recordMade(c, edit.request, [id]);
+        }
       },
-      reopenings
+      reopenings,
+      next.device
     );
     for (const { conversationId, personId } of ended) {
       this.requestEnded?.(personId, conversationId);
@@ -1393,11 +1553,12 @@ export class PostgresConnectors {
   private async change(
     actorId: string,
     apply: (c: PoolClient, db: Tx, now: number) => Promise<void>,
-    reopenings?: number
+    reopenings?: number,
+    device?: string
   ): Promise<void> {
     await transaction(this.pool, async (c) => {
       await lockAdministration(c);
-      await administrator(c, actorId, reopenings);
+      await administrator(c, actorId, reopenings, device);
       await apply(c, drizzleOn(c), Date.now());
     });
   }

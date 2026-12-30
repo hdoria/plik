@@ -25,6 +25,7 @@ import { agentChat } from "../src/core/postgres/agent-chat";
 import { PostgresAiConnections } from "../src/core/postgres/ai-connections";
 import { aiKeys } from "../src/core/postgres/ai-keys";
 import { PostgresConnectors } from "../src/core/postgres/connectors";
+import { deviceIdOf, PostgresDevices } from "../src/core/postgres/devices";
 import { loadMigrations, migrate } from "../src/core/postgres/migrations";
 import { PostgresPeople } from "../src/core/postgres/people";
 import { reconcile } from "../src/core/postgres/restore";
@@ -160,7 +161,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const pool = await startInstallation(installation);
       pools.push(pool);
       const { alias } = o;
-      const internal = fake === undefined ? [] : [fake.origin];
+      const internal = fakes.map((remote) => remote.origin);
       const real = remoteFetch({ internal });
       const changed = vi.fn<() => void>();
       const key =
@@ -1132,6 +1133,330 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(s.connectors.list(owner)).resolves.toMatchObject({
         connections: [{ id, reads: 1, state: "ready", writes: 1 }],
       });
+    }, 60_000);
+
+    const savedConnection = async (
+      s: Awaited<ReturnType<typeof server>>,
+      id: string
+    ) => {
+      const view = await s.connectors.list(owner);
+      const row = view.connections.find((c) => c.id === id);
+      if (row?.revision === undefined) {
+        throw new Error("Missing configuration revision");
+      }
+      return { ...row, revision: row.revision };
+    };
+
+    it("edits a manual connector in place, with an explicit origin and a fresh credential when it moves", async () => {
+      const old = await service({ auth: { token: TOKEN } });
+      const next = await service({
+        auth: { token: OTHER_TOKEN },
+        tools: [READ],
+      });
+      const s = await server(old);
+      const admin = await s.joins("admin");
+      const member = await s.joins("member");
+      const id = idOf(await s.connectors.connect(owner, byToken(old)));
+      const current = async () => await savedConnection(s, id);
+      const first = await current();
+      const privateAddress = `${old.url}?private=fictional-path`;
+      await expect(
+        s.connectors.edit(owner, {
+          auth: "token",
+          clientId: "same-origin",
+          id,
+          revision: first.revision,
+          url: privateAddress,
+        })
+      ).resolves.toStrictEqual({ id });
+      expect(
+        old.asked.some(
+          (a) =>
+            a.authorization === `Bearer ${TOKEN}` &&
+            a.path.includes("fictional-path")
+        )
+      ).toBeTruthy();
+      const before = await current();
+      const p = {
+        auth: "token",
+        clientId: "move",
+        id,
+        revision: before.revision,
+        url: next.url,
+      };
+      await expect(refusal(s.connectors.edit(member, p))).resolves.toBe(
+        "not-allowed"
+      );
+      await expect(
+        refusal(s.connectors.edit(admin, { ...p, auth: "invalid" }))
+      ).resolves.toBe("invalid");
+      await expect(
+        refusal(s.connectors.edit(admin, { ...p, token: OTHER_TOKEN }))
+      ).resolves.toBe(L("core.remote.confirmOrigin"));
+      await expect(
+        refusal(
+          s.connectors.edit(admin, { ...p, confirmedOrigin: next.origin })
+        )
+      ).resolves.toBe(L("core.remote.tokenInvalid"));
+      expect(next.asked).toStrictEqual([]);
+
+      const moving = { ...p, confirmedOrigin: next.origin };
+      await expect(
+        refusal(
+          s.connectors.edit(admin, {
+            ...moving,
+            token: "wrong-fictional-token",
+          })
+        )
+      ).resolves.toBe(L("core.remote.unauthorized"));
+      await expect(
+        s.connectors.editDone(admin, p.clientId)
+      ).resolves.toBeFalsy();
+      await expect(current()).resolves.toStrictEqual(before);
+      await expect(
+        s.connectors.edit(admin, { ...moving, token: OTHER_TOKEN })
+      ).resolves.toStrictEqual({ id });
+      const requests = next.asked.length;
+      await expect(
+        s.connectors.edit(admin, { ...moving, token: OTHER_TOKEN })
+      ).resolves.toStrictEqual({ id });
+      expect(next.asked).toHaveLength(requests);
+      await expect(
+        s.connectors.editDone(admin, p.clientId)
+      ).resolves.toBeTruthy();
+      await expect(
+        s.connectors.editDone(owner, p.clientId)
+      ).resolves.toBeFalsy();
+      await expect(
+        refusal(s.connectors.editDone(member, p.clientId))
+      ).resolves.toBe("not-allowed");
+      expect(
+        next.asked.some((a) => a.authorization === `Bearer ${TOKEN}`)
+      ).toBeFalsy();
+      await expect(current()).resolves.toMatchObject({
+        auth: "token",
+        id,
+        name: "Tracker",
+        origin: next.origin,
+        reads: 1,
+        writes: 0,
+      });
+      await expect(s.connectors.tools(owner, id)).resolves.toMatchObject([
+        { name: READ.name },
+      ]);
+      const history = await new PostgresTeamHistory(s.pool).activity(owner, {
+        kind: "connector.updated",
+      });
+      expect(history).toMatchObject([
+        {
+          detail: { name: "Tracker" },
+          kind: "connector.updated",
+          personId: admin,
+        },
+        {
+          detail: { name: "Tracker" },
+          kind: "connector.updated",
+          personId: owner,
+        },
+      ]);
+      const stored = await everything(s.pool);
+      for (const privateWord of [
+        TOKEN,
+        OTHER_TOKEN,
+        privateAddress,
+        next.url,
+        "wrong-fictional-token",
+      ]) {
+        expect(stored).not.toContain(privateWord);
+      }
+    }, 60_000);
+
+    it("leaves a manual edit unsaved when its destination is blocked, access is lost or a newer edit wins", async () => {
+      const old = await service();
+      const next = await service();
+      const s = await server(old);
+      const admin = await s.joins("admin");
+      const id = idOf(
+        await s.connectors.connect(owner, { auth: "none", url: old.url })
+      );
+      const view = await savedConnection(s, id);
+      const p = {
+        auth: "none",
+        clientId: "held-edit",
+        confirmedOrigin: next.origin,
+        id,
+        revision: view.revision,
+        url: next.url,
+      };
+      await expect(
+        refusal(
+          s.connectors.edit(owner, { ...p, url: "http://example.test/mcp" })
+        )
+      ).resolves.toBe(L("core.remote.insecure"));
+      await expect(
+        refusal(
+          s.connectors.edit(owner, {
+            ...p,
+            url: "https://127.0.0.1:9/mcp",
+            confirmedOrigin: "https://127.0.0.1:9",
+          })
+        )
+      ).resolves.toBe(L("core.remote.inside", { variable: INTERNAL_ENV }));
+      const only = await s.connectors.setDestinations(owner, {
+        domains: [new URL(old.origin).host],
+        restricted: true,
+        revision: 0,
+      });
+      await expect(refusal(s.connectors.edit(owner, p))).resolves.toContain(
+        new URL(next.origin).host
+      );
+      expect(next.asked).toStrictEqual([]);
+      const any = await s.connectors.setDestinations(owner, {
+        ...only,
+        restricted: false,
+      });
+
+      next.beforeList = async () => {
+        await s.connectors.setDestinations(owner, { ...any, restricted: true });
+      };
+      await expect(refusal(s.connectors.edit(owner, p))).resolves.toContain(
+        new URL(next.origin).host
+      );
+      await expect(savedConnection(s, id)).resolves.toStrictEqual(view);
+      const { destinations: rules } = await s.connectors.list(owner);
+      await s.connectors.setDestinations(owner, {
+        ...rules,
+        restricted: false,
+      });
+
+      next.beforeList = async () => {
+        await s.admin.suspendPerson(owner, admin);
+        await s.admin.reactivatePerson(owner, admin);
+      };
+      await expect(refusal(s.connectors.edit(admin, p))).resolves.toBe(
+        "not-allowed"
+      );
+      await expect(savedConnection(s, id)).resolves.toStrictEqual(view);
+      await expect(
+        s.connectors.editDone(owner, p.clientId)
+      ).resolves.toBeFalsy();
+
+      const signedIn = await new PostgresPeople(s.pool).deviceKey(
+        owner,
+        "Fixture browser"
+      );
+      const device = deviceIdOf(signedIn?.key);
+      if (device === undefined) {
+        throw new Error("Missing device");
+      }
+      next.beforeList = async () => {
+        await expect(
+          new PostgresDevices(s.pool).remove(owner, device)
+        ).resolves.toBeTruthy();
+      };
+      await expect(refusal(s.connectors.edit(owner, p, device))).resolves.toBe(
+        "not-allowed"
+      );
+      await expect(savedConnection(s, id)).resolves.toStrictEqual(view);
+
+      next.beforeList = async () => {
+        await s.connectors.edit(owner, {
+          auth: "none",
+          clientId: "first-to-save",
+          id,
+          revision: view.revision,
+        });
+      };
+      await expect(refusal(s.connectors.edit(owner, p))).resolves.toBe(
+        L("core.remote.configurationChanged")
+      );
+      await expect(savedConnection(s, id)).resolves.toMatchObject({
+        id,
+        origin: old.origin,
+      });
+      await expect(
+        s.connectors.editDone(owner, p.clientId)
+      ).resolves.toBeFalsy();
+    }, 60_000);
+
+    it("takes a new OAuth sign-in before saving and rejects stale callbacks", async () => {
+      const old = await service({ auth: "oauth" });
+      const next = await service({ auth: "oauth" });
+      const s = await server(old);
+      const app = {
+        clientId: "old-app",
+        clientSecret: "fixture-old-app-secret",
+      };
+      old.oauth.app = { id: app.clientId, secret: app.clientSecret };
+      await s.connectors.finish(
+        owner,
+        await signInAt(
+          pageOf(
+            await s.connectors.connect(owner, {
+              app,
+              auth: "oauth",
+              url: old.url,
+            })
+          )
+        )
+      );
+      const {
+        connections: [before],
+      } = await s.connectors.list(owner);
+      if (before === undefined) {
+        throw new Error("Missing original connector");
+      }
+      const p = {
+        auth: "oauth",
+        clientId: "oauth-move",
+        confirmedOrigin: next.origin,
+        id: before.id,
+        revision: before.revision,
+        url: next.url,
+      };
+      const back = async () =>
+        await signInAt(pageOf(await s.connectors.edit(owner, p)));
+      const first = await back();
+      const late = await back();
+      await expect(savedConnection(s, before.id)).resolves.toStrictEqual(
+        before
+      );
+      await s.connectors.finish(owner, first);
+      const requests = next.asked.length;
+      await expect(refusal(s.connectors.finish(owner, late))).resolves.toBe(
+        L("core.remote.configurationChanged")
+      );
+      expect(next.asked).toHaveLength(requests);
+      expect(JSON.stringify(next.asked)).not.toContain(app.clientId);
+      for (const credential of [...old.oauth.live, ...old.oauth.refresh]) {
+        expect(JSON.stringify(next.asked)).not.toContain(credential);
+      }
+      await expect(savedConnection(s, before.id)).resolves.toMatchObject({
+        auth: "oauth",
+        id: before.id,
+        origin: next.origin,
+      });
+      await expect(
+        s.connectors.editDone(owner, p.clientId)
+      ).resolves.toBeTruthy();
+    }, 60_000);
+
+    it("keeps the setup of a catalog connector fixed", async () => {
+      const s = await server(undefined);
+      await sql.query(
+        "INSERT INTO connectors (id, name, catalog, origin, auth, sealed, created_at, checked_at) VALUES ('fixed', 'Fixed', 'linear', 'https://example.test', 'none', 'sealed', 1, 1)"
+      );
+      await expect(
+        refusal(
+          s.connectors.edit(owner, {
+            auth: "none",
+            clientId: "edit-catalog",
+            id: "fixed",
+            revision: 0,
+            url: "https://elsewhere.test/mcp",
+          })
+        )
+      ).resolves.toBe(L("core.remote.manualOnly"));
     }, 60_000);
 
     it("names each connector once", async () => {

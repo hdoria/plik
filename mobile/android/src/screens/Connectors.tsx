@@ -19,8 +19,10 @@ import {
   ServiceCatalog,
   ServiceForm,
   atItsPage,
+  changedOrigin,
   checks,
   connectionStatus,
+  edits,
   ownAppFields,
   reconnects,
   serviceAbilities,
@@ -86,7 +88,9 @@ const statusHint = (c: Connection): string | null => {
     case 'renewalBlocked': return t('A entrada deste conector é renovada em %@, fora dos destinos permitidos. Os agentes usam o conector até a entrada precisar ser renovada.', places);
     case 'signin': return t('O serviço não aceita mais esta entrada. Nenhum agente usa o conector até você conectar de novo.');
     case 'unreadable': return t('A chave do próprio servidor mudou e a entrada salva não pode ser lida. Nenhum agente usa o conector até você conectar de novo.');
-    case 'nowSignsIn': return t('O serviço passou a pedir uma entrada, e este conector foi feito sem nenhuma. Remova o conector e conecte o serviço de novo, com um token ou pela página dele.');
+    case 'nowSignsIn': return edits(c)
+      ? t('O serviço passou a pedir uma entrada. Edite o endereço e a entrada do conector.')
+      : t('O serviço passou a pedir uma entrada, e este conector foi feito sem nenhuma. Remova o conector e conecte o serviço de novo, com um token ou pela página dele.');
     case 'unknown': return t('O servidor diz deste conector algo que esta versão do app não conhece. Atualize o app ou veja o conector pelo navegador.');
   }
 };
@@ -187,11 +191,14 @@ export function ConnectorScreen({ id }: { id: string }) {
   const nav = useNav();
   const T = useTheme();
   const [again, setAgain] = useState<Connection | null>(null);
+  const [edit, setEdit] = useState<Connection | null>(null);
   const [removing, setRemoving] = useState(false);
   const c = store.connections?.find(id) ?? null;
   const busy = store.changingConnection(id);
   const agents = store.agents.filter((a) => !a.archived);
   const hint = c === null ? null : statusHint(c);
+  const canEdit = c !== null && store.managesConnections && edits(c) && store.serves('editConnection', 'connectionEditDone');
+  useEffect(() => { if (!canEdit) setEdit(null); }, [canEdit]);
 
   return (
     <>
@@ -212,6 +219,12 @@ export function ConnectorScreen({ id }: { id: string }) {
                 <Pill text={statusWord(connectionStatus(c))} color={statusColor(T, connectionStatus(c))} />
               </YouRow>
               {hint !== null ? <YouText text={hint} /> : null}
+              {canEdit ? (
+                <>
+                  <YouDivider />
+                  <YouAction title={t('Editar endereço e entrada')} enabled={!busy} onClick={() => setEdit(c)} />
+                </>
+              ) : null}
               {reconnects(c) && store.serves('reconnectService') ? (
                 <>
                   <YouDivider />
@@ -258,6 +271,7 @@ export function ConnectorScreen({ id }: { id: string }) {
         )}
       </Screen>
       {again !== null && c !== null && store.managesConnections ? <ServiceSheet again={again} onDismiss={() => setAgain(null)} /> : null}
+      {edit !== null && canEdit ? <ServiceSheet edit={edit} onDismiss={() => setEdit(null)} /> : null}
       {removing && c !== null ? (
         <Confirm
           title={t('Remover %@?', c.name)}
@@ -377,6 +391,7 @@ function ServiceMark({ name, category }: { name: string; category: string }) {
 const targetTitle = (target: ServiceTarget | null): string => {
   if (target === null) return t('Conectar um serviço');
   if (target.kind === 'address') return t('Conectar pelo endereço');
+  if (target.kind === 'edit') return t('Editar %@', target.connection.name);
   return target.kind === 'service' ? t('Conectar %@', target.entry.name) : t('Conectar %@ de novo', target.connection.name);
 };
 
@@ -384,10 +399,10 @@ const targetTitle = (target: ServiceTarget | null): string => {
  * Connects a service: which one, what it asks for, and its own page when it wants a sign-in there. With `again`,
  * signs in again to one that is connected. What is typed goes up and nowhere else, and leaves with the sheet.
  */
-export function ServiceSheet({ again, onDismiss }: { again?: Connection; onDismiss: () => void }) {
+export function ServiceSheet({ again, edit, onDismiss }: { again?: Connection; edit?: Connection; onDismiss: () => void }) {
   const store = useStore();
   const T = useTheme();
-  const [form, setForm] = useState(() => ServiceForm.open(again === undefined ? null : { kind: 'again', connection: again, entry: catalog().entry(again.catalog) }));
+  const [form, setForm] = useState(() => ServiceForm.open(edit !== undefined ? { kind: 'edit', connection: edit } : again === undefined ? null : { kind: 'again', connection: again, entry: catalog().entry(again.catalog) }));
   const { target, typed, waited } = form;
   const app = target?.kind === 'service' ? target.entry.app : target?.kind === 'again' ? (target.entry?.app ?? null) : null;
   const [failed, setFailed] = useState<string | null>(null);
@@ -421,7 +436,9 @@ export function ServiceSheet({ again, onDismiss }: { again?: Connection; onDismi
     setForm(ServiceForm.open(to));
     setFailed(null);
   };
-  const busy = store.changingConnection(again?.id ?? '');
+  const busy = store.changingConnection(edit?.id ?? again?.id ?? '');
+  const move = edit === undefined ? null : changedOrigin(edit, typed);
+  const confirmed = move === null || typed.confirmedOrigin === move;
   const show = async (page: SignInPage) => {
     setForm((was) => ServiceForm.shown(was, page.url, true)); // so that failing again is said again
     const opened = await youOpenOutside(page.url);
@@ -449,7 +466,7 @@ export function ServiceSheet({ again, onDismiss }: { again?: Connection; onDismi
   };
   const set = (id: string) => (v: string) => setForm((was) => ServiceForm.typing(was, id, v));
 
-  const back = waited === null && again === undefined && target !== null;
+  const back = waited === null && again === undefined && edit === undefined && target !== null;
   return (
     <Sheet
       onDismiss={dismiss}
@@ -458,8 +475,8 @@ export function ServiceSheet({ again, onDismiss }: { again?: Connection; onDismi
       titleScrolls={target !== null}
       cancel={waited !== null ? t('Fechar') : back ? t('Voltar') : undefined}
       onCancel={back ? () => { if (!busy) start(null); } : undefined}
-      confirm={target !== null && waited === null ? t('Conectar') : null}
-      confirmEnabled={!busy}
+      confirm={target !== null && waited === null ? (edit === undefined ? t('Conectar') : t('Testar e salvar')) : null}
+      confirmEnabled={!busy && confirmed}
       busy={busy}
       onConfirm={connect}
     >
@@ -472,11 +489,17 @@ export function ServiceSheet({ again, onDismiss }: { again?: Connection; onDismi
             <SignInStep page={waited.page} wait={wait} unopened={form.unopened} onOpen={(page) => void show(page)} onAgain={() => start(target)} />
           ) : (
             <>
-              <About entry={target.kind === 'address' ? null : target.entry} />
+              <About entry={target.kind === 'address' || target.kind === 'edit' ? null : target.entry} />
               <Abilities can={serviceAbilities(target)} />
               {target.kind === 'address' ? <AddressFields typed={typed} set={set} busy={busy} /> : null}
+              {edit !== undefined ? <AddressFields edit={edit} typed={typed} set={set} busy={busy} /> : null}
+              {move !== null ? (
+                <YouSection footer={t('Os agentes com acesso passarão a usar %@.', move)}>
+                  <YouAction title={confirmed ? t('Origem confirmada') : t('Confirmar nova origem')} enabled={!busy && !confirmed} onClick={() => set('confirmedOrigin')(move)} />
+                </YouSection>
+              ) : null}
               {serviceFields(target, typed).map((f) => (
-                <YouSection key={f.id} header={f.label ?? t('Token')} footer={f.hint}>
+                <YouSection key={f.id} header={f.label ?? t('Token')} footer={edit?.auth === 'token' && move === null && f.id === 'token' ? t('Deixe em branco para manter o token salvo.') : f.hint}>
                   <Asked placeholder={f.placeholder} value={typed[f.id] ?? ''} onChange={set(f.id)} secret={f.secret} enabled={!busy} />
                 </YouSection>
               ))}
@@ -558,16 +581,16 @@ function Level({ title, what, note = null }: { title: string; what: string; note
 
 type SetTyped = (id: string) => (v: string) => void;
 
-function AddressFields({ typed, set, busy }: { typed: Typed; set: SetTyped; busy: boolean }) {
+function AddressFields({ edit, typed, set, busy }: { edit?: Connection; typed: Typed; set: SetTyped; busy: boolean }) {
   const auth = typed.auth ?? 'oauth';
   return (
     <>
-      <YouSection header={t('Endereço do servidor MCP')} footer={t('O endereço MCP remoto do serviço, começando com https://.')}>
+      <YouSection header={t('Endereço do servidor MCP')} footer={edit === undefined ? t('O endereço MCP remoto do serviço, começando com https://.') : t('Origem atual: %@. Deixe em branco para manter o endereço atual.', edit.origin)}>
         <Asked placeholder="https://mcp.example.com/mcp" value={typed.url ?? ''} onChange={set('url')} secret={false} enabled={!busy} />
       </YouSection>
-      <YouSection header={t('Nome aqui')}>
+      {edit === undefined ? <YouSection header={t('Nome aqui')}>
         <Asked placeholder="" value={typed.name ?? ''} onChange={set('name')} secret={false} enabled={!busy} />
-      </YouSection>
+      </YouSection> : null}
       <YouSection>
         <YouPicker
           title={t('Como entrar')}

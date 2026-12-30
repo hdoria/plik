@@ -32,15 +32,19 @@ export function serveConnectors(
 ): void {
   const on = <M extends Method>(
     method: M,
-    answer: (actorId: string, params: Params<M>) => Promise<Result<M>>
+    answer: (
+      actorId: string,
+      params: Params<M>,
+      device?: string
+    ) => Promise<Result<M>>
   ): void => {
-    pages.register(method, async ({ params, person }) => {
+    pages.register(method, async ({ device, params, person }) => {
       const wrong = paramsError(method, params) ?? limitError(method, params);
       if (wrong !== undefined) {
         throw new Refusal(wrong);
       }
       try {
-        return await answer(person.id, params ?? {});
+        return await answer(person.id, params ?? {}, device);
       } catch (error) {
         throw inWords(error);
       }
@@ -66,6 +70,17 @@ export function serveConnectors(
     }
     return outcome;
   });
+  on("editConnection", async (actorId, p, device) => {
+    const outcome = await connectors.edit(actorId, { ...p }, device);
+    if ("id" in outcome) {
+      pages.connectionsChanged();
+    }
+    return outcome;
+  });
+  on(
+    "connectionEditDone",
+    async (actorId, p) => await connectors.editDone(actorId, p.clientId)
+  );
   on("checkConnection", async (actorId, p) => {
     await connectors.check(actorId, p.id);
     pages.connectionsChanged();

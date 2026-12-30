@@ -495,6 +495,8 @@ export const NEEDS: Record<Method, Need> = {
   connections: 'anyone',
   connectService: 'anyone',
   reconnectService: 'anyone',
+  editConnection: 'anyone',
+  connectionEditDone: 'anyone',
   checkConnection: 'anyone',
   renameConnection: 'anyone',
   removeConnection: 'anyone',

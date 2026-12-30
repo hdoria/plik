@@ -1654,6 +1654,56 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(everything(sql)).resolves.not.toContain(other);
     }, 60_000);
 
+    it("preserves agent access and ends pending or in-flight approvals when the connector moves", async () => {
+      const old = await service();
+      const next = await service({ auth: { token: TOKEN } });
+      const heard: string[] = [];
+      const s = await server({
+        changed: (who) => {
+          heard.push(who);
+        },
+      });
+      const d = await desk(s, { fake: old });
+      const initial = await s.connectors.list(owner);
+      const before = initial.connections.find((c) => c.id === d.id);
+      const first = await d.proposal();
+      // Stop an approval after it obtained the old tool list but before it can send.
+      old.beforeList = async () => {
+        delete old.beforeList;
+        const pending = await d.proposal();
+        heard.length = 0;
+        await s.connectors.edit(owner, {
+          auth: "token",
+          clientId: "new-origin",
+          confirmedOrigin: next.origin,
+          id: d.id,
+          revision: before?.revision,
+          token: TOKEN,
+          url: next.url,
+        });
+        expect(heard).toContain(d.actor);
+        await expect(d.reply()).resolves.toMatchObject({
+          proposal: { id: pending.id, status: "reconnected" },
+        });
+        await expect(refusal(d.approve(pending.id))).resolves.toBe(
+          L("core.toolApprovals.decided")
+        );
+      };
+      await expect(d.approve(first.id)).resolves.toBe("reconnected");
+      expect(old.calls).toStrictEqual([]);
+      expect(next.calls).toStrictEqual([]);
+      const edited = await s.connectors.list(owner);
+      expect(edited.connections[0]).toMatchObject({
+        access: before?.access,
+        auth: "token",
+        id: d.id,
+        origin: next.origin,
+      });
+      const fresh = await d.proposal();
+      await expect(d.approve(fresh.id)).resolves.toBe("done");
+      expect(next.calls).toHaveLength(1);
+    }, 60_000);
+
     it("reads nothing in a round that carries what the agent knows of the person", async () => {
       const fake = await service();
       const s = await server();

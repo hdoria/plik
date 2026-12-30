@@ -836,6 +836,9 @@ export class ConnectorUse {
       if (row === undefined) {
         return { outcome: "revoked" };
       }
+      if (row.signedInAt !== action.signedInAt) {
+        return { outcome: "reconnected" };
+      }
       await this.connectors.withService(
         row,
         async (session, used) => {

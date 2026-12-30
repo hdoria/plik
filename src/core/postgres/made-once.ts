@@ -47,6 +47,19 @@ const receiptOf = ({ clientId, method, personId }: MadeRequest) =>
     eq(madeReceipts.clientId, clientId)
   );
 
+// A read after a lost answer can check the receipt without sending the input
+// again. The caller checks access and validates the request id first.
+export async function wasMade(
+  c: PoolClient,
+  request: MadeRequest
+): Promise<boolean> {
+  const [before] = await drizzleOn(c)
+    .select({ at: madeReceipts.at })
+    .from(madeReceipts)
+    .where(receiptOf(request));
+  return before !== undefined;
+}
+
 const digestOf = ({ clientId }: MadeRequest, content: string): string => {
   if (!isClientId(clientId)) {
     throw new Refusal(
