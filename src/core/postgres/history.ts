@@ -134,8 +134,8 @@ async function repliesTo(c: PoolClient, ids: string[], most: number): Promise<nu
 }
 
 // Read only sizes and keys until the page has a turn. The cursor is the last visible message,
-// never an offset into a list that can change between calls. Recheck its scope and visibility
-// with the person and conversation of this transaction, even if it came from a different tab.
+// never an offset into a list that can change between calls. Recheck its conversation and
+// history limit in this transaction, even if it came from a different tab.
 interface HistoryPart {
   messages: Message[]
   next?: string
@@ -167,6 +167,9 @@ async function partOf(c: PoolClient, r: Reader, conv: Conversation, range: Slice
     ? '(m.id = $2 OR m.thread_id = $2)'
     : inPage('$7')
   const args = [conv.id, thread ? range.root : range.oldest, r.person.id, r.limit, floor, cursor, ...(thread ? [] : [range.before])]
+  // A version switch can hide the cursor after it was sent. Use only its position,
+  // with the same conversation, history floor and page or thread boundaries.
+  const cursorWithin = thread ? within : `(${within} OR (m.thread_id IS NULL AND m.at >= $2 AND m.at < $7))`
   // Keep the root first, including when a reply shares its timestamp. The extra row tells us
   // whether to offer another page. A hidden root gets the same single notice as a hidden page.
   const { rows } = await c.query<{ id: string | null; bytes: number; hidden: number }>(
@@ -175,8 +178,11 @@ async function partOf(c: PoolClient, r: Reader, conv: Conversation, range: Slice
          octet_length(m.text) + ${threadSummaryBytes('$3', '$4')} + ${MESSAGE_BYTES} AS bytes
        FROM messages m WHERE m.saved_answer IS NULL AND m.conversation_id = $1 AND ${within}
      ), visible AS NOT MATERIALIZED (SELECT * FROM candidates WHERE at >= $5),
-     part AS (
-       SELECT * FROM visible WHERE $6 = '' OR (reply, at, seq) > (SELECT reply, at, seq FROM visible WHERE id = $6)
+     anchor AS (
+       SELECT m.at, m.seq, ${thread ? 'm.id <> $2' : 'false'} AS reply
+       FROM messages m WHERE m.id = $6 AND m.conversation_id = $1 AND m.at >= $5 AND ${cursorWithin}
+     ), part AS (
+       SELECT * FROM visible WHERE $6 = '' OR (reply, at, seq) > (SELECT reply, at, seq FROM anchor)
        ORDER BY reply, at, seq LIMIT ${PAGE + 1}
      )
      SELECT part.id, part.bytes, earlier.hidden FROM

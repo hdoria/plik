@@ -2,9 +2,13 @@
 -- remains the one source for reading, search and summaries.
 ALTER TABLE messages
   ADD COLUMN version_n integer,
+  ADD COLUMN version_generation bigint NOT NULL DEFAULT 0,
   ADD COLUMN version_texts text[],
   ADD COLUMN version_handles boolean[],
-  ADD COLUMN saved_answer text;
+  ADD COLUMN saved_answer text,
+  ADD COLUMN saved_picked_why text,
+  ADD COLUMN saved_web_pages text[],
+  ADD COLUMN saved_web_searches text[];
 
 -- NULL is the selected version, also for unversioned messages and new attempts.
 -- Zero marks an erased version, so in-flight calls can still detect its removal.

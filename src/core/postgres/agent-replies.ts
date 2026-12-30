@@ -337,6 +337,7 @@ interface Reading {
   hitsRead: string[]
   // When each message was last changed, read with its words.
   changed?: Map<string, string | null>
+  versions?: Map<string, string>
   // The person's notes, the summary or the names of folders went in a round: from there on it opens no page.
   told?: boolean
   startedAt?: number
@@ -382,8 +383,28 @@ const askedBy = (a: Asked): AskedBy => a.routine ? [a.person.id, a.routine.owner
 const summaryStands = (a: Asked, state?: Reading): boolean =>
   state?.generatedSummaryAt === undefined || (a.conversation.summaryAt === state.generatedSummaryAt && a.conversation.summary === state.summary)
 
+// A correction changes the text in the same version. Switching away ends the old read,
+// including when the author switches back before a tool or an answer can go out.
+async function versionsStand(c: PoolClient, state?: Reading): Promise<boolean> {
+  const seen = state?.versions
+  if (seen === undefined || seen.size === 0) {
+    return true
+  }
+  const invisible = await c.query(
+    `SELECT 1 FROM unnest($1::text[], $2::bigint[]) seen(id, generation)
+       JOIN messages m ON m.id = seen.id
+      WHERE m.saved_answer IS NOT NULL OR m.version_generation <> seen.generation
+         OR (m.deleted_at IS NOT NULL AND (m.author_kind = 'agent' OR EXISTS (
+           SELECT 1 FROM agent_replies r WHERE r.request_id = m.id AND r.stored_version = 0
+         )))
+      LIMIT 1`,
+    [[...seen.keys()], [...seen.values()]]
+  )
+  return invisible.rows.length === 0
+}
+
 const beforeProviderSend = async (c: PoolClient, a: Asked | undefined, state: Reading): Promise<Asked | undefined> => {
-  if (!a || !summaryStands(a, state)) {
+  if (!a || !summaryStands(a, state) || !(await versionsStand(c, state))) {
     return undefined
   }
   const history = await recheckRoutineHistory(c, a, state.routineHistory)
@@ -408,22 +429,8 @@ const stillRead = async (c: PoolClient, row: ReplyRow, state?: Reading, history 
   if (a && row.chosen_from !== null && !(await sourcesStand(c, { conversation: a.conversation, person: a.person, requestId: row.request_id }, row.chosen_from))) {
     return undefined
   }
-  // Another request may have read this version just before its author
-  // switched it. Recheck before another round and under the publication lock.
-  if (a && state?.changed && state.changed.size > 0) {
-    const invisible = await c.query(
-      `SELECT 1 FROM unnest($1::text[], $2::bigint[]) seen(id, edited_at)
-         JOIN messages m ON m.id = seen.id
-        WHERE m.saved_answer IS NOT NULL OR (m.version_n IS NOT NULL AND m.edited_at IS DISTINCT FROM seen.edited_at)
-           OR (m.deleted_at IS NOT NULL AND (m.author_kind = 'agent' OR EXISTS (
-             SELECT 1 FROM agent_replies r WHERE r.request_id = m.id AND r.stored_version = 0
-           )))
-        LIMIT 1`,
-      [[...state.changed.keys()], [...state.changed.values()]]
-    )
-    if (invisible.rows.length > 0) {
-      return undefined
-    }
+  if (a && !(await versionsStand(c, state))) {
+    return undefined
   }
   const taken = state?.taken ?? []
   const read = a && await writerReads(c, a, taken)
@@ -1384,7 +1391,7 @@ export class AgentReplies implements ChatAgents {
       await shareAdministration(c)
       const a = await stillAsked(c, row)
       // The internet too is asked for again before each round. With no computer connected now, the agent hears it from its script.
-      if (!a || !summaryStands(a, state) || row.uses_network && !(await this.mayGoOnline(c, a)) || await recheckRoutineHistory(c, a, state.routineHistory) !== true) return undefined
+      if (!a || !summaryStands(a, state) || !(await versionsStand(c, state)) || row.uses_network && !(await this.mayGoOnline(c, a)) || await recheckRoutineHistory(c, a, state.routineHistory) !== true) return undefined
       const open = (await c.query<{ status: ReplyStatus }>('SELECT status FROM agent_replies WHERE id = $1 FOR UPDATE', [row.id])).rows[0]
       if (open?.status !== 'running' || this.stopped || call.signal.aborted) return 'ended' as const
       const service = await this.services.resolve(drizzleOn(c), a.agent.ai ?? null, askedBy(a), a.agent.id)
@@ -1773,9 +1780,9 @@ export class AgentReplies implements ChatAgents {
   private computerFor(row: ReplyRow, call: AbortController, state: Reading): ComputerUse {
     const { computers } = this.options
     const who = { agentId: row.agent_id, personId: row.requested_by }
-    const permit = async (c: PoolClient): Promise<boolean> => await this.permitted(c, row, call) !== undefined
+    const permit = async (c: PoolClient): Promise<boolean> => await this.permitted(c, row, call, state) !== undefined
     return new ComputerUse({
-      files: async () => carriesAny(row) ? await this.filesFor(row, call) : [],
+      files: async () => carriesAny(row) ? await this.filesFor(row, call, state) : [],
       left: () => this.left(state, true),
       open: async (over) => await computers?.open(who, { network: row.uses_network, permit, signal: AbortSignal.any([call.signal, over]) }) ?? refuse('not-allowed')
     })
@@ -2543,8 +2550,8 @@ export class AgentReplies implements ChatAgents {
     const joined = conv.people?.find((p) => p.id === a.person.id)?.since ?? 0
     const floor = channel ? await historyLimit(c) : 0
     // Only the server can write a receipt with a space in its id. A typed @mention stays in the input.
-    const { rows: read } = await c.query<{ id: string; author_kind: string; author_id: string | null; text: string; deleted: boolean; edited_at: string | null; named: boolean; files: AttachmentKind[]; moved: AttachmentKind[]; got: boolean; removed: number; task: boolean }>(
-      `SELECT id, author_kind, author_id, text, deleted_at IS NOT NULL AS deleted, edited_at,
+    const { rows: read } = await c.query<{ id: string; author_kind: string; author_id: string | null; text: string; deleted: boolean; edited_at: string | null; version_generation: string; named: boolean; files: AttachmentKind[]; moved: AttachmentKind[]; got: boolean; removed: number; task: boolean }>(
+      `SELECT id, author_kind, author_id, text, deleted_at IS NOT NULL AS deleted, edited_at, version_generation,
               (edited_at IS NOT NULL AND sent_with_handles IS TRUE) AS named,
               ARRAY(SELECT f.kind FROM message_attachments f WHERE f.message_id = messages.id AND (f.id = ANY($13)) IS NOT TRUE ORDER BY f.ordinal) AS files,
               ARRAY(SELECT f.kind FROM message_attachments f WHERE f.message_id = messages.id AND f.id = ANY($13) ORDER BY f.ordinal) AS moved,
@@ -2577,6 +2584,7 @@ export class AgentReplies implements ChatAgents {
       }
       state.words = new Map(found.map((r) => [r.id, r.text]))
       state.changed = new Map(found.map((r) => [r.id, r.edited_at]))
+      state.versions = new Map(found.map((r) => [r.id, r.version_generation]))
       state.files = new Map(found.map(({ id, files, got, moved, removed }) => [id, { files, got, moved, removed }]))
       state.summary = conv.summary
       state.generatedSummaryAt = undefined
@@ -2715,9 +2723,9 @@ export class AgentReplies implements ChatAgents {
   }
 
   // The files that go with this reply, for its computer, if it still may have them.
-  private async filesFor(row: ReplyRow, call: AbortController): Promise<ComputerFile[]> {
+  private async filesFor(row: ReplyRow, call: AbortController, state: Reading): Promise<ComputerFile[]> {
     return await transaction(this.pool, async (c) => {
-      const a = await this.permitted(c, row, call)
+      const a = await this.permitted(c, row, call, state)
       const all = a && await this.attached(c, row, a)
       if (!all) {
         return refuse('not-allowed')

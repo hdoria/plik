@@ -293,9 +293,13 @@ export const messages = pgTable(
     // Whether it named an agent when it was sent, from its first edit on.
     sentWithHandles: boolean('sent_with_handles'),
     versionN: integer('version_n'),
+    versionGeneration: int8('version_generation').notNull().default(0),
     versionTexts: text('version_texts').array(),
     versionHandles: boolean('version_handles').array(),
     savedAnswer: text('saved_answer'),
+    savedPickedWhy: text('saved_picked_why'),
+    savedWebPages: text('saved_web_pages').array(),
+    savedWebSearches: text('saved_web_searches').array(),
     // 0079, 0090: why the agent that wrote it was called, when no one had mentioned it.
     picked: text('picked', { enum: ['lead', 'auto'] }),
     pickedWhy: text('picked_why'),

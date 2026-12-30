@@ -26,8 +26,12 @@ import {
   vi,
 } from "vitest";
 
-import { PostgresAdministration } from "../src/core/postgres/administration";
+import {
+  PostgresAdministration,
+  refuse,
+} from "../src/core/postgres/administration";
 import { ChannelSummaries } from "../src/core/postgres/channel-summaries";
+import { PostgresComputers } from "../src/core/postgres/computers";
 import { DmSummaries } from "../src/core/postgres/dm-summaries";
 import { loadMigrations, migrate } from "../src/core/postgres/migrations";
 import { openAiService } from "../src/core/postgres/openai-responses";
@@ -39,6 +43,8 @@ import { openingFor } from "../src/core/postgres/opening";
 import { answerRpc } from "../src/core/postgres/server-messages";
 import { PostgresSkills } from "../src/core/postgres/skills";
 import { ThreadSummaries } from "../src/core/postgres/thread-summaries";
+import { transaction } from "../src/core/postgres/transaction";
+import { Runners } from "../src/core/runners/runners.ts";
 import { serveChannels } from "../src/server/postgres-channels";
 import { PostgresChatPages } from "../src/server/postgres-chat";
 import { serveMessageEdits } from "../src/server/postgres-message-edits";
@@ -191,7 +197,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     }[] = [];
 
     // A server whose AI service the test answers by hand, or another.
-    const server = async (instead?: AgentService, timeoutMs = 30_000) => {
+    const server = async (
+      instead?: AgentService,
+      timeoutMs = 30_000,
+      computer?: (pool: Pool) => PostgresComputers
+    ) => {
       const pool = await startInstallation(alpha);
       pools.push(pool);
       const calls: Call[] = [];
@@ -219,8 +229,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       if (service === undefined) {
         throw new Error("No such model");
       }
+      const computers = computer?.(pool);
       const pages = new PostgresChatPages(pool, revocationsOf(alpha), {
         agents: {
+          ...(computers === undefined ? {} : { computers }),
           limits: { pendingPerPerson: 6, running: 1, timeoutMs },
           service: instead ?? service,
         },
@@ -1836,6 +1848,55 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         await expect(read(other, channel)).resolves.toStrictEqual([]);
       }, 60_000);
 
+      it("restores an answer's visible metadata with its version", async () => {
+        const { dm } = await desk();
+        const id = await send(boss, dm, "first request");
+        await finish(1, "first answer");
+        const initial = await read(boss, dm);
+        const answerId = initial.find((m) => m.text === "first answer")?.id;
+        expect(answerId).toBeDefined();
+        const why = "This agent knows the subject.";
+        const pages = ["https://example.org/reference"];
+        const searches = ["example reference"];
+        await sql.query(
+          "UPDATE messages SET picked = 'auto', picked_why = $2, web_pages = $3, web_searches = $4 WHERE id = $1",
+          [answerId, why, pages, searches]
+        );
+
+        await askForVersion(id, "replacement request");
+        await finish(2, "replacement answer");
+        const hidden = await sql.query(
+          "SELECT picked_why, web_pages, web_searches FROM messages WHERE id = $1",
+          [answerId]
+        );
+        expect(hidden.rows).toStrictEqual([
+          { picked_why: null, web_pages: null, web_searches: null },
+        ]);
+        const replacement = await read(boss, dm);
+        expect(replacement.find((m) => m.id === answerId)).toBeUndefined();
+
+        await show(id, 1);
+        const restored = await read(boss, dm);
+        expect(restored.find((m) => m.id === answerId)).toMatchObject({
+          pickedWhy: why,
+          text: "first answer",
+          webPages: pages,
+          webSearches: searches,
+        });
+
+        await show(id, 2);
+        await remove(boss, id);
+        const {
+          rows: [erased],
+        } = await sql.query<{ row: string }>(
+          "SELECT to_jsonb(m)::text AS row FROM messages m WHERE id = $1",
+          [answerId]
+        );
+        expect(erased?.row).not.toContain(why);
+        expect(erased?.row).not.toContain(pages[0]);
+        expect(erased?.row).not.toContain(searches[0]);
+      }, 60_000);
+
       it("keeps a named agent eligible for retry in the restored version", async () => {
         const { agent } = await desk();
         const channel = await room();
@@ -1927,7 +1988,75 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         await expect(visibleWords(dm)).resolves.toContain("original");
       }, 60_000);
 
-      it.each(["delete", "switch"])(
+      it("lets an unrelated reply finish after correcting the current version", async () => {
+        const { dm } = await desk();
+        const id = await send(boss, dm, "initial request");
+        await finish(1, "first answer");
+        await askForVersion(id, "version with typo");
+        await finish(2, "second answer");
+        await send(boss, dm, "follow-up request");
+        const later = await called(3);
+        expect(later.sent).toContain("version with typo");
+        const messages = await read(boss, dm);
+        const checked = messages.find((m) => m.id === id);
+        await boss.call("editMessage", {
+          answerAgain: false,
+          expectedAt: checked?.editedAt,
+          messageId: id,
+          text: "version corrected",
+        });
+        later.answer(text("unrelated reply"));
+        await s.settle();
+        await expect(visibleWords(dm)).resolves.toContain("unrelated reply");
+      }, 60_000);
+
+      it("declines computer permission after a version that the reply read was withdrawn", async () => {
+        const checks: boolean[] = [];
+        await s.pages.stop();
+        s = await server(undefined, 30_000, (pool) => {
+          const computers = new PostgresComputers(pool, {
+            runners: new Runners(),
+            server: "https://example.org",
+          });
+          vi.spyOn(computers, "available").mockResolvedValue(true);
+          vi.spyOn(computers, "network").mockResolvedValue("no");
+          vi.spyOn(computers, "open").mockImplementation(
+            async (_who, options) => {
+              const permit = options?.permit;
+              checks.push(
+                permit === undefined || (await transaction(pool, permit))
+              );
+              return refuse("not-allowed");
+            }
+          );
+          return computers;
+        });
+        boss = await s.page(owner);
+        const { dm } = await desk();
+        const id = await send(boss, dm, "original instructions");
+        await finish(1, "first answer");
+        await askForVersion(id, "withdrawn instructions");
+        await finish(2, "second answer");
+        const following = await send(boss, dm, "new request");
+        const later = await called(3);
+        expect(later.sent).toContain("withdrawn instructions");
+        expect(later.sent).toContain("run_code");
+        await show(id, 1);
+        later.answer(
+          tool("run_code", { attach: [], script: "print('fixture')" })
+        );
+        await waitFor(
+          "the computer's permission check",
+          () => checks.length > 0
+        );
+        expect(checks).toStrictEqual([false]);
+        await s.settle();
+        await expect(replyTo(following)).resolves.toMatchObject({
+          status: "refused",
+        });
+      }, 60_000);
+
+      it.each(["delete", "switch", "switch and return"])(
         "discards a reply that read the previous version before %s",
         async (action) => {
           const { dm } = await desk();
@@ -1939,6 +2068,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           const later = await called(3);
           expect(later.sent).toContain("maple");
           await (action === "delete" ? remove(boss, id) : show(id, 1));
+          if (action === "switch and return") {
+            await show(id, 2);
+          }
           later.answer(text("late maple"));
           await s.settle();
           await expect(visibleWords(dm)).resolves.not.toContain("late maple");
@@ -2038,6 +2170,61 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         await show(id, 1);
         const restored = await readThread(boss, id);
         expect(restored.some((message) => message.id === old?.id)).toBeTruthy();
+      }, 60_000);
+
+      it("continues history after the answer at the page cursor is hidden", async () => {
+        const { agent } = await desk();
+        const channel = await room();
+        const id = await send(boss, channel, `@${agent.handle} first`);
+        await finish(1, "first answer");
+        await askForVersion(id, `@${agent.handle} second`);
+        await finish(2, "answer at cursor");
+        const messages = await readThread(boss, id);
+        const answer = messages.find((m) => m.text === "answer at cursor");
+        if (!answer) {
+          throw new Error("Missing answer");
+        }
+        await sql.query(
+          `INSERT INTO messages (id, conversation_id, thread_id, author_kind, author_id, text, at)
+             SELECT gen_random_uuid(), $1, $2, 'person', $3,
+             CASE WHEN n < 0 THEN 'earlier' ELSE 'later ' || n END, $4::bigint + n
+               FROM generate_series(-98, 3) n WHERE n <> 0`,
+          [channel, id, owner.id, answer.at]
+        );
+        interface Part {
+          messages: Message[];
+          next?: string;
+        }
+        const boundary = { before: answer.at + 100, conversationId: channel };
+        const thread = await boss.call<Part>("threadMessages", {
+          rootId: id,
+          cursor: "",
+        });
+        const history = await boss.call<Part>("olderMessages", {
+          ...boundary,
+          cursor: "",
+        });
+        expect(thread.next).toBe(answer.id);
+        expect(history.messages.at(-1)?.id).toBe(answer.id);
+        expect(history.next).toBeDefined();
+
+        await show(id, 1);
+        const tail = await boss.call<Part>("threadMessages", {
+          rootId: id,
+          cursor: thread.next,
+        });
+        const historyTail = await boss.call<Part>("olderMessages", {
+          ...boundary,
+          cursor: history.next,
+        });
+        for (const page of [tail, historyTail]) {
+          expect(page.messages.map((m) => m.text)).toStrictEqual([
+            "later 1",
+            "later 2",
+            "later 3",
+          ]);
+          expect(page.next).toBeUndefined();
+        }
       }, 60_000);
 
       it("never sends hidden words in the next tool round", async () => {

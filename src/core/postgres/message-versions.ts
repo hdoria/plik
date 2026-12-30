@@ -63,7 +63,10 @@ async function hideAnswers(c: PoolClient, own: Versioned, now: number) {
   );
   const { rows } = await c.query<{ id: string }>(
     `UPDATE messages m SET saved_answer = m.text, text = '', deleted_at = $2,
-       picked_why = NULL, web_pages = NULL, web_searches = NULL
+       version_generation = m.version_generation + 1,
+       saved_picked_why = m.picked_why, picked_why = NULL,
+       saved_web_pages = m.web_pages, web_pages = NULL,
+       saved_web_searches = m.web_searches, web_searches = NULL
      FROM agent_replies r WHERE r.request_id = $1 AND r.stored_version = $3 AND r.answer_id = m.id
       AND m.author_kind = 'agent' AND m.deleted_at IS NULL RETURNING m.id`,
     [own.id, now, own.n]
@@ -84,7 +87,10 @@ async function restoreAnswers(
   n: number
 ): Promise<string[]> {
   const { rows } = await c.query<{ id: string }>(
-    `UPDATE messages m SET text = saved_answer, saved_answer = NULL, deleted_at = NULL
+    `UPDATE messages m SET text = saved_answer, saved_answer = NULL, deleted_at = NULL,
+       picked_why = saved_picked_why, saved_picked_why = NULL,
+       web_pages = saved_web_pages, saved_web_pages = NULL,
+       web_searches = saved_web_searches, saved_web_searches = NULL
      FROM agent_replies r WHERE r.request_id = $1 AND r.stored_version = $2 AND r.answer_id = m.id
        AND m.saved_answer IS NOT NULL RETURNING m.id`,
     [id, n]
@@ -117,6 +123,7 @@ export async function changeVersion(
   // in the selected slot. Selecting a version never enqueues work.
   await c.query(
     `UPDATE messages SET version_texts[$2] = text, version_n = $3,
+       version_generation = version_generation + 1,
        text = CASE WHEN $4::text IS NULL THEN version_texts[$3] ELSE $4 END,
        version_handles[$2] = coalesce(sent_with_handles, $7),
        edited_at = $5, sent_with_handles = CASE WHEN $4::text IS NULL THEN version_handles[$3] ELSE $6 END
@@ -188,7 +195,8 @@ export async function eraseVersions(
   const { rows } = await c.query<{ id: string }>(
     `UPDATE messages m SET text = '', saved_answer = NULL, deleted_at = $2,
     thread_summary = NULL, thread_summary_at = NULL, thread_summary_until = NULL, thread_summary_through = NULL,
-    picked_why = NULL, web_pages = NULL, web_searches = NULL
+    picked_why = NULL, web_pages = NULL, web_searches = NULL,
+    saved_picked_why = NULL, saved_web_pages = NULL, saved_web_searches = NULL
    FROM agent_replies r WHERE r.request_id = $1 AND r.answer_id = m.id AND m.author_kind = 'agent'
    RETURNING m.id`,
     [id, now]
