@@ -200,6 +200,12 @@ function entriesAfter(before: Entry[], reading: Reading, now: number): Entry[] {
 const isDue = ({ stage, wellAt }: Entry): boolean =>
   stage === "due" && wellAt === null;
 
+// Whether something waited until this run to be worth telling, so that no email
+// can have told it. Once `due` it stays so until an email is answered, also when
+// it comes and goes, so it is the first time only once.
+const isFirstTime = (before: Entry[], entries: Entry[]): boolean =>
+  entries.some((one) => isDue(one) && before.find(same(one))?.stage === "new");
+
 const time = (at: number): string =>
   `${new Date(at).toISOString().slice(0, 16).replace("T", " ")} UTC`;
 
@@ -457,9 +463,18 @@ function isTimeToRepeat(since: number, gaps: number[]): boolean {
 }
 
 // Whether this run leaves its email to another one.
-function isHeld(last: Kept, isSaved: boolean, now: number): boolean {
-  // The run before this one was killed with its email on the way.
-  if (isSaved && last.telling === last.at) {
+function isHeld(
+  last: Kept,
+  entries: Entry[],
+  isSaved: boolean,
+  now: number
+): boolean {
+  // The run before this one was killed with its email on the way, or the emails
+  // that nobody answered for can't have told what this one has to say.
+  if (
+    isSaved &&
+    (last.telling === last.at || isFirstTime(last.entries, entries))
+  ) {
     return false;
   }
   const since = last.telling ?? (isSaved ? undefined : last.at);
@@ -589,8 +604,13 @@ export async function alert(
     // Before the email, or one that doesn't go could be forgotten.
     const keepFirst = (where: string, entries: Entry[]): string | undefined => {
       const isTelling = isNews(newsIn(entries, reading, now));
+      // An older one stays, or runs that are killed one after the other would
+      // all send. But what is told for the first time doesn't wait behind it.
+      const since = isFirstTime(last.entries, entries)
+        ? undefined
+        : last.telling;
       // The time that `keep` gives to this run, which the next one looks for.
-      const telling = last.telling ?? Math.max(now, at + 1);
+      const telling = since ?? Math.max(now, at + 1);
       return keep(where, entries, isTelling ? telling : undefined);
     };
     // A disk that keeps nothing is one more thing that is wrong with this host.
@@ -627,7 +647,7 @@ export async function alert(
     if (!isNews(news)) {
       return isSaved;
     }
-    if (isHeld(last, isSaved, now)) {
+    if (isHeld(last, entries, isSaved, now)) {
       d.say(
         "No email goes now, because it isn't known what the last ones told. Until it is, one goes about once an hour"
       );
