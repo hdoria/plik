@@ -1185,8 +1185,9 @@ try {
   // Someone who joins is news to every open page: its people list says their name.
   postgresPeople = new PostgresPeople(pool, { emailCodes: mail !== undefined, notify: () => postgresChat?.peopleChanged() })
   await postgresPeople.ensureFirstChannel()
-  // The registry keeps its original identity. Only the sidebar follows a renamed brand.
-  const workspaceName = process.env['TUCANO_INSTALLATION_NAME']?.trim() || product
+  // A workspace can change its display name while keeping the registry's original identity and the product brand.
+  const labels = [process.env.TUCANO_WORKSPACE_NAME, process.env.TUCANO_INSTALLATION_NAME]
+  const workspaceName = labels.map(label => label?.trim()).find(label => label !== undefined && label !== '') ?? product
   // Agents answer through the AI providers connected in Settings, or the server's own (TUCANO_OPENAI_API_KEY); without
   // any, people talk and agents don't answer. What a stopped server left is taken back before anyone connects.
   const cli = join(dataDir, 'cli')
