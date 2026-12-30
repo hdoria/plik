@@ -12,7 +12,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { L } from "../src/shared/lang";
 import { builtServer, builtServerReady } from "./helpers/built-server";
 import type { BuiltServer } from "./helpers/built-server";
-import { firstNavigation } from "./helpers/first-navigation";
+import { firstNavigation, reloadToPrepare } from "./helpers/first-navigation";
 import { skipFirstSetup } from "./helpers/first-setup";
 import { latch } from "./helpers/latch";
 
@@ -110,7 +110,7 @@ describe.skipIf(!builtServerReady || !existsSync(chromium.executablePath()))(
       await last.waitFor();
       await page.unrouteAll({ behavior: "wait" });
       // What the database has, and not only this page.
-      await page.reload();
+      await reloadToPrepare(page);
       await last.waitFor();
       await expect(message.textContent()).resolves.toContain("(editada)");
     }, 120_000);
