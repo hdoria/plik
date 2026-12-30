@@ -193,7 +193,8 @@ export const ACCESS_SHIM = `const access = (() => {
 // Tucano itself, a refusal too: the page shows that, or a redirect: a sign-in in front of it, which only
 // a real load can follow to its own site; or a proxy's that takes no HEAD, 405 or 501, as in lost-app.js: the page
 // would wait there for good); until then it asks again, waiting longer each time, up to
-// 15 s. `nudge()` (the network came back, the page is on screen again) asks right away, or a second
+// 15 s, at a random moment of each wait's second half: the pages that a restart dropped together don't all ask
+// together. `nudge()` (the network came back, the page is on screen again) asks right away, or a second
 // after the request already out, if that one fails: one at a time.
 // A 401 is said to the app first, as ACCESS_SHIM does: the page that opens next doesn't have it.
 export const RELOAD_SHIM = `const reloader = (() => {
@@ -203,7 +204,7 @@ export const RELOAD_SHIM = `const reloader = (() => {
   let timer = null
   const later = () => {
     asking = false
-    timer = setTimeout(ask, wait)
+    timer = setTimeout(ask, (wait * (1 + Math.random())) / 2)
     wait = Math.min(wait * 2, 15000)
   }
   const ask = () => {

@@ -4,8 +4,8 @@
 // behind it (src/renderer/src/rpc.ts), in a stand-in browser. A server may have
 // taken a request that failed for the page, and then the state still comes on
 // the line of events. Or it takes the request, and says there that it could not
-// read the state. And before any request, the line itself may be refused, or
-// say that the server has another page than this one.
+// read the state. And before any request, the line itself may be refused, say
+// nothing, or say that the server has another page than this one.
 import { once } from "node:events";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -372,11 +372,14 @@ describe("the page's first request", () => {
   beforeEach(() => {
     kept = new Map();
     vi.useFakeTimers();
+    // The longest of each wait.
+    vi.spyOn(Math, "random").mockReturnValue(1);
   });
 
   afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
   });
 
   it.each([
@@ -1154,7 +1157,7 @@ describe("a line refused before its first word", () => {
     const page = await start(204);
     page.networkBack();
     page.looks("visible");
-    await vi.advanceTimersByTimeAsync(MINUTE);
+    await vi.advanceTimersByTimeAsync(29_000);
     expect(page.lines).toHaveLength(1);
   });
 
@@ -1194,6 +1197,274 @@ describe("a line refused before its first word", () => {
     expect(page.lines).toHaveLength(length);
     expect(page.reloads()).toBe(1);
   });
+});
+
+// A proxy may take the line and pass nothing of it: the browser never says so.
+describe("a line that says nothing", () => {
+  beforeEach(() => {
+    kept = new Map();
+    vi.useFakeTimers();
+    vi.spyOn(Math, "random").mockReturnValue(1);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("gives its place to another after 30 s, with the waits of a refused one between them, and nothing loads again", async () => {
+    const page = await reading();
+    await vi.advanceTimersByTimeAsync(302_000);
+    // 30 s each, and then 1, 2, 4, 8, 16, 30 and 30 s.
+    expect(page.linesAt).toStrictEqual([
+      0, 31_000, 63_000, 97_000, 135_000, 181_000, 241_000, 301_000,
+    ]);
+    expect(
+      page.lines.slice(0, -1).every((line) => line.readyState === 2)
+    ).toBeTruthy();
+    await page.hello();
+    await page.stateComes();
+    await page.read();
+    expect(page.app()).toStrictEqual(STATE);
+    await vi.advanceTimersByTimeAsync(MINUTE - 1);
+    expect(page.lines).toHaveLength(8);
+    expect(page.reloads()).toBe(0);
+    expect(tries()).toBeUndefined();
+  });
+
+  it("brings nothing once another took its place", async () => {
+    const page = await reading();
+    await vi.advanceTimersByTimeAsync(31_000);
+    page.lines[0]?.says("hello", "line-1");
+    page.lines[0]?.sends({ id: FIRST, result: { you: "before" } });
+    await settle();
+    expect(page.asked).toStrictEqual([]);
+    await page.hello("line-2");
+    await page.stateComes();
+    await page.read();
+    expect(page.asked).toStrictEqual(["snapshot"]);
+    expect(page.heard).toStrictEqual([STATE]);
+  });
+
+  it("has all of its time on a slow network, and no limit once it said hello", async () => {
+    const page = await reading();
+    await vi.advanceTimersByTimeAsync(29_900);
+    await page.hello();
+    await vi.advanceTimersByTimeAsync(2 * MINUTE);
+    expect(page.lines).toHaveLength(1);
+    await page.stateComes();
+    await page.read();
+    expect(page.app()).toStrictEqual(STATE);
+  });
+
+  // The computer slept, or the phone kept the page still: its clock went on, and
+  // what came meanwhile is read only now.
+  it("isn't counted while the page was asleep", async () => {
+    const page = await reading();
+    await vi.advanceTimersByTimeAsync(10_000);
+    page.looks("hidden");
+    vi.setSystemTime(Date.now() + HOUR);
+    page.looks("visible");
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(page.lines).toHaveLength(1);
+    await page.hello();
+    await page.stateComes();
+    await page.read();
+    expect(page.app()).toStrictEqual(STATE);
+    expect(page.lines).toHaveLength(1);
+  });
+
+  // The browser tries again by itself after a drop, and that try may be the one
+  // that a proxy keeps.
+  it.each([
+    ["before its first word", false],
+    ["before its state", true],
+  ])(
+    "counts from the drop when the line broke %s",
+    async (_what, saidHello) => {
+      const page = await reading();
+      await vi.advanceTimersByTimeAsync(20_000);
+      if (saidHello) {
+        await page.hello("line-1");
+      }
+      page.lines[0]?.dropped();
+      await vi.advanceTimersByTimeAsync(30_999);
+      expect(page.lines).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(page.lines).toHaveLength(2);
+      expect(page.lines[0]?.readyState).toBe(2);
+      await page.hello("line-2");
+      await page.stateComes();
+      await page.read();
+      expect(page.heard).toStrictEqual([STATE]);
+      expect(page.reloads()).toBe(0);
+    }
+  );
+
+  it("loads again after the same wait when the app was there and its state wasn't", async () => {
+    const page = await load(204);
+    page.line.dropped();
+    await vi.advanceTimersByTimeAsync(30_999);
+    expect(page.reloads()).toBe(0);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(page.reloads()).toBe(1);
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    expect(page.lines).toHaveLength(1);
+    expect(page.reloads()).toBe(1);
+  });
+
+  it("is left to the minute without a word, as ever, once the app is open", async () => {
+    const page = await load(204);
+    await page.stateComes();
+    page.line.dropped();
+    await vi.advanceTimersByTimeAsync(59_000);
+    expect(page.lines).toHaveLength(1);
+    expect(page.reloads()).toBe(0);
+    await vi.advanceTimersByTimeAsync(11_000);
+    expect(page.reloads()).toBe(1);
+  });
+
+  it("asks at once, and once, when the network and the page come back during the wait after it", async () => {
+    const page = await reading();
+    // Asked at 0, 31, 63, 97 and 135 s, and the next one would be at 181 s.
+    await vi.advanceTimersByTimeAsync(166_000);
+    expect(page.lines).toHaveLength(5);
+    page.networkBack();
+    page.looks("visible");
+    await settle();
+    expect(page.linesAt.slice(5)).toStrictEqual([166_000]);
+  });
+
+  it("says that the device was signed out, and gives the app nothing", async () => {
+    writes();
+    const page = await reading();
+    page.signOut();
+    await vi.advanceTimersByTimeAsync(30_000);
+    await expect(later(page)).resolves.toStrictEqual(OVER);
+  });
+});
+
+// The network came back, or the page is on screen again, while it waits to ask
+// again for the state that didn't come. A phone that wakes tells of both.
+describe("a page that comes back during the wait for its state", () => {
+  type Page = Awaited<ReturnType<typeof start>>;
+  const network = (page: Page): void => {
+    page.networkBack();
+  };
+  const screen = (page: Page): void => {
+    page.looks("visible");
+  };
+  const comesBack: [string, ((page: Page) => void)[]][] = [
+    ["the network is back", [network]],
+    ["the page is on screen again", [screen]],
+    ["both happen", [network, screen]],
+  ];
+
+  beforeEach(() => {
+    // Five tries before this one: it would wait 30 s.
+    kept = new Map([["tucano:first-state-tries", "5"]]);
+    vi.useFakeTimers();
+    vi.spyOn(Math, "random").mockReturnValue(1);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it.each(comesBack)(
+    "asks for another line at once, and once, when %s, and then waits as long as before",
+    async (_what, happen) => {
+      const page = await reading(502);
+      await page.hello("line-1");
+      await vi.advanceTimersByTimeAsync(5000);
+      for (const one of happen) {
+        one(page);
+      }
+      await settle();
+      expect(page.linesAt).toStrictEqual([0, 5000]);
+      expect(page.lines[0]?.readyState).toBe(2);
+      // It fails again: coming back made one try of it, and the count goes on.
+      await page.hello("line-2");
+      await vi.advanceTimersByTimeAsync(29_999);
+      expect(page.lines).toHaveLength(2);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(page.linesAt).toStrictEqual([0, 5000, 35_000]);
+      expect(tries()).toBe("7");
+      expect(page.reloads()).toBe(0);
+    }
+  );
+
+  it.each(comesBack)(
+    "loads again at once, and once, when %s and its app is already there",
+    async (_what, happen) => {
+      const page = await load(502);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(page.reloads()).toBe(0);
+      for (const one of happen) {
+        one(page);
+      }
+      await settle();
+      expect(page.reloads()).toBe(1);
+      await vi.advanceTimersByTimeAsync(MINUTE);
+      expect(page.reloads()).toBe(1);
+      expect(tries()).toBe("6");
+    }
+  );
+
+  it.each(comesBack)(
+    "leaves alone the line whose state is on its way when %s",
+    async (_what, happen) => {
+      const page = await reading();
+      await page.hello();
+      for (const one of happen) {
+        one(page);
+      }
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(page.lines).toHaveLength(1);
+      expect(page.asked).toStrictEqual(["snapshot"]);
+    }
+  );
+});
+
+// After a restart, many pages fail together: each takes a moment of its own
+// within each wait.
+describe("the moment at which a page asks again for its state", () => {
+  beforeEach(() => {
+    kept = new Map();
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it.each([
+    ["earliest", 0, [500, 1000, 2000, 4000, 8000, 15_000, 15_000]],
+    ["middle", 0.5, [750, 1500, 3000, 6000, 12_000, 22_500, 22_500]],
+    ["latest", 1, [1000, 2000, 4000, 8000, 16_000, 30_000, 30_000]],
+  ])(
+    "is in the second half of each wait: the %s",
+    async (_what, random, waits) => {
+      vi.spyOn(Math, "random").mockReturnValue(random);
+      const page = await reading(502);
+      for (const [n, wait] of waits.entries()) {
+        // oxlint-disable-next-line no-await-in-loop -- one after the other
+        await page.hello(`line-${n}`);
+        // oxlint-disable-next-line no-await-in-loop -- the same
+        await vi.advanceTimersByTimeAsync(wait);
+      }
+      const waited = page.linesAt
+        .slice(1)
+        .map((at, n) => at - (page.linesAt[n] ?? 0));
+      expect(waited).toStrictEqual(waits);
+      expect(page.reloads()).toBe(0);
+    }
+  );
 });
 
 // One load of the page on a server that has this version: how many times it loads

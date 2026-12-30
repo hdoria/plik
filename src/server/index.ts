@@ -861,6 +861,9 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
   // only there) doesn't reload the page in a tight loop. Forgotten once a state arrives.
   // Once per line, and not at all if the state arrives during the wait: the page is fine then.
   const TRIES = 'tucano:first-state-tries'
+  // The wait after so many failures, at a random moment of its second half: after a restart many pages fail together,
+  // and they don't all come back together.
+  const pause = (failures) => (Math.min(1000 * 2 ** failures, 30000) * (1 + Math.random())) / 2
   let startingOver = null
   const startOver = () => {
     if (startingOver !== null) return
@@ -869,7 +872,7 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
       n = Number(sessionStorage.getItem(TRIES)) || 0
       sessionStorage.setItem(TRIES, String(n + 1))
     } catch {}
-    startingOver = setTimeout(() => !loaded && restart(), Math.min(1000 * 2 ** n, 30000))
+    startingOver = setTimeout(() => !loaded && restart(), pause(n))
   }
   let beatsSince = 0
   const stale = () => client && Date.now() - heard > (loaded ? 60_000 : 300_000)
@@ -879,9 +882,10 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
   // The line refused before its first word: by the server while its database is away, or by a proxy that may block
   // /events for good even though the page loads. No port has been handed over yet, so only the line is asked for
   // again, for as long as it takes, and never the page: a refusal that doesn't end would reload it in a loop.
-  // A little later each time (1 s, 2 s, 4 s… up to 30 s), at a random moment of the wait's second half, so the pages
-  // refused together don't all come back together. One try at a time: the one that waits is brought forward when the
-  // network comes back or the page is on screen again, and the waits start short again.
+  // A little later each time (1 s, 2 s, 4 s… up to 30 s). One try at a time: the one that waits is brought forward when
+  // the network comes back or the page is on screen again, and the waits start short again.
+  // So is the wait to start over because the first state didn't come. That one makes a single try of it: its count goes
+  // on, for a proxy that keeps refusing the request to have no more than one for each time the person comes back.
   let refusals = 0
   let waitingRetry = null
   const retry = () => {
@@ -892,6 +896,24 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
   const retryNow = () => {
     refusals = 0
     if (waitingRetry !== null) retry()
+    else if (startingOver !== null) restart()
+  }
+  // A line that says no hello in 30 s gives its place to another, as if it had been refused: a proxy may take it and
+  // pass nothing of it, and the browser never says so. Counted from when the line is asked for, the first one too, and
+  // again from each drop, after which the browser asks by itself. Once the app is open, a minute without a word says it
+  // (stale). A slow network has its time: with the whole app coming down on the same connection, and the 5 s that the
+  // server gives its database, hello took 16 s at 280 kbit/s and 800 ms away, measured.
+  // The seconds are counted one by one, and not on the clock: a page that slept through them (a locked phone) reads
+  // only now what came meanwhile, and its line may be fine.
+  let awaitingHello = null
+  const awaitHello = (es) => {
+    clearInterval(awaitingHello)
+    let seconds = 0
+    awaitingHello = setInterval(() => {
+      if (++seconds < 30) return
+      es.close()
+      es.onerror()
+    }, 1000)
   }
   // One for the page, however many lines it asks for: its port is handed over once, when the app asks for it and a line
   // is up that isn't about to give its place to another.
@@ -965,6 +987,7 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
     fresh()
     const es = new EventSource('./events')
     stream = es
+    awaitHello(es)
     let opened = false
     es.addEventListener('reopen', restart)
     es.addEventListener('ping', () => {
@@ -980,6 +1003,7 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
     es.addEventListener('page', (e) => loadNew(e.data))
     es.addEventListener('hello', (e) => {
       heard = Date.now()
+      clearInterval(awaitingHello)
       if (opened && given) return restart() // a new connection after a drop: start fresh
       if (opened) fresh()
       opened = true
@@ -995,6 +1019,8 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
       if (es === stream) {
         down = true
         if (appAsk === null) kept = []
+        if (es.readyState === 2) clearInterval(awaitingHello)
+        else if (!given || !loaded) awaitHello(es)
       }
       if (es.readyState !== 2 || restarting) return
       void access.check().then((gone) => {
@@ -1002,7 +1028,7 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
         else if (es !== stream) return // another line took its place meanwhile
         else if (loaded) restart()
         else if (opened) startOver()
-        else waitingRetry = setTimeout(retry, (Math.min(1000 * 2 ** refusals++, 30000) * (1 + Math.random())) / 2)
+        else waitingRetry = setTimeout(retry, pause(refusals++))
       })
     }
     es.onmessage = (e) => {
