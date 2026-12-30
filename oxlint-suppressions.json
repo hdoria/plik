@@ -16320,13 +16320,13 @@
   },
   "src/main/index.ts": {
     "curly": {
-      "count": 44
+      "count": 41
     },
     "import/consistent-type-specifier-style": {
       "count": 4
     },
     "no-console": {
-      "count": 3
+      "count": 2
     },
     "no-empty-function": {
       "count": 1
@@ -16338,7 +16338,7 @@
       "count": 8
     },
     "no-void": {
-      "count": 2
+      "count": 1
     },
     "promise/always-return": {
       "count": 1
@@ -16371,7 +16371,7 @@
       "count": 2
     },
     "typescript/strict-boolean-expressions": {
-      "count": 8
+      "count": 6
     },
     "typescript/strict-void-return": {
       "count": 4
@@ -21587,7 +21587,7 @@
       "count": 13
     },
     "no-nested-ternary": {
-      "count": 6
+      "count": 5
     },
     "no-sequences": {
       "count": 2
@@ -22993,7 +22993,7 @@
       "count": 5
     },
     "curly": {
-      "count": 150
+      "count": 147
     },
     "import/consistent-type-specifier-style": {
       "count": 15
@@ -23026,13 +23026,13 @@
       "count": 9
     },
     "no-sequences": {
-      "count": 26
+      "count": 25
     },
     "no-shadow": {
-      "count": 4
+      "count": 3
     },
     "no-unused-expressions": {
-      "count": 10
+      "count": 9
     },
     "no-use-before-define": {
       "count": 14
@@ -23041,7 +23041,7 @@
       "count": 2
     },
     "no-void": {
-      "count": 30
+      "count": 26
     },
     "prefer-destructuring": {
       "count": 3
@@ -23053,7 +23053,7 @@
       "count": 2
     },
     "promise/always-return": {
-      "count": 11
+      "count": 10
     },
     "promise/avoid-new": {
       "count": 1
@@ -23065,16 +23065,16 @@
       "count": 2
     },
     "promise/prefer-catch": {
-      "count": 25
+      "count": 23
     },
     "react-hooks/exhaustive-deps": {
-      "count": 5
+      "count": 3
     },
     "react/button-has-type": {
       "count": 85
     },
     "react/exhaustive-effect-dependencies": {
-      "count": 16
+      "count": 11
     },
     "react/jsx-no-useless-fragment": {
       "count": 1
@@ -23092,7 +23092,7 @@
       "count": 13
     },
     "react/set-state-in-effect": {
-      "count": 4
+      "count": 3
     },
     "react/todo": {
       "count": 1
@@ -23116,7 +23116,7 @@
       "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 168
+      "count": 161
     },
     "typescript/no-meaningless-void-operator": {
       "count": 2
@@ -23143,10 +23143,10 @@
       "count": 6
     },
     "typescript/use-unknown-in-catch-callback-variable": {
-      "count": 20
+      "count": 19
     },
     "unicorn/catch-error-name": {
-      "count": 23
+      "count": 22
     },
     "unicorn/consistent-function-scoping": {
       "count": 6
@@ -29144,7 +29144,7 @@
   },
   "src/server/postgres-chat.ts": {
     "curly": {
-      "count": 65
+      "count": 63
     },
     "import/consistent-type-specifier-style": {
       "count": 8
@@ -31451,7 +31451,7 @@
       "count": 8
     },
     "unicorn/consistent-function-scoping": {
-      "count": 2
+      "count": 1
     },
     "unicorn/prefer-string-replace-all": {
       "count": 2

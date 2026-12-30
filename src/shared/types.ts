@@ -10,6 +10,7 @@ import type { Answer, Decision } from './questions'
 import type { ToolProposalView } from './tool-approvals'
 import type { InboxDoc, InboxDocDate } from './docs'
 import type { PageSigns } from './wall'
+import type { ReplyResult } from './reply-result'
 import type { MessageReaction } from './reactions'
 import type { Skin } from './skins'
 import type { Workplace } from './workplace'
@@ -849,6 +850,7 @@ export interface Message {
   webPages?: string[]
   // PostgreSQL, on an agent's answer: what it searched the web for, word for word as the server sent it out.
   webSearches?: string[]
+  result?: ReplyResult
   // PostgreSQL: how many of its files whoever runs the installation took away to make room (docs/server.md).
   filesRemoved?: number
   // PostgreSQL, on an agent's message: it is the note left in place of an answer it couldn't finish.
@@ -1017,8 +1019,9 @@ export interface Settings {
 }
 
 // Which chirp a notification plays: a knock when an agent needs me, two notes when the work
-// is done, none when I turned the sounds off. The system's own notification is always silent,
-// so this is the only sound the app makes.
+// is done, none when I turned the sounds off. The system's own notification is silent then,
+// so this is the only sound the app makes. One that a server tells while its page isn't in use
+// (docs/postgres-push.md) has the system's sound instead, and never this.
 export function chirpOf(kind: 'approval' | 'question' | 'done' | undefined, sounds: boolean | undefined): 'chama' | 'pronto' | null {
   if (sounds === false) return null
   return kind === 'approval' || kind === 'question' ? 'chama' : 'pronto'

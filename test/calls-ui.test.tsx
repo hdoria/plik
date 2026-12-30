@@ -468,6 +468,14 @@ const heard = async (event: CoreEvent): Promise<void> => {
 const under = async (call: Call): Promise<void> => {
   await heard({ call, conversationId: call.conversationId, type: "call" });
 };
+// `persisted`: the browser had the whole page in its memory.
+const pageShows = async (persisted: boolean): Promise<void> => {
+  await settle(() => {
+    window.dispatchEvent(
+      Object.assign(new window.Event("pageshow"), { persisted })
+    );
+  });
+};
 const methods = (): Method[] =>
   asked.map(([method]) => method).filter((m) => METHODS.includes(m));
 const enter = async (conversation: Conversation): Promise<void> => {
@@ -1932,6 +1940,36 @@ describe("the screens of a call", () => {
     } finally {
       Reflect.deleteProperty(window, "tucanoDesktop");
     }
+  });
+
+  it("is over once the browser brings the page back from its memory, and only then", async () => {
+    await enter(SALES);
+    await settle(() => {
+      root.render(<App />);
+    });
+    await pageShows(false);
+    expect(media).not.toContain("leave");
+    expect(kept.get("tucano.inCall")).toContain("call-sales");
+    await pageShows(true);
+    expect(media.at(-1)).toBe("leave");
+    expect(kept.get("tucano.inCall")).toBeUndefined();
+    expect(asked).toContainEqual([
+      "leaveCall",
+      { callId: "call-sales", entry: "entry-1" },
+    ]);
+  });
+
+  it("stays out of the call it was coming back to, when the browser brings the page back from its memory", async () => {
+    const held = latch();
+    checking = held.opened;
+    await reloaded();
+    await settle(() => {
+      root.render(<App />);
+    });
+    await pageShows(true);
+    await settle(held.open);
+    expect(methods()).toStrictEqual([]);
+    expect(media).toStrictEqual([]);
   });
 
   it("leaves the media that opens only after they left", async () => {

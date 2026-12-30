@@ -542,9 +542,33 @@ export const Author = {
   },
 }
 
+function readResult(json: JSON | undefined) {
+  const raw = obj(json)
+  const status = str(at(raw, 'status'))
+  if (status !== 'checked' && status !== 'unchecked' && status !== 'stopped') return null
+  const run = num(at(raw, 'run'))
+  const passed = bool(at(raw, 'passed'))
+  const image = str(at(raw, 'image'))
+  const unchecked = str(at(raw, 'unchecked'))
+  const needs = str(at(raw, 'needs'))
+  if (status === 'checked' && (unchecked || passed === false || (!image && !(run && passed)))) return null
+  if (status === 'stopped' && !needs) return null
+  const link = str(at(raw, 'link'))
+  let page: string | undefined
+  if (link && /^https?:\/\/[^/\s\\][^\s\\]*$/i.test(link)) {
+    try {
+      const url = new URL(link)
+      if (!url.username && !url.password) page = url.href
+    } catch { /* A malformed address stays off the screen. */ }
+  }
+  return { status, run, passed, unchecked, needs, image, imageBefore: str(at(raw, 'imageBefore')), link: page }
+}
+
 export type MessageInit = Init<Message, 'id', 'date' | 'isAnswer' | 'written'>
 
 export class Message {
+  readonly result: ReturnType<typeof readResult>
+  readonly attachments: Artifact[]
   readonly id: string
   readonly threadArchivedAt: number | null
   /** On a thread's first message: what the thread covered. */
@@ -580,6 +604,9 @@ export class Message {
     this.failed = f.failed ?? false
     this.asked = f.asked ?? false
     this.noNews = f.noNews ?? false
+    const answer = !this.deleted && this.author.kind === 'agent'
+    this.result = answer ? f.result ?? null : null
+    this.attachments = answer ? (f.attachments ?? []).filter(a => a.messageId === this.id && a.conversationId === this.conversationId) : []
   }
 
   /** One taken back comes without words: every place that shows a message says so, in the app's language now. */
@@ -622,6 +649,8 @@ export class Message {
       failed: c.bool('failed', false),
       asked: c.bool('asked', false),
       noNews: c.bool('noNews', false),
+      result: readResult(at(c.o, 'result')),
+      attachments: c.value('attachments', [], Artifact.list),
     })
   }
 

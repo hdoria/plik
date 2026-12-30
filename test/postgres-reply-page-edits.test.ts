@@ -688,7 +688,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(reply).toMatchObject({ reason: null, status: "done" });
       expect(tools(d.sent[3])).toContain("wiki_read");
       // The third lookup was the last of the three.
-      expect(tools(d.sent[4])).toStrictEqual([]);
+      expect(tools(d.sent[4])).toStrictEqual(["deliver_result"]);
     }, 60_000);
 
     it("counts the tokens of both tries together", async () => {
@@ -698,7 +698,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(reply).toMatchObject({ reason: null, status: "done" });
       expect(tools(d.sent[3])).toContain("wiki_read");
       // Four calls of 10 tokens went before it, two of them in the first try.
-      expect(tools(d.sent[4])).toStrictEqual([]);
+      expect(tools(d.sent[4])).toStrictEqual(["deliver_result"]);
     }, 60_000);
 
     it("counts the time of both tries together", async () => {
@@ -727,7 +727,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         expect(d.sent).toHaveLength(6);
         expect(tools(d.sent[4])).toContain("wiki_read");
         // 200 of the 300 seconds went, 80 of them in the first try: no room for a lookup and then the answer.
-        expect(tools(d.sent[5])).toStrictEqual([]);
+        expect(tools(d.sent[5])).toStrictEqual(["deliver_result"]);
       } finally {
         clock.mockRestore();
       }
