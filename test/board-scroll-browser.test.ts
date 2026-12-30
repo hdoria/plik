@@ -801,6 +801,58 @@ describe.skipIf(!browser)("the card that the person is on", () => {
     );
   });
 
+  it("lets the board back to its top as the person searches, also with a long list left", async () => {
+    await visit(
+      "pg",
+      async (page) => {
+        await free(page, ["water"]);
+        await group(page, "By agent");
+        await pointAt(page, "t:water");
+        await add(page, [...NEWS, "n6", "n7", "n8", "n9"]);
+        await atRest(page);
+        await expect(lanesAt(page)).resolves.toBeGreaterThan(100);
+        await page.keyboard.press("/");
+        // All the to-dos, and not the routine that is with them.
+        await page.keyboard.type("to do");
+        await page
+          .locator('[data-card^="r:"]')
+          .first()
+          .waitFor({ state: "detached" });
+        await atRest(page);
+        await expect(page.locator(cardOf("t:n9")).count()).resolves.toBe(1);
+        await expect(lanesAt(page)).resolves.toBe(0);
+        await isAsItWas(page);
+      },
+      TALL
+    );
+  });
+
+  it("isn't covered by what stopped as the person scrolls the board", async () => {
+    await visit("long&pg", async (page) => {
+      await group(page, "By agent");
+      await pointAt(page, "t:buy");
+      await page.evaluate(() => {
+        window.board?.stops("job1");
+      });
+      await page.locator(".bd-stuck-row").first().waitFor();
+      await atRest(page);
+      const underTitles = async (): Promise<string | undefined> =>
+        await page.evaluate(() => {
+          const title = document.querySelector(".bd-ch");
+          const { bottom = 0, left = 0 } = title?.getBoundingClientRect() ?? {};
+          const under = document.elementFromPoint(left + 60, bottom + 4);
+          return under?.closest(".bd-stuck, .bd-wrap")?.className;
+        });
+      await expect(underTitles()).resolves.toBe("bd-wrap");
+      await page.mouse.wheel(0, 200);
+      await expect
+        .poll(async () => await lanesAt(page))
+        .toBeGreaterThanOrEqual(200);
+      await drawn(page);
+      await expect(underTitles()).resolves.toBe("bd-wrap");
+    });
+  });
+
   it("goes back after a minute with nobody there, and is let go from then on", async () => {
     await visit(
       "pg",
@@ -836,6 +888,13 @@ describe.skipIf(!browser)("the card that the person is on", () => {
   it("stays in its place as the files of what is done are found, after the cards", async () => {
     await visit("long", async (page) => {
       await free(page, ["water"]);
+      // The tallest column of the lane above is the one of what is done.
+      await page.evaluate(() => {
+        for (let n = 1; n <= 24; n += 1) {
+          window.board?.dropTask(String(n));
+        }
+      });
+      await page.locator(cardOf("t:24")).waitFor({ state: "detached" });
       await group(page, "By agent");
       await page.locator(cardOf("t:water")).evaluate((card) => {
         card.scrollIntoView({ block: "center" });
@@ -879,9 +938,7 @@ describe.skipIf(!browser)("the card that the person is on", () => {
     "lets all that stopped be seen once the person goes to it, with the $hand ($search)",
     async ({ hand, search }) => {
       await visit(search, async (page) => {
-        const card = search.includes("pg")
-          ? "reply:q-job24:cedar"
-          : "m:q-job24";
+        const card = "t:buy";
         // It was opened, and closed: the keyboard is still there.
         await pointAt(page, card);
         await page.mouse.down();
