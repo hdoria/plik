@@ -30,8 +30,8 @@ test.each(['light', 'dark'] as const)('small hints stay readable in the %s palet
   }
 })
 
-// The iPhone's screens have no tests, so its colors come from its source, and from both sources how much of its own
-// color a tag has under its text.
+// Nothing here runs the iPhone's app, so its colors come from its source, and from both sources how much of its own color
+// a tag has under its text.
 const source = (file: string) => readFileSync(new URL(`../../../../${file}`, import.meta.url), 'utf-8')
 
 const iphone: Record<'light' | 'dark', Record<string, string>> = { light: {}, dark: {} }
