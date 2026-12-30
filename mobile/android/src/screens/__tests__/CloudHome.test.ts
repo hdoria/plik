@@ -1,0 +1,280 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { createElement } from "react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+import { storage } from "../../app/__tests__/phone";
+import { brand, spaceName } from "../../app/Brand";
+import { Servers } from "../../app/Servers";
+import { Http } from "../../core/Http";
+import { Home } from "../Home";
+import { clearScreen, onScreen } from "./onScreen";
+
+const vault = vi.hoisted(() => new Map<string, string>());
+vi.mock("react", async (original) => ({
+  ...(await original<object>()),
+  ...(await import("./onScreen")).hooks,
+}));
+vi.mock("react-native", () => {
+  const move = () => ({ start: () => {}, stop: () => {} });
+  const listener = () => ({ remove: () => {} });
+  return {
+    ActivityIndicator: "ActivityIndicator",
+    Animated: {
+      Value: class {
+        interpolate = () => 0;
+        setValue = () => {};
+      },
+      View: "Animated.View",
+      spring: move,
+      timing: move,
+    },
+    AppState: { addEventListener: listener },
+    BackHandler: { addEventListener: listener },
+    Easing: { bezier: () => 0 },
+    Keyboard: { dismiss: () => {} },
+    PanResponder: { create: () => ({ panHandlers: {} }) },
+    Platform: { OS: "android" },
+    Pressable: "Pressable",
+    ScrollView: "ScrollView",
+    Text: "Text",
+    View: "View",
+    useWindowDimensions: () => ({ height: 780, width: 390 }),
+  };
+});
+vi.mock("react-native-safe-area-context", () => ({
+  useSafeAreaInsets: () => ({ left: 0, right: 0, top: 0, bottom: 0 }),
+}));
+vi.mock(
+  "@react-native-async-storage/async-storage",
+  async () => await import("../../app/__tests__/phone")
+);
+vi.mock("expo-crypto", async () => await import("../../app/__tests__/phone"));
+vi.mock(
+  "expo-localization",
+  async () => await import("../../app/__tests__/phone")
+);
+vi.mock(
+  "expo-file-system",
+  async () => await import("../../app/__tests__/phone")
+);
+vi.mock("expo-clipboard", () => ({
+  hasStringAsync: async () => false,
+  addClipboardListener: () => null,
+  removeClipboardListener: () => {},
+}));
+vi.mock("expo-device", () => ({ deviceName: "Test phone" }));
+vi.mock("expo-secure-store", () => ({
+  WHEN_UNLOCKED_THIS_DEVICE_ONLY: "device",
+  setItem: (id: string, value: string) => vault.set(id, value),
+  getItem: (id: string) => vault.get(id) ?? null,
+  deleteItemAsync: async (id: string) => vault.delete(id),
+}));
+vi.mock("../../app/ExportFile", () => ({ eraseExports: () => {} }));
+vi.mock("../../app/Links", () => ({
+  Links: { setAppearance: () => {} },
+  useArrived: () => null,
+}));
+vi.mock("../../app/Notifications", () => ({ useOpening: () => null }));
+vi.mock("../../app/Root", () => ({ RootView: "RootView" }));
+vi.mock("../../ui/Components", () => ({ AgentFace: "AgentFace" }));
+vi.mock("../../ui/Design", () => ({
+  BigButton: "BigButton",
+  BigField: "BigField",
+  Headline: "Headline",
+  Icon: "Icon",
+  Icons: {},
+  QuietButton: "QuietButton",
+  SoftButton: "SoftButton",
+}));
+vi.mock("../../ui/Scaffolds", () => ({
+  TopBar: "TopBar",
+  BarAction: "BarAction",
+  useKeyboardHeight: () => 0,
+}));
+vi.mock("../../ui/Theme", () => ({
+  Theme: { agent: () => "" },
+  alpha: () => "",
+  body: () => ({}),
+  display: () => ({}),
+  useTheme: () => ({}),
+}));
+vi.mock("../Join", () => ({ InviteSheet: "InviteSheet" }));
+vi.mock("../StartPieces", () => ({
+  ProductOnBlob: "ProductOnBlob",
+  ProductTile: "ProductTile",
+  reduceMotion: () => true,
+}));
+vi.mock("../StartScanner", () => ({ StartScanner: "StartScanner" }));
+
+const email = "person@example.org";
+const flow = "f".repeat(43);
+const selection = "s".repeat(43);
+const ticket = "t".repeat(43);
+const first = "p_" + "a".repeat(43);
+const second = "p_" + "b".repeat(43);
+const west = {
+  id: "west",
+  origin: "https://west.plik.chat",
+  name: "West",
+  role: "admin",
+};
+const east = {
+  id: "east",
+  origin: "https://east.plik.chat",
+  name: "East",
+  role: "member",
+};
+const answers = [
+  { server: "popos", name: "Plik", email: true, cloud: true },
+  { email, expiresIn: 600, resendIn: 60, flow },
+  { selection, spaces: [west, east] },
+  { ticket },
+  { key: first },
+  { ticket },
+  { key: second },
+];
+
+beforeEach(() => {
+  vi.stubGlobal("__DEV__", false);
+  clearScreen();
+  storage.clear();
+  vault.clear();
+});
+afterEach(() => {
+  onScreen(null);
+  Http.setDefault(null);
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+it("signs in from Welcome, saves two spaces securely, switches after restart and keeps the other ways in", async () => {
+  const replies = [...answers];
+  Http.setDefault({
+    request: async () => ({
+      status: 200,
+      text: JSON.stringify(replies.shift()),
+      type: "application/json",
+      bytes: new Uint8Array(),
+    }),
+    stream: () => Promise.reject(new Error("not a stream")),
+  });
+  let servers = await Servers.load();
+  const home = () => onScreen(createElement(Home, { servers }));
+  const button = (title: string) =>
+    home().find((piece) => piece.props.title === title)?.props;
+  const enter = (typed: string) =>
+    home()
+      .find((piece) => piece.type === "BigField")
+      ?.props.onValueChange?.(typed);
+  const settle = async () => {
+    home();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    return home();
+  };
+  await settle();
+  expect(button("Tenho um convite ou link")).toBeDefined();
+  button("Entrar com e-mail")?.onClick?.();
+  enter(email);
+  button("Receber código")?.onClick?.();
+  await settle();
+  enter("123 456");
+  button("Entrar")?.onClick?.();
+  const choices = await settle();
+  expect(
+    choices.filter((p) => p.type === "Text").map((p) => p.props.children)
+  ).toEqual(["West", "west.plik.chat", "East", "east.plik.chat"]);
+  button("Adicionar")?.onClick?.();
+  await settle();
+  expect(button("Abrir conta salva")).toBeDefined();
+  button("Abrir")?.onClick?.();
+  await settle();
+  expect(home().find((p) => p.type === "RootView")?.props).toMatchObject({
+    token: second,
+  });
+  expect(new Set(vault.values())).toEqual(new Set([first, second]));
+  for (const secret of [
+    email,
+    flow,
+    selection,
+    ticket,
+    first,
+    second,
+    "123456",
+  ]) {
+    expect([...storage.values()].join("")).not.toContain(secret);
+  }
+  onScreen(null);
+  servers = await Servers.load();
+  await settle();
+  const active = home().find((p) => p.type === "RootView")?.props as {
+    token: string;
+    switchServer: () => void;
+  };
+  expect(active.token).toBe(second);
+  const old = servers.at(west.origin);
+  if (!old) throw new Error("missing space");
+  await brand.renew(old.id, async () => "Server identity");
+  active.switchServer();
+  expect(button("Entrar com e-mail")).toBeDefined();
+  expect(button("Ler QR code")).toBeDefined();
+  expect(button("Colar link")).toBeDefined();
+  const choose = home()
+    .find((p) => p.props.children === "West")
+    ?.within.findLast((p) => p.type === "Pressable");
+  choose?.props.onPress?.();
+  expect(home().find((p) => p.type === "RootView")?.props).toMatchObject({
+    token: first,
+  });
+  expect(await servers.addSpace(west, second)).toBe(false);
+  const existing = servers.at(west.origin);
+  if (!existing) throw new Error("missing space");
+  expect(servers.token(existing)).toBe(first);
+  servers.forget(existing);
+  expect(spaceName(existing.id)).toBeNull();
+  expect([...vault.values()]).toEqual([second]);
+  expect(replies).toEqual([]);
+});
+
+const index = "servers.list";
+const prior = JSON.stringify([
+  { id: "existing", originText: west.origin, pin: null },
+]);
+it.each(["broken", "{}", prior, '[{"id":"bad"}]'])(
+  "refuses to overwrite an unreadable or partially locked index",
+  async (text) => {
+    storage.set(index, text);
+    const servers = await Servers.load();
+    expect(await servers.addSpace(east, second)).toBe(false);
+    expect(storage.get(index)).toBe(text);
+    expect(servers.list).toEqual([]);
+    expect(vault.size).toBe(0);
+  }
+);
+
+it("never treats a failed read as a fresh phone", async () => {
+  storage.set(index, prior);
+  vi.spyOn(AsyncStorage, "getItem").mockRejectedValueOnce(
+    new Error("unavailable")
+  );
+  const servers = await Servers.load();
+  expect(await servers.addSpace(east, second)).toBe(false);
+  expect(storage.get(index)).toBe(prior);
+  expect(vault.size).toBe(0);
+});
+
+it("does not replace an account added after loading the list", async () => {
+  const servers = await Servers.load();
+  storage.set(index, prior);
+  expect(await servers.addSpace(east, second)).toBe(false);
+  expect(storage.get(index)).toBe(prior);
+  expect(vault.size).toBe(0);
+});
+
+it("waits for durable storage, removing the new key if writing fails", async () => {
+  const servers = await Servers.load();
+  vi.spyOn(AsyncStorage, "setItem").mockRejectedValueOnce(new Error("full"));
+  expect(await servers.addSpace(east, second)).toBe(false);
+  expect(servers.list).toEqual([]);
+  expect(storage.has(index)).toBe(false);
+  expect(vault.size).toBe(0);
+});

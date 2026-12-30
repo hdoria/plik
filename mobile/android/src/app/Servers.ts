@@ -2,11 +2,12 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Device from 'expo-device';
 import { randomUUID } from 'expo-crypto';
 import { useSyncExternalStore } from 'react';
+import type { CloudSpace } from '../core/CloudSignIn';
 import { delay } from '../core/L';
 import { Pairing } from '../core/Pairing';
 import { sameURI } from '../core/URI';
 import { t } from '../ui/L10n';
-import { loadBrands } from './Brand';
+import { loadBrands, rememberSpace } from './Brand';
 import { Help } from './Help';
 import { eraseExports } from './ExportFile';
 import { eraseOffline } from './Offline';
@@ -59,6 +60,9 @@ const LIST = 'servers.list';
  */
 export class Servers {
   private _list: readonly Server[] = [];
+  /** undefined means we could not read every record and key. Never replace a partial list. */
+  private snapshot: string | null | undefined;
+  private writes = Promise.resolve();
   private readonly listeners = new Set<() => void>();
 
   /** Forgetting a server's page sign-in (screens/WebView's forgetServerPage), set by that screen. */
@@ -72,13 +76,14 @@ export class Servers {
       eraseExports();
     } catch {}
     const servers = new Servers();
-    let saved: Server[] = [];
     try {
       const text = await AsyncStorage.getItem(LIST);
-      const parsed: unknown = text ? JSON.parse(text) : [];
-      if (Array.isArray(parsed)) saved = parsed.map(Server.decode).filter((s): s is Server => s != null);
+      const parsed: unknown = text === null ? [] : JSON.parse(text);
+      if (Array.isArray(parsed)) {
+        servers._list = parsed.map(Server.decode).filter((s): s is Server => s !== null && !!Secrets.get(s.id));
+        if (servers._list.length === parsed.length) servers.snapshot = text;
+      }
     } catch {}
-    servers._list = saved.filter((s) => Secrets.get(s.id) != null);
     await loadBrands(servers._list.map((s) => s.id));
     return servers;
   }
@@ -139,13 +144,54 @@ export class Servers {
    */
   keep(origin: string, key: string, pin: string | null = null): Server {
     const originText = String(origin);
-    const known = this.list.find((s) => sameURI(s.origin, originText)) ?? (pin != null ? this.list.find((s) => s.pin === pin) : undefined);
+    const known = this.at(originText) ?? (pin != null ? this.list.find((s) => s.pin === pin) : undefined);
     const server = new Server(known?.id ?? randomUUID(), originText, pin);
     if (known && this.token(known) !== key) eraseOffline(known.id);
     Secrets.set(server.id, key);
     this.list = [...this.list.filter((s) => s.id !== server.id), server];
     this.save();
     return server;
+  }
+
+  at(origin: string): Server | undefined {
+    return this.list.find((s) => sameURI(s.origin, origin));
+  }
+
+  /** The directory knows no account already on this phone. Never change one of its keys. */
+  addSpace(space: CloudSpace, key: string, current = () => true): Promise<boolean> {
+    const adding = this.writes.then(() => this.append(space, key, current)).catch(() => false);
+    this.writes = adding.then(() => {});
+    return adding;
+  }
+
+  private async append(space: CloudSpace, key: string, current: () => boolean): Promise<boolean> {
+    const previous = this.snapshot;
+    const list = this.list;
+    if (previous === undefined || this.at(space.origin) || await AsyncStorage.getItem(LIST) !== previous) return false;
+    if (!current() || this.list !== list) return false;
+    const server = new Server(randomUUID(), space.origin);
+    const next = [...list, server];
+    const text = JSON.stringify(next);
+    let kept = false;
+    try {
+      Secrets.set(server.id, key);
+      if (this.token(server) !== key) return false;
+      await AsyncStorage.setItem(LIST, text);
+      if (!current() || this.list !== list) {
+        // An incoming link or a navigation won while the write was underway.
+        const restored = previous ?? '[]';
+        await AsyncStorage.setItem(LIST, restored);
+        this.snapshot = restored;
+        return false;
+      }
+      this.snapshot = text;
+      kept = true;
+      rememberSpace(server.id, space.name);
+      this.list = next;
+      return true;
+    } finally {
+      if (!kept) Secrets.delete(server.id);
+    }
   }
 
   token(server: Server): string | null {
@@ -164,7 +210,12 @@ export class Servers {
   }
 
   private save(): void {
-    void AsyncStorage.setItem(LIST, JSON.stringify(this.list)).catch(() => {});
+    const text = JSON.stringify(this.list);
+    this.writes = this.writes.then(async () => {
+      if (this.snapshot === undefined || await AsyncStorage.getItem(LIST) !== this.snapshot) return;
+      await AsyncStorage.setItem(LIST, text);
+      this.snapshot = text;
+    }).catch(() => {});
   }
 }
 
