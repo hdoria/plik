@@ -1173,8 +1173,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(
         d.sent.map(({ instructions, tools }) => [
           instructions.includes(review),
-          // To look something up: it may still answer with a file.
-          (tools ?? []).some(({ name }) => name !== FILE_TOOL),
+          // The file and result tools can finish an answer without a lookup.
+          (tools ?? []).some(
+            ({ name }) => name !== FILE_TOOL && name !== "deliver_result"
+          ),
         ])
       ).toStrictEqual([
         [false, true],

@@ -1887,7 +1887,11 @@ export class Store {
     this.files.only(paths)
     this.pictures.only(paths)
   }
-  artifactsOf(messageId: string): Artifact[] { return this.s.artifacts.filter((a) => a.messageId === messageId) }
+  artifactsOf(messageId: string): Artifact[] {
+    // PostgreSQL delivers the files on the message, including on a history page.
+    const attached = this.messageById(messageId)?.attachments
+    return attached?.length ? attached : this.s.artifacts.filter((a) => a.messageId === messageId)
+  }
 
   private readonly files = new KeptFiles<Uint8Array>()
   /** The pictures already drawn: scrolling back doesn't decode them again. */

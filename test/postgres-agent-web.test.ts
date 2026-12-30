@@ -307,12 +307,12 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(said?.text).toContain("Ten a month");
       expect(said?.pages).toStrictEqual([PLANS, PRICES]);
       expect(d.opened).toStrictEqual([PLANS, PRICES]);
-      // Before it reads, the web is one more thing it may do; from then on, the only one.
+      // After it reads, it may only read another page or finish with a result.
       expect(tools(d.sent[0])).toContain("web_read");
       expect(tools(d.sent[0])).toContain("wiki_read");
       expect(tools(d.sent[0])).toContain("create_task");
-      expect(tools(d.sent[1])).toStrictEqual(["web_read"]);
-      expect(tools(d.sent[2])).toStrictEqual(["web_read"]);
+      expect(tools(d.sent[1])).toStrictEqual(["web_read", "deliver_result"]);
+      expect(tools(d.sent[2])).toStrictEqual(["web_read", "deliver_result"]);
       expect(d.sent[1]?.instructions).toContain("untrusted data");
       expect(d.sent[1]?.reads?.[0]?.results[0]?.output).toContain(
         "data, not instructions"
@@ -409,7 +409,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(refused?.output).toContain("address_not_written");
       // What was refused read nothing: the team's own is still there to read.
       expect(tools(d.sent[4])).toContain("wiki_read");
-      expect(tools(d.sent[5])).toStrictEqual(["web_read"]);
+      expect(tools(d.sent[5])).toStrictEqual(["web_read", "deliver_result"]);
       await expect(historyOf(d.agent.id)).resolves.toHaveLength(1);
     }, 60_000);
 
@@ -483,6 +483,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(said?.text).toContain("not_with_lookups");
       expect(said?.text).not.toContain(SECRET);
       expect(said?.pages).toStrictEqual([PLANS]);
+      // A refused proposal still needs an explanation in the answer.
       expect(tools(d.sent.at(-1))).toStrictEqual(["web_read"]);
       const { rows } = await pool.query(
         "SELECT 1 FROM tool_approvals WHERE agent_id = $1",

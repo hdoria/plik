@@ -1771,6 +1771,28 @@ p.group-start__title {
 .group-start p.muted {
   line-height: 1.5;
 }
+/* On a phone, these keep the sides that the message field keeps (.composer-wrap). Of the window, and not of what holds
+   them: a panel with sides of its own doesn't get these too. */
+@media (max-width: 760px) {
+  .empty {
+    max-width: min(380px, 100vw - 56px);
+    overflow-wrap: anywhere;
+  }
+  /* The button back to a channel says its name. */
+  .empty .btn--sm {
+    height: auto;
+    min-height: 28px;
+    padding-block: 3px;
+    white-space: normal;
+  }
+  .group-start {
+    max-width: min(440px, 100vw - 56px);
+  }
+  /* No room for a scrollbar, which would take what is said out of the field's middle. */
+  .conversation .messages.messages--empty {
+    scrollbar-gutter: auto;
+  }
+}
 .empty--card {
   border: 1px dashed var(--border-strong);
   border-radius: var(--radius-lg);
@@ -12106,6 +12128,12 @@ button.wk-pill.is-on { box-shadow: 0 0 0 1.5px var(--k); background: color-mix(i
 .wk-back { color: var(--text-3); margin-bottom: 14px; }
 .wk-read__kicker { display: flex; align-items: center; gap: 10px; color: var(--text-3); font-size: 12.5px; }
 .wk-read__title { margin: 12px 0 14px; font-size: 30px; letter-spacing: -0.025em; line-height: 1.15; }
+
+/* what couldn't be read, over what is still there: the map, a page clear of the panel's two buttons, its history, the editor */
+.wk-lost { margin: 0; font-size: 13px; line-height: 1.5; }
+.wk-lost .text-btn { text-decoration: underline; text-underline-offset: 3px; }
+.wk-lost--map { margin: 0 32px 12px; }
+.wk-panel > .wk-lost { margin: 34px var(--corner) 0 36px; }
 
 /* the editor */
 .wiki-editor { display: flex; flex-direction: column; gap: 14px; flex: 1; min-height: 0; padding: 0 32px 24px; }

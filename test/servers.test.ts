@@ -147,6 +147,11 @@ describe("a server's page in the app's window", () => {
     expect(serverNote({ title: 'T', body: 'b', conversationId: '../x', threadId: 't', kind: 'evil', page: 'settings' })).toEqual({ title: 'T', body: 'b' })
     // A thread only with its conversation.
     expect(serverNote({ title: 'T', threadId: 't' })).toEqual({ title: 'T', body: '' })
+    // What a notice of the installation may open, and its place on the screen (docs/postgres-push.md).
+    expect(serverNote({ title: 'T', body: 'b', documentId: 'd1', folderId: 'f1', tag: 'document', again: false })).toStrictEqual({ title: 'T', body: 'b', documentId: 'd1', folderId: 'f1', tag: 'document', again: false })
+    expect(serverNote({ title: 'T', body: 'b', changeId: 'w1', tag: 'wiki', again: 'yes' })).toStrictEqual({ title: 'T', body: 'b', changeId: 'w1', tag: 'wiki', again: false })
+    expect(serverNote({ title: 'T', body: 'b', page: 'approvals', tag: 'x'.repeat(999), again: true })).toStrictEqual({ title: 'T', body: 'b', page: 'approvals', tag: 'x'.repeat(200), again: true })
+    expect(serverNote({ title: 'T', body: 'b', documentId: '../../etc', folderId: 'f1', changeId: 'https://evil', again: true })).toStrictEqual({ title: 'T', body: 'b' })
     expect(serverNote({ title: 'x'.repeat(1000), body: 'y'.repeat(5000) })).toMatchObject({ title: 'x'.repeat(200), body: 'y'.repeat(500) })
     for (const bad of [null, 'text', 3, {}, { title: '' }, { title: '  ' }, { title: 5 }]) expect(serverNote(bad)).toBeNull()
   })
