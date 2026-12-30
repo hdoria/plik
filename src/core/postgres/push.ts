@@ -9,12 +9,15 @@ import type { LimitWarning } from "../../shared/ai-limit";
 import type { Lang } from "../../shared/lang";
 import { inLang, L } from "../../shared/lang";
 import type { PushNote, PushOpens, PushWhy } from "../../shared/push";
+import type { DesktopNotices } from "../desktop-notices";
 import type { NewMessage } from "../message-routing";
 import { PushQueue } from "../web-push/queue";
 import type { Attempt } from "../web-push/queue";
 import { pushService } from "../web-push/send";
 import type { PushSend } from "../web-push/send";
+import { deviceIdFromHash } from "./devices";
 import type { Waiting } from "./document-approvals";
+import { isDesktop } from "./push-devices";
 import type { PostgresPushDevices, PushTarget } from "./push-devices";
 
 // A message just written. `viewing`: who has its conversation open now, which
@@ -35,6 +38,8 @@ interface News {
 interface Options {
   // The name the person knows this installation by.
   brand: string;
+  // The desktop app's, which no push service reaches.
+  desktop: Pick<DesktopNotices, "idle" | "stop" | "tell">;
   log: (line: string) => void;
   send: PushSend;
 }
@@ -141,13 +146,18 @@ export class PostgresPush {
   // What was on its way ends before the database is closed.
   async stop(): Promise<void> {
     this.#stopping = true;
-    await Promise.all([this.#reading, this.#queue.stop()]);
+    await Promise.all([
+      this.#reading,
+      this.#queue.stop(),
+      this.#options.desktop.stop(),
+    ]);
   }
 
   // Everything that arrived until now has left, or waits to be tried again.
   async idle(): Promise<void> {
     await this.#reading;
     await this.#queue.idle();
+    await this.#options.desktop.idle();
   }
 
   // One thing at a time is looked up, so a burst never takes the database's
@@ -210,6 +220,17 @@ export class PostgresPush {
     }
     const { keyHash, to, why } = now;
     const note = this.#note(news, now);
+    if (isDesktop(to)) {
+      this.#options.desktop.tell(
+        deviceIdFromHash(keyHash),
+        { note, why },
+        async () => {
+          const then = await news.still(now);
+          return then && { note: this.#note(news, then), why: then.why };
+        }
+      );
+      return { status: "sent" };
+    }
     const sent = await this.#options.send(
       to,
       {

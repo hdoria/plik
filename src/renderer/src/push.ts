@@ -1,22 +1,42 @@
 // This browser told of what arrives while the app is closed
 // (docs/postgres-push.md): whether it can be, its subscription, and what the
-// server keeps of it. The worker is /sw.js (src/server/push-worker.ts).
-import { lang } from "../../shared/lang";
-import type { PushLevel, PushSubscribed } from "../../shared/push";
+// server keeps of it. The worker is /sw.js (src/server/push-worker.ts). The
+// desktop app has no such service: its page is told down its own line, and has
+// the app show it (src/preload/server.ts).
+import { L, lang } from "../../shared/lang";
+import type { PushLevel, PushNote, PushSubscribed } from "../../shared/push";
+import { inTheApp } from "./call-devices";
 import { call } from "./rpc";
 import { serves } from "./served";
+
+// What the desktop app draws of a notice.
+type Shown = Pick<PushNote, "again" | "body" | "tag" | "title">;
 
 // Why this browser can't be told, or that it can.
 export type PushPlace =
   | "blocked"
   | "insecure"
   | "install"
+  | "outdated"
   | "ready"
   | "unsupported";
 
-// The desktop app has no browser service that could wake it for a notice.
-export const offersPush = (): boolean =>
-  serves("webPush", "setWebPush") && !("tucanoDesktop" in window);
+export const offersPush = (): boolean => serves("webPush", "setWebPush");
+
+// What the desktop app does for this page, when it does. One from before shows
+// none of these notices.
+function inApp(
+  what: "front" | "tell"
+): ((note?: Shown) => unknown) | undefined {
+  const desktop: unknown = Reflect.get(window, "tucanoDesktop");
+  const does: unknown =
+    typeof desktop === "object" && desktop !== null
+      ? Reflect.get(desktop, what)
+      : undefined;
+  return typeof does === "function"
+    ? (...said): unknown => Reflect.apply(does, desktop, said)
+    : undefined;
+}
 
 // An iPad says it is a Mac, one with a touch screen.
 const isIos = (): boolean =>
@@ -24,6 +44,9 @@ const isIos = (): boolean =>
   (navigator.userAgent.includes("Macintosh") && navigator.maxTouchPoints > 1);
 
 export function pushPlace(): PushPlace {
+  if (inTheApp()) {
+    return inApp("tell") === undefined ? "outdated" : "ready";
+  }
   if (!window.isSecureContext) {
     return "insecure";
   }
@@ -39,7 +62,18 @@ export function pushPlace(): PushPlace {
 }
 
 export const pushAllowed = (): boolean =>
-  pushPlace() === "ready" && Notification.permission === "granted";
+  pushPlace() === "ready" &&
+  (inTheApp() || Notification.permission === "granted");
+
+// What the computer did with the last notice of the desktop app, as the app
+// says: nothing else tells whether they are allowed.
+let system: unknown;
+export const pushRefused = (): boolean => system === "refused";
+
+async function shows(note: Shown): Promise<boolean> {
+  system = await inApp("tell")?.(note);
+  return !pushRefused();
+}
 
 const bytesOf = (key: string): Uint8Array<ArrayBuffer> =>
   Uint8Array.from(
@@ -112,6 +146,10 @@ async function listen(
   level: Exclude<PushLevel, "off">,
   publicKey: string
 ): Promise<void> {
+  if (inTheApp()) {
+    await call("setWebPush", { desktop: true, lang: lang(), level });
+    return;
+  }
   const address = await subscribed(publicKey);
   await call("setWebPush", { ...address, lang: lang(), level });
 }
@@ -123,18 +161,41 @@ export async function pushLevel(): Promise<PushLevel> {
   return pushAllowed() ? level : "off";
 }
 
+async function unsubscribe(): Promise<void> {
+  if (!inTheApp()) {
+    const had = await mine();
+    await had?.unsubscribe();
+  }
+}
+
+// The desktop app has nobody to ask: it shows one, which also says what they
+// look like here.
+async function allowed(): Promise<boolean> {
+  if (!inTheApp()) {
+    return (await Notification.requestPermission()) === "granted";
+  }
+  return (
+    system === "shown" ||
+    (await shows({
+      again: true,
+      body: L("ui.pushCard.sample"),
+      tag: "sample",
+      title: document.title,
+    }))
+  );
+}
+
 // Changed by the person, from a click: only there may a browser ask whether it
 // is allowed. False when they, or the browser, said no.
 export async function choosePush(level: PushLevel): Promise<boolean> {
   if (level === "off") {
     await inTurn(async () => {
       await call("setWebPush", { level });
-      const had = await mine();
-      await had?.unsubscribe();
+      await unsubscribe();
     });
     return true;
   }
-  if ((await Notification.requestPermission()) !== "granted") {
+  if (!(await allowed())) {
     return false;
   }
   await inTurn(async () => {
@@ -155,8 +216,7 @@ async function refreshed(): Promise<void> {
   }
   const { level, publicKey } = await call("webPush");
   if (level === "off") {
-    const had = await mine();
-    await had?.unsubscribe();
+    await unsubscribe();
     return;
   }
   await listen(level, publicKey);
@@ -168,4 +228,37 @@ export async function refreshPush(): Promise<void> {
   } catch {
     // The next opening tries again.
   }
+}
+
+// The server tells this device nothing more until it hears that one was taken,
+// or this page has another line: an answer lost on the way is given again.
+const AGAIN_MS = [2000, 10_000, 30_000, 60_000, 120_000];
+async function took(id: string, tries = 0): Promise<void> {
+  try {
+    await call("noticeTaken", { id });
+  } catch {
+    const wait = AGAIN_MS[tries];
+    if (wait !== undefined) {
+      setTimeout(() => {
+        void took(id, tries + 1);
+      }, wait);
+    }
+  }
+}
+
+// One came for this page, in the desktop app. `open`: the conversation on
+// screen, which is read as it comes while the window is the one in use.
+export async function noticeArrived(
+  { id, note }: { id: string; note: PushNote },
+  open: string | undefined
+): Promise<void> {
+  void took(id);
+  const reading =
+    open !== undefined &&
+    "conversationId" in note &&
+    note.conversationId === open;
+  if (reading && (await inApp("front")?.()) === true) {
+    return;
+  }
+  await shows(note);
 }

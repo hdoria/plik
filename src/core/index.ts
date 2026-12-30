@@ -5052,6 +5052,7 @@ const api: Handlers = {
   setMySeenVersion: postgresOnly,
   webPush: postgresOnly,
   setWebPush: postgresOnly,
+  noticeTaken: postgresOnly,
   firstSetup: postgresOnly,
   putOffFirstSetup: postgresOnly,
   readyTeam: postgresOnly,

@@ -6,11 +6,13 @@ import type { ReactNode } from "react";
 import { L } from "../../../shared/lang";
 import { PUSH_LEVELS } from "../../../shared/push";
 import type { PushLevel } from "../../../shared/push";
+import { inTheApp } from "../call-devices";
 import {
   choosePush,
   offersPush,
   pushLevel,
   pushPlace,
+  pushRefused,
   refreshPush,
 } from "../push";
 import type { PushPlace } from "../push";
@@ -30,6 +32,7 @@ const WHY_NOT: Record<Exclude<PushPlace, "ready">, () => string> = {
   blocked: () => L("ui.pushCard.blocked"),
   insecure: () => L("ui.pushCard.insecure"),
   install: () => L("ui.pushCard.install"),
+  outdated: () => L("ui.pushCard.outdated"),
   unsupported: () => L("ui.pushCard.unsupported"),
 };
 
@@ -139,7 +142,7 @@ function Choice({
 
 export function PushCard(): ReactNode {
   const [place, setPlace] = useState(pushPlace);
-  const [refused, setRefused] = useState(false);
+  const [refused, setRefused] = useState(pushRefused);
 
   // Allowed or blocked in the browser's own settings, and back here.
   useEffect(() => {
@@ -169,8 +172,13 @@ export function PushCard(): ReactNode {
       )}
       {place === "ready" && refused && (
         <p className="muted small" role="status">
-          {L("ui.pushCard.notAllowed")}
+          {L(
+            inTheApp() ? "ui.pushCard.systemRefused" : "ui.pushCard.notAllowed"
+          )}
         </p>
+      )}
+      {place === "ready" && !refused && inTheApp() && (
+        <p className="muted small">{L("ui.pushCard.inTheApp")}</p>
       )}
     </Card>
   );
