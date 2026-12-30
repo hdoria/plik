@@ -23,6 +23,16 @@ const BUILT = join(import.meta.dirname, '..', 'out', 'main', 'server.js')
 const ready = PROOF && (process.env['GITHUB_ACTIONS'] === 'true' || (existsSync(BUILT) && existsSync(chromium.executablePath())))
 const FIELD = '.composer__field textarea'
 
+// The server refuses the reload and gives its page to sign in, which says that this device was signed out. Only then is
+// the field counted: in the app it comes with the state, which the load doesn't wait for, so where the state is slow
+// someone who got in has none yet either.
+const staysOutside = async (page: Page): Promise<void> => {
+  const answer = await reloadToPrepare(page)
+  expect(answer?.status()).toBe(401)
+  await page.getByRole('status').getByText('Este aparelho foi desconectado. Entre de novo para usar.', { exact: true }).waitFor()
+  await expect(page.locator(FIELD).count()).resolves.toBe(0)
+}
+
 describe.skipIf(!ready)('suspending an account in the browser on PostgreSQL', () => {
   let root = ''
   let db: ProofInstallation
@@ -171,8 +181,7 @@ describe.skipIf(!ready)('suspending an account in the browser on PostgreSQL', ()
     expect(await wrote.innerText()).toContain('Bruno Ficticio')
     await owner.getByRole('button', { name: 'Pessoas e papéis' }).click()
     // A reload of the old tab stays outside.
-    await reloadToPrepare(second)
-    expect(await second.locator(FIELD).count()).toBe(0)
+    await staysOutside(second)
 
     // Not to be put in a team or a channel, or called.
     await card(owner, 'Equipes').getByRole('button', { name: 'Nova equipe' }).click()
@@ -215,8 +224,7 @@ describe.skipIf(!ready)('suspending an account in the browser on PostgreSQL', ()
     await expect.poll(() => card(owner, 'Atividade').innerText()).toMatch(/reativou a conta/)
 
     // The old browser stays out until its own link, which works once.
-    await reloadToPrepare(member)
-    expect(await member.locator(FIELD).count()).toBe(0)
+    await staysOutside(member)
     const device = await context()
     await pairWith(device, link)
     await device.getByText('Fechei a planilha de maio', { exact: true }).waitFor()

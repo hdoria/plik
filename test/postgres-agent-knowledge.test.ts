@@ -641,7 +641,11 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('agent knowledge on Postg
   })
 
   it('uses personal documents only for this send in the caller’s DM, including on retry', async () => {
-    const { actor, ask, send } = await setup('personal')
+    const { actor, ask, dm, send } = await setup('personal')
+    const kept = async () => {
+      const { rows } = await pool.query<{ id: string }>('SELECT id FROM messages WHERE conversation_id = $1 ORDER BY seq', [dm])
+      return rows
+    }
     const file = async (who: string, text: string) => {
       const f = (await docs.tree(who)).folders.find(f => f.privateTo === who)!
       return docs.add(who, { folderId: f.id, name: 'note.txt', data: data(text) })
@@ -656,8 +660,12 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('agent knowledge on Postg
     expect(result(bodies[2]!)).toEqual({ available: false })
     expect(result(bodies[3]!)).toMatchObject({ text: 'my-private-line' })
     expect(JSON.stringify(bodies)).not.toContain('their-private-line')
+    // Asked again with the same id and the same choice: neither the message nor its answer is written twice.
+    const before = await kept()
+    expect(before).toHaveLength(4)
     await ask(consent)
     expect(bodies).toHaveLength(4)
+    await expect(kept()).resolves.toStrictEqual(before)
     await expect(send({ clientId: consent.clientId })).rejects.toThrow(L('core.postgresChat.sendConflict'))
     await expect(send({ ...consent, text: '  ', clientId: 'empty' })).rejects.toThrow()
     await expect(send({ sharePersonalDocs: true, conversationId: FIXTURE.general, text: '@personal look' })).rejects.toThrow(L('core.agentKnowledge.dmOnly'))
