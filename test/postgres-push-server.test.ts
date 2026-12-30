@@ -2,7 +2,8 @@
 // that src/server/index.ts gives what makes a notice the way to send it. The
 // other tests put those together themselves, so none of them sees it there. A
 // case for each of those connections, all on one server: each does its own, and
-// none counts on what another left. The AI and the push service answer inside
+// none counts on what another left. Not here: what it tells of the room for
+// files as it starts (tellOfRoom). The AI and the push service answer inside
 // the server's process, and nothing leaves this machine. Needs `npm run build`
 // and Docker: runs only with POSTGRES_PROOF=1.
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
