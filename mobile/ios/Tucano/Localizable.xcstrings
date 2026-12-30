@@ -1470,6 +1470,7 @@
     "Os agentes estão pausados agora.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Agents are paused right now."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Os agentes estão pausados agora."}}}},
     "Agentes não respondem neste servidor agora.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Agents don't answer on this server right now."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Agentes não respondem neste servidor agora."}}}},
     "Agentes não respondem neste servidor agora. Suas mensagens para %@ ficam salvas, mas não vai ter resposta.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Agents don't answer on this server right now. Your messages to %@ are saved, but no reply will come."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Agentes não respondem neste servidor agora. Suas mensagens para %@ ficam salvas, mas não vai ter resposta."}}}},
+    "Os agentes estão pausados. Dá para aprovar quando eles voltarem, se ainda houver prazo.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Agents are paused. You can approve this once they work again, if there's still time."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Os agentes estão pausados. Dá para aprovar quando eles voltarem, se ainda houver prazo."}}}},
     "Os agentes estão pausados. Suas mensagens para %@ ficam salvas, mas não vai ter resposta.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Agents are paused. Your messages to %@ are saved, but no reply will come."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Os agentes estão pausados. Suas mensagens para %@ ficam salvas, mas não vai ter resposta."}}}},
     "Mensagem apagada": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Message deleted"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Mensagem apagada"}}}},
     "Mensagem guardada na wiki": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Message kept in the wiki"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Mensagem guardada na wiki"}}}},
@@ -11381,6 +11382,7 @@
         }
       }
     },
+    "Por enquanto não dá para aprovar. Mudou algo de que isto depende, como o seu acesso ou o do agente. Se continuar assim, peça de novo ao agente.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "You can't approve this for now. Something it depends on changed, like your access or the agent's. If it stays this way, ask the agent again."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Por enquanto não dá para aprovar. Mudou algo de que isto depende, como o seu acesso ou o do agente. Se continuar assim, peça de novo ao agente."}}}},
     "Por modelo": {
       "localizations": {
         "en": {
