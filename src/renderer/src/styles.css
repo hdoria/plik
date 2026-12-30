@@ -12047,8 +12047,7 @@ button.wk-pill.is-on { box-shadow: 0 0 0 1.5px var(--k); background: color-mix(i
 .wk-source:hover { background: var(--hover); }
 .wk-source > .wk-badge-file { margin-left: -35px; }
 .wk-source__main { flex: auto; width: min-content; min-width: 52px; display: grid; gap: 1px; }
-/* It asks for no room of its own: a long title is cut to what the row has, and doesn't send the status under it. */
-.wk-source__main b { width: 0; min-width: 100%; font-size: 13.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wk-source__main b { font-size: 13.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .wk-source__main small { color: var(--text-3); font-size: 12px; }
 .wk-status { flex: none; font-size: 12px; font-weight: 600; padding: 3px 9px; border-radius: 10px; display: inline-flex; align-items: center; gap: 6px; }
 .wk-status--reading { color: var(--warn); background: var(--warn-soft); }
