@@ -90,6 +90,7 @@ export interface ConversationRow {
   kept_at: string | null
   agent_ids: string[]
   // 0079, 0090: who answers what mentions no one (channel-routing.ts).
+  wiki_capture?: boolean
   answers: Conversation['answers'] | null
   lead_agent_id: string | null
   people: ChannelPerson[]
@@ -227,6 +228,7 @@ async function read(db: PoolClient, personId: string, page: number): Promise<Ope
   const limit = await historyLimit(db)
   const { rows } = await db.query<ConversationRow>(
     `SELECT c.id, c.kind, c.name, c.closed, c.label, c.topic, c.threads, c.pair, c.owner, c.created_by, c.created_at,
+            EXISTS (SELECT 1 FROM wiki_captures w WHERE w.conversation_id = c.id) AS wiki_capture,
             c.archived, c.kept_at, c.agent_ids, c.answers, c.lead_agent_id, c.summary, c.summary_at,
             coalesce(json_agg(json_build_object('id', cp.person_id, 'since', cp.joined_at) ORDER BY cp.joined_at, cp.person_id)
               FILTER (WHERE cp.person_id IS NOT NULL), '[]') AS people
@@ -512,6 +514,7 @@ export function toConversation(r: ConversationRow): Conversation {
     ...(r.topic ? { topic: r.topic } : {}),
     ...(r.kind === 'dm' && r.summary != null ? { summary: r.summary, summaryAt: Number(r.summary_at) } : {}),
     ...(r.threads ? { threads: true } : {}),
+    ...(r.wiki_capture === true ? { wikiCapture: true } : {}),
     ...(r.answers ? { answers: r.answers } : {}),
     ...(typeof r.lead_agent_id === 'string' ? { lead: r.lead_agent_id } : {}),
     // A DM's one member is its agent, as on SQLite (its name holds the agent's id); a channel's are the agents fixed

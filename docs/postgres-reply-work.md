@@ -4,7 +4,7 @@ Decision for #1308 on base `aa063117791ac3e27f106e1ee0b1d4427e69e193`. Use the e
 
 The open #142 has enough of the queue in place to use its real rounds, limits and cancellation. Approvals still follow their existing proposal-specific rules. This change does not implement general resumption of an approved step.
 
-Migrations must be consecutive. On this base the next number is 0117. Drafts #1474, #1478 and #1501 also start at 0117. Before integration, fetch main and move only this branch's unpublished migration to its next free number if another draft lands first. Test on a fresh installation and an upgrade. Never change a migration already on main.
+Migrations must be consecutive. The wiki capture in #1478 took 0117 on main, and this branch uses 0118 for the work stages. Before integration, fetch main and move only this branch's pending migration to the next free number if another draft takes 0118. Test on a fresh installation and an upgrade. Never change a migration already on main.
 
 ## Comparison with Tucano
 

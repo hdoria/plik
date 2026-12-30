@@ -109,6 +109,7 @@ public struct Conversation: Decodable, Identifiable, Hashable, Sendable {
     public let id: String
     public var kind: String // channel | dm
     public var name: String // channel name, or the agent's id for a DM
+    public var wikiCapture: Bool
     public var topic: String?
     public var members: [String]
     public var unread: Int
@@ -122,12 +123,13 @@ public struct Conversation: Decodable, Identifiable, Hashable, Sendable {
     public var archived: Bool
     public var people: JSON? // the only ones who read a closed channel, and since when, as they came: only to tell a change (audienceLike)
 
-    enum K: String, CodingKey { case id, kind, name, topic, members, unread, summary, owner, createdBy, people, pair, answers, lead, archived }
+    enum K: String, CodingKey { case id, kind, name, wikiCapture, topic, members, unread, summary, owner, createdBy, people, pair, answers, lead, archived }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
         id = try c.decode(String.self, forKey: .id)
         kind = c.value(.kind, "channel")
         name = c.value(.name, "")
+        wikiCapture = c.value(.wikiCapture, false)
         topic = c.maybe(.topic)
         members = c.value(.members, [])
         unread = c.value(.unread, 0)

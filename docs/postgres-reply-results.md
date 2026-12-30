@@ -2,6 +2,8 @@
 
 Decision for #1309, before implementation. Base `a08c3deba1aa1e975ace8d3cf55919d8faaf76b3` (#1517, migration 0117), over main `ba70fba6e145a14a1471f0ecf25ea56dbd62d900`. Reference Tucano `d373c53697e548b0a52243f72108ce4415e941f9`, especially `src/core/result-card.ts`, `src/shared/result.ts`, `test/result-card.test.ts` and `test/deliver-result-ui.test.tsx`.
 
+Integration base `06f322ddde70ea10e138790e03a9f9455d165185` includes main `2faeb674a`. The wiki uses 0117 and the work panel uses 0118. The result uses 0119.
+
 ## What we can confirm
 
 [Work stages](postgres-reply-work.md) record when a round starts. A billing receipt records whether a call was well formed. Neither confirms execution. Only the worker that received a completed run from the [computer](adr/0016-computador-dos-agentes.md) knows its outcome and which attachments it collected. Give the model references to that run and its images. Retain only the run number and success or failure, and the IDs of the pictures delivered. Never copy commands, arguments, code, stdout or stderr into history. A successful exit says only that the program finished successfully. It cannot attest to the meaning of a test. A lookup, proposal or file generation alone provides no test outcome.
