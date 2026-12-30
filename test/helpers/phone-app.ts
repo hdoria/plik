@@ -103,6 +103,12 @@ export interface PhoneQuestion {
 }
 
 export interface PhoneMessage {
+  result: {
+    status: string;
+    image?: string;
+    link?: string;
+    run?: number;
+  } | null;
   at: number;
   author: { kind: string };
   conversationId: string;

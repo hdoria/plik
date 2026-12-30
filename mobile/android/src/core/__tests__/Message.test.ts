@@ -18,3 +18,21 @@ it("a message taken back says so in the language spoken when it is read", () => 
     L.translate = before;
   }
 });
+
+it("only an agent's delivered answer carries a result and opens a web page", () => {
+  const agent = { author: { id: "lia", kind: "agent" }, id: "m" };
+  const result = {
+    link: "https://example.org/p",
+    needs: "Review",
+    passed: true,
+    run: 2,
+    status: "checked",
+  };
+  expect(Message.decode({ ...agent, result }).result).toMatchObject(result);
+  expect(Message.decode({ ...agent, deletedAt: 1, result }).result).toBeNull();
+  expect(Message.decode({ id: "m", result }).result).toBeNull();
+  expect(Message.decode({ ...agent, result: { ...result, passed: false } }).result).toBeNull();
+  for (const link of ["file:///bad", "https://name:pass@site", "custom://open"]) {
+    expect(Message.decode({ ...agent, result: { ...result, link } }).result?.link).toBeUndefined();
+  }
+});

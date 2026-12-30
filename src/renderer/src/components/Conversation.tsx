@@ -209,9 +209,9 @@ import { ComposerFiles } from './ComposerFiles'
 import { ComposerConsent } from './ComposerConsent'
 import { managesAgents, useAgentAccess, wasDraft } from '../postgres-agents'
 
-// Something exact a person may want to check (the raw error, a tool's arguments), folded until asked.
 const resultPicture = (id: string): ReactNode => <ArtifactCard id={id} />
 
+// Something exact a person may want to check (the raw error, a tool's arguments), folded until asked.
 export function Details({ label, initiallyOpen = false, children }: { label: string; initiallyOpen?: boolean; children: ReactNode }): ReactNode {
   const [open, setOpen] = useState(initiallyOpen)
   return (

@@ -4,7 +4,8 @@
 // The link is the real one, and its boxes only objects (helpers/fake-box.ts).
 // Needs `npm run build`, Chromium (Playwright) and Docker: runs only with
 // POSTGRES_PROOF=1. COMPUTERS_SHOTS=<folder> keeps pictures of what it saw.
-import { existsSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { existsSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -12,6 +13,8 @@ import { chromium } from "playwright";
 import type { Browser, Locator, Page } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { openingFor } from "../src/core/postgres/opening";
+import { PostgresPeople } from "../src/core/postgres/people";
 import { serve } from "../src/runner/serve.ts";
 import { builtServer, builtServerReady } from "./helpers/built-server";
 import type { BuiltServer } from "./helpers/built-server";
@@ -21,6 +24,8 @@ import { withoutFirstSetup } from "./helpers/first-setup";
 import { makeAgent } from "./helpers/make-agent";
 import { pageErrors } from "./helpers/page-errors";
 import { pastTheEdge } from "./helpers/past-the-edge";
+import { phoneApp } from "./helpers/phone-app";
+import { waitFor } from "./helpers/postgres-page";
 
 const LATE = 120_000;
 const SHOTS = process.env.COMPUTERS_SHOTS ?? "";
@@ -96,6 +101,40 @@ async function shootConsent(page: Page): Promise<void> {
     }
   }
   await page.setViewportSize({ height: 860, width: 1280 });
+}
+
+async function checkPhone(): Promise<void> {
+  const { rows } = await server.admin.query<{ id: string }>(
+    "SELECT id FROM people WHERE role = 'owner'"
+  );
+  const id = rows[0]?.id ?? "";
+  const opening = await openingFor(server.admin, { id });
+  const answer = opening.messages.find((m) => m.result !== undefined);
+  expect(answer?.result?.status).toBe("checked");
+  if (SHOTS !== "") {
+    writeFileSync(path.join(SHOTS, "answer.json"), JSON.stringify(answer));
+  }
+  const key = await new PostgresPeople(server.admin).deviceKey(id, "phone");
+  const app = await phoneApp();
+  const phone = new app.Store(
+    { id: randomUUID(), origin: server.url, pin: null },
+    key?.key ?? ""
+  );
+  phone.start();
+  try {
+    await waitFor("the result on Android", () => phone.phase === "live");
+    const result = phone.messageById(answer?.id ?? "")?.result;
+    expect(result).toMatchObject({
+      status: "checked",
+      run: 1,
+      passed: true,
+      image: answer?.result?.image,
+      link: "https://example.org/vendas",
+      needs: "Confira os totais antes de enviar.",
+    });
+  } finally {
+    phone.stop();
+  }
 }
 
 describe.skipIf(!ready)("the agents' computer, in the browser", () => {
@@ -189,7 +228,7 @@ describe.skipIf(!ready)("the agents' computer, in the browser", () => {
       // once it is chosen, with no pointer.
       await page.locator(".sidebar").getByText("Lia").first().click();
       await page.locator('.composer input[type="file"]').setInputFiles({
-        buffer: Buffer.from("cidade;total\nExemplo;12\n"),
+        buffer: Buffer.from("cidade;total\nCuritiba;7\nPelotas;5\n"),
         mimeType: "text/csv",
         name: "vendas de março de todas as lojas da região sul.csv",
       });
@@ -217,12 +256,21 @@ describe.skipIf(!ready)("the agents' computer, in the browser", () => {
       await shootConsent(page);
 
       // What it makes there comes with its answer.
-      const chart = await page.locator(".composer").screenshot();
+      const sample = await context.newPage();
+      await sample.setContent(`
+        <figure style="width:360px;padding:24px;background:#f5f8fc;color:#183248;font:17px sans-serif">
+          <strong>Vendas por cidade · Março</strong>
+          <p>Curitiba · 7</p><div style="background:#047769;height:12px;width:100%"></div>
+          <p>Pelotas · 5</p><div style="background:#047769;height:12px;width:71.43%"></div>
+        </figure>
+      `);
+      const chart = await sample.locator("figure").screenshot();
+      await sample.close();
       for (const box of boxes) {
         box.makes.set("/work/Vendas por cidade.png", chart);
         box.makes.set(
           "/work/Vendas por cidade.csv",
-          Buffer.from("cidade,total\nExemplo,12\n")
+          Buffer.from("cidade,total\nCuritiba,7\nPelotas,5\n")
         );
       }
       const field = page.locator(FIELD).first();
@@ -257,6 +305,7 @@ describe.skipIf(!ready)("the agents' computer, in the browser", () => {
       );
       await expect(result.getByRole("img").count()).resolves.toBe(1);
       await shoot(page, "made", sheet);
+      await checkPhone();
       // A file beside a picture isn't as tall as it, and one with a long name is
       // whole on a phone.
       const { height = 0 } = (await sheet.boundingBox()) ?? {};
