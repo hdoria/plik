@@ -95,8 +95,8 @@ interface Device {
   id: string;
   keys: { auth: string; p256dh: string };
   page: Page;
-  // Its page again, on another line.
-  reopen: () => Promise<Page>;
+  // Its page again, on another line. `late`: its opening not asked for yet.
+  reopen: (late?: boolean) => Promise<Page>;
   subscribe: (
     level: PushLevel,
     more?: Record<string, unknown>
@@ -191,8 +191,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         id: deviceIdOf(key) ?? "",
         keys: browser.keys,
         page,
-        reopen: async () => {
-          const next = await openPage(base, { cookie: `tucano=${key}` });
+        reopen: async (late) => {
+          const next = await openPage(base, { cookie: `tucano=${key}` }, late);
           opened.push(next);
           return next;
         },
@@ -1786,6 +1786,23 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           await expect(handed(page)).resolves.toStrictEqual([]);
         }
       );
+
+      it("isn't told of a channel its person was taken out of while its page was opening", async () => {
+        const bia = await newcomer();
+        const app = await inApp(bia);
+        const [left, stays] = [await room(bia), await room(bia)];
+        const page = await app.reopen(true);
+        await say(boss, left, "one");
+        await say(boss, stays, "one");
+        await boss.page.call("setChannelPeople", {
+          id: left,
+          people: [FIXTURE.owner],
+        });
+        await page.call("snapshot", {});
+        await expect(handed(page)).resolves.toMatchObject([
+          { conversationId: stays },
+        ]);
+      });
 
       it("isn't handed again what its own page said it took", async () => {
         const bia = await newcomer();

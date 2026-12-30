@@ -392,6 +392,13 @@ describe("the app's window", () => {
     };
     expect(ask("https://ana.example.com/")).toBeTruthy();
     expect(ask("https://elsewhere.example.com/")).toBeFalsy();
+    // Nor to a frame inside that page, though it is of the same address.
+    expect(
+      fake.handled.get("server:front")?.({
+        sender: { mainFrame: { url: "https://ana.example.com/" } },
+        senderFrame: { url: "https://ana.example.com/" },
+      })
+    ).toBeFalsy();
     fake.front = undefined;
     expect(ask("https://ana.example.com/")).toBeFalsy();
   });

@@ -255,6 +255,17 @@ describe("a notice for the desktop app", () => {
     expect(tags()).toHaveLength(3);
   });
 
+  it("leaves nothing here of a device that never comes back", async () => {
+    lines.clear();
+    tell("old");
+    expect(notices.waiting("bia")).toBe(1);
+    await vi.advanceTimersByTimeAsync(24 * HOUR + 1);
+    const other = notice("new");
+    notices.tell("caio", other, async () => await Promise.resolve(other));
+    expect(notices.waiting("bia")).toBe(0);
+    expect(notices.waiting("caio")).toBe(1);
+  });
+
   it("says nothing more once the server stops", async () => {
     lines.clear();
     tell("a");

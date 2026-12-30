@@ -1193,10 +1193,12 @@ export class PostgresChatPages {
   }
 }
 
-// Whether an event is about this conversation: a message there, or the conversation itself (not its removal).
+// Whether an event is about this conversation: a message there, a notice of one, or the conversation itself (not its
+// removal).
 const about = (e: CoreEvent, conversationId: string): boolean =>
   ((e.type === 'message' || e.type === 'message_changed') && e.message.conversationId === conversationId) ||
   (e.type === 'conversation' && e.conversation.id === conversationId) ||
+  (e.type === 'notice' && 'conversationId' in e.note && e.note.conversationId === conversationId) ||
   ((e.type === 'agent_replies' || e.type === 'agent_draft' || e.type === 'thread_summary' || e.type === 'message_reactions' || e.type === 'call' || e.type === 'call_ended' || e.type === 'channel_summary_changed') && e.conversationId === conversationId)
 
 // What reaches a line, after the opening it waits for. News that its person no longer manages agents comes after

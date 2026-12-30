@@ -23,13 +23,15 @@ const BRIDGE = String(
     "RELOAD_SHIM",
     "version",
     "BOOT_SLOW_MS",
+    "changeSpaceUrl",
     `return \`${SERVER.slice(FROM, SERVER.indexOf("\n`\n", FROM))}\``
   )(
     "",
     "const access = { answer: () => false }",
     "const reloader = { nudge() {} }",
     "0.0.0",
-    8000
+    8000,
+    ""
   )
 );
 
