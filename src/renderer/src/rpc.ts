@@ -53,6 +53,7 @@ declare global {
       openLending?: () => void // a server's page in the desktop app: this computer's Tucano, on Settings › Servers
       // A server's page in the desktop app: this computer's workspaces and the servers, for its own
       // workspace menu; going to one; and whether that menu is drawn (own), so the app's bar goes away.
+      changeSpace?: () => void
       places?: {
         list: () => Promise<DesktopPlaces | null>
         onChanged: (cb: () => void) => () => void // returns the unsubscribe

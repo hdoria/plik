@@ -1,0 +1,53 @@
+# A separate process with no installation files, volumes or database URL.
+# Use the server image from the same release as the opt-in installations.
+name: plik-entry
+
+services:
+  portal:
+    image: "${PLIK_CLOUD_IMAGE:?Pin the server image}"
+    command: ["node", "out/main/cloud.js"]
+    restart: unless-stopped
+    env_file:
+      - "${PLIK_CLOUD_DIR:?Set the private settings directory}/mail.env"
+    environment:
+      TUCANO_TRUST_PROXY: "1"
+      TUCANO_PROXY_ELSEWHERE: "1"
+      TUCANO_LOCALE: "${PLIK_CLOUD_LOCALE:-pt}"
+      PLIK_CLOUD_FILE: /etc/plik/spaces.json
+      BRAND_DIR: /etc/plik/brand
+    volumes:
+      - type: bind
+        source: "${PLIK_CLOUD_DIR}/spaces.json"
+        target: /etc/plik/spaces.json
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "${PLIK_CLOUD_BRAND:?Set a public brand directory}"
+        target: /etc/plik/brand
+        read_only: true
+        bind:
+          create_host_path: false
+    networks:
+      sites:
+        aliases: [plik-entry]
+    read_only: true
+    tmpfs:
+      - /tmp:size=8m,mode=1777
+      - /state:size=1m
+      - /revocations:size=1m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 1
+    mem_limit: 256m
+    pids_limit: 128
+    logging:
+      driver: json-file
+      options:
+        max-size: 5m
+        max-file: "3"
+
+networks:
+  sites:
+    external: true
+    name: "${PLIK_CLOUD_NETWORK:?Set the network shared only with the HTTPS proxy}"
