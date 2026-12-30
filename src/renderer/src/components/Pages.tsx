@@ -3896,7 +3896,7 @@ function BrowserProxy(): ReactNode {
       {said && <p className={said.ok ? 'hint' : 'note note--error'}>{said.text}</p>}
       {saved && (
         <Field label={L('ui.pages.proxy.when')}>
-          <div className="segmented segmented--wide" role="radiogroup" aria-label={L('ui.pages.proxy.when')}>
+          <div className="segmented segmented--wide" role="radiogroup" {...radioKeys('moves')} aria-label={L('ui.pages.proxy.when')}>
             {(['blocked', 'always'] as const).map((w) => (
               <button key={w} type="button" role="radio" aria-checked={when === w} className={when === w ? 'is-active' : ''} disabled={busy} onClick={() => send({ when: w })}>
                 {L(w === 'blocked' ? 'ui.pages.proxy.blocked' : 'ui.pages.proxy.always')}
