@@ -103,6 +103,12 @@ export interface PhoneQuestion {
 }
 
 export interface PhoneMessage {
+  result: {
+    status: string;
+    image?: string;
+    link?: string;
+    run?: number;
+  } | null;
   at: number;
   author: { kind: string };
   conversationId: string;
@@ -401,6 +407,10 @@ export interface PhoneStore {
   managesAgents: boolean;
   managesComputers: boolean;
   me: { about: string; name: string; picture: string | null } | null;
+  artifactsOf: (
+    id: string
+  ) => { id: string; name: string; kind: string | null; path: string }[];
+  fetch: (path: string) => Promise<Uint8Array>;
   messageById: (id: string) => PhoneMessage | null;
   messages: ReadonlyMap<string, PhoneMessage>;
   notice: string | null;

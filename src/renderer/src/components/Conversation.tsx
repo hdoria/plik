@@ -39,6 +39,7 @@ import { HowItWasDone, WorkCard } from './WorkCard'
 import { carriesWork, isLive, useFollowed } from '../work'
 import { useDesktopLayout } from './DesktopBar'
 import { pressOnce } from '../held-key'
+import { closeBeside } from '../keep-keyboard'
 import { useWho, WhoButton, WhoColumn } from './Who'
 import { FeedbackDraftCard } from './Feedback'
 import { lentComputersOf, missingComputers, worksOnMine } from '../lent'
@@ -136,6 +137,7 @@ import {
 import { askWay } from './OrgSectors'
 import { runStep } from '../board'
 import { ReachNote } from './Reach'
+import { ReplyResultCard } from './ReplyResultCard'
 import { ReplyFiles, ResultCard, TestPictures } from './ResultCard'
 import { LeftRunning } from './LeftRunning'
 import { MiniAppCard } from './MiniApp'
@@ -210,6 +212,8 @@ import { WikiCapture } from './WikiCapture'
 import { ComposerFiles } from './ComposerFiles'
 import { ComposerConsent } from './ComposerConsent'
 import { managesAgents, useAgentAccess, wasDraft } from '../postgres-agents'
+
+const resultPicture = (id: string): ReactNode => <ArtifactCard id={id} />
 
 // Something exact a person may want to check (the raw error, a tool's arguments), folded until asked.
 export function Details({ label, initiallyOpen = false, children }: { label: string; initiallyOpen?: boolean; children: ReactNode }): ReactNode {
@@ -1248,7 +1252,9 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
   }
   // The field takes the focus with it as it closes: it goes back to "Edit", which comes in its place.
   const editFocus = useRequestFocus()
-  const attached = useStore((s) => (message.author.kind === 'routine' ? NO_ATTACHED : attachedTo(s, message.id)))
+  const files = useStore((s) => (message.author.kind === 'routine' ? NO_ATTACHED : attachedTo(s, message.id)))
+  const { result } = message
+  const attached = result ? files.filter(file => file.id !== result.image && file.id !== result.imageBefore) : files
   const where = useStore((s) => {
     const c = s.conversations.find((c) => c.id === message.conversationId)
     if (c?.kind === 'dm') return 'dm'
@@ -1411,6 +1417,7 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
           <SpokenMark message={message} />
           {handedTo.length > 0 && <LeveHanded refs={handedTo} />}
           {run?.reach && <ReachNote message={message} />}
+          {result && <ReplyResultCard result={result} files={files} picture={resultPicture} />}
           {run?.result && <ResultCard message={message} />}
           {run?.appId && <MiniAppCard appId={run.appId} />}
           {questionsOf(run).length > 0 && (hasOpenSteps(run) ? <NextStepsCard message={message} agentName={agent?.name} /> : run?.stepsReplaced ? null : run?.status === 'waiting_input' ? <AnswersSummary message={message} /> : <LeveAnswered message={message} />)}
@@ -1566,6 +1573,7 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
         {(isMe || grouped) && !markInFooter && <SpokenMark message={message} />}
         {onCard && <WorkCard work={followed.work} now={followed.now} />}
         {onCard && <WaitingApprovals refs={stillOut} />}
+        {result && <ReplyResultCard result={result} files={files} picture={resultPicture} />}
         {message.run?.result && <ResultCard message={message} />}
         {message.run?.appId && <MiniAppCard appId={message.run.appId} />}
         {attached.length > 0 && (
@@ -2683,7 +2691,7 @@ function ThreadPanel({ rootId, conv, title, members, focusId, focusKey, onJump }
       if (e.key !== 'Escape' || e.repeat || e.isComposing || e.defaultPrevented || escTakenAbove()) return
       // Over the whole page, the first Esc brings the conversation back; the next one closes it.
       if (getState().panelWide) widenPanel(false)
-      else openPanel(null)
+      else closeBeside(() => { openPanel(null) })
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -2734,7 +2742,7 @@ function ThreadPanel({ rootId, conv, title, members, focusId, focusKey, onJump }
           </button>
         )}
         <WidenButton />
-        <button className="icon-btn" title={L('ui.conversation.close')} aria-label={L('ui.conversation.closeTheThread')} onClick={() => openPanel(null)}>
+        <button className="icon-btn" title={L('ui.conversation.close')} aria-label={L('ui.conversation.closeTheThread')} onClick={(e) => { closeBeside(() => { openPanel(null) }, e) }}>
           <Icon name="x" size={14} />
         </button>
       </header>
@@ -5021,14 +5029,17 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   const { choose: chooseSearch, chosen: searches, sent: searchSent } = useSearchChoice({ draft, files: shareFiles || chosenHere.length > 0, offered: agentsOff === undefined && searchers.length > 0, to: agentIds(searchers) })
   // Apart from that: the person may let the DM's agent read the text of their personal Documents for this one request
   // (only where Documentos is served and the agent answers). The leave belongs to the exact request: this text, these
-  // attachments, this place and this agent. Any change takes it back; a send that went clears the field, and it.
+  // attachments, this place and this agent. Any change takes it back; a send that went clears the field, and it. Given
+  // again to a request that got no answer, it is that one asked again, unless the person unticked it or sent without it.
   const dmAgent = isDm && members.length === 1 && isTeam(members[0]!) ? members[0] : undefined
   const docsOffered = onPostgres() && serves('docs') && agentsOff === undefined && !!dmAgent
   const [docsFor, setDocsFor] = useState<{ text: string; items: typeof images }>()
   const sharePersonalDocs = docsOffered && docsFor?.text === text && docsFor.items === images
   useEffect(() => setDocsFor(undefined), [draft, text, images, docsOffered, dmAgent?.id])
   const chooseDocs = (on: boolean): void => {
-    draft.forgetAttempt()
+    if (!on) {
+      draft.forgetAttempt()
+    }
     setDocsFor(on ? { text, items: images } : undefined)
   }
   useTicked(draft, chosenHere, searches, sharePersonalDocs)

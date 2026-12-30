@@ -10,6 +10,7 @@ import { randomUUID } from 'node:crypto'
 import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { hostname } from 'node:os'
 import { join } from 'node:path'
+import { setTimeout as wait } from 'node:timers/promises'
 import { L, lang } from '../shared/lang'
 import { displayNameProblem, PRODUCT } from '../shared/product'
 import { isOutsideLink } from '../shared/links'
@@ -31,7 +32,7 @@ import type { Agrees } from './questions'
 import { askForCamera, giveMedia, Refusals } from './server-media'
 import { ScreenShare } from './screen-share'
 import type { SharedFrame } from './screen-share'
-import { chooseScreen, sayNotShared, screenGate } from './server-screen'
+import { chooseScreen, sayNotShared, screenGate, TOO_SOON_MS } from './server-screen'
 import { redeemCode, thisDevice } from './redeem'
 import { saidName } from './said-name'
 import { signOut } from './sign-out'
@@ -49,6 +50,9 @@ interface Saved {
   // The person let its page use the camera.
   camera?: boolean
 }
+
+// How often it looks again at a window with a question over it.
+const BUSY_MS = 100
 
 const spaceNameOf = ({ spaceName }: Saved): string | undefined =>
   typeof spaceName === 'string' && displayNameProblem(spaceName, 'name', 40) === undefined ? spaceName : undefined
@@ -159,8 +163,11 @@ export class Servers {
   // The links, and the servers to forget, whose question is still to be answered.
   private readonly asked = new Set<string>()
   // The question about a camera that is open now.
-  private cameraAsked: { access: string; answer: Promise<boolean> } | undefined
-  private screenAsked = false
+  private cameraAsked: { access: string; answer: Promise<boolean | undefined> } | undefined
+  // How far a page's request for the screen is: a question is in front of the person, the choice or the notice that
+  // it failed, or what they picked is about to be shown, with nothing for them to answer.
+  private screen: 'asking' | 'starting' | undefined
+  private pickedAt = -Infinity
   private readonly share = new ScreenShare()
   private readonly refusals = new Refusals()
   private readonly cameraOff = new CameraOff()
@@ -676,6 +683,23 @@ export class Servers {
     return this.active === id && window !== null && !window.isDestroyed() && window.isVisible() && !window.isMinimized()
   }
 
+  // And the window is the one they are in: neither behind another nor minimized.
+  front(id: string): boolean {
+    return this.seen(id) && this.deps.window()?.isFocused() === true
+  }
+
+  // Each page hears when that changes for it: the app calls this once the window, or what is in it, did.
+  private readonly fronts = new Map<string, boolean>()
+  tellFront(): void {
+    for (const [id, { webContents }] of this.views) {
+      const front = this.front(id)
+      if (this.fronts.get(id) !== front && !webContents.isDestroyed()) {
+        this.fronts.set(id, front)
+        webContents.send('server:front', front)
+      }
+    }
+  }
+
   // Asked once, and never given out of sight, not even to a server that already may.
   private async mayUseCamera(id: string): Promise<boolean> {
     const saved = this.list().find((s) => s.id === id)
@@ -690,12 +714,18 @@ export class Servers {
     // About this access: paired again meanwhile, the yes isn't the new one's. And one question at a time: a server
     // can change its own access, and would have another each time.
     const access = `${id} ${saved.token}`
-    if (this.asking() ? this.cameraAsked?.access !== access : this.refusals.holds(id) || isCovered(window)) {
+    if (this.screen === 'asking') {
       return false
     }
-    this.cameraAsked ??= { access, answer: askForCamera(window, serverName(saved.origin)).finally(() => { this.cameraAsked = undefined }) }
-    if (!(await this.cameraAsked.answer)) {
+    if (this.cameraAsked ? this.cameraAsked.access !== access : this.refusals.holds(id) || isCovered(window)) {
+      return false
+    }
+    this.cameraAsked ??= { access, answer: this.askCamera(id, window, serverName(saved.origin)).finally(() => { this.cameraAsked = undefined }) }
+    const given = await this.cameraAsked.answer
+    if (given === false) {
       this.refusals.hold(id)
+    }
+    if (given !== true) {
       return false
     }
     if (!this.list().some((s) => `${s.id} ${s.token}` === access)) {
@@ -705,13 +735,26 @@ export class Servers {
     return true
   }
 
+  // The click that picked a screen may be the first of two, and the second isn't an answer about the camera: the
+  // question waits, and what let it be asked is looked at again after. Undefined when nobody was asked in the end.
+  private async askCamera(id: string, window: BrowserWindow, server: string): Promise<boolean | undefined> {
+    const left = this.pickedAt + TOO_SOON_MS - performance.now()
+    if (left > 0) {
+      await wait(left)
+      if (window.isDestroyed() || !this.seen(id) || isCovered(window)) {
+        return undefined
+      }
+    }
+    return await askForCamera(window, server)
+  }
+
   // Picked each time, and only for the server on screen, then and once it is picked.
   private async chooseScreen({ id, origin }: Saved): Promise<SharedFrame | undefined> {
     const window = this.deps.window()
     if (window === null || !this.seen(id) || this.refusals.holds(id) || this.asking() || isCovered(window)) {
       return undefined
     }
-    this.screenAsked = true
+    this.screen = 'asking'
     try {
       const picked = await chooseScreen(window, serverName(origin))
       if (picked === undefined) {
@@ -720,22 +763,31 @@ export class Servers {
       if (picked === undefined || !this.seen(id)) {
         return undefined
       }
+      this.screen = 'starting'
+      this.pickedAt = performance.now()
       try {
         return await this.share.start(picked, serverName(origin), window)
       } catch {
+        // Another question may have come up meanwhile, about the camera or to restart: they answer that first.
+        while (this.cameraAsked !== undefined || (!window.isDestroyed() && isCovered(window))) {
+          // oxlint-disable-next-line no-await-in-loop -- until the window is free
+          await wait(BUSY_MS)
+        }
+        this.screen = 'asking'
         if (!window.isDestroyed()) {
           await sayNotShared(window)
         }
         return undefined
       }
     } finally {
-      this.screenAsked = false
+      this.screen = undefined
     }
   }
 
-  // Whether the person has a question about the camera or the screen in front of them: no other comes over it.
+  // Whether the person has a question about the camera or the screen in front of them, or may be told any moment now
+  // that the screen couldn't be shown: no other comes over it.
   private asking(): boolean {
-    return this.cameraAsked !== undefined || this.screenAsked
+    return this.cameraAsked !== undefined || this.screen !== undefined
   }
 
   // The server whose page this is: its main frame, on its own address. Anything else, none.
@@ -758,7 +810,7 @@ export class Servers {
     await this.show(id)
     const v = this.views.get(id)
     if (!v || v.webContents.isDestroyed()) return
-    const go = (): void => v.webContents.send('server:open', { conversationId: note.conversationId, threadId: note.threadId, messageId: note.messageId, page: note.page })
+    const go = (): void => v.webContents.send('server:open', { conversationId: note.conversationId, threadId: note.threadId, messageId: note.messageId, documentId: note.documentId, folderId: note.folderId, changeId: note.changeId, page: note.page })
     if (v.webContents.isLoading()) v.webContents.once('did-finish-load', go)
     else go()
   }
@@ -808,6 +860,7 @@ export class Servers {
     this.views.delete(id)
     this.owned.delete(id)
     this.faces.delete(id)
+    this.fronts.delete(id)
     if (this.host && !this.host.isDestroyed()) this.host.contentView.removeChildView(v)
     if (!v.webContents.isDestroyed()) v.webContents.close()
   }
