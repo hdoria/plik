@@ -442,6 +442,7 @@ export function Confirm({
 }) {
   const T = useTheme();
   const [ignored, setIgnored] = useState(false);
+  if (ignored && !visible) setIgnored(false);
   const settled = useSettled(visible ? [title, message, action].join('\n') : '');
   const meant = (does: () => void) => () => { if (settled()) does(); else setIgnored(true); };
   return (
