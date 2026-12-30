@@ -107,7 +107,7 @@ import { RunnerLive } from './runner-live.ts'
 import { basePath } from '../shared/base-path'
 import { inviteLink, type PairingLink, pairingLinks } from '../shared/servers'
 import { ACCESS_SHIM, INSECURE_CONTEXT_SHIM, RELOAD_SHIM } from './web-shim'
-import { appFile, ownText, versionOf } from './app-files'
+import { appFile, ownText, pageVersion, versionOf } from './app-files'
 import { BOOT_SLOW_MS, bootScreen } from '../shared/boot-screen'
 import { invitePage, joinFields, joinRequest, noAccessPage, roleLine, signinOf, unauthorizedText } from './people'
 import { brandAt, brandIndex, loadServerBrand, productAt, serveBrand } from './brand'
@@ -353,12 +353,15 @@ async function seePeople(): Promise<void> {
   if (owner) [ownerId, ownerName] = [owner.id, owner.name]
 }
 
+// Which page this server gives now: the page carries it, and each line says it.
+const pageNow = (): string | undefined => pageVersion(page, BRIDGE.version)
+
 // The desktop page, told it's in a browser: the bridge script first. In the language it is made in (inLang).
 function index(): string {
   const { icon, ownIcon } = brand.public
   return brandIndex(pageIn(readFileSync(join(page, 'index.html'), 'utf8'), lang()), brand)
     .replace('frame-src tucano:', "frame-src 'self' tucano:")
-    .replace('<title>', `<meta name="viewport" content="width=device-width, initial-scale=1" />\n    <script src="./tucano-web.js?v=${BRIDGE.version}"></script>\n    <title>`)
+    .replace('<title>', `<meta name="viewport" content="width=device-width, initial-scale=1" />\n    <script src="./tucano-web.js?v=${BRIDGE.version}" data-page="${pageNow() ?? ''}"></script>\n    <title>`)
     // What opens the page again when the network loses the rest of it, by its content, for the browser to keep: coming
     // back, it doesn't depend on the network that lost the rest.
     .replace('"./lost-app.js"', `"./lost-app.js?v=${versionOf(join(page, 'lost-app.js')) ?? ''}"`)
@@ -805,6 +808,33 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
     window.dispatchEvent(new Event('tucano:reloading'))
     reloader.start()
   }
+  // A page that the browser brought back from what it keeps (Back), or whose files had just come when the server moved
+  // to another version, has the code of before, and to it no line dropped. So the page carries which one it is, the server
+  // says which one it has now before its hello, and a page that is another loads again: before the app has its port, so
+  // nothing was typed here yet and what the tab keeps from before stays, and before it asks for its state.
+  // Twice at most for each version of the server's, counted in the tab, which keeps it from one load to the next: a proxy
+  // that keeps an older page, or two servers at one address, would have it loading for ever. After that it stays as it
+  // came, and works. So does one whose tab keeps no count, and one that doesn't say which it is.
+  const PAGE_TRIES = 'tucano:new-page-tries'
+  const thisPage = document.currentScript && document.currentScript.dataset.page
+  const loadNew = (serverHas) => {
+    if (given || !thisPage) return
+    try {
+      if (serverHas === thisPage) return sessionStorage.removeItem(PAGE_TRIES)
+      const tried = (sessionStorage.getItem(PAGE_TRIES) || '').split(' ')
+      if (tried.filter((version) => version === serverHas).length >= 2) return
+      const next = [...tried, serverHas].join(' ')
+      sessionStorage.setItem(PAGE_TRIES, next)
+      if (sessionStorage.getItem(PAGE_TRIES) !== next) return
+      // The call this tab was in (KEPT in src/renderer/src/call-room.ts) is for a reload to come back to. This load is
+      // not the person's: whoever left the page and came back stays out, as before.
+      const [opening] = performance.getEntriesByType('navigation')
+      if (!opening || opening.type !== 'reload') sessionStorage.removeItem('tucano.inCall')
+    } catch {
+      return
+    }
+    restart(true)
+  }
   // A line that went quiet without closing (the computer slept, the Wi-Fi changed) never says so:
   // the server beats every 25 s, and a minute without anything means it's gone. Until the first state
   // has arrived, its beats wait behind it on the same line, and a slow network can take minutes to
@@ -935,6 +965,7 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
       heard = Date.now()
       beatsSince = 0
     })
+    es.addEventListener('page', (e) => loadNew(e.data))
     es.addEventListener('hello', (e) => {
       heard = Date.now()
       if (opened && given) return restart() // a new connection after a drop: start fresh
@@ -1218,6 +1249,7 @@ try {
   })
   desks = new PostgresDesks(pool, { installation: database.installation.id, runners })
   postgresChat = new PostgresChatPages(pool, registry, { installation: { name: workspaceName, appearance: brand.appearance }, arrived: push.arrived, roomNear: push.room, waits: push.waits, readyTeam: readyTeamFile(dataDir), agents: { service, connectors, computers, search } })
+  postgresChat.pageNow = pageNow
   serveAi(postgresChat, service)
   serveConnectors(postgresChat, connectors)
   serveWebSearch(postgresChat, search)
