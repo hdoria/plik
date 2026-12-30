@@ -67,16 +67,16 @@ Enquanto um agente ainda vai responder à mensagem, ou está respondendo, o text
 
 Quando a mesma pessoa edita em dois aparelhos ao mesmo tempo, fica o último texto que chegou. Na mesma página, fica [o último que ela salvou](#duas-edições-seguidas). Uma edição que chega depois da remoção é recusada.
 
-Na tela, o campo de **Editar** fecha quando o servidor confirma o que saiu dele, e só se nada foi escrito depois. Quem sai com Esc antes da confirmação e abre **Editar** de novo encontra o último texto que enviou, e a confirmação atrasada não mexe nesse campo. Se o servidor recusar com o campo fechado, a tela avisa, e o texto recusado volta da próxima vez que a pessoa abrir **Editar**. Até lá, fica guardado naquela aba, também se a página recarregar.
+Na tela, o campo de **Editar** fecha quando o servidor confirma o que saiu dele, e só se nada foi escrito depois. Quem sai com Esc antes da confirmação e abre **Editar** de novo encontra o último texto que enviou, e a confirmação atualiza a revisão sem apagar o que a pessoa digitou nesse campo. Se o servidor recusar com o campo fechado, a tela avisa, e o texto recusado volta da próxima vez que a pessoa abrir **Editar**. No servidor atual, ele fica somente na memória da página. A compatibilidade com servidores antigos ainda permite restaurá-lo após recarregar a aba.
 
 ### Duas edições seguidas
 
 Dois pedidos que saem juntos podem chegar trocados. Por isso, as edições de uma mensagem saem da página uma de cada vez: a seguinte espera a resposta da anterior, boa ou não. Se mais de uma estiver esperando, só a última sai. O campo e o botão **Editar** tratam a que espera como já enviada, e a tela só avisa da recusa da última.
 
-A rede também pode perder o pedido ou a resposta dele, e a página não sabe qual dos dois. Aí a seguinte espera até 160 segundos depois da saída da anterior: a página desiste de um pedido em 120, e o servidor pode segurar por mais 30 o que já chegou. Antes disso, a anterior ainda poderia ser gravada por cima. Se nenhuma outra estiver esperando, o campo volta, e a tela avisa.
+A rede também pode perder o pedido ou a resposta dele, e a página não sabe qual dos dois. No servidor atual, a página relê a versão e permite conferir o rascunho antes de outra gravação. Com um servidor antigo, a seguinte espera até 160 segundos depois da saída da anterior: a página desiste de um pedido em 120, e o servidor pode segurar por mais 30 o que já chegou. Antes disso, a anterior ainda poderia ser gravada por cima. Se nenhuma outra estiver esperando, o campo volta, e a tela avisa.
 
 - **A pessoa apaga a mensagem:** a edição que esperava não sai, e a tela não avisa de nenhuma. Se a remoção falhar, ela segue.
-- **A página recarrega, também sozinha, para se reconectar:** a edição que esperava fica guardada na aba. A página nova avisa uma vez que ela não foi feita, e o texto volta em **Editar**. Fechar a aba perde esse texto, como o que está escrito e não foi enviado.
+- **A página recarrega, também sozinha, para se reconectar:** no servidor atual, o rascunho que esperava perde-se com a página. Num servidor antigo, a página nova avisa que a edição não foi feita e o texto volta em **Editar**. Fechar a aba perde os textos que ainda esperavam.
 - **A pessoa sai da conta:** a edição que esperava não sai nem fica no aparelho.
 
 O reenvio de uma mensagem cuja confirmação se perdeu usa o mesmo identificador e não grava nada: a mensagem continua como está agora, editada ou apagada. O recibo do envio guardava um resumo criptográfico (SHA-256) do que foi enviado, e de um texto curto dá para descobrir o original. Por isso, a edição e a remoção o limpam. Daí em diante, o identificador basta para reconhecer o reenvio, sem comparar o conteúdo.

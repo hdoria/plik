@@ -138,6 +138,10 @@ export const restoreUnsavedEdits = (): void => {
     return;
   }
   isRestored = true;
+  if (serves("showVersion")) {
+    keepUnsaved();
+    return;
+  }
   try {
     const kept: unknown = JSON.parse(sessionStorage.getItem(KEY) ?? "null");
     if (isObject(kept) && kept.account === you) {

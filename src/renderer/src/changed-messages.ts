@@ -3,6 +3,7 @@
 import { TAB_TEXTS } from "../../shared/tab-texts";
 import type { Message } from "../../shared/types";
 import type { Edit, Line } from "./own-messages";
+import { serves } from "./served";
 
 // An editor can remain open offscreen, including while it waits for a new answer.
 export const edits = new Map<string, Edit>();
@@ -10,18 +11,20 @@ export const lines = new Map<string, Line>();
 export const deletions = new Map<string, Promise<boolean>>();
 export const refused = new Map<string, string>();
 
-// Keep what has not been sent, or was refused after the editor closed, for
-// this tab to restore for the same account.
+const UNSAVED_EDITS = TAB_TEXTS.unsavedEdits;
+
+// Older servers still restore edits within the same tab. With version-aware
+// editing, the draft and its revision stay in memory together.
 export function keepUnsavedEdits(account: string): void {
   const waiting = [...lines].flatMap(([id, { next }]) =>
     next === undefined ? [] : [[id, next.text] as const]
   );
   try {
-    if (waiting.length === 0 && refused.size === 0) {
-      sessionStorage.removeItem(TAB_TEXTS.unsavedEdits);
+    if (serves("showVersion") || (waiting.length === 0 && refused.size === 0)) {
+      sessionStorage.removeItem(UNSAVED_EDITS);
     } else {
       sessionStorage.setItem(
-        TAB_TEXTS.unsavedEdits,
+        UNSAVED_EDITS,
         JSON.stringify({
           account,
           refused: Object.fromEntries(refused),
