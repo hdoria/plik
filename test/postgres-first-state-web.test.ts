@@ -322,6 +322,8 @@ describe.skipIf(!ready)("a page that can't open at first", () => {
         // An hour asleep isn't counted: what came meanwhile may not be read yet.
         await page.clock.fastForward(3_600_000);
         await page.clock.runFor(2000);
+        // The proxy takes a moment to hear of a line that closed.
+        await sleep(500);
         expect(proxy.lines).toStrictEqual({ asked: 1, held: 1 });
         // What a line has to say hello.
         await page.clock.runFor(30_000);
