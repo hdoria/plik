@@ -108,7 +108,7 @@ describe('the usage data, from the real core', () => {
       expect(c.event.payload.properties).toMatchObject({ surface: 'desktop', schema: 2, install_id: expect.stringMatching(/^[0-9a-f-]{36}$/) })
     }
     const first = (name: string): Record<string, unknown> => captured.find((c) => c.event.payload.name === name)!.event.payload.properties
-    expect(first('session_started')).toMatchObject({ client: 'desktop', skin: 'mata' })
+    expect(first('session_started')).toMatchObject({ client: 'desktop', skin: 'plik' })
     expect(first('computer_daily')).toMatchObject({ cores: expect.any(Number), memory_gb: expect.any(Number), chip: expect.any(String) })
     const made = captured.find((c) => c.event.payload.name === 'agent_created')!.event.payload.properties
     expect(made).toMatchObject({ engine: 'codex', model: 'custom', computer: 'none', source: 'manual' })
