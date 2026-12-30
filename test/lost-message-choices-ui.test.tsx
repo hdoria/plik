@@ -2,6 +2,7 @@
 // (src/renderer/src/message-choices.ts): files of the conversation, the web search and the person's own Documents. None
 // comes back, so the field says which ones to tick again, and only of those that were ticked as the page went. In a
 // browser that reloads: test/lost-attachments-browser.test.ts.
+import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { parseHTML } from "linkedom";
@@ -445,6 +446,32 @@ describe("a send with the personal Documents and files that got no answer", () =
     const [lostOne, same, other] = server.sent.map(idIn);
     expect(same).toBe(lostOne);
     expect(other).not.toBe(same);
+  });
+
+  it("is another one when it was unticked as its files were still being read", async () => {
+    server.goes = false;
+    const files = new EventTarget();
+    const { subtle } = crypto;
+    const digest = subtle.digest.bind(subtle);
+    const reading = vi
+      .spyOn(subtle, "digest")
+      .mockImplementationOnce(async (...args) => {
+        await once(files, "read");
+        return await digest(...args);
+      });
+    await write(TEXT, "dm1", [PDF]);
+    await tick("sharePersonalDocs");
+    await press(".composer__send");
+    expect(reading).toHaveBeenCalledOnce();
+    await tick("sharePersonalDocs", false);
+    expect(server.sent).toStrictEqual([]);
+    files.dispatchEvent(new Event("read"));
+    await act(async () => {
+      await expect.poll(() => draftFor("dm1").read().sending).toBe(false);
+    });
+    reading.mockRestore();
+    await askWithDocs();
+    expect(new Set(server.sent.map(idIn)).size).toBe(2);
   });
 });
 
