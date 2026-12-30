@@ -53,6 +53,7 @@ import { skipFirstSetup } from "./helpers/first-setup";
 import { makeAgent } from "./helpers/make-agent";
 import { errorsByCase, onScreenReload } from "./helpers/page-errors";
 import { pastTheEdge } from "./helpers/past-the-edge";
+import { pickLanguage } from "./helpers/pick-language";
 import {
   cleanProof,
   connection,
@@ -788,11 +789,9 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
       ["pt", "Português", "Contas de IA", "People and roles"],
     ] as const) {
       await page.getByRole("button", { name: people }).click();
-      await page
-        .getByRole("radiogroup", { name: "Idioma · Language" })
-        .getByRole("radio", { exact: true, name })
-        .click();
-      await cardOf(page, title).waitFor();
+      await pickLanguage(page, name, async () => {
+        await cardOf(page, title).waitFor();
+      });
       await both(page, `accounts-${language}`, last);
     }
 

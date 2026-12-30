@@ -15,6 +15,7 @@ import { setTimeout as pause } from "node:timers/promises";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { deferred } from "../src/runner/browser/deferred.ts";
 import { doorAt, tell } from "../src/runner/door.ts";
 import { outRequest } from "../src/runner/out-protocol.ts";
 import { Out, outsAt } from "../src/runner/outs.ts";
@@ -31,6 +32,17 @@ import type { Behind } from "./helpers/runner-way-out.ts";
 
 const PLACE = { host: "site.test", ok: true, port: 443 };
 const WORDS = "CONNECT site.test:443 HTTP/1.1\r\nHost: x\r\n\r\n";
+// The most bytes, where a call is to carry more.
+const MOST = 1_000_000;
+// Between two counts of the link's.
+const COUNT_MS = 100;
+// All that the link tells time with.
+const CLOCK = [
+  "clearInterval",
+  "clearTimeout",
+  "setInterval",
+  "setTimeout",
+] as const;
 
 // Says it again and again, for as long as somebody takes it.
 const endless = (link: Socket, what: string | Buffer): void => {
@@ -45,6 +57,11 @@ const endless = (link: Socket, what: string | Buffer): void => {
 
 const kept: WayOutOptions["kept"] = async () =>
   await Promise.resolve({ names: new Set<string>(), ranges: [] });
+
+// What was cut may hear that by an error.
+const over = async (heard: Socket): Promise<void> => {
+  await once(heard, "end").catch(() => null);
+};
 
 const says =
   (what: string) =>
@@ -93,6 +110,37 @@ describe("a way out that was taken over", () => {
     return one;
   };
   const hears = async (): Promise<string> => await text(await code());
+  // A call that already carries something. tooMuch: it carries more than all may
+  // together. counted: the link counts, and cuts it. For the link's clock in the
+  // test's hand, so that how fast the machine is changes nothing.
+  const carrying = async (): Promise<{
+    counted: () => Promise<void>;
+    tooMuch: () => Promise<void>;
+  }> => {
+    const led = deferred<Socket>();
+    does.read = (link) => {
+      link.write(lineOf(PLACE));
+      link.write("so far");
+      led.resolve(link);
+    };
+    const heard = await code();
+    await once(heard.resume(), "data");
+    const link = await led.promise;
+    return {
+      counted: async () => {
+        const cut = over(heard);
+        vi.advanceTimersByTime(COUNT_MS);
+        await cut;
+      },
+      tooMuch: async () => {
+        link.write(Buffer.alloc(2 * MOST));
+        while (heard.bytesRead <= MOST) {
+          // oxlint-disable-next-line no-await-in-loop -- until it has it all
+          await once(heard, "data");
+        }
+      },
+    };
+  };
 
   beforeEach(async () => {
     calls = [];
@@ -121,6 +169,7 @@ describe("a way out that was taken over", () => {
 
   afterEach(() => {
     way?.end();
+    vi.useRealTimers();
     behind.close();
     ender.close();
     box.close();
@@ -342,6 +391,121 @@ describe("a way out that was taken over", () => {
         link.end(lineOf(PLACE));
       }, 350);
     };
+    await expect(hears()).resolves.toContain("403");
+  });
+
+  it("cuts what carries when it counts too much, and lets the others hear why they go nowhere", async () => {
+    vi.useFakeTimers({ toFake: [...CLOCK] });
+    const one = open({ most: MOST });
+    // Refused before that, and it has not hung up yet.
+    const lines: Socket[] = [];
+    box.on("connection", (line) => {
+      lines.push(line);
+    });
+    does.read = says(lineOf(PLACE));
+    does.go = says(lineOf({ ok: true, went: "inside" }));
+    const early = await code();
+    const said: unknown[] = await once(early, "data");
+    expect(String(said[0])).toContain("403");
+    does.go = says(lineOf({ ok: true, went: "open" }));
+    const { counted, tooMuch } = await carrying();
+    await tooMuch();
+    one.told();
+    // Comes after it, and is still saying where it goes.
+    const saying = deferred<Socket>();
+    does.read = saying.resolve;
+    const late = hears();
+    const link = await saying.promise;
+    await counted();
+    link.end(`${lineOf(PLACE)}too late`);
+    await expect(late).resolves.toContain("403");
+    expect(one.told()).toStrictEqual([{ place: "site.test", why: "much" }]);
+    expect(lines[0]?.destroyed).toBeFalsy();
+    // Nobody asks the server about a place it can't go to.
+    expect(ask).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(["ask", "kept"])(
+    "leads a call nowhere when too much was sent while it waited: %s",
+    async (what) => {
+      vi.useFakeTimers({ toFake: [...CLOCK] });
+      const keeps = vi.fn<WayOutOptions["kept"]>(kept);
+      const one = open({ kept: keeps, most: MOST });
+      const go = vi.fn<(link: Socket) => void>(
+        says(lineOf({ ok: true, went: "open" }))
+      );
+      does.go = go;
+      const { counted, tooMuch } = await carrying();
+      const waits = deferred<null>();
+      const answered = deferred<null>();
+      const wait = async (): Promise<void> => {
+        waits.resolve(null);
+        await answered.promise;
+      };
+      if (what === "ask") {
+        ask.mockImplementation(async () => {
+          await wait();
+          return "yes";
+        });
+      } else {
+        keeps.mockImplementation(async () => {
+          await wait();
+          return await kept();
+        });
+      }
+      does.read = says(`${lineOf(PLACE)}too late`);
+      const late = hears();
+      await waits.promise;
+      await tooMuch();
+      await counted();
+      answered.resolve(null);
+      await expect(late).resolves.toContain("403");
+      expect(one.told()).toStrictEqual([{ place: "site.test", why: "much" }]);
+      expect(go).toHaveBeenCalledOnce();
+    }
+  );
+
+  it("cuts a call that was about to be led when it counts too much", async () => {
+    vi.useFakeTimers({ toFake: [...CLOCK] });
+    open({ most: MOST });
+    const { counted, tooMuch } = await carrying();
+    const going = deferred<Socket>();
+    does.go = going.resolve;
+    does.read = says(`${lineOf(PLACE)}too late`);
+    // As in over().
+    const late = hears().catch(() => "");
+    const link = await going.promise;
+    await tooMuch();
+    await counted();
+    link.end(lineOf({ ok: true, went: "open" }));
+    await expect(late).resolves.toBe("");
+  });
+
+  it("ends a call that is still saying where it goes, once the environment does", async () => {
+    const one = open();
+    const saying = deferred<Socket>();
+    does.read = saying.resolve;
+    // As in over().
+    const late = hears().catch(() => "");
+    const link = await saying.promise;
+    one.end();
+    link.end(lineOf(PLACE));
+    await expect(late).resolves.toBe("");
+  });
+
+  it("still counts what a call it cut had not taken", async () => {
+    // It keeps all that is said to it, as when the code reads nothing.
+    box.once("connection", (line) => {
+      line.cork();
+    });
+    does.read = (link) => {
+      link.write(lineOf(PLACE));
+      link.write(Buffer.alloc(20_000));
+    };
+    open({ most: 10_000 });
+    const heard = await code();
+    await over(heard.resume());
+    does.read = says(`${lineOf(PLACE)}too late`);
     await expect(hears()).resolves.toContain("403");
   });
 
