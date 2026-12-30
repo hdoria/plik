@@ -1879,7 +1879,8 @@ export class AgentReplies implements ChatAgents {
 
   // What one answer asked for, before the next call to the model: true to go on, or the reply ended here.
   private async look(row: ReplyRow, call: AbortController, state: Reading, round: Round, { connected, dm }: { connected: readonly string[]; dm: boolean }): Promise<boolean> {
-    const [first] = madeIn(round)
+    const lookups = madeIn(round)
+    const [first] = lookups
     if (first?.ask === undefined) {
       // All of it goes alone or makes no sense, and it was told so before, or nobody is left to hear it.
       if (state.turned || state.last) {
@@ -1890,11 +1891,15 @@ export class AgentReplies implements ChatAgents {
       state.next = round
       return true
     }
-    const { ask } = first
-    if (!asksRun(ask) && this.steps.went(row.id, stepOf(ask, connected))) {
+    await this.runAll(row, state, round)
+    if (this.stopped || this.cancelled.has(row.id)) {
+      return false
+    }
+    // Scripts run before the other lookups, irrespective of the model's order.
+    const next = lookups.find(({ ask }) => !asksRun(ask))?.ask
+    if (next !== undefined && this.steps.went(row.id, stepOf(next, connected))) {
       this.tell(row.requested_by, row.conversation_id)
     }
-    await this.runAll(row, state, round)
     const served = await this.openAll(row, call, state, round) ? await this.serveAll(row, call, state, round) : 'revoked'
     if (this.stopped || this.cancelled.has(row.id)) {
       return false

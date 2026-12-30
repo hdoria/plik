@@ -835,6 +835,37 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(d.reply()).resolves.toMatchObject({ status: "cancelled" });
     }, 60_000);
 
+    it.each(["wiki", "computer"] as const)(
+      "shows the wiki step once the command ends, with %s requested first",
+      async (first) => {
+        const [box] = await connected();
+        const s = await server();
+        const d = await desk(s);
+        const index = { args: {}, id: "call_wiki", name: "wiki_index" };
+        const code = {
+          args: { attach: [], script: "echo 1234" },
+          id: "call_code",
+          name: "run_code",
+        };
+        let next: AgentReplyView | undefined;
+        const reply = await d.ask([
+          () => ({ calls: first === "wiki" ? [index, code] : [code, index] }),
+          async () => {
+            next = await d.reply();
+            return { text: "Done" };
+          },
+        ]);
+
+        expect(box?.ran).toStrictEqual(["echo 1234"]);
+        expect(next).toMatchObject({
+          status: "running",
+          step: { kind: "wiki" },
+        });
+        expect(reply).toMatchObject({ status: "done" });
+      },
+      60_000
+    );
+
     it.each(["archive", "pause"] as const)(
       "ends a running command when an administrator uses %s",
       async (stop) => {
