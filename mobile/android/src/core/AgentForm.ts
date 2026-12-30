@@ -79,6 +79,26 @@ export const shownInTest = (a: Agent): boolean => inTest(a) && !a.archived
 /** On the team, for everyone: who a channel takes. */
 export const isReleased = (a: Agent): boolean => a.isTeam && !inTest(a)
 
+/** Which removal to warn about, once all the changes are applied to the current team (ChannelAnswers.tsx). */
+export function lastAnswerRemoved(
+  store: { agents: readonly Agent[]; onPostgres: boolean; people: readonly Person[]; you: string | null },
+  c: Conversation, choice: Choice,
+): string | null {
+  if (!store.onPostgres || choice.remove.length === 0) return null
+  const eligible = store.agents.filter(isReleased).map((a) => a.id)
+  const before = eligible.filter((id) => c.members.includes(id))
+  // A named lead is never replaced, even if other agents stay.
+  if (c.answers === 'lead') return c.lead && before.includes(c.lead) && choice.remove.includes(c.lead) ? c.lead : null
+  const after = eligible.filter((id) => isOn(choice, id, c.members.includes(id)))
+  // Only the owner and administrators know everyone the automatic choice could pick.
+  if (c.answers === 'auto') {
+    if (after.length > 0 || !store.people.find((p) => p.id === store.you)?.isAdmin) return null
+    return [...choice.remove].reverse().find((id) => before.includes(id)) ?? null
+  }
+  if (c.answers !== null || store.people.length > 1 || before.length !== 1 || after.length === 1) return null
+  return choice.remove.includes(before[0]) ? before[0] : null
+}
+
 export const readsWiki = (f: AgentFields): boolean => f.wiki === 'read'
 /** This app can say what the agent reads of the wiki. */
 export const wikiKnown = (f: AgentFields): boolean => readsWiki(f) || f.wiki === newAgent.wiki

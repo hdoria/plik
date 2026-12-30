@@ -1,8 +1,8 @@
-import { type ComponentRef, useEffect, useRef, useState } from 'react';
+import { type ComponentRef, Fragment, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, Text, type TextInput, View, useWindowDimensions } from 'react-native';
 import { NameTaken, Refusal, useStore } from '../app/Store';
 import {
-  type AgentFields, AgentLimits, JobDraft, type Known, Overwrite, type SentField, agentFields, askDraft, clip, dropDraft, firstAsked, formProblem, handleFrom, inTest, knownOf, openForm, readsWiki, savesForm, takeDraft, wikiChoices, wikiKnown, withAvatar, withColor, withWiki,
+  type AgentFields, AgentLimits, JobDraft, type Known, Overwrite, type SentField, agentFields, askDraft, clip, dropDraft, firstAsked, formProblem, handleFrom, inTest, knownOf, lastAnswerRemoved, openForm, readsWiki, savesForm, takeDraft, wikiChoices, wikiKnown, withAvatar, withColor, withWiki,
 } from '../core/AgentForm';
 import { type AiEntry, type AiNote, type AiOptions, choiceKey } from '../core/AiOptions';
 import { isOn, turn } from '../core/ChannelAgents';
@@ -15,6 +15,7 @@ import { t } from '../ui/L10n';
 import { Confirm, Notice, Sheet, WholeTitle } from '../ui/Scaffolds';
 import { Theme, alpha, body, useTheme, type Color } from '../ui/Theme';
 import { TestFirst } from './AgentTest';
+import { ChannelWarning } from './ChannelWarning';
 import { FormButton, FormColumn, FormField, FormPicker, FormSection, FormSheet, FormToggle, rememberHaptics } from './TeamKit';
 
 /** The team's colors, each by its name. */
@@ -389,14 +390,18 @@ export function AgentEditor({
             <FormSection header={t('Canais')} footer={testing ? t('Este agente está em teste. Ele só entra em canais depois de liberado para a equipe.') : null}>
               {channels.map((c) => {
                 const now = id !== null && c.members.includes(id);
+                const on = isOn(f.channels, c.id, now);
+                const warn = !testing && now && !on && lastAnswerRemoved(store, c, { add: [], remove: [id] });
                 return (
-                  <FormToggle
-                    key={c.id}
-                    title={`# ${c.name}`}
-                    checked={!testing && isOn(f.channels, c.id, now)}
-                    enabled={!testing && !busy}
-                    onChange={(on: boolean) => set({ channels: turn(f.channels, c.id, on, now) })}
-                  />
+                  <Fragment key={c.id}>
+                    <FormToggle
+                      title={`# ${c.name}`}
+                      checked={!testing && on}
+                      enabled={!testing && !busy}
+                      onChange={(value: boolean) => set({ channels: turn(f.channels, c.id, value, now) })}
+                    />
+                    {warn ? <ChannelWarning name={c.name} /> : null}
+                  </Fragment>
                 );
               })}
             </FormSection>

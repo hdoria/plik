@@ -39,6 +39,7 @@ import {
 } from '../../../store'
 import { radioKeys } from '../../../radio-keys'
 import { AgentAvatar, Icon } from '../../ui'
+import { ChannelAnswerWarning } from '../../ChannelAnswers'
 import { Composer, MessageList, MessageRow } from '../../Conversation'
 import { message as errorText } from '../../Invite'
 import { scheduleWords } from '../../routines-view'
@@ -544,6 +545,7 @@ function GroupPeople({ conv, onClose }: { conv: Conversation; onClose: () => voi
             </Pick>
           ))}
         </div>
+        <ChannelAnswerWarning conv={conv} has={agents.has} />
       </div>
       <p className="lvt-sheet__hint">{everyone ? L('ui.leve.team.group.wholeCompanyReadsWhatIsSaid2') : L('ui.leve.team.group.whoeverYouTakeOutStopsReading')}</p>
       {/* Said plainly: an ok goes to whoever looks after the colleague, who sees what will be done to decide it. */}
