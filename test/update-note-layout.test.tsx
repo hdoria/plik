@@ -14,6 +14,7 @@ import type { State } from "../src/renderer/src/store";
 import { postgresSnapshot } from "../src/server/postgres-chat";
 import { setLang } from "../src/shared/lang";
 import type { UpdateState } from "../src/shared/types";
+import { closeBrowser } from "./helpers/close-browser";
 
 const dom = parseHTML(
   '<!doctype html><html><body><div id="root"></div></body></html>'
@@ -92,7 +93,7 @@ beforeAll(async () => {
 afterAll(async () => {
   setServed({});
   setLang("en");
-  await browser?.close();
+  await closeBrowser(browser);
 });
 
 const ana = { about: "", id: "ana", name: "Ana", role: "owner" } as const;

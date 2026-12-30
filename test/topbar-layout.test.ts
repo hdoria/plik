@@ -6,6 +6,8 @@ import { chromium } from "playwright";
 import type { Browser } from "playwright";
 import { afterAll, describe, expect, it, vi } from "vitest";
 
+import { closeBrowser } from "./helpers/close-browser";
+
 const css = ["styles", "desktop", "rail", "leve"]
   .map((name) =>
     readFileSync(
@@ -28,7 +30,7 @@ const browser = await launch();
 vi.setConfig({ hookTimeout: 30_000, testTimeout: 30_000 });
 
 afterAll(async () => {
-  await browser?.close();
+  await closeBrowser(browser);
 });
 
 const PEOPLE = '<button class="tag">3 people</button>';
