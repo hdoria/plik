@@ -1,7 +1,7 @@
 // Pessoas, in Leve with a team, as each person reads it: whoever looks after the Tucano gets the list with the
 // person picked beside it; whoever works here, the same people read only. And the sheets, as they open.
 import { renderToStaticMarkup } from 'react-dom/server'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Agent, Conversation, Invite, Person } from '../src/shared/types'
 import type { State } from '../src/renderer/src/store'
 import { setProductName } from '../src/shared/lang'
@@ -20,7 +20,10 @@ const { PeoplePage } = await import('../src/renderer/src/components/leve/team/Pe
 const { FirstInviteSheet, InviteReady, InviteSheet } = await import('../src/renderer/src/components/leve/team/InviteSheets')
 const { RemoveSheet } = await import('../src/renderer/src/components/leve/team/PeopleRemove')
 
-const SOON = Date.now() + 5 * 86_400_000
+// An invite made a second ago says "hoje": just after midnight, that second was yesterday. So it is noon here, in any
+// time zone.
+const NOW = new Date(2026, 0, 7, 12).getTime()
+const SOON = NOW + 5 * 86_400_000
 const day = `${new Date(SOON).getDate()}/${new Date(SOON).getMonth() + 1}`
 const people: Person[] = [
   { id: 'renata', name: 'Renata Costa', role: 'owner', about: '' },
@@ -35,6 +38,7 @@ const conversations = [
   { id: 'clientes', kind: 'channel', name: 'clientes', label: 'Clientes', members: [] },
   { id: 'feira', kind: 'channel', name: 'feira', label: 'Feira de dezembro', members: [], people: [{ id: 'renata', since: 1 }] }
 ] as unknown as Conversation[]
+const invite = (id: string, extra: Partial<Invite> = {}): Invite => ({ id, role: 'member', about: 'cuida do comercial', name: 'Beatriz', createdBy: 'renata', createdAt: NOW - 1000, expiresAt: SOON, ...extra })
 
 const as = (you: string): void => {
   fake = { ...getState(), ready: true, people, agents, conversations, you, me: { ...getState().me, name: people.find((p) => p.id === you)!.name } }
@@ -42,8 +46,12 @@ const as = (you: string): void => {
 const page = (id?: string): string => renderToStaticMarkup(<PeoplePage id={id} />)
 
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'], now: NOW })
   as('renata')
   invites = []
+})
+afterEach(() => {
+  vi.useRealTimers()
 })
 
 describe('Pessoas, for whoever looks after the Tucano', () => {
@@ -118,9 +126,6 @@ describe('Pessoas, for whoever looks after the Tucano', () => {
 })
 
 describe('Pessoas, an invite waiting', () => {
-  const NOW = Date.now()
-  const invite = (id: string, extra: Partial<Invite> = {}): Invite => ({ id, role: 'member', about: 'cuida do comercial', name: 'Beatriz', createdBy: 'renata', createdAt: NOW - 1000, expiresAt: SOON, ...extra })
-
   it('is a row of the list: a dashed face, whom for, "ainda não entrou" and the tag', () => {
     invites = [invite('i1'), invite('old', { usedAt: NOW - 10 }), invite('late', { expiresAt: NOW - 1 })]
     const html = page()
