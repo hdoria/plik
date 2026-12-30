@@ -141,6 +141,26 @@ const toldLate = (m: Worked, others: Worked[] = [], shown: Told = [], began?: nu
   touchedBy(m, LATE, 103_000, 100_000, others, shown, began)
 const shownAt = (at: number, by = ranStep('bash', 'echo y > src/b.txt', 97_000)): Told => [{ by, at: new Map([['src/b.txt', at]]) }]
 
+// How many times a command is read to tell this many files among three replies.
+const readsFor = (count: number): number => {
+  let reads = 0
+  const busy = (): Worked => {
+    const steps = ranStep('bash', '', 99_000).run!.steps.map((step) =>
+      Object.defineProperty({ ...step }, 'input', {
+        get: () => {
+          reads += 1
+          return 'npm run build -- --define NAME=value'
+        }
+      })
+    )
+    return { run: { status: 'done', steps } }
+  }
+  const many = Array.from({ length: count }, (_, i) => `src/file-${i}.ts`)
+  const seen = { files: many.map((path) => ({ adds: 1, dels: 0, path, state: 'changed' as const })), ages: Object.fromEntries(many.map((path) => [path, [2]])), more: 0, patches: {} }
+  expect(touchedBy(busy(), seen, 103_000, 100_000, [busy(), busy()])).toHaveLength(count)
+  return reads
+}
+
 describe('whose a file is when the place is slow to tell', () => {
   const FILE = ['src/b.txt']
 
@@ -239,14 +259,8 @@ describe('whose a file is when the place is slow to tell', () => {
     expect(toldLate({ run: { status: 'done', steps } })).toStrictEqual(gets)
   })
 
-  it('soon, with many files and long commands', () => {
-    const many = Array.from({ length: 150 }, (_, i) => `src/part/file-${i}.ts`)
-    const long = `npm run build -- ${'--define NAME=value "some words" '.repeat(28)}`
-    const busy = (): Worked => ({ run: { status: 'done', steps: Array.from({ length: 60 }, (_, i) => ranStep('bash', `${long} ${i}`, 99_000 + i).run!.steps[0]!) } })
-    const seen = { files: many.map((path) => ({ adds: 1, dels: 0, path, state: 'changed' as const })), ages: Object.fromEntries(many.map((path) => [path, [2]])), more: 0, patches: {} }
-    const from = performance.now()
-    expect(touchedBy(busy(), seen, 103_000, 100_000, [busy(), busy()])).toHaveLength(150)
-    expect(performance.now() - from).toBeLessThan(1500)
+  it('reading each command as many times for 150 files as for one', () => {
+    expect(readsFor(150)).toBe(readsFor(1))
   })
 
   it('of one that never named it, though somebody else only looked at it then', () => {
