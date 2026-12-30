@@ -30,7 +30,7 @@ import { Store } from "../src/runner/store.ts";
 import { builtServer, builtServerReady } from "./helpers/built-server";
 import type { BuiltServer } from "./helpers/built-server";
 import { FakeDesk } from "./helpers/fake-desk";
-import { firstNavigation } from "./helpers/first-navigation";
+import { firstNavigation, reloadToPrepare } from "./helpers/first-navigation";
 import { withoutFirstSetup } from "./helpers/first-setup";
 import { makeAgent } from "./helpers/make-agent";
 import { errorsByCase } from "./helpers/page-errors";
@@ -302,9 +302,9 @@ describe.skipIf(!ready)("an agent's desktop, in the browser", () => {
     fate.picture = goesOn;
     if (isHalfway) {
       isHalfway = false;
-      await ana.mouse.up();
       await ana.setViewportSize(WIDE);
-      await ana.reload();
+      await reloadToPrepare(ana);
+      await ana.mouse.up();
       await tab(ana).click();
     }
   }, LATE);
