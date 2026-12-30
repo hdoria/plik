@@ -37,10 +37,19 @@ export class Cover {
   }
 
   /**
+   * It is over the whole screen from now until it says that it left. The first tap heard before that was not meant for this,
+   * but it says that nothing is over it any more, whether or not the word that it left ever comes.
+   */
+  came(): void {
+    this.left(Infinity)
+  }
+
+  /**
    * Whether what was under it has been in sight long enough to be what a tap was meant for. `y`: how far down that one is;
    * null with no finger, as with a screen reader, which says what it is on wherever that is.
    */
   takes(now: number, y: number | null = null): boolean {
+    if (this.gone === Infinity) this.left(now)
     return now - this.gone >= SETTLING || (y ?? Infinity) > this.bottom
   }
 }

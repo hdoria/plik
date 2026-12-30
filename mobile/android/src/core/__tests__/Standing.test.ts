@@ -35,6 +35,24 @@ test('what was under a menu takes no tap when it has just come in sight, nor one
   expect([5150, 5600].map((now) => cover.takes(now))).toEqual([false, true])
 })
 
+test.each([0, 171, null])('what is over the screen and did not say yet that it left holds back a tap wherever it falls (%s)', (y) => {
+  const cover = new Cover()
+  cover.left(1000, 170)
+  cover.came()
+  expect(cover.takes(9000, y)).toBe(false)
+  cover.left(9020)
+  expect([9010, 9619, 9620].map((now) => cover.takes(now, y))).toEqual([false, false, true])
+})
+
+test('with no word that it left, the first tap heard says so, and one of its own after that is heard', () => {
+  const cover = new Cover()
+  cover.came()
+  expect([9000, 9150, 9599, 9600].map((now) => cover.takes(now))).toEqual([false, false, false, true])
+  // The next time it comes it holds back a tap again.
+  cover.came()
+  expect(cover.takes(20_000)).toBe(false)
+})
+
 test('what covered only a part of the screen holds back only the taps of a finger there', () => {
   const bar = new Cover()
   bar.left(1000, 170)

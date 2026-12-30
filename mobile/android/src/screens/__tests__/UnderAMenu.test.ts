@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { Agent, Author, Message } from "../../core/Models";
 import { AgentReply } from "../../core/Replies";
 import type { IconName } from "../../ui/Design";
+import { watchSystemScreens } from "../../ui/Over";
 import { Problem } from "../../ui/Problem";
 import { Confirm, Sheet } from "../../ui/Scaffolds";
 import { followsFinger } from "../../ui/Standing";
@@ -21,10 +22,13 @@ import type { Piece } from "./onScreen";
 // The menu of a message opens at the finger, over the request that waits for a decision and the notice that the agent is
 // in test. It goes at the first tap on it, and the second one of a double tap falls on what was under it, which neither
 // moved nor came up. So it is with all else that closes over them, and with a screen that was over the whole conversation:
-// it may go by itself, as the page of an agent that someone else deleted, right as the person taps on it.
+// it may go by itself, as the page of an agent that someone else deleted, right as the person taps on it. The gallery, the
+// files and a page in the browser are of the phone, and all the app hears of them is that it is away and back.
 
 const phone = vi.hoisted(() => ({
   faded: [] as (() => void)[],
+  /** Tells whether the app is in front, or away under a screen of the phone. */
+  says: (_: "active" | "background"): void => undefined,
   /** Whether the conversation is on screen, or under another one. */
   shown: true,
   store: {} as Record<string, unknown>,
@@ -57,6 +61,13 @@ vi.mock("react-native", () => ({
     }),
     spring: () => ({ start: () => null }),
     timing: () => ({ start: () => null }),
+  },
+  AppState: {
+    addEventListener: (_: string, hear: typeof phone.says) => {
+      phone.says = hear;
+      return { remove: () => null };
+    },
+    currentState: "active",
   },
   Easing: { bezier: () => null, cubic: null, in: () => null },
   Keyboard: { addListener: () => ({ remove: () => null }) },
@@ -257,6 +268,7 @@ beforeEach(() => {
   phone.faded = [];
   phone.shown = true;
   vi.spyOn(performance, "now").mockImplementation(() => now);
+  watchSystemScreens();
   phone.store = {
     agent: () => null,
     decideProposal: async (_: AgentReply, approve: boolean) => {
@@ -336,6 +348,16 @@ const LEAVES: [what: string, leaves: () => void][] = [
       awayAndBack(() => {
         Object.assign(phone.store, { proposals, releases });
       });
+    },
+  ],
+  [
+    "the gallery, or another screen of the phone, gone from",
+    () => {
+      shown();
+      now += 5000;
+      phone.says("background");
+      now += 5000;
+      phone.says("active");
     },
   ],
 ];
@@ -418,6 +440,39 @@ test.each([
     expect([did, told]).toStrictEqual([[], [IGNORED]]);
   }
 );
+
+test("a tap heard before the app is told that it is back from the gallery does nothing and says so", () => {
+  over = () => h("Nothing");
+  shown();
+  now += 5000;
+  phone.says("background");
+  now += 5000;
+  tap("Aprovar");
+  tap(RELEASE);
+  expect([did, told]).toStrictEqual([[], [IGNORED, IGNORED]]);
+  now += 20;
+  phone.says("active");
+  now += 600;
+  tap("Aprovar");
+  tap(RELEASE);
+  expect([did, told]).toStrictEqual([
+    [true, "lia"],
+    [IGNORED, IGNORED],
+  ]);
+});
+
+test("with the app in two windows and no word that it is back, as one of them closes, only the first tap does nothing", () => {
+  over = () => h("Nothing");
+  shown();
+  now += 5000;
+  phone.says("background");
+  now += 5000;
+  tap("Aprovar");
+  now += 600;
+  tap("Aprovar");
+  tap(RELEASE);
+  expect([did, told]).toStrictEqual([[true, "lia"], [IGNORED]]);
+});
 
 test("a menu that only opens takes no tap from what it is over", () => {
   [, over] = OVER[0]!;

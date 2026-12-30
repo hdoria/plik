@@ -7,7 +7,7 @@ import { followsFinger } from '../../ui/Standing'
 import * as Haptics from 'expo-haptics'
 import { AskBar, InboxScreen, NeedsYou, TeamLine } from '../Today'
 import { SameSend } from '../../core/SameSend'
-import { clearScreen, onScreen, type Piece } from './onScreen'
+import { clearScreen, onScreen, waits as whileDrawn, type Piece } from './onScreen'
 
 const phone = vi.hoisted(() => ({ store: {} as Record<string, unknown> }))
 const named = vi.hoisted(() => (...names: string[]) => Object.fromEntries(names.map((name) => [name, name])))
@@ -281,6 +281,43 @@ describe('the team in Today', () => {
     const said = faces.map(({ props }) => props as { agent: { name: string }; alone: boolean })
     expect(said.filter((face) => face.alone).map((face) => face.agent.name)).toEqual(left)
   })
+})
+
+describe.each([['Today', today], ['the inbox', inbox]] as const)('in %s, a card that has just been drawn', (_, place) => {
+  /** The screen, with something in it after the cards that takes long to draw, once. */
+  const slowly = (): (() => ReactElement) => {
+    let slow = 300
+    const Rest = (): null => {
+      now += slow
+      slow = 0
+      return null
+    }
+    return () => h('Phone', null, place(), h(Rest))
+  }
+
+  test('is there from when it was drawn, and not from when that began', async () => {
+    waits.proposals = [proposal('first')]
+    const screen = slowly()
+    onScreen(screen())
+    now += 599
+    await tap(screen, 'Aprovar')
+    expect([sent, told]).toEqual([[], [IGNORED]])
+    now += 1
+    await tap(screen, 'Aprovar')
+    expect([sent, told]).toEqual([['first'], [IGNORED]])
+  })
+})
+
+test('a tap that was waiting as the card above was decided is heard first, and decides nothing of the one that came up', async () => {
+  waits.proposals = [proposal('first'), proposal('second')]
+  onScreen(inbox())
+  now += 5000
+  const approves = taps(onScreen(inbox()), 'Aprovar')[1]!
+  waits.proposals = waits.proposals.slice(1)
+  whileDrawn(approves)
+  onScreen(inbox())
+  await Promise.all(working)
+  expect([sent, told]).toEqual([[], [IGNORED]])
 })
 
 // Today goes back to its first card when the one on screen is decided, and the questions come first.
