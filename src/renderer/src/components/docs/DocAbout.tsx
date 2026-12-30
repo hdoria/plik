@@ -86,6 +86,7 @@ export function DocAbout({ asked, doc, folder, tree, words, may, history, histor
   const uploadVersion = async (next: File): Promise<void> => {
     const why = refusalFor(next)
     if (why) return toast(why)
+    newTurn()
     if (!await confirmDialog({
       title: L('ui.docs.docAbout.addVersion'),
       body: L('ui.docs.docAbout.versionAudience', { file: next.name, document: doc.name, folder: folder.name }),

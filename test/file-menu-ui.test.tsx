@@ -2,6 +2,8 @@
 // and someone else can rename it, send another version, move it or take it away before the person picks. The same menu
 // opens in three places: a folder's row, what a search found and the open file. The pages, the menu, its windows and
 // the store are the real ones; only the server is simulated.
+import { setImmediate } from "node:timers/promises";
+
 import { parseHTML } from "linkedom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
@@ -294,13 +296,16 @@ const press = async (selector: string): Promise<void> => {
     document.querySelector<HTMLButtonElement>(selector)!.click();
   });
 };
-const pickFile = async (selector: string): Promise<void> => {
+const choose = async (selector: string): Promise<void> => {
   await act(async () => {
     const picker = document.querySelector<HTMLInputElement>(selector)!;
-    picker.click();
     Object.assign(picker, { files: [new File(["a"], "notes.txt")] });
     picker.dispatchEvent(new window.Event("change", { bubbles: true }));
   });
+};
+const pickFile = async (selector: string): Promise<void> => {
+  await press(selector);
+  await choose(selector);
 };
 const dropFiles = async (...names: string[]): Promise<void> => {
   await act(async () => {
@@ -691,6 +696,13 @@ describe("when another item is picked while the page still reads", () => {
     await act(async () => {
       sent.resolve(null);
     });
+    // Sending takes as long as the reading of the file.
+    for (let i = 0; i < 500 && dialog() === null; i += 1) {
+      // oxlint-disable-next-line no-await-in-loop -- until it shows
+      await act(async () => {
+        await setImmediate();
+      });
+    }
     await finish(slow);
     expect(document.querySelectorAll(".modal")).toHaveLength(1);
     expect(dialog()?.textContent).toContain("second.txt");
@@ -717,6 +729,28 @@ describe("when another item is picked while the page still reads", () => {
     await finish(slow);
     expect(dialog()).toBeNull();
   });
+
+  it.each([
+    {
+      at: SEARCH,
+      input: '.dc-dropzone > [type="file"]',
+      opens: "Where should it go?",
+    },
+    { at: OPEN_FILE, input: '.dc-side [type="file"]', opens: "notes.txt" },
+  ])(
+    "opens only $opens when the file chooser let another item be picked",
+    async ({ at, input, opens }) => {
+      await openAt(at.view, treeOf([NEWER]));
+      const slow = await startChange(treeOf([{ ...NEWER, name: "new.txt" }]));
+      await press(input);
+      await openMenu();
+      await click(RENAME);
+      await choose(input);
+      await finish(slow);
+      expect(document.querySelectorAll(".modal")).toHaveLength(1);
+      expect(dialog()?.textContent).toContain(opens);
+    }
+  );
 
   it("opens nothing over the question of a new version", async () => {
     await openAt(OPEN_FILE.view, treeOf([NEWER]));
