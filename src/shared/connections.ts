@@ -72,16 +72,6 @@ export interface ConnectionApp {
   clientSecret?: string;
 }
 
-export interface ConnectionEdit {
-  id: string;
-  revision: number;
-  clientId: string;
-  auth: ConnectionAuth;
-  url?: string;
-  confirmedOrigin?: string;
-  token?: string;
-  app?: ConnectionApp;
-}
 // id: connected. page: the service's own page, where the person signs in;
 // signIn names it in ConnectionsView.signedIn once done, or in refused.
 // needsApp: it only signs in an app registered with it ahead of time.
