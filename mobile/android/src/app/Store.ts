@@ -1344,6 +1344,10 @@ export class Store {
   private readonly replyBook = new ReplyBook()
 
   /** Waiting or being written. */
+  replyWork(conversationId: string, requestId: string): AgentReply[] {
+    return this.phase === 'live' ? this.replyBook.work(conversationId, requestId) : []
+  }
+
   goingReplies(conversationId: string, threadId: string | null): AgentReply[] {
     return this.phase === 'live' ? this.replyBook.going(conversationId, threadId) : []
   }

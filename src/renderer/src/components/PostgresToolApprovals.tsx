@@ -240,7 +240,7 @@ function Proposed({ agent, proposal }: { agent?: string; proposal: ToolProposalV
         {before !== undefined && <p className="approval__why">{L(before)}</p>}
         <div className="approval__call">
           <code>{proposal.call}</code>
-          <pre className="approval__sent" role="region" aria-label={L('ui.toolApprovals.serviceArguments')}>{proposal.arguments}</pre>
+          <ScrolledText as="pre" className="approval__sent" label={L('ui.toolApprovals.serviceArguments')} text={proposal.arguments} />
         </div>
       </>
     )

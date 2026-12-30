@@ -51,20 +51,21 @@ export function stepOf(
   return name === undefined ? undefined : { kind: "service", name };
 }
 
-// The last step of each reply in progress. Never in the database: a reply still running ends with its server.
+// The current round, including live service names. The durable history
+// contains only categories. Its first step still supplies the short line.
 export class ReplySteps {
-  private readonly last = new Map<string, ReplyStep>();
+  private readonly last = new Map<string, ReplyStep[]>();
 
   get(replyId: string): ReplyStep | undefined {
-    return this.last.get(replyId);
+    return this.last.get(replyId)?.[0];
   }
 
   // Whether there is something new to tell whoever asked.
-  went(replyId: string, step: ReplyStep | undefined): boolean {
-    if (step === undefined || isDeepStrictEqual(this.last.get(replyId), step)) {
+  went(replyId: string, steps: ReplyStep[]): boolean {
+    if (!steps.length || isDeepStrictEqual(this.last.get(replyId), steps)) {
       return false;
     }
-    this.last.set(replyId, step);
+    this.last.set(replyId, steps);
     return true;
   }
 

@@ -68,9 +68,7 @@ export async function prepareImage(file: File): Promise<Attached | string> {
   }
 }
 
-// A phone or a tablet: focusing the message field there raises the keyboard over the
-// conversation, so it only takes the focus when the person taps it.
-export const touchScreen = (): boolean => typeof matchMedia === 'function' && matchMedia('(hover: none) and (pointer: coarse)').matches
+export { touchScreen } from '../touch-screen'
 
 // What a paste attaches. Copying text from a spreadsheet, a page or a document often brings a
 // picture of it too: that pastes as the text, not as an image the person never meant to send.

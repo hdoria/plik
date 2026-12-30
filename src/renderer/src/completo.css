@@ -40,7 +40,7 @@
 }
 :root[data-skin] .ticket :is(.approval__badge, .ask__badge) {
   gap: 7px;
-  color: var(--accent);
+  color: var(--toast-ink);
   font-size: 13.5px;
   line-height: 20px;
   font-weight: 630;
@@ -256,7 +256,7 @@
   background: var(--ticket-pale);
 }
 :root[data-skin] .composer-wrap :is(.ask-strip, .approval-reminder) .icon {
-  color: var(--accent);
+  color: var(--toast-ink);
 }
 
 /* My message open to be sent again, and why an agent wrote first: as round as the bubbles they are among. */
@@ -295,7 +295,7 @@
   color: var(--accent-text);
 }
 :root[data-skin] .bd {
-  --bd-warn-ink: var(--accent);
+  --bd-warn-ink: var(--toast-ink);
   background: var(--panel);
 }
 :root[data-skin] .bd-card {
@@ -1629,7 +1629,7 @@ button.agent-hero__face {
 }
 .notices__waits h3 {
   padding: 10px 9px 3px;
-  color: var(--accent);
+  color: var(--toast-ink);
   font-weight: 630;
 }
 .notice > button {

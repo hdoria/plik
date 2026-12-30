@@ -114,6 +114,7 @@ import { hashToNotice, hashToThread, hashToView, viewToHash } from './address'
 import type { InboxFileRoom, InboxLimit, InboxNotice, MiniApp } from '../../shared/types'
 import type { ExecutionPage, ExecutionQuery, ExecutionStep, HookCheck, HookService, Routine as RoutineRow, RoutineCalls, TracesTest, TracesView } from '../../shared/types'
 import { FELT_LOOK } from '../../shared/felt'
+import { closeBesideLater } from './keep-keyboard'
 import type { Arrival } from '../../shared/arrival'
 import type { FirstSetup } from '../../shared/first-setup'
 export * from '../../shared/types'
@@ -2724,7 +2725,7 @@ export const archiveThread = async (rootId: string, archived: boolean): Promise<
     }
   }
   if (!archived || !current()) { return }
-  if (state.panel?.kind === 'thread' && state.panel.id === rootId) { openPanel(null) }
+  if (state.panel?.kind === 'thread' && state.panel.id === rootId) { closeBesideLater(() => { openPanel(null) }) }
   toast(L('ui.store.threadArchived'), { label: L('ui.store.undo'), run: () => { if (current()) { void archiveThread(rootId, false) } } })
 }
 export const cancelRequest = (id: string): Promise<void> => fire(L('ui.delegationActions.couldNotCancel'), 'cancelRequest', { id })
