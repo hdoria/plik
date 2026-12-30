@@ -1,7 +1,8 @@
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { describe, expect, it, vi } from 'vitest'
 import { examples } from 'open-bot-avatar'
 import type { Agent } from '../src/shared/types'
@@ -16,6 +17,25 @@ const agent = (id: string, handle: string, extra: Partial<Agent> = {}): Agent =>
   id, name: handle[0]!.toUpperCase() + handle.slice(1), handle, role: 'Engenharia', color: 'sky', instructions: 'Dev do app.', modelId: 'opus', effort: 'high', limit: 10_000_000, used: 0, grants: {}, memory: 'auto', computer: true, archived: false, ...extra
 })
 const fresh = (): Db => new Db(join(mkdtempSync(join(tmpdir(), 'ad-team-')), 'test.db'))
+
+// How much of a copy is there while it is being written: until it ends, its file has another name.
+const writtenIn = (dir: string): number | undefined => {
+  const name = readdirSync(dir).find((f) => f.endsWith('.tmp'))
+  return name === undefined ? undefined : statSync(join(dir, name)).size
+}
+
+// Takes one step after another beside a copy, until a step says it was the last, the copy ends, well or not, or the test
+// does. A loop that a test left behind when it timed out went on writing during the ones after it.
+const beside = async (copy: Promise<unknown>, signal: AbortSignal, step: () => boolean): Promise<void> => {
+  let over = false
+  const watch = async (): Promise<void> => {
+    await Promise.allSettled([copy])
+    over = true
+  }
+  void watch()
+  do await sleep(1)
+  while (!over && !signal.aborted && step())
+}
 
 it('reads an agent saved in the old Fluffy finish as plush', () => {
   const path = join(mkdtempSync(join(tmpdir(), 'ad-team-')), 'test.db')
@@ -212,20 +232,34 @@ describe('the copy made while the core works', () => {
     }
   }
 
-  it('answers and saves meanwhile, and the copy is whole: never half of what was saved together', async () => {
+  // Few, and not one right after another. What is written while a copy reads stays in the write-ahead log, and the first
+  // write after the copy moves all of it: with no limit, the longer a copy took, the more there was for the disk to write.
+  const MOST_PAIRS = 200
+
+  it('answers and saves meanwhile, and the copy is whole: never half of what was saved together', async ({ signal }) => {
     const db = team(4_000)
     const dir = mkdtempSync(join(tmpdir(), 'bk-'))
-    let done = false
-    const copy = backup(db, dir).finally(() => (done = true))
     let pairs = 0
-    while (!done) {
+    const savePair = (): void => {
       db.tx(() => (said(db, `a${pairs}`), said(db, `b${pairs}`)))
       pairs++
-      await new Promise((r) => setImmediate(r))
     }
+    savePair()
+    const copy = backup(db, dir)
+    // It has begun once its file is there: every pair from here on is saved beside it.
+    await beside(copy, signal, () => writtenIn(dir) === undefined)
+    const written: number[] = []
+    await beside(copy, signal, () => {
+      savePair()
+      written.push(writtenIn(dir) ?? Infinity)
+      return pairs < MOST_PAIRS
+    })
     const file = await copy
-    expect(pairs).toBeGreaterThan(1) // the core went on while the copy was written
+    // The core went on: it saved pairs with part of the copy still to be written.
+    const whole = statSync(file).size
+    expect(written.filter((size) => size < whole).length).toBeGreaterThan(1)
     const a = count(file, "SELECT COUNT(*) FROM messages WHERE id LIKE 'a%'")
+    expect(a).toBeGreaterThan(0)
     expect(count(file, "SELECT COUNT(*) FROM messages WHERE id LIKE 'b%'")).toBe(a)
     expect(count(file, "SELECT COUNT(*) FROM messages WHERE id LIKE 'old%'")).toBe(4_000)
     const d = new DatabaseSync(file, { readOnly: true })
@@ -236,7 +270,7 @@ describe('the copy made while the core works', () => {
     expect(db.recentMessages('c', 1)[0]!.id).toMatch(/^[ab]/)
   })
 
-  it('leaves nothing on disk of what is purged while it runs, once it ends', async () => {
+  it('leaves nothing on disk of what is purged while it runs, once it ends', async ({ signal }) => {
     const path = join(mkdtempSync(join(tmpdir(), 'ad-team-')), 'test.db')
     const db = new Db(path)
     db.createConversation({ id: 'c', kind: 'channel', name: 'geral', members: [] })
@@ -245,7 +279,7 @@ describe('the copy made while the core works', () => {
     })
     const file = join(mkdtempSync(join(tmpdir(), 'bk-')), 'copy.db')
     const copy = db.backupAside(file)
-    while (!existsSync(file)) await new Promise((r) => setImmediate(r)) // it is reading by now
+    await beside(copy, signal, () => !existsSync(file)) // it is reading by now
     db.deleteConversation('c')
     db.scrub()
     await copy
