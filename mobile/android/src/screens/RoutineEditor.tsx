@@ -132,7 +132,7 @@ export function RoutineEditor({ existing, onDismiss }: { existing: Routine | nul
           {preserveSchedule ? <FormSection header={t('Quando')}>
             <View style={{ gap: 5, paddingVertical: 10 }}>
               <Text style={[body(15),{color:T.text2}]}>{t('Este agendamento avançado será mantido. Para alterar os horários, abra a página completa, em Você.')}</Text>
-              {nextRun != null && <Text style={[body(15),{color:T.text}]}>{new Date(nextRun).toLocaleString(L10n.locale)}</Text>}
+              {nextRun != null && <Text style={[body(15),{color:T.text}]}>{new Date(nextRun).toLocaleString(L10n.locale, { dateStyle: 'short', timeStyle: 'short', hour12: L10n.hour12 })}</Text>}
             </View>
           </FormSection> : <FormSection header={t('Quando')}>
             <FormRow onClick={() => setPickingTime(true)}>
@@ -164,7 +164,7 @@ export function RoutineEditor({ existing, onDismiss }: { existing: Routine | nul
             {enabled && days.size > 0 && <View style={{gap: 5, paddingVertical: 10}}>
               <Text style={[body(15,'semibold'), {color:T.text}]}>{t('Previsão no horário local')}</Text>
               {RoutineClock.upcoming(days, time, once).map(date => (
-                <Text key={date.getTime()} style={[body(14), {color:T.text2}]}>{date.toLocaleString(L10n.locale, {weekday:'short',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})}</Text>
+                <Text key={date.getTime()} style={[body(14), {color:T.text2}]}>{date.toLocaleString(L10n.locale, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: L10n.hour12 })}</Text>
               ))}
             </View>}
           </FormSection>}
@@ -205,8 +205,10 @@ export function RoutineEditor({ existing, onDismiss }: { existing: Routine | nul
   );
 }
 
-/** Android's DateFormat.is24HourFormat: whether the phone writes 13:00 or 1:00 PM. */
+/** Whether the phone writes 13:00 or 1:00 PM. When the OS doesn't report a preference, follow the locale. */
 function is24HourFormat(): boolean {
+  const hour12 = L10n.hour12;
+  if (hour12 !== undefined) return !hour12;
   try {
     return new Intl.DateTimeFormat(L10n.locale, { hour: 'numeric' }).format(new Date(2020, 0, 1, 13, 0)).includes('13');
   } catch {
@@ -351,7 +353,7 @@ function clock(minutes: number): string {
   const m = minutes % 60;
   const date = new Date(2020, 0, 1, h, m);
   try {
-    return new Intl.DateTimeFormat(L10n.locale, { timeStyle: 'short' }).format(date);
+    return new Intl.DateTimeFormat(L10n.locale, { timeStyle: 'short', hour12: L10n.hour12 }).format(date);
   } catch {
     return `${h}:${String(m).padStart(2, '0')}`;
   }

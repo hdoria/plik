@@ -29,7 +29,7 @@ struct NewChannelSheet: View {
                 if let error { Section { Text(error).foregroundStyle(Theme.danger) } }
             }
             .scrollContentBackground(.hidden).background(Theme.bg)
-            .navigationTitle("Novo canal").navigationBarTitleDisplayMode(.inline)
+            .sheetTitle(String(localized: "Novo canal"))
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancelar") { dismiss() }.disabled(busy) }
                 ToolbarItem(placement: .confirmationAction) { SavingButton("Criar", busy: busy, disabled: name.trimmingCharacters(in: .whitespaces).isEmpty) { Task { await create() } } }
@@ -118,7 +118,7 @@ struct ChannelSettings: View {
                 } footer: { Text("Apaga as mensagens e as rotinas que postam nele. Não dá pra desfazer.") }
             }
             .scrollContentBackground(.hidden).background(Theme.bg)
-            .navigationTitle("Canal").navigationBarTitleDisplayMode(.inline)
+            .sheetTitle(String(localized: "Canal"))
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancelar") { dismiss() }.disabled(busy) }
                 ToolbarItem(placement: .confirmationAction) { SavingButton("Salvar", busy: busy, disabled: shownName.trimmingCharacters(in: .whitespaces).isEmpty) { Task { await save() } } }
@@ -186,7 +186,7 @@ struct NewConversationSheet: View {
                 }
             }
             .scrollContentBackground(.hidden).background(Theme.bg)
-            .navigationTitle("Conversar com").navigationBarTitleDisplayMode(.inline)
+            .sheetTitle(String(localized: "Conversar com"))
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancelar") { dismiss() } } }
         }
         .tint(Theme.accent)

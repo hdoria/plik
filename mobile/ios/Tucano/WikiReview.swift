@@ -151,6 +151,7 @@ struct WikiChangeScreen: View {
         .background(Theme.bg)
         .navigationTitle(change?.pages.first ?? String(localized: "Mudança"))
         .navigationBarTitleDisplayMode(.inline)
+        .lineNotice(at: .bottom)
         .safeAreaInset(edge: .bottom) {
             if change?.state == "pending" {
                 HStack(spacing: 12) {

@@ -71,6 +71,7 @@ import type { AttachmentDetails, AttachmentFile, LargePage } from './history'
 import type { Answer } from '../../shared/questions'
 import { cardSend, closed, questionDm, questionFor, type QuestionAnswer } from './agent-questions'
 import { contentHash, isClientId, resend, type SentContent } from './message-receipts'
+import { queueForWiki } from './wiki-audience'
 import { insertMessage, insertReceipt, messageById, messageReceipt, storedMessage } from './message-store'
 import { addressees, visibleAt, type NewMessage, replyThread, threadIn, threadOf } from '../message-routing'
 import { ATTACHMENT_ROOM, fitIn, refuseWithoutRoom } from './attachment-room'
@@ -185,7 +186,7 @@ interface Place {
   conversation?: Conversation
 }
 
-const CONVERSATION_COLUMNS = 'id, kind, name, closed, label, topic, threads, pair, owner, created_by, created_at, archived, kept_at, agent_ids, answers, lead_agent_id, summary, summary_at'
+const CONVERSATION_COLUMNS = 'id, kind, name, closed, label, topic, threads, pair, owner, created_by, created_at, archived, kept_at, agent_ids, answers, lead_agent_id, summary, summary_at, EXISTS (SELECT 1 FROM wiki_captures w WHERE w.conversation_id = conversations.id) AS wiki_capture'
 
 // Several at once, for what is only shown: no lock.
 export async function conversationsAt(c: PoolClient, ids: readonly string[]): Promise<Conversation[]> {
@@ -347,6 +348,7 @@ export class PostgresChat {
          ON CONFLICT DO NOTHING`,
         [conv.id, next, now, continuing]
       )
+      await c.query('DELETE FROM wiki_captures WHERE conversation_id = $1', [conv.id])
       await c.query('UPDATE conversations SET closed = true WHERE id = $1', [conv.id])
       if (keeper !== made) await c.query('UPDATE conversations SET created_by = $2 WHERE id = $1', [conv.id, keeper])
       const after = (await conversationAt(c, conv.id))!
@@ -564,7 +566,7 @@ export class PostgresChat {
       await shareAdministration(c)
       const at = await place(c, '', id, 'FOR SHARE')
       const conv = at.conversation
-      if (!conv?.people || conv.pair) return []
+      if (conv?.kind !== 'channel' || conv.pair) return []
       const audience = readers(at, conv)
       const events = await conversationEvents(c, conv, audience)
       if (!keeperMessageId || !audience.length) return events
@@ -769,6 +771,9 @@ export class PostgresChat {
         }
         if (w.by === 'agent' && w.gate.notify) to.unread = to.unread.filter(id => w.gate.notify!.has(id))
         await insertMessage(c, message, to.unread, w.by === 'routine' ? w.revision : undefined)
+        if (conv.wikiCapture === true && message.text.trim() && (w.by === 'person' || (w.by === 'agent' && w.failed !== true))) {
+          await queueForWiki(c, conv, message.id, message.at)
+        }
         const told = w.by === 'agent' ? w.gate.notify : undefined
         const noticed = w.by === 'routine' ? [] : await insertNotices(c, message, conv, {
           everyone: at.everyone, shown: told === undefined ? to.shown : to.shown.filter((q) => told.has(q.id)), viewing: (id) => this.viewing.get(id) === conv.id

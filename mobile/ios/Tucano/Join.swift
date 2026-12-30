@@ -342,7 +342,7 @@ struct NameSheet: View {
                 if let problem { Section { Text(problem).foregroundStyle(Theme.danger) } }
             }
             .disabled(busy)
-            .navigationTitle(known ? String(localized: "Seu perfil") : String(localized: "Como te chamam?")).navigationBarTitleDisplayMode(.inline)
+            .sheetTitle(known ? String(localized: "Seu perfil") : String(localized: "Como te chamam?"))
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(known ? String(localized: "Cancelar") : String(localized: "Agora não")) { dismiss() }.disabled(busy) }
                 ToolbarItem(placement: .confirmationAction) {

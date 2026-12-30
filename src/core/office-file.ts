@@ -11,6 +11,9 @@ const MB = 1024 * 1024;
 // second, and a sheet may have 65,530.
 const TYPES_MOST = MB;
 const TIES_MOST = 16 * MB;
+// As many parts as an archive of this kind can count. With a limit, the reader
+// also refuses two parts of one name, of which each program would open its own.
+const PARTS_MOST = 0xff_ff;
 
 const TYPES = "[Content_Types].xml";
 const OPEN = "application/vnd.openxmlformats-officedocument.";
@@ -89,7 +92,7 @@ export function isOfficeFile(name: string, data: Buffer): boolean {
     return false;
   }
   try {
-    return onlyKnown(zipFromBuffer(data), main);
+    return onlyKnown(zipFromBuffer(data, PARTS_MOST), main);
   } catch {
     // Not a file its program would open.
     return false;

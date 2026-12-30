@@ -26,7 +26,7 @@ The [comparison](images/pt/change-compare.png), [image notes](images/pt/change-i
 
 Decision after review of 28614d8f6. A last read in the client alone cannot protect the interval between accepting the message and running the agent. Record the choice shown for this request in `agent_replies.chosen_computer` and the send receipt. Check it against the available destination inside the send transaction. A request accepted without a computer stays inline even if one becomes available later. A request that requires a computer stops if access goes away. An approved repeat with internet keeps the same destination. A null value identifies earlier callers of the ordinary file picker and preserves their existing behavior. A change request always sends the boolean.
 
-Migration numbers must be consecutive. The integrated main ends at 0116. The pending wiki branch independently uses 0117 and the second branch to merge will need to renumber its own unpublished migration. No wiki changes are included here.
+Decision after main merged #1320 in 2faeb674a. Keep the published wiki migration 0117 intact. Use 0118 for the chosen computer and 0119 for the marked picture. Only the filenames of these two pending migrations change. Discard proof databases created from earlier drafts before testing this revision.
 
 A missing offer cannot rule out an earlier send. Preserve its request id until the receipt is readable or a send receives a definite refusal. Rechecking computer access keeps the editor mounted for the same person and attachment. The permission applies only to the notes and destination reviewed.
 
@@ -46,7 +46,7 @@ Decision after review of 152b9e10e. The server finds versions across the full co
 
 ## Recognizing a marked request and keeping the field visible
 
-Decision after review of 9072cc7dc. A person may share one earlier image and a PDF or a different picture without asking for a revision. Treat a renamed answer as a revision only when a single uploaded image explicitly marks the one chosen original. Keep the existing checks on sharing, recipients and file access. Record that fact as a boolean on the queued reply (migration 0118) and include it in the receipt and an approved network retry. The chosen file already identifies the original. Earlier replies default to false. Matching filenames still work independently.
+Decision after review of 9072cc7dc. A person may share one earlier image and a PDF or a different picture without asking for a revision. Treat a renamed answer as a revision only when a single uploaded image explicitly marks the one chosen original. Keep the existing checks on sharing, recipients and file access. Record that fact as a boolean on the queued reply (migration 0119) and include it in the receipt and an approved network retry. The chosen file already identifies the original. Earlier replies default to false. Matching filenames still work independently.
 
 Keep the consent controls in the document flow while writing a note so they cannot cover the focused field. This applies to both code and pictures.
 
