@@ -782,15 +782,26 @@ describe("a question to the documents, on PostgreSQL", () => {
     expect(document.activeElement).toBe(elsewhere);
   });
 
-  it("isn't taken to the button by a tap that didn't leave it there", async () => {
-    const region = await failsTwice();
-    // Sent, and lost again: the keyboard is where the answer would come.
-    await answer("ui.docs.docAsk.send");
-    expect(document.activeElement).toBe(region);
-    await press(again());
-    await answer("ui.dialogs.cancel");
-    expect(document.activeElement).toBe(region);
+  it("goes back to the button when the question goes away by itself", async () => {
+    await failsTwice();
+    // What was asked about isn't the same any more.
+    await tell({ type: "docs" });
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(document.activeElement).toBe(again());
   });
+
+  it.each(["Try again", "Ask"])(
+    "isn't taken to the button by a tap on %s that didn't leave it there",
+    async (tapped) => {
+      const region = await failsTwice();
+      // Sent, and lost again: the keyboard is where the answer would come.
+      await answer("ui.docs.docAsk.send");
+      expect(document.activeElement).toBe(region);
+      await press(labeled(tapped));
+      await answer("ui.dialogs.cancel");
+      expect(document.activeElement).toBe(region);
+    }
+  );
 });
 
 // All that comes there is said by the place itself, which is heard as it changes.

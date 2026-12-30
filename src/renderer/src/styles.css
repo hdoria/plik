@@ -1528,7 +1528,7 @@ h3 {
 }
 /* A press answers at once: buttons give a little under the pointer; rows that span
    the width darken instead (a whole row shrinking reads as a glitch). */
-.btn:active:not(:disabled, [aria-disabled='true']),
+.btn:active:not(:disabled),
 .icon-btn:active,
 .segmented button:active,
 .days button:active,
