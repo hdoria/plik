@@ -78,6 +78,15 @@
 .people-roles__theme > .grow {
   flex: 1 1 220px;
 }
+/* A choice wider than the card takes a second line in its longest name, and the short ones stay whole. */
+.people-roles__theme > .segmented {
+  display: inline-grid;
+  grid-auto-flow: column;
+}
+.people-roles__theme > .segmented button {
+  text-align: center;
+  white-space: normal;
+}
 .people-roles .skins {
   padding: 14px 0;
 }
