@@ -1749,6 +1749,7 @@ a.btn {
 }
 .group-start {
   max-width: 440px;
+  overflow-wrap: anywhere;
 }
 .group-start__at {
   width: 44px;
