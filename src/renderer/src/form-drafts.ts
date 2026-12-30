@@ -576,21 +576,39 @@ export function useFormDraft<Form extends keyof FormDrafts>(
       setDraft((now) => now ?? late);
     };
     pages.add(tell);
+    // A receipt may have arrived after render and before the listener.
+    queueMicrotask(() => {
+      if (pages.has(tell)) {
+        tell();
+      }
+    });
     return () => {
       pages.delete(tell);
     };
   }, [form]);
   useLayoutEffect(() => {
-    const held = mine();
-    held[form] = draft;
+    const held: FormDrafts = mine();
     if (draft === null) {
       openLate(form, you);
+    } else {
+      held[form] = draft;
     }
     return () => {
-      held[form] = noDrafts()[form];
+      if (held[form] === draft) {
+        held[form] = null;
+      }
     };
   }, [draft, form, you]);
-  return [draft, setDraft];
+  return [
+    draft,
+    (next) => {
+      const held: FormDrafts = heldBy(you);
+      if (next === null && held[form] === draft) {
+        held[form] = null;
+      }
+      setDraft(next);
+    },
+  ];
 }
 
 // Once the page knows who it is (App.tsx), on whatever screen it opens.
