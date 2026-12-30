@@ -23647,7 +23647,7 @@
       "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 9
+      "count": 8
     },
     "typescript/no-non-null-assertion": {
       "count": 3
@@ -23835,7 +23835,7 @@
       "count": 1
     },
     "curly": {
-      "count": 15
+      "count": 13
     },
     "import/consistent-type-specifier-style": {
       "count": 1
@@ -23947,7 +23947,7 @@
       "count": 12
     },
     "typescript/no-confusing-void-expression": {
-      "count": 32
+      "count": 30
     },
     "typescript/strict-boolean-expressions": {
       "count": 9
@@ -24146,7 +24146,7 @@
       "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 13
+      "count": 12
     },
     "typescript/promise-function-async": {
       "count": 1
@@ -24169,7 +24169,7 @@
       "count": 1
     },
     "no-sequences": {
-      "count": 2
+      "count": 1
     },
     "no-use-before-define": {
       "count": 2
@@ -24181,16 +24181,13 @@
       "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 13
+      "count": 12
     },
     "typescript/no-unsafe-type-assertion": {
       "count": 2
     },
     "typescript/strict-boolean-expressions": {
       "count": 8
-    },
-    "typescript/strict-void-return": {
-      "count": 1
     },
     "unicorn/consistent-function-scoping": {
       "count": 1
@@ -24268,7 +24265,7 @@
   },
   "src/renderer/src/components/docs/upload.ts": {
     "curly": {
-      "count": 15
+      "count": 14
     },
     "import/consistent-type-specifier-style": {
       "count": 1
@@ -24310,7 +24307,7 @@
       "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 5
+      "count": 4
     },
     "typescript/promise-function-async": {
       "count": 1
@@ -61688,13 +61685,13 @@
   },
   "test/team.test.ts": {
     "curly": {
-      "count": 5
+      "count": 4
     },
     "no-await-in-loop": {
-      "count": 2
+      "count": 1
     },
     "no-inline-comments": {
-      "count": 5
+      "count": 4
     },
     "no-loop-func": {
       "count": 1
@@ -61702,17 +61699,11 @@
     "no-plusplus": {
       "count": 6
     },
-    "no-promise-executor-return": {
-      "count": 2
-    },
     "no-sequences": {
       "count": 1
     },
     "no-unmodified-loop-condition": {
       "count": 1
-    },
-    "promise/param-names": {
-      "count": 2
     },
     "require-unicode-regexp": {
       "count": 2
@@ -61721,7 +61712,7 @@
       "count": 3
     },
     "typescript/strict-void-return": {
-      "count": 4
+      "count": 1
     },
     "unicorn/consistent-function-scoping": {
       "count": 3

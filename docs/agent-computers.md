@@ -221,7 +221,7 @@ The programs in the box find the way out in their usual variables (`HTTPS_PROXY`
 
 | Limit of an environment | Value |
 | --- | --- |
-| Sent and received, together | About 1 GB, counted ten times a second. Past it, everything open is cut and nothing else goes |
+| Sent and received, together | About 1 GB, counted ten times a second. Past it, everything that was let out is cut, and any other connection is refused |
 | Connections at once | 32, with the ones that wait. Each carries one request of plain `http`, with up to 200 headers, and then it is closed |
 | New connections | About 20 a second, 2 questions to the server at once. One that is over sooner holds its place for a tenth of a second |
 | Time to connect | 10 seconds |

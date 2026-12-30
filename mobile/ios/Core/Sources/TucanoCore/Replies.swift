@@ -55,6 +55,7 @@ public struct AgentReply: Decodable, Identifiable, Hashable, Sendable {
     public var leadOut: Bool // why the channel's lead stayed out, not a reply of its own
     public var draft: String? // its words so far, only while it is written
     public var searching: Bool // looking on the web right now
+    public var work: ReplyWork?
     public internal(set) var proposal: ToolProposal? // what its answer proposed, for this person to decide
     var approvalUnavailable: Bool // approving that now would only end it (src/shared/agents.ts AgentReplyView): beside it, and never in it
     var truncated: Bool
@@ -78,12 +79,13 @@ public struct AgentReply: Decodable, Identifiable, Hashable, Sendable {
         leadOut = c.value(.leadOut, false)
         draft = c.maybe(.draft)
         if case .object(let step)? = c.maybe(.step) as JSON? { searching = step["kind"] == .string("web") } else { searching = false }
+        work = try? ReplyWork(from: d)
         proposal = c.maybe(.proposal)
         approvalUnavailable = c.value(.approvalUnavailable, false)
         truncated = c.value(.truncated, false)
         unavailable = c.value(.unavailable, false)
         rest = try d.singleValueContainer().decode([String: JSON].self)
-        now = [rest.removeValue(forKey: "step"), rest.removeValue(forKey: "draft")]
+        now = [rest.removeValue(forKey: "step"), rest.removeValue(forKey: "draft"), rest.removeValue(forKey: "work")]
     }
 
     /// Why what it proposed can only be refused for now, by the page's rule (PostgresToolApprovals.tsx useHeld). Nil: it isn't
@@ -294,6 +296,10 @@ public struct ReplyBook: Sendable {
         guard var going = asked[conversationId], going.since == since else { return false }
         asked[conversationId] = nil
         return going.reads.ended().again
+    }
+
+    public func work(_ conversationId: String, requestId: String) -> [AgentReply] {
+        (lists[conversationId] ?? []).filter { $0.requestId == requestId && $0.work != nil && !$0.leadOut }
     }
 
     /// What can be stopped, the latest last. In a thread, only its own.

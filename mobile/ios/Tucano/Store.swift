@@ -1008,6 +1008,11 @@ final class Store: PreferenceKeeper {
         }
     }
 
+    func replyWork(_ conversationId: String, requestId: String) -> [AgentReply] {
+        _ = replyNews
+        return phase == .live ? replyBook.work(conversationId, requestId: requestId) : []
+    }
+
     /// Waiting or being written.
     func goingReplies(_ conversationId: String, thread: String?) -> [AgentReply] {
         _ = replyNews
