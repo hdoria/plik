@@ -236,20 +236,77 @@ it("signs in from Welcome, saves two spaces securely, switches after restart and
 });
 
 const index = "servers.list";
-const prior = JSON.stringify([
-  { id: "existing", originText: west.origin, pin: null },
-]);
-it.each(["broken", "{}", prior, '[{"id":"bad"}]'])(
-  "refuses to overwrite an unreadable or partially locked index",
+const oldAccount = { id: "existing", originText: west.origin, pin: null };
+const prior = JSON.stringify([oldAccount]);
+it("keeps partial records while adding a space, and recovers a readable account later", async () => {
+  const damaged = { id: "bad" };
+  const hidden = [oldAccount, damaged];
+  storage.set(index, JSON.stringify(hidden));
+  const servers = await Servers.load();
+  expect(servers.list).toEqual([]);
+  expect(await servers.addSpace(west, second)).toBe(false);
+  expect(await servers.addSpace(east, second)).toBe(true);
+  expect(JSON.parse(storage.get(index) ?? "[]")).toEqual([
+    ...hidden,
+    ...servers.list,
+  ]);
+  expect(vault.size).toBe(1);
+
+  vault.set("server-token.existing", first);
+  const reopened = await Servers.load();
+  expect(reopened.list.map((server) => server.origin)).toEqual([
+    west.origin,
+    east.origin,
+  ]);
+  const active = reopened.at(east.origin);
+  if (!active) throw new Error("missing space");
+  reopened.forget(active);
+  await vi.waitFor(() =>
+    expect(JSON.parse(storage.get(index) ?? "[]")).toEqual([
+      damaged,
+      oldAccount,
+    ])
+  );
+  expect(vault.get("server-token.existing")).toBe(first);
+});
+
+it("can pair again with the space that lost its key", async () => {
+  storage.set(index, prior);
+  const servers = await Servers.load();
+  const repaired = servers.keep(west.origin, first);
+  expect(repaired.id).toBe(oldAccount.id);
+  expect(await servers.addSpace(east, second)).toBe(true);
+  const restored = await Servers.load();
+  expect(restored.list.map((server) => server.origin)).toEqual([
+    west.origin,
+    east.origin,
+  ]);
+  expect(restored.token(repaired)).toBe(first);
+});
+
+it.each(["broken", "{}"])(
+  "archives a corrupt index once and keeps new spaces after reload",
   async (text) => {
     storage.set(index, text);
     const servers = await Servers.load();
-    expect(await servers.addSpace(east, second)).toBe(false);
-    expect(storage.get(index)).toBe(text);
-    expect(servers.list).toEqual([]);
-    expect(vault.size).toBe(0);
+    expect(await servers.addSpace(east, second)).toBe(true);
+    expect(await servers.addSpace(west, first)).toBe(true);
+    const copies = [...storage].filter(([key]) =>
+      key.startsWith("servers.list.unreadable.")
+    );
+    expect(copies.map(([, value]) => value)).toEqual([text]);
+    expect((await Servers.load()).list).toEqual(servers.list);
   }
 );
+
+it("leaves the corrupt index in place if its backup fails", async () => {
+  storage.set(index, "broken");
+  const servers = await Servers.load();
+  vi.spyOn(AsyncStorage, "setItem").mockRejectedValueOnce(new Error("full"));
+  expect(await servers.addSpace(west, first)).toBe(false);
+  expect(storage.get(index)).toBe("broken");
+  expect(vault.size).toBe(0);
+});
 
 it("never treats a failed read as a fresh phone", async () => {
   storage.set(index, prior);

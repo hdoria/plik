@@ -4,22 +4,45 @@ import Testing
 
 @MainActor @Suite("Saved spaces")
 struct ServerIndexTests {
-    @Test("a corrupt list, changed list or temporarily unreadable key cannot erase other accounts")
-    func guarded() throws {
+    private struct Space: Codable, Identifiable, Equatable {
+        let id: String
+    }
+
+    @Test("writes keep temporarily unreadable accounts and can forget a visible one")
+    func keepsUnreadable() throws {
         let suite = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let start = ServerIndex<String>(defaults: defaults, readable: { _ in true })
-        #expect(start.write(["west", "east"]))
-        let partial = ServerIndex<String>(defaults: defaults, readable: { $0 == "east" })
-        #expect(partial.list == ["east"])
-        #expect(!partial.write(["east", "another"]))
-        let reloaded = ServerIndex<String>(defaults: defaults, readable: { _ in true })
-        #expect(reloaded.list == ["west", "east"])
-        defaults.set(Data("broken".utf8), forKey: "servers")
-        #expect(!reloaded.write(["another"]))
-        let corrupt = ServerIndex<String>(defaults: defaults, readable: { _ in true })
-        #expect(!corrupt.write(["another"]))
-        #expect(defaults.data(forKey: "servers") == Data("broken".utf8))
+        let west = Space(id: "west"), east = Space(id: "east"), north = Space(id: "north")
+        let start = ServerIndex<Space>(defaults: defaults, readable: { _ in true })
+        #expect(start.write([west, east]))
+        let partial = ServerIndex<Space>(defaults: defaults, readable: { $0 != west })
+        #expect(partial.list == [east])
+        #expect(partial.saved.contains(west))
+        #expect(partial.write([east, north]))
+        #expect(partial.write([north]))
+
+        let reloaded = ServerIndex<Space>(defaults: defaults, readable: { _ in true })
+        #expect(reloaded.list == [west, north])
+        #expect(!start.write([east]))
+    }
+
+    @Test("keeps a copy of damaged data while saving usable records")
+    func archivesDamage() throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let west = Space(id: "west"), east = Space(id: "east"), north = Space(id: "north")
+        let partial = Data(#"[{"id":"west"},{"id":7},{"id":"east"}]"#.utf8)
+        for (prior, expected) in [(partial, [east]), (Data("broken".utf8), [])] {
+            defaults.set(prior, forKey: "servers")
+            let damaged = ServerIndex<Space>(defaults: defaults, readable: { $0 != west })
+            #expect(damaged.list == expected)
+            #expect(damaged.write(expected + [north]))
+            let archive = defaults.dictionaryRepresentation().filter { $0.key.hasPrefix("servers.unreadable.") }
+            #expect(archive.values.contains { ($0 as? Data) == prior })
+            let reloaded = ServerIndex<Space>(defaults: defaults, readable: { _ in true })
+            #expect(reloaded.list == (prior == partial ? [west, east, north] : [north]))
+        }
     }
 }

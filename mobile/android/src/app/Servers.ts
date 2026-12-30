@@ -60,8 +60,10 @@ const LIST = 'servers.list';
  */
 export class Servers {
   private _list: readonly Server[] = [];
-  /** undefined means we could not read every record and key. Never replace a partial list. */
+  /** undefined means storage itself did not answer. */
   private snapshot: string | null | undefined;
+  private hidden: unknown[] = [];
+  private damaged = false;
   private writes = Promise.resolve();
   private readonly listeners = new Set<() => void>();
 
@@ -78,10 +80,22 @@ export class Servers {
     const servers = new Servers();
     try {
       const text = await AsyncStorage.getItem(LIST);
-      const parsed: unknown = text === null ? [] : JSON.parse(text);
-      if (Array.isArray(parsed)) {
-        servers._list = parsed.map(Server.decode).filter((s): s is Server => s !== null && !!Secrets.get(s.id));
-        if (servers._list.length === parsed.length) servers.snapshot = text;
+      servers.snapshot = text;
+      try {
+        const readable: Server[] = [];
+        const parsed: unknown = text === null ? [] : JSON.parse(text);
+        if (Array.isArray(parsed)) {
+          for (const record of parsed as unknown[]) {
+            const server = Server.decode(record);
+            if (server && Secrets.get(server.id)) readable.push(server);
+            else servers.hidden.push(record);
+          }
+          servers._list = readable;
+        } else {
+          servers.damaged = true;
+        }
+      } catch {
+        servers.damaged = true;
       }
     } catch {}
     await loadBrands(servers._list.map((s) => s.id));
@@ -144,7 +158,9 @@ export class Servers {
    */
   keep(origin: string, key: string, pin: string | null = null): Server {
     const originText = String(origin);
-    const known = this.at(originText) ?? (pin != null ? this.list.find((s) => s.pin === pin) : undefined);
+    const saved = this.saved();
+    const known = saved.find((s) => sameURI(s.origin, originText))
+      ?? (pin != null ? saved.find((s) => s.pin === pin) : undefined);
     const server = new Server(known?.id ?? randomUUID(), originText, pin);
     if (known && this.token(known) !== key) eraseOffline(known.id);
     Secrets.set(server.id, key);
@@ -157,6 +173,11 @@ export class Servers {
     return this.list.find((s) => sameURI(s.origin, origin));
   }
 
+  private saved(): Server[] {
+    const hidden = this.hidden.map(Server.decode).filter((s): s is Server => s !== null);
+    return [...this.list, ...hidden];
+  }
+
   /** The directory knows no account already on this phone. Never change one of its keys. */
   addSpace(space: CloudSpace, key: string, current = () => true): Promise<boolean> {
     const adding = this.writes.then(() => this.append(space, key, current)).catch(() => false);
@@ -165,13 +186,14 @@ export class Servers {
   }
 
   private async append(space: CloudSpace, key: string, current: () => boolean): Promise<boolean> {
-    const previous = this.snapshot;
     const list = this.list;
-    if (previous === undefined || this.at(space.origin) || await AsyncStorage.getItem(LIST) !== previous) return false;
+    if (this.saved().some((server) => sameURI(server.origin, space.origin))) return false;
+    if (!(await this.readyToWrite())) return false;
     if (!current() || this.list !== list) return false;
+    const previous = this.snapshot;
     const server = new Server(randomUUID(), space.origin);
     const next = [...list, server];
-    const text = JSON.stringify(next);
+    const text = JSON.stringify([...this.hidden, ...next]);
     let kept = false;
     try {
       Secrets.set(server.id, key);
@@ -179,9 +201,11 @@ export class Servers {
       await AsyncStorage.setItem(LIST, text);
       if (!current() || this.list !== list) {
         // An incoming link or a navigation won while the write was underway.
-        const restored = previous ?? '[]';
-        await AsyncStorage.setItem(LIST, restored);
-        this.snapshot = restored;
+        if (await AsyncStorage.getItem(LIST) === text) {
+          const restored = previous ?? '[]';
+          await AsyncStorage.setItem(LIST, restored);
+          this.snapshot = restored;
+        }
         return false;
       }
       this.snapshot = text;
@@ -209,12 +233,30 @@ export class Servers {
     this.save();
   }
 
+  private async readyToWrite(): Promise<boolean> {
+    const previous = this.snapshot;
+    if (previous === undefined || await AsyncStorage.getItem(LIST) !== previous) return false;
+    if (this.damaged && previous !== null) {
+      await AsyncStorage.setItem(LIST + '.unreadable.' + randomUUID(), previous);
+      if (await AsyncStorage.getItem(LIST) !== previous) return false;
+      this.damaged = false;
+    }
+    return true;
+  }
+
   private save(): void {
-    const text = JSON.stringify(this.list);
+    const list = this.list;
     this.writes = this.writes.then(async () => {
-      if (this.snapshot === undefined || await AsyncStorage.getItem(LIST) !== this.snapshot) return;
+      if (!(await this.readyToWrite())) return;
+      const ids = new Set(list.map((server) => server.id));
+      const hidden = this.hidden.filter((record) => {
+        const decoded = Server.decode(record);
+        return !decoded || !ids.has(decoded.id);
+      });
+      const text = JSON.stringify([...hidden, ...list]);
       await AsyncStorage.setItem(LIST, text);
       this.snapshot = text;
+      this.hidden = hidden;
     }).catch(() => {});
   }
 }
