@@ -61,6 +61,8 @@ const profile = ({ about, id, name, role }: Person): Person => ({
 const query = new URLSearchParams(location.search);
 const language = query.get("lang") ?? "pt";
 const { port1, port2 } = new MessageChannel();
+const named = (params: unknown, key: string): string =>
+  String(Object.entries(params ?? {}).find(([k]) => k === key)?.[1]);
 const tell = (event: CoreEvent): void => {
   port2.postMessage({ event });
 };
@@ -103,9 +105,6 @@ const marked: Result<"openInvites"> = [
   { ...invite, expired: true, id: "expired", name: LONG, role: "admin" },
   { ...invite, id: "sent", mail: "sent", name: LONG },
 ];
-
-const named = (params: unknown, key: string): string =>
-  String(Object.entries(params ?? {}).find(([k]) => k === key)?.[1]);
 
 // What was asked of the server that changes something, in order.
 const asked: string[] = [];
