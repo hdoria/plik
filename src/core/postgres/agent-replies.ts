@@ -2678,7 +2678,8 @@ export class AgentReplies implements ChatAgents {
       state.words = new Map(found.map((r) => [r.id, r.text]))
       state.changed = new Map(found.map((r) => [r.id, r.edited_at]))
       state.files = new Map(found.map(({ id, files, got, moved, removed }) => [id, { files, got, moved, removed }]))
-      state.summary = conv.summary
+      // A newer recap can contain other work that was still open at this send.
+      state.summary = (conv.summaryAt ?? Infinity) < Number(row.created_at) ? conv.summary : undefined
     }
     const { words, files: told } = state
     const rows = found.map((r) => ({ ...r, ...told?.get(r.id) }))
@@ -2768,7 +2769,10 @@ export class AgentReplies implements ChatAgents {
     state.recalled = recalled
     const memory = recalledText(recalled)
     const room = this.limits.context - used - memory.length - (memory ? 2 : 0)
-    const background = notes ? privateContext(notes, forgotten ? state.summary : conv.summary, room, words.get(row.request_id) ?? '') : undefined
+    const { summary: asItWas } = state
+    const { summary: asItIs } = conv
+    const summary = !forgotten && asItWas !== undefined ? asItIs : asItWas
+    const background = notes ? privateContext(notes, summary, room, words.get(row.request_id) ?? '') : undefined
     const sent = notes && keepSent(notes, background)
     const kept = sent && forgotten ? privateContext(sent, undefined, room, '') : background
     if (row.by_routine) {

@@ -96,6 +96,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
       const dm = await server.agents.openDm(member, agent.id);
       conversationId = dm.id;
+      await server.replies.stop();
     }, 300_000);
 
     afterAll(async () => {
@@ -293,6 +294,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         },
       });
       try {
+        await fresh.replies.stop();
         const agent = await fresh.agents.create(owner, {
           handle: "racing",
           name: "Tom",
@@ -322,6 +324,62 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         ).toBe("done");
       } finally {
         resume?.();
+        await fresh.replies.stop();
+      }
+    }, 60_000);
+
+    it("never supplies a summary of parallel work to a request that already waits", async () => {
+      await server.replies.stop();
+      const prompts: ReplyRequest[] = [];
+      const model: AgentService = {
+        efforts: AGENT_EFFORTS,
+        model: "recap-test",
+        reply: async (request) => {
+          prompts.push(request);
+          return { cut: false, ok: true, text: "Earlier poster recap" };
+        },
+      };
+      const fresh = agentChat(pool, {
+        revocations: revocationsOf(installation),
+        service: model,
+      });
+      try {
+        await fresh.replies.stop();
+        const agent = await fresh.agents.create(owner, {
+          handle: "recaps",
+          name: "Rui",
+        });
+        const { id } = await fresh.agents.openDm(member, agent.id);
+        const send = async (text: string) =>
+          await fresh.chat.sendMessage(
+            { id: member },
+            { conversationId: id, text }
+          );
+        const first = await send("older poster");
+        const second = await send("new poster");
+        const summaries = new DmSummaries(pool, fresh.chat, model);
+        await expect(summaries.generate(member, id)).rejects.toBeDefined();
+        expect(prompts).toHaveLength(0);
+        const pending = await fresh.replies.replies(member, id);
+        await fresh.replies.cancel(
+          member,
+          pending.find((r) => r.requestId === first?.id)?.id ?? ""
+        );
+        // The recap is now allowed to cover the earlier request, but was made after the new one had already been sent.
+        await summaries.generate(member, id);
+        expect(prompts[0]?.input.map((turn) => turn.text)).toStrictEqual([
+          "older poster",
+        ]);
+        await fresh.replies.start();
+        await fresh.replies.idle();
+        expect(prompts[1]?.input.map((turn) => turn.text)).toStrictEqual([
+          "new poster",
+        ]);
+        const finished = await fresh.replies.replies(member, id);
+        expect(finished.find((r) => r.requestId === second?.id)?.status).toBe(
+          "done"
+        );
+      } finally {
         await fresh.replies.stop();
       }
     }, 60_000);
