@@ -450,6 +450,7 @@ const apart = (a: Box, b: Box, by = 0): boolean =>
   a.bottom + by <= b.top ||
   b.bottom + by <= a.top;
 const widthOf = ({ left, right }: Box): number => right - left;
+const heightOf = ({ bottom, top }: Box): number => bottom - top;
 // A finger that misses one button by a little doesn't press the other.
 const ROOM = 8;
 
@@ -593,7 +594,7 @@ describe.skipIf(!browser)("the panes of the wiki", () => {
     }
   );
 
-  // A button that says how many wait is the widest there is in a pane.
+  // A button that says how many wait is the widest there is in a head.
   const heads: [Tab, number][] = [
     ["pending", 1],
     ["pending", 4],
@@ -609,10 +610,25 @@ describe.skipIf(!browser)("the panes of the wiki", () => {
     "at %i, in %s, with letters twice as large, keep their title off the corner's buttons, in %s (%i)",
     async (width, lang, tab, many) => {
       const at = await panelOf(width, lang, { large: true, many, tab });
+      // The title is in 20 pixels, and now in 40.
+      expect(heightOf(at.lines[0]!)).toBeGreaterThan(40);
       const under = [...at.lines, ...(at.action ? [at.action] : [])].filter(
         (thing) => !apart(thing, at.corner)
       );
       expect(under).toStrictEqual([]);
+    }
+  );
+
+  it.each(across([320, 360, 390]))(
+    "at %i, in %s, with letters twice as large, have all of what the care of it found",
+    async (width, lang) => {
+      const { lost } = await panelOf(width, lang, {
+        large: true,
+        tab: "review",
+      });
+      expect(lost.filter((cut) => cut.includes("wk-finding"))).toStrictEqual(
+        []
+      );
     }
   );
 
