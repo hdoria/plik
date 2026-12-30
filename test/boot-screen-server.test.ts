@@ -26,8 +26,9 @@ const BRIDGE = String(
     "RELOAD_SHIM",
     "version",
     "BOOT_SLOW_MS",
+    "changeSpaceUrl",
     `return \`${SERVER.slice(FROM, SERVER.indexOf("\n`\n", FROM))}\``
-  )("", ACCESS_SHIM, RELOAD_SHIM, "0.0.0", BOOT_SLOW_MS)
+  )("", ACCESS_SHIM, RELOAD_SHIM, "0.0.0", BOOT_SLOW_MS, "")
 );
 
 // Its line to the server, which says nothing here.

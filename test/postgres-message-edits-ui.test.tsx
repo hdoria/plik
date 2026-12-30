@@ -133,7 +133,10 @@ const edit = vi.fn<(asked: Params<"editMessage">) => Promise<void>>();
 const erase = vi.fn<(asked: Params<"deleteMessage">) => Promise<void>>();
 const inbox = vi.fn<() => Promise<Inbox>>();
 const older = vi.fn<() => Promise<Result<"olderMessages">>>();
-const inThread = vi.fn<() => Promise<Message[]>>();
+const inThread =
+  vi.fn<
+    (asked: Params<"threadMessages">) => Promise<Result<"threadMessages">>
+  >();
 const search = vi.fn<() => Promise<MessageHit[]>>();
 type Answers = {
   [M in Method]?: (params: Params<M>) => Promise<Result<M>>;
@@ -764,6 +767,28 @@ describe("changing", () => {
     const before = store.getState().toasts.at(-1)?.id;
     await click(within(row(mine.id), L("ui.ownMessage.again")));
     expect(inThread).toHaveBeenCalledOnce();
+    expect(edit).toHaveBeenCalledOnce();
+    expect(field()).toBeNull();
+    expect(store.getState().toasts.at(-1)?.id).toBe(before);
+  });
+
+  it("checks all history pages for a lost version confirmation", async () => {
+    const reply = { ...theirs, threadId: mine.id };
+    await show([mine, reply]);
+    await click(editButton());
+    await type("Thursday");
+    edit.mockRejectedValueOnce(new NoAnswer());
+    inThread
+      .mockResolvedValueOnce({ messages: [reply], next: "next-page" })
+      .mockResolvedValueOnce({
+        messages: [{ ...mine, text: "Thursday", version: { n: 2, of: 2 } }],
+      });
+    const before = store.getState().toasts.at(-1)?.id;
+    await click(within(row(mine.id), L("ui.ownMessage.again")));
+    expect(inThread.mock.calls).toStrictEqual([
+      [{ rootId: mine.id, cursor: "" }],
+      [{ rootId: mine.id, cursor: "next-page" }],
+    ]);
     expect(edit).toHaveBeenCalledOnce();
     expect(field()).toBeNull();
     expect(store.getState().toasts.at(-1)?.id).toBe(before);

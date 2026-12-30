@@ -11473,7 +11473,7 @@
       "count": 2
     },
     "unicorn/switch-case-braces": {
-      "count": 8
+      "count": 7
     }
   },
   "src/core/postgres/sessions.ts": {
@@ -12075,12 +12075,9 @@
   },
   "src/core/postgres/wiki-messages.ts": {
     "curly": {
-      "count": 8
+      "count": 5
     },
     "require-await": {
-      "count": 1
-    },
-    "typescript/consistent-type-definitions": {
       "count": 1
     },
     "typescript/parameter-properties": {
@@ -28739,7 +28736,7 @@
       "count": 2
     },
     "typescript/dot-notation": {
-      "count": 9
+      "count": 8
     },
     "typescript/no-confusing-void-expression": {
       "count": 12
@@ -28760,7 +28757,7 @@
       "count": 2
     },
     "typescript/prefer-nullish-coalescing": {
-      "count": 4
+      "count": 3
     },
     "typescript/promise-function-async": {
       "count": 6
@@ -28769,7 +28766,7 @@
       "count": 2
     },
     "typescript/strict-boolean-expressions": {
-      "count": 10
+      "count": 9
     },
     "typescript/strict-void-return": {
       "count": 2
@@ -31401,7 +31398,7 @@
       "count": 3
     },
     "no-inline-comments": {
-      "count": 256
+      "count": 255
     },
     "typescript/consistent-type-definitions": {
       "count": 5

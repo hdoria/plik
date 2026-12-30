@@ -6,6 +6,7 @@ import { L } from "../../shared/lang";
 import { TAB_TEXTS } from "../../shared/tab-texts";
 import type { Message } from "../../shared/types";
 import { edits } from "./changed-messages";
+import { readHistory } from "./history-pages";
 import { call } from "./rpc";
 import { NoAnswer, FailedError } from "./rpc-errors";
 import { serves } from "./served";
@@ -344,13 +345,14 @@ async function versionResult(
     failure?.error instanceof NoAnswer ||
     failure?.error instanceof FailedError
   ) {
-    const list = await call("threadMessages", {
-      rootId: message.threadId ?? messageId,
-    }).catch(() => []);
+    const page = await readHistory(
+      { rootId: message.threadId ?? messageId },
+      (id) => id === conversationId && current()
+    ).catch(() => undefined);
     if (!current()) {
       return false;
     }
-    const now = list.find(
+    const now = page?.messages.find(
       (m) => m.id === messageId && m.conversationId === conversationId
     );
     const n = "n" in choice ? choice.n : (message.version?.of ?? 1) + 1;

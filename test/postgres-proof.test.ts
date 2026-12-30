@@ -8,7 +8,7 @@ import { join, parse } from 'node:path'
 import { Pool } from 'pg'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { openInstallation } from '../src/core/postgres/installation'
-import { loadMigrations } from '../src/core/postgres/migrations'
+import { loadMigrations, migrate } from '../src/core/postgres/migrations'
 import type { Migration } from '../src/core/postgres/migrations'
 import { claimRevocations, personHere, startPostgres } from '../src/server/postgres-mode'
 import type { PostgresDatabase } from '../src/server/postgres-mode'
@@ -265,6 +265,39 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('two disposable PostgreSQ
     } finally {
       log.mockRestore()
       await pool.end()
+      await admin.end()
+    }
+  }, 60_000)
+
+  it('upgrades a wiki capture database to message versions without rewriting its data', async () => {
+    const [alpha] = loadProof(root)
+    const admin = new Pool(connection(alpha!, 'admin'))
+    const { pool: scratch, drop } = await scratchDatabase(alpha!, admin)
+    try {
+      const migrations = loadMigrations()
+      await migrate(scratch, migrations.filter(({ version }) => version <= 117))
+      await scratch.query(`
+        INSERT INTO people (id, name, role, created_at) VALUES ('ana', 'Ana', 'owner', 1);
+        INSERT INTO conversations (id, kind, name, created_at) VALUES ('garden', 'channel', 'Garden', 1);
+        INSERT INTO messages (id, conversation_id, author_kind, author_id, text, at)
+          VALUES ('ask', 'garden', 'person', 'ana', 'What grows here?', 2);
+        INSERT INTO wiki_captures (conversation_id, authorized_by) VALUES ('garden', 'ana');
+        INSERT INTO wiki_readings (message_id, conversation_id, queued_at) VALUES ('ask', 'garden', 2);
+      `)
+      const throughVersions = migrations.filter(({ version }) => version <= 118)
+      await expect(migrate(scratch, throughVersions)).resolves.toStrictEqual([118])
+      const current = await scratch.query(`
+        SELECT m.text, m.version_n, m.version_texts, m.version_handles, m.saved_answer, c.authorized_by
+          FROM messages m JOIN wiki_readings w ON w.message_id = m.id
+          JOIN wiki_captures c ON c.conversation_id = w.conversation_id
+          WHERE m.id = 'ask'
+      `)
+      expect(current.rows).toStrictEqual([{
+        text: 'What grows here?', version_n: null, version_texts: null, version_handles: null, saved_answer: null, authorized_by: 'ana'
+      }])
+      await expect(migrate(scratch, throughVersions)).resolves.toStrictEqual([])
+    } finally {
+      await drop()
       await admin.end()
     }
   }, 60_000)

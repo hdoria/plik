@@ -33,6 +33,7 @@ import { placeName, placeOn } from '../core/ReadingPlaces';
 import { Returning, newTakesToEnd, rowsBackTo } from '../core/ReturnPlace';
 import type { ThreadStanding } from '../core/ThreadRoots';
 import { Help } from '../app/Help';
+import { LineNotice } from '../app/LineNotice';
 import { Route, useNav, useTabShown } from '../app/Nav';
 import { Refusal, useStore, type Store } from '../app/Store';
 import { AgentFace, GroupFace, PersonFace, inline, useOpenUrl } from '../ui/Components';
@@ -329,6 +330,7 @@ export function ChatScreen({ conversationId, threadRootId }: { conversationId: s
           </>
         }
       />
+      <LineNotice />
       <View style={{ flex: 1, alignSelf: 'stretch' }}>
         {here || threadRootId == null ? (
           <MessageList key={`${conversationId}|${threadRootId ?? ''}`} conversationId={conversationId} threadRootId={threadRootId} all={all} />
@@ -340,6 +342,7 @@ export function ChatScreen({ conversationId, threadRootId }: { conversationId: s
         <Text style={[body(15,'semibold'),{color:T.actionText}]}>{t('Parar leitura')}</Text>
       </Pressable>}
       {dmAgent != null && shownInTest(dmAgent) ? <AgentInTestOver agent={dmAgent} /> : null}
+      {here && conversation?.wikiCapture && <Text style={[body(13), { color: T.text2, paddingHorizontal: 16, paddingVertical: 6 }]}>{t('A IA lê as mensagens deste canal para propor mudanças na wiki.')}</Text>}
       {here ? (
         <>
           <ChatProposal conversationId={conversationId} threadRootId={threadRootId} />

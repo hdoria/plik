@@ -95,9 +95,11 @@ beforeEach(async () => {
   setLang('en')
   setServed({ postgres: { methods } })
   rows = [skill, archived]
+  // The role event reads the skills immediately. Use this test's RPC, even if the previous test delayed its answer.
+  call.mockReset()
   await as('admin')
   store.getState().skillImports.pending.clear()
-  call.mockReset()
+  call.mockClear()
   root = createRoot(el)
 })
 afterEach(async () => {

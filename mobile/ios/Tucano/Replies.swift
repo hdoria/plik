@@ -163,8 +163,7 @@ private struct AttemptSheet: View {
                 .padding(20)
             }
             .background(Theme.bg)
-            .navigationTitle(goesOn ? "Continuar" : "Tentar de novo")
-            .navigationBarTitleDisplayMode(.inline)
+            .sheetTitle(goesOn ? String(localized: "Continuar") : String(localized: "Tentar de novo"))
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancelar") { dismiss() }.disabled(busy) }
                 ToolbarItem(placement: .confirmationAction) { SavingButton(goesOn ? "Continuar" : "Tentar de novo", busy: busy, disabled: gone) { send() } }

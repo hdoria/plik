@@ -87,7 +87,7 @@ export interface Snapshot {
   leaves?: TucaLeave[] // what this person let the Tuca do himself (src/core/tuca-leave.ts)
   // The installation keeps its data in PostgreSQL (src/server/postgres-chat.ts): only these methods answer, any
   // other is refused, and the app offers only what they serve. Unset: the SQLite core, where every method answers.
-  postgres?: { methods: Method[]; timeZone?: string; summaryFloor?: number; agents?: AgentAccess; pendingDms?: string[]; boardReplies?: BoardReplyProgress[]; firstSetup?: FirstSetup; readyTeam?: true; arrival?: Arrival; agentVoice?: true }
+  postgres?: { methods: Method[]; historyPages?: true; timeZone?: string; summaryFloor?: number; agents?: AgentAccess; pendingDms?: string[]; boardReplies?: BoardReplyProgress[]; firstSetup?: FirstSetup; readyTeam?: true; arrival?: Arrival; agentVoice?: true }
 }
 
 // On PostgreSQL (src/server/postgres-agents.ts): whether agents answer on this server, and whether this person may
@@ -119,8 +119,10 @@ export interface Api {
   // A page from before `before` (or back to `through`, a message to show), with their threads; since: from when it's whole
   // now, 0 once all of it is. reopening: `through` is where the person stopped, and not a message they came for. When
   // that is too far back (REOPEN_MOST, reading-places.ts), nothing comes but `far`.
-  olderMessages(p: { conversationId: string; before: number; through?: string; reopening?: boolean }): { messages: Message[]; since: number; far?: true }
-  threadMessages(p: { rootId: string }): Message[] // a thread whole: the message that started it and its replies
+  // On servers advertising historyPages, start with cursor: '' and send back next until absent.
+  // Only then is a thread complete or the conversation's since safe to advance.
+  olderMessages(p: { conversationId: string; before: number; through?: string; reopening?: boolean; cursor?: string }): { messages: Message[]; since: number; far?: true; next?: string }
+  threadMessages(p: { rootId: string; cursor?: string }): Message[] | { messages: Message[]; next?: string }
   stepOutput(p: { messageId: string; stepId: string }): { text: string } // the whole of what a step got back (Step.outputMore), for whoever the reply was for and for admins
   runSteps(p: { ids: string[] }): Record<string, Step[]> // finished replies' steps whole, by message id, for those that came in brief (src/shared/run-brief.ts)
   artifactText(p: { id: string }): string | null // a text file an agent showed (Markdown, CSV, code), for the side panel

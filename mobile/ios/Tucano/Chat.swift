@@ -31,6 +31,7 @@ struct ChatScreen: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .lineNotice(at: .top) // the latest message is over the field, at the bottom
         .background(Theme.bg)
         .safeAreaInset(edge: .bottom) {
             VStack(spacing: 0) {
@@ -39,6 +40,9 @@ struct ChatScreen: View {
                         .font(.subheadline.bold()).padding(8).background(Theme.panel, in: Capsule())
                 }
                 if let c = store.conversation(conversationId), !c.isChannel, let a = store.agent(c.name), a.shownInTest { AgentInTestOver(agent: a) }
+                if here, store.conversation(conversationId)?.wikiCapture == true {
+                    Text("A IA lê as mensagens deste canal para propor mudanças na wiki.").font(.footnote).foregroundStyle(.secondary).padding(.horizontal).padding(.vertical, 6)
+                }
                 if here {
                     ChatProposal(conversationId: conversationId, thread: threadRootId)
                     PausedOver(conversationId: conversationId, thread: threadRootId)
@@ -1102,7 +1106,7 @@ private struct SendFiles: View {
     }
 
     private var title: Text {
-        let names = offer.agents.map(\.name).formatted(.list(type: .and))
+        let names = offer.agents.map(\.name).said()
         if offer.takesTurns { return Text("Enviar os arquivos para \(names). Só um por vez roda código") }
         if offer.zip && !offer.any { return Text("Enviar imagens, PDFs e o conteúdo dos ZIPs para \(names)") }
         return Text(offer.any ? "Enviar os arquivos para \(names)" : "Enviar imagens e PDFs para \(names)")

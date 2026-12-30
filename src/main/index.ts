@@ -274,6 +274,10 @@ const servers = new Servers({
   },
   window: () => (mainWindow && !mainWindow.isDestroyed() ? mainWindow : null),
   showLocal: () => showWindow(),
+  leaveDoor: () => {
+    door.restart()
+    tellPage()
+  },
   invited: async (origin, code) => {
     await door.openInvite(origin, code)
   }
@@ -285,6 +289,7 @@ const door = new Door({
   door: thisDoor,
   lang,
   canKeep: sealsSafely,
+  spaces: servers,
   keep: async (origin, key) => await servers.keep(origin, key),
   changed: tellPage
 })
@@ -293,7 +298,7 @@ const door = new Door({
 // token. No workspace of this computer's: there is none.
 const desktopPlaces = (): DesktopPlaces => ({
   workspaces: [],
-  servers: servers.summary().map((s) => ({ id: s.id, name: s.name, open: s.open, face: servers.face(s.id) })),
+  servers: servers.summary().map((s) => ({ id: s.id, name: s.name, open: s.open, face: servers.face(s.id) ?? (s.spaceName === undefined ? undefined : { name: s.spaceName }) })),
   ...(process.platform === 'darwin' ? { windowButtons: mainWindow?.isFullScreen() !== true } : {})
 })
 let toldPlaces = ''

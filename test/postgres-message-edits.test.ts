@@ -1934,6 +1934,55 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         expect(messages[0]?.version).toStrictEqual({ n: 1, of: 3 });
       }, 60_000);
 
+      it("paginates a thread through the selected answer only", async () => {
+        const { agent } = await desk();
+        const channel = await room();
+        const id = await send(boss, channel, `@${agent.handle} first`);
+        await finish(1, "old answer");
+        const before = await readThread(boss, id);
+        const old = before.find((message) => message.text === "old answer");
+        expect(old).toBeDefined();
+        await askForVersion(id, `@${agent.handle} second`);
+        await finish(2, "current answer");
+        await sql.query(
+          `INSERT INTO messages (id, conversation_id, thread_id, author_kind, author_id, text, at)
+             SELECT gen_random_uuid(), $1, $2, 'person', $3, 'continuation ' || n, $4::bigint + n
+               FROM generate_series(1, 105) n`,
+          [channel, id, owner.id, Date.now()]
+        );
+        type Part = { messages: Message[]; next?: string };
+        const first = await boss.call<Part>("threadMessages", {
+          rootId: id,
+          cursor: "",
+        });
+        expect(first.messages[0]).toMatchObject({
+          id,
+          version: { n: 2, of: 2 },
+        });
+        expect(first.messages[1]?.text).toBe("current answer");
+        expect(first.next).toBeDefined();
+        const rest = await boss.call<Part>("threadMessages", {
+          rootId: id,
+          cursor: first.next,
+        });
+        const all = [...first.messages, ...rest.messages];
+        expect(all).toHaveLength(107);
+        expect(rest.next).toBeUndefined();
+        expect(all.some((message) => message.id === old?.id)).toBe(false);
+        const page = await boss.call<Part>("olderMessages", {
+          conversationId: channel,
+          before: Date.now() + 1,
+          cursor: "",
+        });
+        expect(page.messages.map((message) => message.id)).not.toContain(
+          old?.id
+        );
+        expect(page.next).toBeDefined();
+        await show(id, 1);
+        const restored = await readThread(boss, id);
+        expect(restored.some((message) => message.id === old?.id)).toBe(true);
+      }, 60_000);
+
       it("never sends hidden words in the next tool round", async () => {
         const skills = new PostgresSkills(s.pool);
         await skills.save(owner.id, {
