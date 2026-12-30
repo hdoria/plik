@@ -1378,7 +1378,15 @@ function TaskPanel({ t, team, conversations, leave, canSave, canStart, agentsOff
           <span className="bd-pill todo">{L('ui.board.toDo')}</span>
           <button className="bd-icon-btn" onClick={close} aria-label={L('ui.board.close')}>✕</button>
         </div>
-        <LeftWords id={t.id} fixed={fixed} onKeep={(texts) => {
+        <LeftWords id={t.id} fixed={fixed} onDrop={(texts) => {
+          // Sent with no answer, the server may have them: what the fields say is saved over them.
+          for (const field of ['title', 'notes'] as const) {
+            if (texts[field] !== undefined) {
+              write(field, field === 'title' ? title : notes)
+            }
+          }
+          void leaveField()
+        }} onKeep={(texts) => {
           for (const field of ['title', 'notes'] as const) {
             if (texts[field] !== undefined) {
               write(field, texts[field])

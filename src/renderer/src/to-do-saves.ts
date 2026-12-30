@@ -232,6 +232,13 @@ const startsOver = (): void => {
   askBeforeClosing(false);
 };
 
+const emptyTab = (): void => {
+  try {
+    sessionStorage.removeItem(KEY);
+  } catch {
+    // Storage is off: nothing was kept.
+  }
+};
 // At every change, since the page may go at any moment.
 const store = (): void => {
   const { account, aside, lines } = mine;
@@ -267,7 +274,9 @@ const store = (): void => {
       );
     }
   } catch {
-    // Storage is off or full: there is nowhere to keep them through a reload.
+    // Storage is off or full: there is nowhere to keep them through a reload. What it has is from before, and half a text
+    // would be saved then as if it were all of it.
+    emptyTab();
   }
 };
 
@@ -399,6 +408,14 @@ export const wantToDo = (t: Task, wants: Wants): Ask => {
       know(line, field, now[field]);
     }
   }
+  // What was sent before with no answer gives way to this, also once this one is refused.
+  line.asks = line.asks
+    .map((a) =>
+      a.isLost
+        ? { ...a, wants: only(a.wants, (field) => wants[field] === undefined) }
+        : a
+    )
+    .filter((a) => fieldsOf(a.wants).length > 0);
   const ask = { isLost: false, wants };
   line.asks.push(ask);
   store();
@@ -508,6 +525,22 @@ export const isToDoSaved = async (t: Task): Promise<boolean> => {
   );
 };
 
+// The words of a to-do that were sent and never answered: the server may have them or not, until a list says so.
+export const lostWords = (t: Task): ToDoTexts => {
+  const all: Wants = {};
+  for (const { isLost, wants } of held().lines.get(t.id)?.asks ?? []) {
+    if (isLost) {
+      Object.assign(all, textsOf(wants));
+    }
+  }
+  return all;
+};
+// Whether what a text of the to-do says now is what this person knows of it, and not what another device wrote.
+export const isKnownText = (t: Task, field: Field, text: string): boolean =>
+  held()
+    .lines.get(t.id)
+    ?.known[field]?.some((v) => same(field, v, text)) === true;
+
 // What is written in the open to-do and not saved, at every letter. `over` is what each field said before. What was
 // written since in the same to-do, open again, isn't for the one that was left to change.
 export const keepToDoWords = (
@@ -552,9 +585,13 @@ const addAside = ({ id, title }: Task, texts: ToDoTexts): void => {
 export const dropLeftWords = (id: string): void => {
   setAside(id, NOTHING);
 };
+// The to-dos that they deleted: nothing of those is left to say.
+const deleted = new Set<string>();
+const isTheirs = (panel: Panel): boolean =>
+  !signedOut && panel.account === held().account;
 // Out of the to-do with words in it that couldn't be saved: there is no field left to show them.
 export const leaveWords = (t: Task, words: ToDoTexts, panel: Panel): void => {
-  if (!signedOut && panel.account === held().account) {
+  if (isTheirs(panel) && !deleted.has(t.id)) {
     addAside(latestToDo(t), words);
     keepToDoWords(t, NOTHING, NOTHING, panel);
   }
@@ -576,6 +613,7 @@ export const removeToDo = async (
   deleting.add(id);
   try {
     await remove();
+    deleted.add(id);
     held().lines.delete(id);
     dropLeftWords(id);
   } finally {
@@ -606,6 +644,14 @@ const tell = (text: string): void => {
     },
     { signal: said.signal }
   );
+};
+
+// The to-do itself went, with words being written in it: there is nowhere left to save them.
+export const loseWords = (t: Task, words: ToDoTexts, panel: Panel): void => {
+  if (isTheirs(panel) && fieldsOf(words).length > 0) {
+    tell(L("ui.board.gone", { title: t.title }));
+  }
+  keepToDoWords(t, NOTHING, NOTHING, panel);
 };
 
 const sendAgain = async (now: Task, ask: Ask): Promise<void> => {
@@ -643,7 +689,12 @@ const compare = async (line: Line, list: Task[]): Promise<void> => {
   const isKnown = (field: Field): boolean =>
     known[field]?.some((v) => same(field, v, now[field])) === true;
   const newer = only(missing, (field) => !isKnown(field));
-  const asks = savesOf(only(missing, isKnown)).map((wants) => ({
+  const again = only(missing, isKnown);
+  // Nothing to say what to do with while it is being saved.
+  const left: Wants = held().aside.get(task.id)?.texts ?? NOTHING;
+  const isGoing = (field: Field): boolean =>
+    again[field] !== undefined && same(field, left[field], again[field]);
+  const asks = savesOf(again).map((wants) => ({
     isLost: false,
     wants,
   }));
@@ -654,7 +705,11 @@ const compare = async (line: Line, list: Task[]): Promise<void> => {
   if (fieldsOf(newer).length > 0) {
     tell(L("ui.board.changedElsewhere", { title: now.title }));
   }
-  addAside(now, textsOf(newer));
+  setAside(
+    now.id,
+    { ...only(left, (field) => !isGoing(field)), ...textsOf(newer) },
+    now.title
+  );
   await Promise.all(
     asks.map(async (ask) => {
       await sendAgain(now, ask);
@@ -730,9 +785,5 @@ export const forgetToDoSaves = (): void => {
   mine = { ...mine, aside: new Map(), lines: new Map() };
   askBeforeClosing(false);
   changed();
-  try {
-    sessionStorage.removeItem(KEY);
-  } catch {
-    // Storage is off: nothing was kept.
-  }
+  emptyTab();
 };

@@ -60,7 +60,11 @@ let tasks: Task[] = [];
 // What was asked to be saved, in the order it came.
 let asked: TaskInput[] = [];
 // The saves that wait for the test, while it holds them.
-let held: { answer: () => void; make: () => CoreAnswer }[] | undefined;
+let held:
+  | { answer: () => void; lose: () => void; make: () => CoreAnswer }[]
+  | undefined;
+// The network loses the answer to every list too.
+let isListLost = false;
 let refusal: string | undefined;
 let hear = (): void => {
   // No page is open yet.
@@ -84,6 +88,9 @@ const answerTo = async (
   method: Method,
   params: unknown
 ): Promise<CoreAnswer> => {
+  if (method === "tasks" && isListLost) {
+    return { transport: 0 };
+  }
   if (method !== "saveTask") {
     return { result: method === "tasks" ? tasks : null };
   }
@@ -99,6 +106,9 @@ const answerTo = async (
     waiting.push({
       answer: () => {
         resolve(make());
+      },
+      lose: () => {
+        resolve({ transport: 0 });
       },
       make,
     });
@@ -312,6 +322,7 @@ describe.skipIf(!browser)("a to-do not saved yet, as the page goes", () => {
     tasks = [taskOf("buy", 0), taskOf("water", 1)];
     asked = [];
     held = undefined;
+    isListLost = false;
     refusal = undefined;
     dialogs.length = 0;
   });
@@ -416,6 +427,29 @@ describe.skipIf(!browser)("a to-do not saved yet, as the page goes", () => {
       });
     }
   );
+
+  it("leaves the details that were erased and put back, when the network lost the first save", async () => {
+    await visit("pg", async (page) => {
+      await openWater(page);
+      const was = await page.locator(NOTES).inputValue();
+      expect(was).not.toBe("");
+      holdSaves();
+      isListLost = true;
+      await write(page, NOTES, "");
+      await expect.poll(() => asked.length).toBe(1);
+      held?.[0]?.lose();
+      await expect.poll(async () => await said(page)).toHaveLength(1);
+      await write(page, NOTES, was);
+      await expect.poll(() => asked.length).toBe(2);
+      cut();
+      isListLost = false;
+      await startOver(page);
+      await settle(page);
+      expect(water()?.notes).toBe(was);
+      await expect(said(page)).resolves.toStrictEqual([]);
+      await expect(inTab(page)).resolves.toBeNull();
+    });
+  });
 
   it("asks before the page closes with something waiting, and only then", async () => {
     await visit("pg", async (page) => {

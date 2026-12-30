@@ -13,7 +13,14 @@ import type { RefObject } from "react";
 
 import type { Task } from "../../shared/types";
 import { getState } from "./store";
-import { keepToDoWords, leaveWords } from "./to-do-saves";
+import {
+  isKnownText,
+  keepToDoWords,
+  latestToDo,
+  leaveWords,
+  loseWords,
+  lostWords,
+} from "./to-do-saves";
 import type { Panel, ToDoTexts, Wants } from "./to-do-saves";
 
 type Field = "notes" | "title";
@@ -34,31 +41,29 @@ const isWritten = (field: Field, { over, text }: Written): boolean =>
 const stays = (field: Field, words: Written, at: Element | null): boolean =>
   isWritten(field, words) ||
   (at === document.activeElement && words.text !== tidy(field, words.text));
-// Nothing but such a space, over what the to-do no longer says.
-const isPassed = (
-  field: Field,
-  words: Written | undefined,
-  now: string
-): boolean =>
-  words !== undefined &&
-  !isWritten(field, words) &&
-  tidy(field, words.over) !== tidy(field, now);
-// An empty title keeps the one there is. With words on their way, the ones put back as they were come after those.
+// An empty title keeps the one there is. With words on their way, the ones put back as they were come after those. So
+// they do after the ones whose answer was `lost`, which the server may have, and there the title there is, too.
 const toSave = (
   { notes, title }: Words,
+  lost: ToDoTexts,
   onItsWay: ToDoTexts = {}
-): ToDoTexts => ({
-  ...(title &&
-  (isWritten("title", title) || onItsWay.title !== undefined) &&
-  title.text.trim() !== ""
-    ? { title: tidy("title", title.text) }
-    : {}),
-  ...(notes && (isWritten("notes", notes) || onItsWay.notes !== undefined)
-    ? { notes: tidy("notes", notes.text) }
-    : {}),
-});
-const isSaved = (words: Words): boolean =>
-  Object.keys(toSave(words)).length === 0;
+): ToDoTexts => {
+  const sent = { ...lost, ...onItsWay };
+  const isDue = (field: Field, words: Written): boolean =>
+    isWritten(field, words) || sent[field] !== undefined;
+  const isEmpty = title?.text.trim() === "";
+  return {
+    ...(title && !isEmpty && isDue("title", title)
+      ? { title: tidy("title", title.text) }
+      : {}),
+    ...(title && isEmpty && lost.title !== undefined
+      ? { title: tidy("title", title.over) }
+      : {}),
+    ...(notes && isDue("notes", notes)
+      ? { notes: tidy("notes", notes.text) }
+      : {}),
+  };
+};
 
 export interface ToDoWords {
   // Leaving a field saves what is written by then.
@@ -93,17 +98,24 @@ export const useToDoWords = (
   const keep = (words: Words): void => {
     unsaved.current = words;
     setWritten(words);
-    const onItsWay = saving.current ? toSave(saving.current.words) : {};
+    const lost = lostWords(t);
+    const onItsWay = saving.current ? toSave(saving.current.words, lost) : {};
     const over = {
       ...(words.notes && { notes: words.notes.over }),
       ...(words.title && { title: words.title.over }),
     };
-    keepToDoWords(t, toSave(words, onItsWay), over, panel.current);
+    keepToDoWords(t, toSave(words, lost, onItsWay), over, panel.current);
   };
+  const wordsToSave = (): ToDoTexts => toSave(unsaved.current, lostWords(t));
+  const isSaved = (): boolean => Object.keys(wordsToSave()).length === 0;
   const write = (field: Field, text: string): void => {
     const over = unsaved.current[field]?.over ?? shown[field];
-    // Put back as the to-do is, with nothing on its way that would change it, there is nothing written.
-    const none = !saving.current && text === now[field];
+    // Put back as the to-do is, with nothing on its way that would change it, nor sent and never answered, there is
+    // nothing written.
+    const none =
+      !saving.current &&
+      lostWords(t)[field] === undefined &&
+      text === now[field];
     keep({ ...unsaved.current, [field]: none ? undefined : { over, text } });
   };
   // A field with nothing left to save shows the to-do again.
@@ -114,29 +126,45 @@ export const useToDoWords = (
     });
   };
 
-  // Such a space gives way when the field changes on another device. While words are on their way, the change is theirs.
-  const passBy = useEffectEvent((to: Pick<Task, Field>): void => {
-    const { notes, title } = unsaved.current;
-    const passed = {
-      notes: isPassed("notes", notes, to.notes ?? ""),
-      title: isPassed("title", title, to.title),
-    };
-    if (!saving.current && (passed.notes || passed.title)) {
-      keep({
-        ...(notes && !passed.notes ? { notes } : {}),
-        ...(title && !passed.title ? { title } : {}),
-      });
+  // The to-do says another thing than what the words were written over. When it is their own, saved with its answer lost,
+  // they go on over that: put back as they were before, they are still to be saved. When it came from another device,
+  // nothing but such a space gives way to it. While words are on their way, the change is theirs.
+  const follow = (to: Pick<Task, Field>): void => {
+    if (saving.current) {
+      return;
     }
-  });
+    const after = (field: Field): Written | undefined => {
+      const words = unsaved.current[field];
+      const says = to[field] ?? "";
+      if (!words || tidy(field, words.over) === tidy(field, says)) {
+        return words;
+      }
+      const isOwn =
+        tidy(field, words.text) === tidy(field, says) ||
+        isKnownText(t, field, says);
+      if (isOwn) {
+        return { ...words, over: says };
+      }
+      return isWritten(field, words) ? words : undefined;
+    };
+    const notes = after("notes");
+    const title = after("title");
+    if (notes !== unsaved.current.notes || title !== unsaved.current.title) {
+      keep({ notes, title });
+    }
+  };
+  const passBy = useEffectEvent(follow);
   useLayoutEffect(() => {
     passBy({ notes: t.notes, title: t.title });
   }, [t.notes, t.title]);
 
   const send = async (): Promise<boolean> => {
-    const sent = toSave(unsaved.current);
+    const sent = wordsToSave();
     const kept = await save(sent);
     saving.current = null;
     if (!kept) {
+      // A list may have come meanwhile.
+      follow(latestToDo(t));
       return false;
     }
     // The to-do says by now what was sent: that is what each field is written over.
@@ -156,7 +184,7 @@ export const useToDoWords = (
         ? await leaveField()
         : false;
     }
-    if (isSaved(unsaved.current)) {
+    if (isSaved()) {
       settle(unsaved.current);
       return true;
     }
@@ -165,15 +193,15 @@ export const useToDoWords = (
     return await done;
   };
   const leave = async (): Promise<boolean> =>
-    (await leaveField()) && (isSaved(unsaved.current) || (await leave()));
+    (await leaveField()) && (isSaved() || (await leave()));
 
   // Another screen may take its place with the keyboard still in a field, which then says nothing of being left.
   const goAway = useEffectEvent(async (): Promise<void> => {
     if (getState().tasks?.some(({ id }) => id === t.id) !== true) {
-      // The to-do itself went, and there is nowhere left to save them.
-      keepToDoWords(t, {}, {}, panel.current);
+      // Of the ones on their way, the answer says so.
+      loseWords(t, saving.current ? {} : wordsToSave(), panel.current);
     } else if (!(await leave())) {
-      leaveWords(t, toSave(unsaved.current), panel.current);
+      leaveWords(t, wordsToSave(), panel.current);
     }
   });
   useEffect(() => {

@@ -92,7 +92,9 @@ Once the page is back, on any screen, it reads the list and compares field by fi
 
 What it says waits for the page to be in front. **Start** waits for what is on its way to that to-do and starts nothing when any of it is refused. With words marked "Changes not saved", it opens the to-do for the person to say what to do with them first.
 
-A change whose answer was lost, on a page that goes on, stays kept until the next list comes. That list says what became of it, and nothing is sent again.
+A change whose answer was lost, on a page that goes on, stays kept until the next list comes. That list says what became of it, and nothing is sent again. The server may have such a change or not, so words that the person puts back meanwhile, as the to-do had them, are saved like any others. When they discard the ones that were sent, what the to-do shows is saved over them.
+
+A tab with no room left keeps none of it, instead of the first half of what was being written.
 
 Only the account that made the changes gets them back. Signing out clears them, as it does every text kept in a tab ([tab-texts.ts](../src/shared/tab-texts.ts)). They go with the tab when it closes, so a browser asks before closing one with something still to be saved, or with such words. It doesn't ask while the page starts over by itself. The browser of a phone seldom asks, and the desktop app never does.
 

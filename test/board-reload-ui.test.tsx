@@ -503,6 +503,37 @@ const makeBoth = async ({
   expect(asked).toHaveLength(1);
 };
 
+// The save and the next list both went unanswered: the server may have it or not.
+const loseWhatWent = async (arrived: boolean): Promise<void> => {
+  isListLost = true;
+  if (arrived) {
+    await settle(onItsWay.at(-1)!.arriveUnheard);
+  }
+  await settle(onItsWay.at(-1)!.lose);
+};
+
+const leaveBoard = async (): Promise<void> => {
+  await settle(() => {
+    page.store.navigate({ kind: "org" });
+  });
+  await settle();
+};
+
+const backToWater = async (): Promise<void> => {
+  await settle(() => {
+    page.store.navigate({ kind: "board" });
+  });
+  await settle();
+  await openWater();
+};
+const letGo = async (): Promise<void> => {
+  await click(
+    [...panel()!.querySelectorAll(".tb-clash button")].find(
+      (b) => b.textContent === L("ui.conversation.discard")
+    )
+  );
+};
+
 describe("a to-do not saved yet, as the page goes", () => {
   beforeEach(async () => {
     setLang("en");
@@ -720,6 +751,248 @@ describe("a to-do not saved yet, as the page goes", () => {
     }
   );
 
+  describe.each([
+    { arrived: false, when: "never arrived" },
+    { arrived: true, when: "arrived all the same" },
+  ])("when a save with no answer $when", ({ arrived }) => {
+    it.each([
+      { field: titleField, to: "Water it all", was: WAS, what: "title" },
+      {
+        field: notesField,
+        to: "WRONG",
+        was: "Only the front.",
+        what: "details",
+      },
+      // With nothing but a space left in them, the details go empty.
+      { field: notesField, to: " ", was: "Only the front.", what: "notes" },
+    ])(
+      "leaves the $what that was put back over “$to”",
+      async ({ field, to, was }) => {
+        await openWater();
+        isHeld = true;
+        await write(field(), to);
+        await loseWhatWent(arrived);
+        await type(field(), was);
+        asked = [];
+        isListLost = false;
+        await startOver();
+        expect(water()).toMatchObject({ notes: "Only the front.", title: WAS });
+        expect(asked).toHaveLength(arrived ? 1 : 0);
+        expect(toasts()).toStrictEqual([]);
+        expect(tab.has(KEY)).toBeFalsy();
+      }
+    );
+
+    it("leaves it too when saving what was put back had no answer either, and they went to another screen", async () => {
+      await openWater();
+      isHeld = true;
+      await write(notesField(), "WRONG");
+      await loseWhatWent(arrived);
+      await write(notesField(), "Only the front.");
+      expect(asked).toHaveLength(2);
+      await settle(onItsWay[1]!.lose);
+      await leaveBoard();
+      await settle(onItsWay[2]!.lose);
+      isListLost = false;
+      await startOver();
+      expect(water()).toMatchObject({ notes: "Only the front." });
+      expect(toasts()).toStrictEqual([]);
+      expect(tab.has(KEY)).toBeFalsy();
+    });
+
+    it("leaves what was put back once a list had said what became of it", async () => {
+      await openWater();
+      isHeld = true;
+      await write(notesField(), "WRONG");
+      await loseWhatWent(arrived);
+      isListLost = false;
+      await settle(told);
+      await type(notesField(), "Only the front.");
+      await startOver();
+      expect(water()).toMatchObject({ notes: "Only the front." });
+      expect(toasts()).toStrictEqual([]);
+      expect(tab.has(KEY)).toBeFalsy();
+    });
+
+    it("leaves what was put back when a list came while it was on its way", async () => {
+      await openWater();
+      isHeld = true;
+      await write(notesField(), "WRONG");
+      await loseWhatWent(arrived);
+      await write(notesField(), "Only the front.");
+      expect(asked).toHaveLength(2);
+      isListLost = false;
+      await settle(told);
+      expect(notesField().value).toBe("Only the front.");
+      await settle(onItsWay[1]!.lose);
+      expect(notesField().value).toBe("Only the front.");
+      await startOver();
+      expect(water()).toMatchObject({ notes: "Only the front." });
+      expect(toasts()).toStrictEqual([]);
+      expect(tab.has(KEY)).toBeFalsy();
+    });
+
+    it("writes over nothing that another device wrote after they put it back", async () => {
+      await openWater();
+      isHeld = true;
+      await write(notesField(), "WRONG");
+      await loseWhatWent(arrived);
+      isListLost = false;
+      isHeld = false;
+      await settle(told);
+      await write(notesField(), "Only the front.");
+      expect(water()).toMatchObject({ notes: "Only the front." });
+      elsewhere({ notes: "The back yard too." });
+      await settle(told);
+      expect(notesField().value).toBe("The back yard too.");
+      asked = [];
+      await startOver();
+      expect(asked).toStrictEqual([]);
+      expect(water()).toMatchObject({ notes: "The back yard too." });
+    });
+
+    it("leaves the to-do as it was when they let those words go", async () => {
+      await openWater();
+      await type(notesField(), "WRONG");
+      await startOver("board", true);
+      await loseWhatWent(arrived);
+      await openWater();
+      await letGo();
+      expect(notesField().value).toBe("Only the front.");
+      await settle(onItsWay.at(-1)!.arrive);
+      isListLost = false;
+      await startOver();
+      expect(water()).toMatchObject({ notes: "Only the front." });
+      expect(toasts()).toStrictEqual([]);
+      expect(tab.has(KEY)).toBeFalsy();
+    });
+
+    it("sends nothing of what went before the words that they let go", async () => {
+      await openWater();
+      isHeld = true;
+      await write(notesField(), "WRONG");
+      await loseWhatWent(arrived);
+      await write(notesField(), "WORSE");
+      await settle(onItsWay.at(-1)!.lose);
+      await leaveBoard();
+      await settle(onItsWay.at(-1)!.lose);
+      await backToWater();
+      await letGo();
+      await settle(onItsWay.at(-1)!.lose);
+      isListLost = false;
+      await startOver();
+      expect(water()).toMatchObject({ notes: "Only the front." });
+      expect(toasts()).toStrictEqual([]);
+      expect(tab.has(KEY)).toBeFalsy();
+    });
+
+    it("doesn't send it again by itself when the server refused what was put back", async () => {
+      await openWater();
+      isHeld = true;
+      await write(notesField(), "WRONG");
+      await loseWhatWent(arrived);
+      isHeld = false;
+      refusal = "Not now";
+      await write(notesField(), "Only the front.");
+      expect(toasts()).toContain("Not now");
+      await leaveBoard();
+      refusal = undefined;
+      asked = [];
+      isListLost = false;
+      await startOver();
+      expect(asked).toStrictEqual([]);
+      expect(water()).toMatchObject({
+        notes: arrived ? "WRONG" : "Only the front.",
+      });
+    });
+
+    it("saves what was put back once a list comes, with the keyboard still in it", async () => {
+      await openWater();
+      isHeld = true;
+      await write(notesField(), "WRONG");
+      await loseWhatWent(arrived);
+      await type(notesField(), "Only the front.");
+      isListLost = false;
+      isHeld = false;
+      await settle(told);
+      expect(notesField().value).toBe("Only the front.");
+      await focus(undefined);
+      await settle();
+      expect(water()).toMatchObject({ notes: "Only the front." });
+      expect(tab.has(KEY)).toBeFalsy();
+    });
+
+    it("keeps the title there was when the one that went is erased", async () => {
+      await openWater();
+      isHeld = true;
+      await write(titleField(), "Water it all");
+      await loseWhatWent(arrived);
+      await type(titleField(), "");
+      isListLost = false;
+      await startOver();
+      expect(water()).toMatchObject({ title: WAS });
+      expect(toasts()).toStrictEqual([]);
+    });
+  });
+
+  it("gives way to what another device wrote over what was put back", async () => {
+    await openWater();
+    isHeld = true;
+    await write(notesField(), "WRONG");
+    await loseWhatWent(false);
+    await type(notesField(), "Only the front.");
+    elsewhere({ notes: "The back yard too." });
+    isListLost = false;
+    asked = [];
+    await settle(told);
+    expect(notesField().value).toBe("The back yard too.");
+    await focus(undefined);
+    await settle();
+    expect(asked).toStrictEqual([]);
+    expect(tab.has(KEY)).toBeFalsy();
+  });
+
+  it("asks what to do with words only once sending them again didn't work", async () => {
+    await openWater();
+    isHeld = true;
+    await write(notesField(), "Both sides.");
+    await loseWhatWent(false);
+    await leaveBoard();
+    await settle(onItsWay.at(-1)!.lose);
+    isListLost = false;
+    await startOver("board", true);
+    await openWater();
+    expect(panel()!.querySelector(".tb-clash")).toBeNull();
+    isListLost = true;
+    await settle(onItsWay.at(-1)!.lose);
+    expect(panel()!.querySelector("blockquote")?.textContent).toBe(
+      "Both sides."
+    );
+  });
+
+  it("saves too what waited behind the words that the network lost", async () => {
+    await makeBoth(WHO);
+    await loseWhatWent(false);
+    expect(asked).toHaveLength(1);
+    isListLost = false;
+    await startOver();
+    expect(water()).toMatchObject({ agentId: "rowan", notes: "Both sides." });
+  });
+
+  it("leaves to the next page the list that comes as this one goes", async () => {
+    await openWater();
+    isHeld = true;
+    await DUE.make();
+    await loseWhatWent(false);
+    isListLost = false;
+    await settle(() => {
+      window.dispatchEvent(new window.Event("tucano:reloading"));
+    });
+    await settle(told);
+    await startOver();
+    expect(water()).toMatchObject(DUE.to);
+  });
+
   it("keeps nothing of a title put back once the server refused the other", async () => {
     await openWater();
     isHeld = true;
@@ -845,6 +1118,23 @@ describe("a to-do not saved yet, as the page goes", () => {
     expect(tab.has(KEY)).toBeFalsy();
   });
 
+  it("never gives it to an account of the same name in another workspace", async () => {
+    await makeBoth(TITLE);
+    asked = [];
+    Object.assign(window.tucano, {
+      workspaces: {
+        subscribe: () => noop,
+        list: async () =>
+          await Promise.resolve({ selected: "elsewhere", workspaces: [] }),
+      },
+    });
+    await startOver();
+    Reflect.deleteProperty(window.tucano, "workspaces");
+    expect(asked).toStrictEqual([]);
+    expect(toasts()).toStrictEqual([]);
+    expect(tab.has(KEY)).toBeFalsy();
+  });
+
   it("forgets it when the device is signed out, and sends nothing more", async () => {
     await makeBoth(TITLE);
     await settle(() => {
@@ -868,6 +1158,40 @@ describe("a to-do not saved yet, as the page goes", () => {
     expect(asked).toStrictEqual([]);
     expect(toasts()).toStrictEqual([]);
     expect(card()).not.toBeNull();
+  });
+
+  it("saves no half of what was being written when the tab had no room for the rest", async () => {
+    await openWater();
+    await type(titleField(), "Water");
+    expect(tab.has(KEY)).toBeTruthy();
+    isFull = true;
+    await type(titleField(), "Water it all");
+    await startOver();
+    expect(asked).toStrictEqual([]);
+    expect(water()).toMatchObject({ title: WAS });
+  });
+
+  it("says nothing of an open to-do that goes with nothing written in it", async () => {
+    await openWater();
+    tasks = tasks.filter(({ id }) => id !== "water");
+    await settle(told);
+    expect(panel()).toBeNull();
+    expect(toasts()).toStrictEqual([]);
+  });
+
+  it("says nothing of the to-do that they delete with words in it that the server refused", async () => {
+    await openWater();
+    refusal = "Too long";
+    await write(titleField(), "Water it all");
+    refusal = undefined;
+    isHeld = true;
+    await click(inPanel(L("ui.board.delete")));
+    expect(card()).toBeNull();
+    // The try at saving them, as the to-do closed, is answered after it went.
+    await settle(onItsWay.at(-1)!.arrive);
+    await settle(told);
+    expect(toasts()).toStrictEqual(["Too long"]);
+    expect(tab.has(KEY)).toBeFalsy();
   });
 
   it("saves as ever when the tab keeps nothing more", async () => {
@@ -1008,13 +1332,6 @@ describe("what was written in a to-do and couldn't be saved", () => {
   });
 });
 
-const leaveBoard = async (): Promise<void> => {
-  await settle(() => {
-    page.store.navigate({ kind: "org" });
-  });
-  await settle();
-};
-
 describe("a to-do left with the keyboard still in it, for another screen", () => {
   beforeEach(async () => {
     setLang("en");
@@ -1069,11 +1386,11 @@ describe("a to-do left with the keyboard still in it, for another screen", () =>
     });
   });
 
-  it("asks for nothing when the to-do is what went", async () => {
+  it("says that they are lost, and asks for nothing, when the to-do is what went", async () => {
     tasks = tasks.filter(({ id }) => id !== "water");
     await settle(told);
     expect(asked).toStrictEqual([]);
-    expect(toasts()).toStrictEqual([]);
+    expect(toasts()).toStrictEqual([L("ui.board.gone", { title: WAS })]);
     expect(tab.has(KEY)).toBeFalsy();
   });
 });

@@ -10,11 +10,14 @@ import type { ToDoTexts } from "../to-do-saves";
 export const LeftWords = ({
   fixed,
   id,
+  onDrop,
   onKeep,
 }: {
   // Nothing can be changed in the to-do now.
   fixed: boolean;
   id: string;
+  // The fields go on as they are.
+  onDrop: (texts: ToDoTexts) => void;
   // Puts them back in their fields and saves them.
   onKeep: (texts: ToDoTexts) => void;
 }): ReactNode => {
@@ -39,6 +42,7 @@ export const LeftWords = ({
             currentTarget
               .closest<HTMLElement>('[role="dialog"]')
               ?.focus({ preventScroll: true });
+            onDrop(texts);
             dropLeftWords(id);
           }}
           type="button"
