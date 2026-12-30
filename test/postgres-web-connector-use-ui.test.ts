@@ -27,6 +27,7 @@ import { firstNavigation, reloadToPrepare } from "./helpers/first-navigation";
 import { makeAgent } from "./helpers/make-agent";
 import { pageErrors } from "./helpers/page-errors";
 import { pastTheEdge } from "./helpers/past-the-edge";
+import { pickLanguage } from "./helpers/pick-language";
 import {
   cleanProof,
   connection,
@@ -514,11 +515,9 @@ describe.skipIf(!ready)("an agent using a service in the browser", () => {
       ["tr", "Türkçe", "Bağlayıcılar", "Onayla", "People and roles"],
     ] as const) {
       await page.getByRole("button", { name: people }).click();
-      await page
-        .getByRole("radiogroup", { name: "Idioma · Language" })
-        .getByRole("radio", { exact: true, name })
-        .click();
-      await page.getByRole("heading", { exact: true, name: title }).waitFor();
+      await pickLanguage(page, name, async () => {
+        await page.getByRole("heading", { exact: true, name: title }).waitFor();
+      });
       await openDm();
       await pending.getByRole("button", { name: approve }).waitFor();
       await fits(page);
