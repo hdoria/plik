@@ -1037,6 +1037,19 @@ describe("a to-do not saved yet, as the page goes", () => {
     expect(started).toMatchObject([{ agentId: "rowan", notes: "Both sides." }]);
   });
 
+  it("doesn't start until a save with a lost answer is confirmed", async () => {
+    await openWater();
+    isHeld = true;
+    await DUE.make();
+    await loseWhatWent(true);
+    await startWater();
+    expect(started).toStrictEqual([]);
+    isListLost = false;
+    await settle(told);
+    await startWater();
+    expect(started).toMatchObject([DUE.to]);
+  });
+
   it("doesn't start when any of it is refused", async () => {
     await makeBoth(WHO);
     await startOver("board", true);

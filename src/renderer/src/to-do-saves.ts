@@ -517,7 +517,8 @@ export const isToDoSaved = async (t: Task): Promise<boolean> => {
     done && !isLost ? [done] : []
   );
   if (going.length === 0) {
-    return true;
+    // A save without an answer still needs a fresh list before starting.
+    return !asks.some(({ isLost }) => isLost);
   }
   const came = await Promise.allSettled(going);
   return (
