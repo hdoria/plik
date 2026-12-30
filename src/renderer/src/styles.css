@@ -12060,8 +12060,8 @@ button.wk-pill.is-on { box-shadow: 0 0 0 1.5px var(--k); background: color-mix(i
 .wk-finding--calm .wk-finding__kind { color: var(--text-3); }
 .wk-finding__text { font-size: 14px; line-height: 1.55; }
 .wk-finding__actions { display: flex; flex-wrap: wrap; gap: 8px; }
-/* The card cuts what passes it: with large letters, the words of a button that no line holds go on in a second one. */
-.wk-finding .btn--sm { height: auto; min-height: 28px; padding-block: 3px; white-space: normal; }
+/* With large letters, the words of a button that no line of its card holds go on in a second one. A finding's card cuts what passes it. */
+:is(.wk-finding, .wiki-change) .btn--sm { height: auto; min-height: 28px; padding-block: 3px; white-space: normal; }
 .wk-finding .wiki-change { padding: 0; border: 0; box-shadow: none; background: transparent; }
 
 .wk-add { display: grid; gap: 10px; }

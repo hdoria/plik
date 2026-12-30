@@ -93,6 +93,7 @@ vi.mock(import("../src/renderer/src/store"), async (original) => ({
 
 const { createRoot } = await import("react-dom/client");
 const { WikiView } = await import("../src/renderer/src/components/Wiki");
+const { setAgentAccess } = await import("../src/renderer/src/postgres-agents");
 const { setServed } = await import("../src/renderer/src/served");
 const { getState } = await import("../src/renderer/src/store");
 
@@ -168,6 +169,7 @@ const METHODS: Method[] = [
   "wikiApplyWaiting",
   "wikiChanges",
   "wikiDismissFinding",
+  "wikiRedoChange",
   "wikiRefuseChange",
   "wikiReview",
   "wikiRunReview",
@@ -200,6 +202,10 @@ const SOURCES: Pick<WikiSource, "changes" | "kind" | "status">[] = [
 
 type Tab = "pending" | "review" | "sources";
 interface Shown {
+  /** With pages that changed after the proposals. */
+  conflict?: boolean;
+  /** In Leve, which has buttons of its own. */
+  leve?: boolean;
   /** With its letters twice as large, and nothing else. */
   large?: boolean;
   /** How many proposals wait. */
@@ -236,7 +242,12 @@ const draw = async (lang: Lang, shown: Shown): Promise<string> => {
   unread = shown.unread ?? false;
   setLang(lang);
   setServed({ postgres: { methods: METHODS, timeZone: "UTC" } });
-  changes = Array.from({ length: many }, (_, id) => proposal(`w${id}`, word));
+  // Who can ask for a change to be made again, on the newer page.
+  setAgentAccess({ manage: true, service: "available" });
+  changes = Array.from({ length: many }, (_, id) => ({
+    ...proposal(`w${id}`, word),
+    state: (shown.conflict ?? false) ? "conflict" : "pending",
+  }));
   findings = [
     {
       at: 1,
@@ -320,6 +331,8 @@ interface Panel {
   buttons: Box[];
   /** What the head does: "Approve all", or a new review. */
   action: Box | undefined;
+  /** The buttons of its cards, and whether each holds its own words. */
+  choices: { holds: boolean; words: string }[];
   corner: Box;
   errors: string[];
   icon: Box;
@@ -380,6 +393,14 @@ const measured = (panel: Element): Panel => {
     action: action ? box(action) : undefined,
     broken,
     buttons: [...panel.querySelectorAll(".wk-panel__btn")].map(box),
+    choices: [
+      ...pane.querySelectorAll(".wk-finding .btn, .wiki-change .btn"),
+    ].map((button) => ({
+      holds:
+        button.scrollHeight <= button.clientHeight + 1 &&
+        button.scrollWidth <= button.clientWidth + 1,
+      words: button.textContent ?? "",
+    })),
     corner: box(one(".wk-panel__tools")),
     errors: [...pane.querySelectorAll(".field__error")].map(
       (error) => error.textContent ?? ""
@@ -426,9 +447,14 @@ const enlarge = (panel: Element): void => {
 const show = async (width: number, lang: Lang, shown: Shown): Promise<void> => {
   const html = await drawn(lang, shown);
   await view.setViewportSize({ height: 700, width });
-  await view.locator("main").evaluate((main, inside) => {
-    main.innerHTML = inside;
-  }, html);
+  await view.locator("main").evaluate(
+    (main, inside) => {
+      main.innerHTML = inside;
+    },
+    (shown.leve ?? false)
+      ? `<div class="lv"><div class="lv-inside">${html}</div></div>`
+      : html
+  );
   if (shown.large ?? false) {
     await view.locator(".wk-panel").evaluate(enlarge);
   }
@@ -619,16 +645,29 @@ describe.skipIf(!browser)("the panes of the wiki", () => {
     }
   );
 
-  it.each(across([320, 360, 390]))(
-    "at %i, in %s, with letters twice as large, have all of what the care of it found",
-    async (width, lang) => {
-      const { lost } = await panelOf(width, lang, {
+  // A finding to write a page for, and a change to make again: no card has a longer button.
+  const cards = across([320, 360, 390]).flatMap(([width, lang]) =>
+    (["pending", "review"] as const).flatMap((tab) =>
+      [false, true].map((leve) => [width, lang, tab, leve] as const)
+    )
+  );
+
+  it.each(cards)(
+    "at %i, in %s, with letters twice as large, hold the buttons of a card, in %s (in Leve: %s)",
+    async (width, lang, tab, leve) => {
+      const at = await panelOf(width, lang, {
+        conflict: true,
         large: true,
-        tab: "review",
+        leve,
+        many: 1,
+        tab,
       });
-      expect(lost.filter((cut) => cut.includes("wk-finding"))).toStrictEqual(
-        []
+      expect(at.choices).toHaveLength(2);
+      expect(at.choices.filter(({ holds }) => !holds)).toStrictEqual([]);
+      const cut = at.lost.filter((thing) =>
+        /wk-finding|wiki-change/u.test(thing)
       );
+      expect(cut).toStrictEqual([]);
     }
   );
 
