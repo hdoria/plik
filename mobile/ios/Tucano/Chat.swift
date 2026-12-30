@@ -688,6 +688,28 @@ struct MessageRow: View, Equatable {
                     .background(Theme.panel, in: Bubble(mine: false, tail: tail))
                 }
                 let made = store.artifacts(of: message.id)
+                if let card = message.result {
+                    let after = made.first { $0.id == card.image && $0.kind == "image" }
+                    let before = made.first { $0.id == card.imageBefore && $0.kind == "image" }
+                    VStack(alignment: .leading, spacing: 6) {
+                        Group {
+                            if card.status == .stopped { Text("Parou no meio") }
+                            else if card.status == .checked && (card.image == nil || after != nil) { Text("Conferido") }
+                            else { Text("Não conferido") }
+                        }.font(.subheadline.bold())
+                        if let run = card.run {
+                            if card.passed == true { Text("Execução \(run) concluída com sucesso") }
+                            else { Text("A execução \(run) falhou") }
+                        }
+                        if let before { HStack { Text("Antes"); Text(verbatim: before.name) } }
+                        if let after { HStack { if before != nil { Text("Depois") }; Text(verbatim: after.name) } }
+                        if let why = card.unchecked { Text(verbatim: why) }
+                        if let needs = card.needs { Text("Próximo passo").bold(); Text(verbatim: needs) }
+                        if let page = card.page {
+                            Button { openURL(page) } label: { Text(verbatim: page.absoluteString).foregroundStyle(Theme.actionText) }
+                        }
+                    }.font(.subheadline).foregroundStyle(Theme.text).padding(12).background(Theme.panel, in: RoundedRectangle(cornerRadius: 12))
+                }
                 if !made.isEmpty { ArtifactStrip(artifacts: made) }
                 // Its run found nothing new, and no answer will come.
                 if message.noNews { Text("Sem novidade.").font(.footnote).foregroundStyle(Theme.text3).padding(.leading, 4) }

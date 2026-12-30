@@ -23,13 +23,16 @@ export interface Answer<T> {
 }
 
 // Read when the page opens and again each time `rev` changes. The last answer
-// stays while a newer one comes.
+// stays while a newer one comes, and when none does, unless `drops` says that
+// this failure takes it away. `why`: the words the last failure came with.
 export const useAnswer = <T,>(
   read: () => Promise<T>,
-  rev: unknown
-): Answer<T> => {
+  rev: unknown,
+  drops?: (failure: unknown) => boolean
+): Answer<T> & { why: string } => {
   const [value, setValue] = useState<T>();
   const [lost, setLost] = useState(0);
+  const [why, setWhy] = useState("");
   const [tries, setTries] = useState(0);
   useEffect(() => {
     let live = true;
@@ -40,9 +43,13 @@ export const useAnswer = <T,>(
           setValue(found);
           setLost(0);
         }
-      } catch {
+      } catch (error) {
         if (live) {
           setLost((n) => n + 1);
+          setWhy(error instanceof Error ? error.message : "");
+          if (drops?.(error) === true) {
+            setValue(undefined);
+          }
         }
       }
     };
@@ -51,12 +58,13 @@ export const useAnswer = <T,>(
       live = false;
     };
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- each one says the answer is old
-  }, [read, rev, tries]);
+  }, [drops, read, rev, tries]);
   return {
     lost,
     onRetry: () => {
       setTries((n) => n + 1);
     },
+    why,
     ...(value === undefined ? {} : { value }),
   };
 };

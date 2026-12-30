@@ -879,8 +879,22 @@ function RoleMeta({ role, owner }: { role: string; owner?: string }): ReactNode 
 // How the work the person hasn't seen yet ended there: the agent's last reply in a conversation with something
 // unread. One that failed has its own words in the conversation, and here only the count.
 export function endedUnseen(s: State, conversationId: string): 'done' | 'stopped' | undefined {
-  const last = messagesIn(s, conversationId).reduce<Message | undefined>((best, m) => (m.author.kind === 'agent' && m.run && (!best || saidAt(m) >= saidAt(best)) ? m : best), undefined)
-  return last?.run?.status !== 'done' || messagesIn(s, conversationId).some((m) => stillWaits(m.run)) ? undefined : last.run.result?.state === 'stopped' ? 'stopped' : 'done'
+  const messages = messagesIn(s, conversationId)
+  const postgres = onPostgres()
+  const last = messages.reduce<Message | undefined>((best, m) => (m.author.kind === 'agent' && (postgres || m.run) && (!best || saidAt(m) >= saidAt(best)) ? m : best), undefined)
+  if (!last || messages.some((m) => stillWaits(m.run))) {
+    return undefined
+  }
+  if (postgres) {
+    if (!last.result) {
+      return undefined
+    }
+    return last.result.status === 'stopped' ? 'stopped' : 'done'
+  }
+  if (last.run?.status !== 'done') {
+    return undefined
+  }
+  return last.run.result?.state === 'stopped' ? 'stopped' : 'done'
 }
 
 // An agent's row: it opens its DM (made the first time), and is lit there and on the agent's page.

@@ -19,7 +19,7 @@ import type { ConnectionApp, ConnectionAuth, ConnectionLevel, ConnectionTool, Co
 import type { DestinationRules } from './destinations'
 import type { ComputersView } from './computers'
 import type { DeskStep, DeskView } from './desks'
-import type { PushLevel } from './push'
+import type { PushLevel, PushNote } from './push'
 import type { Answer } from './questions'
 import type { SharedInviteState } from './shared-invite'
 import type { ConfirmedEmail, MyEmail, PendingEmail } from './sign-in-email'
@@ -713,7 +713,10 @@ export interface Api {
   // PostgreSQL: what this device is told of while the app is closed (docs/postgres-push.md), and the key its browser
   // subscribes with; and to change it, with what the browser gave, or 'off'.
   webPush: () => { level: PushLevel; publicKey: string }
-  setWebPush: (p: { level: PushLevel; lang?: string; endpoint?: string; p256dh?: string; auth?: string }) => void
+  // `desktop`: from the desktop app, which has no push service and is told down this page's own line instead.
+  setWebPush: (p: { level: PushLevel; lang?: string; endpoint?: string; p256dh?: string; auth?: string; desktop?: boolean }) => void
+  // PostgreSQL: this page, in the desktop app, took that notice (the `notice` event).
+  noticeTaken: (p: { id: string }) => void
   // PostgreSQL: whether nobody is told when I am writing.
   setMyTyping: (p: { hidden: boolean }) => void
   // PostgreSQL: the version whose news I closed, so no device of mine shows them again. It never goes back.
@@ -843,6 +846,8 @@ export type CoreEvent =
   | { type: 'team_board'; id: string }
   // PostgreSQL: the company's provider was connected or not, or this person's account there changed.
   | { type: 'company_sign_in' }
+  // PostgreSQL: something to tell this device of, in the desktop app (docs/postgres-push.md). Its page says it took it (noticeTaken).
+  | { type: 'notice'; id: string; note: PushNote }
   | { type: 'inbox'; inbox?: Inbox } // what waits on this person changed (each gets their own)
   | { type: 'delegations'; delegations?: Delegation[] } // work handed down the tree changed (each gets what they may see)
   | { type: 'whatsapp' } // a number's state changed (admins read it again: whatsappState)
@@ -850,7 +855,7 @@ export type CoreEvent =
   | { type: 'invites'; summaryFloor?: number } // an invite was made, taken back, renewed or used: admins read listInvites() again
 
 // Every kind of event, so a test can go through them all (people.ts's eventFor decides each one's audience).
-export const CORE_EVENT_TYPES = ['voice', 'node', 'tasks', 'message', 'typing', 'message_changed', 'message_reactions', 'call', 'call_ended', 'thread_summary', 'delta', 'thinking', 'agent', 'agent_removed', 'agent_replies', 'agent_draft', 'agent_access', 'ai', 'connections', 'agent_computers', 'agent_desks', 'person_picture', 'workspace_picture', 'agents_paused', 'conversation', 'store_catalog', 'settings', 'connector', 'connector_removed', 'approval', 'memory', 'memory_removed', 'computer', 'browser', 'browser_frame', 'browser_sessions', 'artifact', 'mini_app', 'mini_app_data', 'routine', 'routines_changed', 'skills_changed', 'channel_summary_changed', 'routine_removed', 'conversation_removed', 'messages_removed', 'skill', 'skill_removed', 'wiki', 'docs', 'people', 'inbox', 'delegations', 'leaves', 'invites', 'my_email', 'ready_team', 'team_board', 'whatsapp', 'company_sign_in'] as const satisfies readonly CoreEvent['type'][]
+export const CORE_EVENT_TYPES = ['voice', 'node', 'tasks', 'message', 'typing', 'message_changed', 'message_reactions', 'call', 'call_ended', 'thread_summary', 'delta', 'thinking', 'agent', 'agent_removed', 'agent_replies', 'agent_draft', 'agent_access', 'ai', 'connections', 'agent_computers', 'agent_desks', 'person_picture', 'workspace_picture', 'agents_paused', 'conversation', 'store_catalog', 'settings', 'connector', 'connector_removed', 'approval', 'memory', 'memory_removed', 'computer', 'browser', 'browser_frame', 'browser_sessions', 'artifact', 'mini_app', 'mini_app_data', 'routine', 'routines_changed', 'skills_changed', 'channel_summary_changed', 'routine_removed', 'conversation_removed', 'messages_removed', 'skill', 'skill_removed', 'wiki', 'docs', 'people', 'inbox', 'delegations', 'leaves', 'invites', 'my_email', 'ready_team', 'team_board', 'whatsapp', 'company_sign_in', 'notice'] as const satisfies readonly CoreEvent['type'][]
 // …and none left out: a new kind of event fails to compile here until it's listed.
 type _AllListed = Exclude<CoreEvent['type'], (typeof CORE_EVENT_TYPES)[number]> extends never ? true : never
 export const _allEventsListed: _AllListed = true
