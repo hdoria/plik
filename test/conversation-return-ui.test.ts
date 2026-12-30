@@ -539,10 +539,8 @@ const dressOther = async (page: Page): Promise<void> => {
   });
   await page.waitForTimeout(300);
 };
-// The messages before and the next one come, and what the page does with them is over.
-const allCome = async (page: Page): Promise<void> => {
-  await answer(page);
-  await found(page, "long-100");
+// The next message comes, which this list may be too far from to draw, and what the page does with it is over.
+const comesLater = async (page: Page): Promise<void> => {
   await arrive(page, 260);
   await found(page, "long-260");
   await page.waitForTimeout(500);
@@ -2736,25 +2734,43 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
     describe("on a place to go back to, or a message", () => {
       const back = { offset: -10, row: "long-235" };
 
-      it.each([
-        ["web", true],
-        ["web", false],
-        ["web&leve&team", true],
-        ["web&leve&pair", false],
-      ])(
-        "goes back to where they stopped once its styles come (%s, with the messages before: %s)",
-        async (mode, together) => {
+      it.each(["web", "web&leve&team", "web&leve&pair"])(
+        "goes back to where they stopped once its styles come (%s)",
+        async (mode) => {
           await visit(mode, async (page) => {
             await readUpTo(page, "long-235");
             await openBare(page);
-            await olderComing(page);
             await dressOther(page);
-            await dress(page, together);
+            await dress(page, false);
             await expect
               .poll(async () => await where(page))
               .toMatchObject(back);
-            await allCome(page);
+            await comesLater(page);
             await expect(where(page)).resolves.toMatchObject(back);
+          });
+        },
+        180_000
+      );
+
+      it.each([
+        ["in the same moment", true],
+        ["later", false],
+      ])(
+        "goes back near the top of what is here too, with the messages before coming %s",
+        async (_, together) => {
+          await visit("web", async (page) => {
+            const near = { offset: -10, row: "long-170" };
+            await readUpTo(page, "long-170");
+            await openBare(page);
+            await olderComing(page);
+            await dress(page, together);
+            await expect
+              .poll(async () => await where(page))
+              .toMatchObject(near);
+            await answer(page);
+            await found(page, "long-100");
+            await comesLater(page);
+            await expect(where(page)).resolves.toMatchObject(near);
           });
         },
         180_000
@@ -2799,18 +2815,19 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
         "comes to the message of a search or a link once its styles come, and flashes it then (%s)",
         async (mode) => {
           await visit(mode, async (page) => {
-            await openBare(page, "long-200");
+            await openBare(page, "long-170");
             await olderComing(page);
             // For longer than it flashes.
             await page.waitForTimeout(2000);
             await dress(page, true);
-            await comesTo(page, "long-200");
+            await comesTo(page, "long-170");
+            await found(page, "long-100");
             await page.waitForTimeout(300);
-            const down = await downTo(page, "long-200");
+            const down = await downTo(page, "long-170");
             expect(down).toBeGreaterThan(100);
-            await allCome(page);
-            await inView(page, "long-200");
-            await expect(downTo(page, "long-200")).resolves.toBeCloseTo(
+            await comesLater(page);
+            await inView(page, "long-170");
+            await expect(downTo(page, "long-170")).resolves.toBeCloseTo(
               down,
               -1
             );
@@ -2852,7 +2869,6 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
           await visit("web", async (page) => {
             await readUpTo(page, "long-235");
             await openBare(page, message);
-            await olderComing(page);
             await pageTo(page, "long-250");
             await goUp(page, true);
             await pageStopped(page);
@@ -2867,7 +2883,7 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
                 .toBeLessThan(3);
             };
             await stays();
-            await allCome(page);
+            await comesLater(page);
             await stays();
           });
         },
@@ -2914,8 +2930,7 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
           await pageTo(page, "long-258");
           await PAGE_HANDS.wheel(page, false);
           await pageStopped(page);
-          await dress(page, true);
-          await found(page, "long-100");
+          await dress(page, false);
           await comesNext(page);
           await expect(where(page)).resolves.toMatchObject({ end: 0 });
         });
@@ -2925,7 +2940,6 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
         await visit("web", async (page) => {
           await readUpTo(page, "long-235");
           await openBare(page);
-          await olderComing(page);
           await scrollAsItComesBack(page);
           await dress(page, false);
           await page.waitForTimeout(500);
@@ -2974,8 +2988,7 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
           });
           await arrive(page, 260);
           await found(page, "long-260");
-          await dress(page, true);
-          await found(page, "long-100");
+          await dress(page, false);
           await page.waitForTimeout(500);
           await expect(where(page)).resolves.toMatchObject({ end: 0 });
         });
