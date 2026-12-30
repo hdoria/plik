@@ -196,6 +196,10 @@ const keeps = async (one: ReturnType<Page["locator"]>): Promise<boolean> => {
   await page.waitForTimeout(150);
   return await one.evaluate((el) => el === document.activeElement);
 };
+const staysNowhere = async (): Promise<boolean> => {
+  await page.waitForTimeout(150);
+  return await hasFocus("body");
+};
 const SHORTCUTS = "Keyboard shortcuts";
 const NEW_CHANNEL = "New channel";
 const QUESTION = "Delete #sales?";
@@ -1536,7 +1540,22 @@ describe.skipIf(!browser).each(COMPUTERS)("on $which", ({ key, platform }) => {
       const EXPAND = `${BESIDE} [aria-label="Expand"]`;
       const ARCHIVE = `${PANEL} [aria-label="Archive thread"]`;
       const PEOPLE = ".in-room";
+      const LEAVE_PEOPLE = `${PEOPLE} [aria-label="Close"]`;
+      const ANSWER = '[data-use="work_answer"]';
       const FILE: Panel = { id: "gone", kind: "artifact" };
+      const PANELS: { panel: Panel; what: string }[] = [
+        { panel: FILE, what: "a file" },
+        {
+          panel: { agentId: "cedar", kind: "service", name: "site" },
+          what: "a service",
+        },
+        {
+          panel: { agentId: "cedar", kind: "browser" },
+          what: "an agent's browser",
+        },
+        { panel: { id: "gone", kind: "picture" }, what: "a picture" },
+        { panel: { job: "gone", kind: "work" }, what: "a piece of work" },
+      ];
       const show = async (panel: Panel): Promise<void> => {
         await page.evaluate((one) => {
           window.heldEsc!.beside(one);
@@ -1544,9 +1563,7 @@ describe.skipIf(!browser).each(COMPUTERS)("on $which", ({ key, platform }) => {
         await page.locator(CLOSE).waitFor();
       };
       const closed = async (): Promise<void> => {
-        await page
-          .locator(`:is(${BESIDE}, ${PEOPLE})`)
-          .waitFor({ state: "detached" });
+        await page.locator(BESIDE).waitFor({ state: "detached" });
       };
       // What the conversation's own field has once someone goes on typing.
       const written = async (): Promise<string> => {
@@ -1628,19 +1645,7 @@ describe.skipIf(!browser).each(COMPUTERS)("on $which", ({ key, platform }) => {
         await expect(written()).resolves.toBe("Hi");
       });
 
-      it.each<{ panel: Panel; what: string }>([
-        { panel: FILE, what: "a file" },
-        {
-          panel: { agentId: "cedar", kind: "service", name: "site" },
-          what: "a service",
-        },
-        {
-          panel: { agentId: "cedar", kind: "browser" },
-          what: "an agent's browser",
-        },
-        { panel: { id: "gone", kind: "picture" }, what: "a picture" },
-        { panel: { job: "gone", kind: "work" }, what: "a piece of work" },
-      ])("goes there from $what", async ({ panel }) => {
+      it.each(PANELS)("goes there from $what", async ({ panel }) => {
         await open("c/sales", MESSAGE);
         await show(panel);
         await goTo(CLOSE);
@@ -1650,9 +1655,9 @@ describe.skipIf(!browser).each(COMPUTERS)("on $which", ({ key, platform }) => {
 
       it("goes there from who is in the channel", async () => {
         await open("c/sales", MESSAGE);
-        await page.locator(".topbar__who").click();
-        await goTo(`${PEOPLE} button`);
+        await goTo(LEAVE_PEOPLE);
         await page.keyboard.press("Enter");
+        await page.locator(PEOPLE).waitFor({ state: "detached" });
         await expect(written()).resolves.toBe("Hi");
       });
 
@@ -1660,7 +1665,7 @@ describe.skipIf(!browser).each(COMPUTERS)("on $which", ({ key, platform }) => {
         await open("c/sales", MESSAGE, "?question");
         await resizeTo(700);
         await show({ job: "question", kind: "work" });
-        await goTo('[data-use="work_answer"]');
+        await goTo(ANSWER);
         await page.keyboard.press("Enter");
         await expect(written()).resolves.toBe("Hi");
       });
@@ -1723,11 +1728,47 @@ describe.skipIf(!browser).each(COMPUTERS)("on $which", ({ key, platform }) => {
           await goTo(from);
           await click(CLOSE);
           await closed();
-          await page.waitForTimeout(150);
-          await expect(hasFocus("body")).resolves.toBeTruthy();
+          await expect(staysNowhere()).resolves.toBeTruthy();
           await openThread();
           // oxlint-enable eslint/no-await-in-loop
         }
+      });
+
+      it("isn't brought there by the mouse from the others, nor as it archives the thread", async () => {
+        await open("c/sales", MESSAGE, "?archive&question");
+        for (const { panel } of PANELS) {
+          // oxlint-disable eslint/no-await-in-loop -- one after the other
+          await show(panel);
+          await goTo(CLOSE);
+          await click(CLOSE);
+          await closed();
+          await expect(staysNowhere()).resolves.toBeTruthy();
+          // oxlint-enable eslint/no-await-in-loop
+        }
+        await goTo(LEAVE_PEOPLE);
+        await click(LEAVE_PEOPLE);
+        await page.locator(PEOPLE).waitFor({ state: "detached" });
+        await expect(staysNowhere()).resolves.toBeTruthy();
+        await openThread();
+        await click(ARCHIVE);
+        await closed();
+        await expect(staysNowhere()).resolves.toBeTruthy();
+        await resizeTo(700);
+        await show({ job: "question", kind: "work" });
+        await goTo(ANSWER);
+        await click(ANSWER);
+        await closed();
+        await expect(staysNowhere()).resolves.toBeTruthy();
+      });
+
+      it("stays nowhere, with the Esc after a click on what takes no focus", async () => {
+        await open(THREAD, PANEL);
+        await goTo(FIELD);
+        await click(`${PANEL} .side-panel__title`);
+        await expect(hasFocus("body")).resolves.toBeTruthy();
+        await page.keyboard.press("Escape");
+        await closed();
+        await expect(staysNowhere()).resolves.toBeTruthy();
       });
 
       it("stays where it is outside, with the Esc that closes the thread", async () => {
