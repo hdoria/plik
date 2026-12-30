@@ -468,6 +468,14 @@ const heard = async (event: CoreEvent): Promise<void> => {
 const under = async (call: Call): Promise<void> => {
   await heard({ call, conversationId: call.conversationId, type: "call" });
 };
+// `persisted`: the browser had the whole page in its memory.
+const pageShows = async (persisted: boolean): Promise<void> => {
+  await settle(() => {
+    window.dispatchEvent(
+      Object.assign(new window.Event("pageshow"), { persisted })
+    );
+  });
+};
 const methods = (): Method[] =>
   asked.map(([method]) => method).filter((m) => METHODS.includes(m));
 const enter = async (conversation: Conversation): Promise<void> => {
@@ -673,6 +681,28 @@ describe("the screens of a call", () => {
     expect(said(doing("listening"))).toBe("LiaListening");
     // It isn't being alone: the agent is there.
     expect(words()).not.toContain("Only you are here");
+  });
+
+  it("says that a call nobody talks in is about to end, and why it did", async () => {
+    await talk();
+    const call = callIn(LIAS, [joined("me")], "me");
+    expect(words()).not.toContain("Nobody has spoken");
+    await under({ ...call, endsAt: 5 });
+    expect(words()).toContain("Nobody has spoken for 9 minutes.");
+    await under(call);
+    expect(words()).not.toContain("Nobody has spoken");
+    await settle(() => {
+      emit({
+        callId: call.id,
+        conversationId: LIAS.id,
+        type: "call_ended",
+        why: "quiet",
+      });
+    });
+    expect(named("Hang up")).toBeUndefined();
+    expect(store.getState().toasts.map(({ text }) => text)).toContain(
+      "The call ended because nobody spoke for 10 minutes."
+    );
   });
 
   it("says that the agent never came, or is gone", async () => {
@@ -1932,6 +1962,36 @@ describe("the screens of a call", () => {
     } finally {
       Reflect.deleteProperty(window, "tucanoDesktop");
     }
+  });
+
+  it("is over once the browser brings the page back from its memory, and only then", async () => {
+    await enter(SALES);
+    await settle(() => {
+      root.render(<App />);
+    });
+    await pageShows(false);
+    expect(media).not.toContain("leave");
+    expect(kept.get("tucano.inCall")).toContain("call-sales");
+    await pageShows(true);
+    expect(media.at(-1)).toBe("leave");
+    expect(kept.get("tucano.inCall")).toBeUndefined();
+    expect(asked).toContainEqual([
+      "leaveCall",
+      { callId: "call-sales", entry: "entry-1" },
+    ]);
+  });
+
+  it("stays out of the call it was coming back to, when the browser brings the page back from its memory", async () => {
+    const held = latch();
+    checking = held.opened;
+    await reloaded();
+    await settle(() => {
+      root.render(<App />);
+    });
+    await pageShows(true);
+    await settle(held.open);
+    expect(methods()).toStrictEqual([]);
+    expect(media).toStrictEqual([]);
   });
 
   it("leaves the media that opens only after they left", async () => {

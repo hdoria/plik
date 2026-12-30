@@ -886,7 +886,7 @@ export function InboxScreen() {
   const nav = useNav()
   const T = useTheme()
   const [answering, setAnswering] = useState<Question | null>(null)
-  const among = [...store.asked, ...store.proposals(), ...store.waitingDocuments].map((x) => x.id).join()
+  const among = [...store.asked.map((q) => q.id), ...store.proposals().map((r) => r.standsAs(store.paused)), ...store.waitingDocuments.map((d) => d.id)].join()
   return (
     <Screen title={t('Precisa de você')} onBack={() => nav.back()}>
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 20, gap: 14 }}>

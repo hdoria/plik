@@ -2,6 +2,10 @@
 // hears of them.
 
 export const CALLS = {
+  // A call with an agent is over once nobody has said a thing in it for this
+  // long, and the page says so this long before.
+  quietMs: 600_000,
+  quietWarnMs: 60_000,
   // How long someone is called for, in a conversation between two people.
   ringMs: 45_000,
 } as const;
@@ -13,6 +17,8 @@ export type CallPerson =
 
 export interface Call {
   conversationId: string;
+  // When it ends if nobody says a thing. Only told once that is near.
+  endsAt?: number;
   id: string;
   people: CallPerson[];
   startedAt: number;
@@ -25,8 +31,9 @@ export interface EnteredCall extends Call {
   entry: string;
 }
 
-// `missed`: nobody answered, or whoever called gave up before.
-export type CallEnd = "declined" | "missed" | "over";
+// `missed`: nobody answered, or whoever called gave up before. `quiet`: nobody
+// had said a thing to the agent, nor it to them, for a long time.
+export type CallEnd = "declined" | "missed" | "over" | "quiet";
 
 // Between two people it lasts while both are in it, or one is being called. In
 // a channel, while anyone is in it.

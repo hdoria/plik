@@ -803,7 +803,7 @@ struct ApprovalsScreen: View {
     @Environment(Store.self) private var store
     var body: some View {
         let proposals = store.proposals() + store.endedProposals
-        let among = proposals.map(\.id).joined(separator: ",")
+        let among = proposals.map { $0.standsAs(paused: store.paused) }.joined(separator: ",")
         List {
             ForEach(proposals) { r in
                 Section { ProposalView(reply: r, among: among).padding(.vertical, 6).listRowBackground(Theme.panel) }

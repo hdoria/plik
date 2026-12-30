@@ -15,6 +15,9 @@
 // and at the start, always from the database: whoever may not is out of the
 // call at that commit, and then of its room. If the room can't confirm that
 // they left, the call ends for everyone.
+//
+// A call with an agent that nobody talks in ends by itself: a page left open and
+// forgotten would keep it, and what hears for the agent, going for hours.
 import { randomUUID } from "node:crypto";
 
 import type { Pool, PoolClient } from "pg";
@@ -31,7 +34,16 @@ import { L } from "../../shared/lang";
 import type { Conversation } from "../../shared/types";
 import { shareAdministration } from "./administration";
 import { mayCall, mayStay } from "./call-access";
-import { callIn, markEnding, seat, seatsIn, toCall } from "./call-store";
+import {
+  agentCalls,
+  callIn,
+  endsSoon,
+  markEnding,
+  quietEnd,
+  seat,
+  seatsIn,
+  toCall,
+} from "./call-store";
 import type { Caller, Entered, StoredCall } from "./call-store";
 import { systemLine } from "./channel-keeper";
 import { conversationEvents, place, reach, readers } from "./chat";
@@ -157,6 +169,9 @@ export class PostgresCalls {
   // Since when each entry in a call has had no line to it. Being let in again
   // takes it out, in the conversation's turn.
   private readonly away = new Map<string, number>();
+  // When each call nobody talks in would end, as its pages were last told, and
+  // whether that was soon.
+  private readonly told = new Map<string, { end: number; soon: boolean }>();
   private timer: NodeJS.Timeout | undefined;
 
   constructor(
@@ -364,6 +379,9 @@ export class PostgresCalls {
     });
     await this.review();
     await this.dropAway();
+    await this.attempt(async () => {
+      await this.endQuiet();
+    });
     this.tidying ??= this.tidy().finally(() => {
       this.tidying = undefined;
     });
@@ -499,6 +517,62 @@ export class PostgresCalls {
         );
       })
     );
+  }
+
+  // Ends the calls nobody talks in, and tells their pages shortly before, or
+  // that someone spoke after all.
+  private async endQuiet(): Promise<void> {
+    const calls = await agentCalls(this.pool);
+    // After reading them: a page may have opened until then.
+    const now = this.now();
+    const ids = new Set(calls.map((call) => call.id));
+    for (const id of this.told.keys()) {
+      if (!ids.has(id)) {
+        this.told.delete(id);
+      }
+    }
+    await Promise.all(
+      calls.map(async (call) => {
+        await this.attempt(async () => {
+          await this.lookAtQuiet(call, now);
+        });
+      })
+    );
+  }
+
+  private async lookAtQuiet(call: StoredCall, now: number): Promise<void> {
+    const { id } = call;
+    // The earliest it could end, for one not looked at before.
+    const first = { end: call.startedAt + CALLS.quietMs, soon: false };
+    const before = this.told.get(id) ?? first;
+    const seen = { end: quietEnd(call), soon: endsSoon(call, now) };
+    if (
+      seen.end > now &&
+      seen.end === before.end &&
+      seen.soon === before.soon
+    ) {
+      return;
+    }
+    // A page that opened since the last look may have been told of the end from
+    // then, which nobody here knows. While the agent worked there was none.
+    const known = before.end === Infinity ? first.end : before.end;
+    if (seen.soon || now >= known - CALLS.quietWarnMs) {
+      await this.tellOrEnd(id, now);
+    }
+    // Only once told: what fails is told at the next look.
+    this.told.set(id, seen);
+  }
+
+  private async tellOrEnd(id: string, now: number): Promise<void> {
+    await this.change(id, "", async (c, here) => {
+      // Someone may have spoken by its turn.
+      if (quietEnd(here.call) > now) {
+        const { events } = await changed(c, here);
+        return events;
+      }
+      await c.query("DELETE FROM call_people WHERE call_id = $1", [id]);
+      return await this.without(c, here, () => ({ missed: [], why: "quiet" }));
+    });
   }
 
   private async closeEnding(): Promise<void> {

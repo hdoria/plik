@@ -121,6 +121,18 @@ extension Ending {
     }
 }
 
+private extension Held {
+    /// As the page says it (locales/pt.json, ui.toolApprovals.cantApproveNow and cantApprovePaused).
+    var words: String {
+        switch self {
+        case .changed: String(localized: "Por enquanto não dá para aprovar. Mudou algo de que isto depende, como o seu acesso ou o do agente. Se continuar assim, peça de novo ao agente.")
+        case .paused: String(localized: "Os agentes estão pausados. Dá para aprovar quando eles voltarem, se ainda houver prazo.")
+        }
+    }
+}
+
+@MainActor private var heldSaid = Echo()
+
 /// "2026-12-31" in words: a day of the calendar, the same wherever this phone is.
 private func dayWords(_ date: String) -> String {
     let part = date.split(separator: "-").compactMap { Int($0) }
@@ -182,7 +194,8 @@ private struct FieldRow: View {
 private struct Opened: Identifiable { let id: Data }
 
 /// All it would do, and the decision. A long one shows its beginning here and opens whole: only there can it be approved,
-/// while it says what it said when it was opened.
+/// while it says what it said when it was opened. While it can't be approved there is no yes, nor other words to give it:
+/// it can be refused, and it says why.
 struct ProposalView: View {
     let reply: AgentReply
     /// The words this view shows whole, in the sheet that was opened to read them.
@@ -195,6 +208,8 @@ struct ProposalView: View {
     var staysToTell: () -> Bool = { false }
     var onDecided: () -> Void = {}
     @Environment(Store.self) private var store
+    @Environment(\.tabShown) private var tabShown
+    @State private var inSight = false // not under another screen of the tab
     @State private var opened: Opened?
     @State private var editing = false
     @State private var refused: String?
@@ -208,6 +223,9 @@ struct ProposalView: View {
             let words = shown.card?.words
             let sight = shown.sight(opened: wholeOf)
             let cut = sight.lines != nil
+            let held = reply.held(paused: store.paused)
+            // Its buttons come, go and change place with `held`: a tap meant for one of them is not for another.
+            let around = "\(among) \(held?.rawValue ?? "")"
             VStack(alignment: .leading, spacing: 10) {
                 title(shown)
                 if let card = shown.card {
@@ -223,9 +241,9 @@ struct ProposalView: View {
                 }
                 if let refused { Text(refused).font(.subheadline).foregroundStyle(Theme.danger).fixedSize(horizontal: false, vertical: true) }
                 if p.decidable {
-                    actions(p, shown, own?.texts ?? [:], approve: sight.approve) { opened = words.map(Opened.init) }.disabled(store.isDeciding(reply)).opacity(store.isDeciding(reply) ? 0.6 : 1)
+                    actions(p, shown, own?.texts ?? [:], held: held, approve: sight.approve) { opened = words.map(Opened.init) }.disabled(store.isDeciding(reply)).opacity(store.isDeciding(reply) ? 0.6 : 1)
                 } else if cut {
-                    Button("Ver tudo") { opened = words.map(Opened.init) }.buttonStyle(.quiet).accessibilityLabel(named(String(localized: "Ver tudo"), shown))
+                    whole(shown) { opened = words.map(Opened.init) }
                 }
             }
             .sheet(item: $opened) { whole in
@@ -236,10 +254,10 @@ struct ProposalView: View {
                 }
                 .tint(Theme.tint)
             }
-            .sheet(isPresented: $editing) { WordsEditor(proposal: p, started: own?.texts ?? [:]) }
+            .sheet(isPresented: $editing) { WordsEditor(proposal: p, started: own?.texts ?? [:], held: held) }
             // It says something else now: closed, to be opened and read again.
             .onChange(of: words) { opened = nil }
-            .stands($standing, among: among)
+            .stands($standing, among: around)
             .onChange(of: p.decidable) { _, can in if !can { editing = false } }
         }
     }
@@ -271,18 +289,36 @@ struct ProposalView: View {
         return Text(verbatim: "\(title). \(heading(what, name)): \(card.brief)")
     }
 
-    private func say(_ words: String) { UIAccessibility.post(notification: .announcement, argument: words) }
+    /// `after`: after what is being said, and not in place of it.
+    private func say(_ words: String, after: Bool = false) {
+        UIAccessibility.post(notification: .announcement, argument: NSAttributedString(string: words, attributes: [.accessibilitySpeechQueueAnnouncement: after]))
+    }
 
-    @ViewBuilder private func actions(_ p: ToolProposal, _ shown: ToolProposal, _ texts: [String: String], approve: Bool, open: @escaping () -> Void) -> some View {
+    private func whole(_ p: ToolProposal, open: @escaping () -> Void) -> some View {
+        Button("Ver tudo", action: open).buttonStyle(.quiet).accessibilityLabel(named(String(localized: "Ver tudo"), p))
+    }
+
+    /// It came in place of a button. On a card that comes with it, it is read as the rest of the card.
+    private func sayHeld(_ held: Held?) {
+        guard let held, tabShown, inSight, heldSaid.first(held, at: ProcessInfo.processInfo.systemUptime) else { return }
+        say(held.words, after: true) // the same pause may be said over the field (Paused.swift)
+    }
+
+    @ViewBuilder private func actions(_ p: ToolProposal, _ shown: ToolProposal, _ texts: [String: String], held: Held?, approve: Bool, open: @escaping () -> Void) -> some View {
+        if let held { Text(held.words).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true) }
         HStack(spacing: 8) {
             Button("Recusar") { decide(false, texts) }.accessibilityLabel(named(String(localized: "Recusar"), shown)).buttonStyle(SoftButtonStyle(text: Theme.danger))
-            if approve {
+            if held == nil, approve {
                 Button("Aprovar") { decide(true, texts) }.accessibilityLabel(named(String(localized: "Aprovar"), shown)).buttonStyle(SoftButtonStyle(color: Theme.action, text: .white))
-            } else {
+            } else if held == nil {
                 Button("Ver e aprovar", action: open).accessibilityLabel(named(String(localized: "Ver e aprovar"), shown)).buttonStyle(SoftButtonStyle(color: Theme.action, text: .white))
             }
         }
-        if !p.editableTexts.isEmpty { Button("Editar o texto") { editing = true }.accessibilityLabel(named(String(localized: "Editar o texto"), shown)).buttonStyle(.quiet) }
+        .onAppear { inSight = true }
+        .onDisappear { inSight = false }
+        .onChange(of: held) { sayHeld(held) }
+        if held != nil, !approve { whole(shown, open: open) }
+        if held == nil, !p.editableTexts.isEmpty { Button("Editar o texto") { editing = true }.accessibilityLabel(named(String(localized: "Editar o texto"), shown)).buttonStyle(.quiet) }
         if !texts.isEmpty { Button("Desfazer minhas mudanças") { if standing.takes(store, place: place?.wrappedValue) { store.ownWords[p.id] = nil } }.accessibilityLabel(named(String(localized: "Desfazer minhas mudanças"), shown)).buttonStyle(.quiet) }
     }
 
@@ -313,6 +349,8 @@ struct ProposalView: View {
 private struct WordsEditor: View {
     let proposal: ToolProposal
     let started: [String: String]
+    /// It can't be approved any more, and what was being written stays, for when it can.
+    let held: Held?
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
     @State private var wrong: String?
@@ -337,6 +375,7 @@ private struct WordsEditor: View {
                         }
                     }
                 }
+                if let held { Section { Text(held.words).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text) } }
             }
             .scrollContentBackground(.hidden).background(Theme.bg)
             .sheetTitle(String(localized: "Editar o texto"))
