@@ -1452,7 +1452,11 @@ final class Store: PreferenceKeeper {
     }
 
     /// What an agent showed with a message.
-    func artifacts(of messageId: String) -> [Artifact] { artifacts.filter { $0.messageId == messageId } }
+    func artifacts(of messageId: String) -> [Artifact] {
+        // PostgreSQL delivers the files on the message, including on a history page.
+        if let attached = messageById(messageId)?.attachments, !attached.isEmpty { return attached }
+        return artifacts.filter { $0.messageId == messageId }
+    }
 
     /// A file of the server's, signed in; pictures are kept while the app runs.
     @ObservationIgnored private var files = KeptFiles()

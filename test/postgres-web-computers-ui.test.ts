@@ -103,7 +103,7 @@ async function shootConsent(page: Page): Promise<void> {
   await page.setViewportSize({ height: 860, width: 1280 });
 }
 
-async function checkPhone(): Promise<void> {
+async function checkPhone(chart: Buffer): Promise<void> {
   const { rows } = await server.admin.query<{ id: string }>(
     "SELECT id FROM people WHERE role = 'owner'"
   );
@@ -132,6 +132,15 @@ async function checkPhone(): Promise<void> {
       link: "https://example.org/vendas",
       needs: "Confira os totais antes de enviar.",
     });
+    const files = phone.artifactsOf(answer?.id ?? "");
+    const picture = files.find((f) => f.id === result?.image);
+    expect(picture).toMatchObject({
+      kind: "image",
+      name: "Vendas por cidade.png",
+    });
+    expect(files.map((f) => f.name)).toContain("Vendas por cidade.csv");
+    const bytes = await phone.fetch(picture?.path ?? "");
+    expect(Buffer.from(bytes).equals(chart)).toBeTruthy();
   } finally {
     phone.stop();
   }
@@ -305,7 +314,7 @@ describe.skipIf(!ready)("the agents' computer, in the browser", () => {
       );
       await expect(result.getByRole("img").count()).resolves.toBe(1);
       await shoot(page, "made", sheet);
-      await checkPhone();
+      await checkPhone(chart);
       // A file beside a picture isn't as tall as it, and one with a long name is
       // whole on a phone.
       const { height = 0 } = (await sheet.boundingBox()) ?? {};

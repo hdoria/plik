@@ -565,6 +565,7 @@ export type MessageInit = Init<Message, 'id', 'date' | 'isAnswer' | 'written'>
 
 export class Message {
   readonly result: ReturnType<typeof readResult>
+  readonly attachments: Artifact[]
   readonly id: string
   readonly threadArchivedAt: number | null
   /** On a thread's first message: what the thread covered. */
@@ -600,7 +601,9 @@ export class Message {
     this.failed = f.failed ?? false
     this.asked = f.asked ?? false
     this.noNews = f.noNews ?? false
-    this.result = this.deleted || this.author.kind !== 'agent' ? null : f.result ?? null
+    const answer = !this.deleted && this.author.kind === 'agent'
+    this.result = answer ? f.result ?? null : null
+    this.attachments = answer ? (f.attachments ?? []).filter(a => a.messageId === this.id && a.conversationId === this.conversationId) : []
   }
 
   /** One taken back comes without words: every place that shows a message says so, in the app's language now. */
@@ -644,6 +647,7 @@ export class Message {
       asked: c.bool('asked', false),
       noNews: c.bool('noNews', false),
       result: readResult(at(c.o, 'result')),
+      attachments: c.value('attachments', [], Artifact.list),
     })
   }
 

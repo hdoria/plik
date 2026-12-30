@@ -33,6 +33,15 @@ struct RepliesTests {
         #expect(gap.result?.page == nil)
     }
 
+    @Test("A delivery uses only pictures attached to its own answer")
+    func pictures() throws {
+        let files = #""attachments":[{"id":"i","messageId":"m9","conversationId":"c","kind":"image","name":"Sales.png"},{"id":"x","messageId":"m8","conversationId":"c","name":"Other.png"},{"id":"y","messageId":"m9","conversationId":"else","name":"Other.png"}]"#
+        let answer = try message("Sales", #""result":{"status":"checked","image":"i"},"# + files)
+        #expect(answer.attachments.map { $0.path } == ["artifact/i/Sales.png"])
+        let deleted = try message("", #""deletedAt":10,"# + files)
+        #expect(deleted.attachments.isEmpty)
+    }
+
     @Test("a request keeps every participant and loses its whole panel with access")
     func following() throws {
         let data = #""work":{"showAt":60001,"stages":[{"at":2001,"kinds":["wiki","skills"]}]}"#

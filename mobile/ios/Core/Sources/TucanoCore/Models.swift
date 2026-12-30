@@ -218,9 +218,10 @@ public struct Message: Decodable, Identifiable, Hashable, Sendable {
     public var failed: Bool // a note left in place of an answer: the reply failed
     public var asked: Bool // a question the agent asked, whose answer the inbox takes
     public let result: ReplyResult?
+    public let attachments: [Artifact]
     public var noNews: Bool // a routine's request whose run found nothing new and ended without a message
 
-    enum K: String, CodingKey { case id, conversationId, author, text, at, threadId, threadArchivedAt, threadSummary, deletedAt, failed, asked, noNews, result }
+    enum K: String, CodingKey { case id, conversationId, author, text, at, threadId, threadArchivedAt, threadSummary, deletedAt, failed, asked, noNews, result, attachments }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
         id = try c.decode(String.self, forKey: .id)
@@ -239,7 +240,10 @@ public struct Message: Decodable, Identifiable, Hashable, Sendable {
         asked = c.value(.asked, false)
         noNews = c.value(.noNews, false)
         let card: ReplyResult? = c.maybe(.result)
-        result = !deleted && author.agentId != nil && card?.valid == true ? card : nil
+        let answer = !deleted && author.agentId != nil
+        result = answer && card?.valid == true ? card : nil
+        let files: [Artifact] = c.value(.attachments, [])
+        attachments = answer ? files.filter { [id, conversationId] in $0.messageId == id && $0.conversationId == conversationId } : []
     }
 
     /// One taken back comes without words: every place that shows a message says so, in the app's language now.

@@ -36,3 +36,15 @@ it("only an agent's delivered answer carries a result and opens a web page", () 
     expect(Message.decode({ ...agent, result: { ...result, link } }).result?.link).toBeUndefined();
   }
 });
+
+it("keeps only the files of this answer while it can still be read", () => {
+  const file = { id: "i", name: "Sales.png", kind: "image", messageId: "a", conversationId: "c" };
+  const json = {
+    id: "a", author: { kind: "agent", id: "lia" }, conversationId: "c",
+    result: { status: "checked", image: file.id },
+    attachments: [file, { ...file, id: "x", messageId: "other" }, { ...file, id: "y", conversationId: "other" }],
+  };
+  const answer = Message.decode(json);
+  expect(answer.attachments.map((a) => a.path)).toEqual(["artifact/i/Sales.png"]);
+  expect(answer.copy({ deleted: true }).attachments).toEqual([]);
+});
