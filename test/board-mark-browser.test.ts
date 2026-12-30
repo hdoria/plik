@@ -82,22 +82,26 @@ const AROUND = 5;
 // Past the round corner.
 const ALONG = 24;
 const INSIDE = 6;
-const edgeOf = async (page: Page, card: string): Promise<Edge> => {
+// `whole`: read from a picture of the whole page. One of a part of it leaves out the blur of what is over it.
+const edgeOf = async (
+  page: Page,
+  card: string,
+  whole = false
+): Promise<Edge> => {
   const box = await page.locator(`[data-card="${card}"]`).boundingBox();
   if (!box) {
     throw new Error(`${card} is not on the page`);
   }
   const size = AROUND + ALONG + 2;
-  const picture = await page.screenshot({
-    clip: {
-      height: size,
-      width: size,
-      x: Math.floor(box.x) - AROUND,
-      y: Math.floor(box.y) - AROUND,
-    },
-  });
+  const corner = {
+    x: Math.floor(box.x) - AROUND,
+    y: Math.floor(box.y) - AROUND,
+  };
+  const picture = await page.screenshot(
+    whole ? {} : { clip: { height: size, width: size, ...corner } }
+  );
   return await page.evaluate(
-    async ({ across, along, png }) => {
+    async ({ across, along, from, png }) => {
       const answer = await fetch(`data:image/png;base64,${png}`);
       const bitmap = await createImageBitmap(await answer.blob());
       const brush = new OffscreenCanvas(bitmap.width, bitmap.height).getContext(
@@ -107,7 +111,7 @@ const edgeOf = async (page: Page, card: string): Promise<Edge> => {
       brush?.drawImage(bitmap, 0, 0);
       const dot = (x: number, y: number): Color => {
         const [red = 0, green = 0, blue = 0] =
-          brush?.getImageData(x, y, 1, 1).data ?? [];
+          brush?.getImageData(from.x + x, from.y + y, 1, 1).data ?? [];
         return [red, green, blue];
       };
       const way = Array.from({ length: across }, (_, n) => n);
@@ -119,6 +123,7 @@ const edgeOf = async (page: Page, card: string): Promise<Edge> => {
     {
       across: (AROUND + INSIDE) * 2,
       along: (AROUND + ALONG) * 2,
+      from: whole ? { x: corner.x * 2, y: corner.y * 2 } : { x: 0, y: 0 },
       png: picture.toString("base64"),
     }
   );
@@ -132,16 +137,23 @@ const wear = async (
   }, look);
   await untilStill(page);
 };
-const inEveryLook = async (page: Page, card: string): Promise<Edge[]> => {
+const inLooks = async (
+  page: Page,
+  card: string,
+  looks: typeof LOOKS,
+  whole = false
+): Promise<Edge[]> => {
   const edges: Edge[] = [];
-  for (const look of LOOKS) {
+  for (const look of looks) {
     // oxlint-disable-next-line no-await-in-loop -- one look at a time
     await wear(page, look);
     // oxlint-disable-next-line no-await-in-loop -- one look at a time
-    edges.push(await edgeOf(page, card));
+    edges.push(await edgeOf(page, card, whole));
   }
   return edges;
 };
+const inEveryLook = async (page: Page, card: string): Promise<Edge[]> =>
+  await inLooks(page, card, LOOKS);
 
 const light = (part: number): number => {
   const v = part / 255;
@@ -257,6 +269,19 @@ const room = async (page: Page, card: string): Promise<number> =>
     );
     return Math.min(mine!.top - all!.top, all!.bottom - mine!.bottom);
   });
+// Scrolls the column until only half of the card is in sight at this end of it.
+const halfAway = async (
+  page: Page,
+  card: string,
+  end: "bottom" | "top"
+): Promise<void> => {
+  await page.locator(`[data-card="${card}"]`).evaluate((el, at) => {
+    const column = el.closest(".bd-col")!;
+    const { height, top } = el.getBoundingClientRect();
+    column.scrollTop += top + height / 2 - column.getBoundingClientRect()[at];
+  }, end);
+  await expect(room(page, card)).resolves.toBeLessThan(-10);
+};
 
 describe.skipIf(!browser)("the card the person is on", () => {
   beforeAll(async () => {
@@ -443,7 +468,18 @@ describe.skipIf(!browser)("the card the person is on", () => {
       }
     );
 
-    it("has one with the keyboard on it too, and leaves it to the keyboard once the window closes", async () => {
+    it("has one as clear through what its window puts over the board, light and dark", async () => {
+      await visitTeam(async (page) => {
+        const looks = LOOKS.slice(0, 2);
+        await openWith.mouse(page, FIRST);
+        const first = await inLooks(page, FIRST, looks, true);
+        await openNext(page, TOP);
+        const notFirst = await inLooks(page, FIRST, looks, true);
+        expect(wrong(1, first, notFirst)).toStrictEqual([]);
+      });
+    });
+
+    it("has one with the keyboard on it too, and keeps it with the keyboard once the window closes, also by the mouse", async () => {
       await visitTeam(async (page) => {
         const before = await inEveryLook(page, TOP);
         await openWith.mouse(page, FIRST);
@@ -457,24 +493,37 @@ describe.skipIf(!browser)("the card the person is on", () => {
         await isMarked(page);
         await expect(keyboard(page, TOP)).resolves.toBe("on it");
         const closed = await inEveryLook(page, TOP);
+        await openWith.mouse(page, TOP);
+        await page.locator(".bd-side-top button").click();
+        await page.locator(".bd-side").waitFor({ state: "detached" });
+        await takeMouseAway(page);
+        await expect(keyboard(page, TOP)).resolves.toBe("on it");
+        const byMouse = await inEveryLook(page, TOP);
         await goTo(page, NEXT, "Shift+Tab");
         const left = await inEveryLook(page, TOP);
         expect({
           both: wrong(1, both, beside),
+          byMouse: wrong(1, byMouse, before),
           closed: wrong(1, closed, before),
           left: wrong(0, left, before),
-        }).toStrictEqual({ both: [], closed: [], left: [] });
+        }).toStrictEqual({ both: [], byMouse: [], closed: [], left: [] });
       });
     });
 
     it("has all of it in a column that scrolls, at its foot and at its top", async () => {
       await visitTeam(async (page) => {
-        for (const [card, key] of [
-          ["todo-14", "Tab"],
-          ["todo-2", "Shift+Tab"],
+        for (const [beside, card, key] of [
+          ["todo-13", "todo-14", "Tab"],
+          ["todo-3", "todo-2", "Shift+Tab"],
         ] as const) {
           // oxlint-disable-next-line no-await-in-loop -- one card after the other
-          await goTo(page, card, key);
+          await goTo(page, beside, key);
+          // oxlint-disable-next-line no-await-in-loop -- one card after the other
+          await halfAway(page, card, key === "Tab" ? "bottom" : "top");
+          // oxlint-disable-next-line no-await-in-loop -- one card after the other
+          await page.keyboard.press(key);
+          // oxlint-disable-next-line no-await-in-loop -- one card after the other
+          await expect(keyboard(page, card)).resolves.toBe("on it");
           // oxlint-disable-next-line no-await-in-loop -- one card after the other
           await page.keyboard.press("Enter");
           // oxlint-disable-next-line no-await-in-loop -- one card after the other
@@ -492,9 +541,24 @@ describe.skipIf(!browser)("the card the person is on", () => {
       }, 24);
     });
 
-    it("has none as it is carried, nor has the place it goes to, and a press beside the open window carries nothing", async () => {
+    it("has none as it is carried, nor has the place it goes to, also when the press closes its window", async () => {
       await visitTeam(async (page) => {
         await untilStill(page);
+        // The picture that goes with the pointer is taken once this is over.
+        await page.evaluate(() => {
+          addEventListener("dragstart", ({ target }) => {
+            document.documentElement.dataset.taken =
+              target instanceof Element
+                ? getComputedStyle(target).outlineStyle
+                : "";
+          });
+        });
+        const lines = async (what: string): Promise<string[]> =>
+          await page
+            .locator(what)
+            .evaluateAll((all) =>
+              all.map((el) => getComputedStyle(el).outlineStyle)
+            );
         const carry = async (): Promise<void> => {
           const [from, to] = await Promise.all(
             [FIRST, NEXT].map(
@@ -502,32 +566,32 @@ describe.skipIf(!browser)("the card the person is on", () => {
                 (await page.locator(`[data-card="${card}"]`).boundingBox())!
             )
           );
+          await page.evaluate(() => {
+            delete document.documentElement.dataset.taken;
+          });
           await page.mouse.move(from!.x + 40, from!.y + 20);
           await page.mouse.down();
           // Before the next one, which is where it is already.
           await page.mouse.move(to!.x + 60, to!.y + 6, { steps: 6 });
+          await page.locator(`[data-card="${NEXT}"].tb-before`).waitFor();
+          await expect(
+            lines(`[data-card="${FIRST}"].ghost, .tb-before`)
+          ).resolves.toStrictEqual(["none", "none"]);
+          await expect(
+            page.evaluate(() => document.documentElement.dataset.taken)
+          ).resolves.toBe("none");
+          await isMarked(page);
+          await page.mouse.up();
+          await page.locator(".ghost").waitFor({ state: "detached" });
         };
-        const lines = async (what: string): Promise<string[]> =>
-          await page
-            .locator(what)
-            .evaluateAll((all) =>
-              all.map((el) => getComputedStyle(el).outlineStyle)
-            );
         await carry();
-        await page.locator(`[data-card="${NEXT}"].tb-before`).waitFor();
-        await expect(
-          lines(`[data-card="${FIRST}"].ghost`)
-        ).resolves.toStrictEqual(["none"]);
-        await expect(lines(".tb-before")).resolves.toStrictEqual(["none"]);
-        await isMarked(page);
-        await page.mouse.up();
-        await page.locator(".ghost").waitFor({ state: "detached" });
+        // Let go, it has the keyboard.
+        await expect(lines(`[data-card="${FIRST}"]`)).resolves.toStrictEqual([
+          "solid",
+        ]);
         await openWith.mouse(page, FIRST);
         await carry();
         await page.locator(".bd-side").waitFor({ state: "detached" });
-        await expect(lines(".ghost, .tb-before")).resolves.toStrictEqual([]);
-        await isMarked(page);
-        await page.mouse.up();
       });
     });
   });
