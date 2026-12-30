@@ -33,8 +33,9 @@ const BRIDGE = String(
     "RELOAD_SHIM",
     "version",
     "BOOT_SLOW_MS",
+    "changeSpaceUrl",
     `return \`${SOURCE.slice(FROM, SOURCE.indexOf("\n`\n", FROM))}\``
-  )("", ACCESS_SHIM, RELOAD_SHIM, "0.0.0", 8000)
+  )("", ACCESS_SHIM, RELOAD_SHIM, "0.0.0", 8000, "")
 );
 
 // What brings the page back when the network loses the bridge or the app, as the
