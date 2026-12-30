@@ -1127,6 +1127,23 @@ describe("a routine being written as the page starts over", () => {
       routineChanges("seeds", { prompt: "Someone else's" });
     });
     expect(form()).toBeNull();
+    // Another agent, and back to the one it had.
+    await openRoutine();
+    await click("Books", form()!);
+    await click("Desk", form()!);
+    await reload();
+    expect(form()).toBeNull();
+  });
+
+  it("is a new one when the one its save made was deleted", async () => {
+    await writeRoutine();
+    lost = "done";
+    await createRoutine();
+    await reload(() => {
+      routines = [SEEDS];
+    });
+    expect(formText()).toContain(L("ui.routines.createRoutine"));
+    expect(fields().slice(0, 2)).toStrictEqual(NEW_ROUTINE);
   });
 
   it("doesn't come back when it was saved and the answer was lost, also if it ran since", async () => {

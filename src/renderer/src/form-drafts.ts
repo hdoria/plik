@@ -207,8 +207,19 @@ function settledSkill(draft: SkillDraft, made: Made): SkillDraft | null {
     : left;
 }
 
+// The words of a routine, to run in the conversation that saving it would pick.
+const routineNow = ({ input, sent, was }: RoutineDraft): string => {
+  const { conversations, you } = getState();
+  const typed = wordsOfRoutine(input);
+  if (input.conversationId !== "" || (sent.size === 0 && typed === was)) {
+    return typed;
+  }
+  const dm = dmWithAgent(conversations, input.agentId, you);
+  return wordsOfRoutine({ ...input, conversationId: dm?.id ?? "" });
+};
+
 function settledRoutine(draft: RoutineDraft, made: Made): RoutineDraft | null {
-  const { conversations, routines, you } = getState();
+  const { routines, you } = getState();
   const { input } = draft;
   const source = input.id ?? input.copiedFrom;
   // The same as for an open window (RoutinesPage).
@@ -232,14 +243,8 @@ function settledRoutine(draft: RoutineDraft, made: Made): RoutineDraft | null {
   ) {
     watchRoutine(there.id, true);
   }
-  const conversationId =
-    input.conversationId === ""
-      ? (dmWithAgent(conversations, input.agentId, you)?.id ?? "")
-      : input.conversationId;
-  const now = wordsOfRoutine(
-    draft.sent.size === 0 ? input : { ...input, conversationId }
-  );
-  const left = leftOf(draft, now, there && wordsOfRoutine(there), made);
+  const has = there && wordsOfRoutine(there);
+  const left = leftOf(draft, routineNow(draft), has, made);
   if (left === null || there === undefined) {
     return left;
   }
@@ -448,7 +453,8 @@ const untilListed = async (
 ): Promise<void> => {
   const last = [...made.values()].at(-1);
   const isListed = (): boolean =>
-    last === undefined || getState()[`${form}s`].some(({ id }) => id === last);
+    last === undefined ||
+    getState()[`${form}s`].some(({ id }: { id: string }) => id === last);
   if (isListed()) {
     return;
   }
