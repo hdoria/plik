@@ -7,13 +7,14 @@ import type { ReactNode } from "react";
 
 import type { AgentReplyView, ReplyStep } from "../../../shared/agents";
 import { L } from "../../../shared/lang";
+import type { Message } from "../../../shared/types";
 import { useAgentAccess, useAgentReplies, writing } from "../postgres-agents";
 import { isRepeat } from "../repeat-click";
 import { call } from "../rpc";
 import { serves } from "../served";
-import { openThread, toast, useStore } from "../store";
+import { attachedTo, openThread, toast, useStore } from "../store";
 import { useVisibleClock } from "../visible-clock";
-import { message } from "./Invite";
+import { message as errorMessage } from "./Invite";
 import { AgentAvatar, duration, Icon } from "./ui";
 
 // What it reads, runs or writes: beside the agent's name, and in a sentence with it, for a screen reader.
@@ -29,14 +30,14 @@ const STEPS: Record<Exclude<ReplyStep["kind"], "service">, [string, string]> = {
   wiki: ["ui.replyRows.wiki", "ui.postgresAgents.stepWiki"],
 };
 
-function doing(reply: AgentReplyView): [string, string] {
+function doing(reply: AgentReplyView, place: "row" | "card"): [string, string] {
   const { picked, status, step } = reply;
   // Whose answer it is isn't known yet.
   if (picked === "choosing") {
     return ["ui.replyRows.choosing", "ui.channelAnswers.choosing"];
   }
-  // It may have nothing to add: nobody asked it.
-  if (picked !== undefined) {
+  // The short row says why it may have nothing to add. The card shows its progress.
+  if (place === "row" && picked !== undefined) {
     return ["ui.replyRows.considering", "ui.channelAnswers.considering"];
   }
   if (status === "pending") {
@@ -66,7 +67,7 @@ function StopReply({ id }: { id: string }): ReactNode {
     try {
       await call("cancelAgentReply", { id });
     } catch (error) {
-      toast(message(error));
+      toast(errorMessage(error));
     }
     setAsking(false);
   };
@@ -106,7 +107,7 @@ function ReplyRow({
   const waited = useVisibleClock(true) - reply.createdAt;
   const name = agent?.name ?? L("ui.postgresAgents.theAgent");
   const service = reply.step?.kind === "service" ? reply.step.name : "";
-  const [short, sentence] = doing(reply);
+  const [short, sentence] = doing(reply, "row");
   return (
     <article aria-busy={writing(reply)} className="msg msg--agent">
       <div className="msg__gutter">
@@ -156,15 +157,198 @@ function ReplyRow({
   );
 }
 
+const going = (r: AgentReplyView): boolean =>
+  r.status === "pending" || r.status === "running";
+
+function current(reply: AgentReplyView): string {
+  if (reply.status === "done") {
+    return L("ui.workDrawer.done");
+  }
+  if (reply.status === "cancelled") {
+    return L("ui.workDrawer.stopped");
+  }
+  if (!going(reply)) {
+    return reply.reason === "interrupted"
+      ? L("ui.executions.interrupted")
+      : L("ui.work.didNotFinish");
+  }
+  return L(doing(reply, "card")[0], {
+    service: reply.step?.kind === "service" ? reply.step.name : "",
+  });
+}
+
+function stageName(kind: ReplyStep["kind"]): string {
+  if (kind === "service") {
+    return L("ui.replyRows.service", {
+      service: L("ui.routineSources.services"),
+    });
+  }
+  return Object.hasOwn(STEPS, kind)
+    ? L(STEPS[kind][0])
+    : L("ui.conversation.thinking");
+}
+
+type FileCard = (props: { id: string }) => ReactNode;
+
+function WorkDetails({
+  File,
+  reply,
+  now,
+}: {
+  File: FileCard | undefined;
+  reply: AgentReplyView;
+  now: number;
+}): ReactNode {
+  const files = useStore((s) =>
+    reply.answerId === undefined ? [] : attachedTo(s, reply.answerId)
+  );
+  const name = useStore(
+    (s) => s.agents.find((a) => a.id === reply.agentId)?.name
+  );
+  const stages = [
+    { at: reply.createdAt, kinds: [] },
+    ...(reply.work?.stages ?? []),
+  ];
+  const end = reply.finishedAt ?? now;
+  return (
+    <section>
+      <strong>{name ?? L("ui.postgresAgents.theAgent")}</strong>
+      <ol>
+        {stages.map(({ at, kinds }, i) => (
+          <li key={`${at}-${kinds.join("-")}`}>
+            <span>
+              {kinds.map(stageName).join(" · ") ||
+                L("ui.conversation.thinking")}
+            </span>
+            <span className="steps__elapsed">
+              {duration(Math.max(0, (stages[i + 1]?.at ?? end) - at))}
+            </span>
+          </li>
+        ))}
+      </ol>
+      {File && files.length > 0 && (
+        <div className="artifacts">
+          {files.map((a) => (
+            <File key={a.id} id={a.id} />
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function WorkCard({
+  File,
+  crew,
+  now,
+  elsewhere,
+  words,
+}: {
+  File: FileCard | undefined;
+  crew: AgentReplyView[];
+  now: number;
+  elsewhere?: string | undefined;
+  words?: (text: string) => ReactNode;
+}): ReactNode {
+  const [expanded, setExpanded] = useState(false);
+  const agents = useStore((s) => s.agents);
+  const start = Math.min(...crew.map((r) => r.createdAt));
+  const end = Math.max(...crew.map((r) => r.finishedAt ?? now));
+  return (
+    <article className="reply-work">
+      <button
+        type="button"
+        aria-expanded={expanded}
+        onClick={() => {
+          setExpanded(!expanded);
+        }}
+      >
+        <Icon name={expanded ? "caret" : "chevron"} size={14} />
+        <strong>{L("ui.work.work")}</strong>
+        <span className="steps__elapsed">
+          {duration(Math.max(0, end - start))}
+        </span>
+      </button>
+      {crew.map((r) => {
+        const agent = agents.find((a) => a.id === r.agentId);
+        return (
+          <div key={r.id}>
+            <div className="reply-work__person">
+              {agent && <AgentAvatar agent={agent} busy={going(r)} size={24} />}
+              <span>
+                <strong>
+                  {agent?.name ?? L("ui.postgresAgents.theAgent")}
+                </strong>{" "}
+                · {current(r)}
+              </span>
+              {going(r) && serves("cancelAgentReply") && (
+                <StopReply id={r.id} />
+              )}
+            </div>
+            {going(r) &&
+              elsewhere === undefined &&
+              r.draft !== undefined &&
+              words && <div className="md md--read">{words(r.draft)}</div>}
+          </div>
+        );
+      })}
+      {elsewhere !== undefined && (
+        <button
+          type="button"
+          className="btn btn--xs btn--ghost"
+          onClick={() => {
+            openThread(elsewhere);
+          }}
+        >
+          {L("ui.conversation.viewThread")}
+        </button>
+      )}
+      {expanded && (
+        <div className="reply-work__panel">
+          {crew.map((r) => (
+            <WorkDetails File={File} key={r.id} reply={r} now={now} />
+          ))}
+        </div>
+      )}
+    </article>
+  );
+}
+
+// As soon as every participant ends, the same request has its history under
+// its message. The card owns no copy of replies or attachments.
+export function FinishedWork({
+  File,
+  message,
+}: {
+  File: FileCard;
+  message: Pick<Message, "id" | "conversationId" | "deletedAt">;
+}): ReactNode {
+  const replies = useAgentReplies(message.conversationId);
+  const crew = replies.filter(
+    (r) => r.requestId === message.id && r.work !== undefined
+  );
+  if (
+    message.deletedAt !== undefined ||
+    !crew.length ||
+    crew.some(going) ||
+    crew.some((r) => r.finishedAt === undefined)
+  ) {
+    return null;
+  }
+  return <WorkCard File={File} crew={crew} now={0} />;
+}
+
 const asWritten = (text: string): ReactNode => text;
 
 export function ReplyRows({
+  File,
   conversationId,
   rootId,
   threadOpen,
   threads = false,
   words = asWritten,
 }: {
+  File?: FileCard;
   conversationId: string;
   // Of the thread this list is of; none, the conversation's own.
   rootId?: string | undefined;
@@ -178,6 +362,7 @@ export function ReplyRows({
   const access = useAgentAccess();
   const replies = useAgentReplies(conversationId);
   const paused = useStore((s) => s.settings.paused === true);
+  const now = useVisibleClock(replies.some(going));
   if (access === null) {
     return null;
   }
@@ -191,17 +376,32 @@ export function ReplyRows({
     access.service === "available" && !paused
       ? replies.filter(here).toReversed()
       : [];
-  // Always there, even empty: the last messages would come in again each time it came or went.
-  return (
-    <div className="reply-rows">
-      {open.map((r) => (
-        <ReplyRow
-          elsewhere={threads && rootId === undefined ? r.threadId : undefined}
-          key={r.id}
-          reply={r}
-          words={words}
-        />
-      ))}
-    </div>
-  );
+  const cards = new Set<string>();
+  const rows = open.map((r) => {
+    const elsewhere = threads && rootId === undefined ? r.threadId : undefined;
+    if (!r.work || now < r.work.showAt) {
+      return (
+        <ReplyRow elsewhere={elsewhere} key={r.id} reply={r} words={words} />
+      );
+    }
+    if (cards.has(r.requestId)) {
+      return null;
+    }
+    cards.add(r.requestId);
+    const crew = replies.filter(
+      (other) => other.work !== undefined && other.requestId === r.requestId
+    );
+    return (
+      <WorkCard
+        File={File}
+        crew={crew}
+        elsewhere={elsewhere}
+        key={r.requestId}
+        now={now}
+        words={words}
+      />
+    );
+  });
+  // Always there, even empty, to keep the last messages mounted.
+  return <div className="reply-rows">{rows}</div>;
 }

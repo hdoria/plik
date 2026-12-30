@@ -61,7 +61,7 @@ vi.mock("../AgentTest", () => named("AgentInTestOver"));
 vi.mock("../Artifacts", () => named("ArtifactStrip"));
 vi.mock("../Channels", () => named("ChannelSettings"));
 vi.mock("../Proposals", () => named("ChatProposal"));
-vi.mock("../Replies", () => named("GoingReplies", "NoNews", "ReplyAttempts"));
+vi.mock("../Replies", () => named("FinishedWork", "GoingReplies", "NoNews", "ReplyAttempts"));
 vi.mock("../TalkComposer", () => named("Composer"));
 vi.mock("../TalkText", () => named("TalkText"));
 

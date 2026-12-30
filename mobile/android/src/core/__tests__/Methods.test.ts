@@ -1142,7 +1142,10 @@ it.each([
 
 // Whether a tap on Stop was meant for the reply is the Core's (StandingTests.swift). Android's is run (Replies.test.ts).
 it.each([
-  ['its Stop says which ones are on screen', /let going = store\.goingReplies\(conversationId, thread: thread\)\n {8}ForEach\(going\) \{ reply in\n[^]*ReplyPill\(title: "Parar"[^\n]*\{ stop\(reply, of: going\) \}\n/],
+  ['its short row receives the replies visible in the conversation or thread', /let going = store\.goingReplies\(conversationId, thread: thread\)\n[^]*?ForEach\(going\) \{ reply in\n[^]*?line\(reply, going: going, inChannel: inChannel\)/],
+  ['its short row passes those replies when asked to stop', /private func line\(_ reply: AgentReply, going: \[AgentReply\], inChannel: Bool\) -> some View \{\n[^]*?ReplyPill\(title: "Parar"[^\n]*\{ stop\(reply, of: going\) \}/],
+  ['its work card passes the same visible replies when asked to stop', /WorkCard\(crew: store\.replyWork\(conversationId, requestId: reply\.requestId\),\s+now: now, inChannel: inChannel, stopping: stopping,\s+stop: \{ stop\(\$0, of: going\) \}\)/],
+  ['its work card stops the chosen reply only when allowed', /if reply\.going, let stop, store\.serves\("cancelAgentReply"\) \{\s+ReplyPill\(title: "Parar"[^\n]*\{ stop\(reply\) \}/],
   ['a tap meant for another stops nothing, and is said', /func stop\(_ reply: AgentReply, of going: \[AgentReply\]\) \{\n {8}guard stops\.takes\(reply\.id, among: going\.map\(\\\.id\), at: ProcessInfo\.processInfo\.systemUptime\) else \{ return store\.tellIgnoredTap\(\) \}\n/],
   ['and nowhere else is one stopped', /^(?:(?!store\.stop\()[^])*stopping\.insert\(reply\.id\)\n {8}Task \{\n {12}await store\.stop\(reply\)\n(?:(?!store\.stop\()[^])*$/],
 ])('a reply on its way, on the iPhone: %s', (_, code) => {
