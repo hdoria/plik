@@ -18,6 +18,7 @@ import {
   type SkillReport,
   reportAdmin
 } from '../store'
+import { openedSkill, useFormDraft } from '../form-drafts'
 import { ownClick } from '../repeat-click'
 import { onPostgres, serves } from '../served'
 import { message } from './Invite'
@@ -34,8 +35,6 @@ import { Proposal } from './skills/SkillProposal'
 import { SkillForm } from './skills/SkillForm'
 
 type Place = { kind: 'list' } | { kind: 'skill'; id: string } | { kind: 'review' }
-// A live update must not move the revision underneath an open editor.
-type Draft = { input: SkillInput; expectedAt?: number }
 
 // Skills are the admins': a member reads them (what the agents follow), changes nothing.
 export function SkillsPage({ id }: { id?: string }): ReactNode {
@@ -51,7 +50,7 @@ function Skills({ admin, at }: { admin: boolean; at: string | undefined }): Reac
     skills: s.skills, selected: s.selectedSkills, phase: s.skillArchive?.phase
   }))
   const [place, setPlace] = useState<Place>(at === undefined ? { kind: 'list' } : { kind: 'skill', id: at })
-  const [draft, setDraft] = useState<Draft | null>(null)
+  const [draft, setDraft] = useFormDraft('skill', admin)
   const [adding, setAdding] = useState(false)
   const [showArchived, setShowArchived] = useState(false)
   const [stats, setStats] = useState<SkillReport[]>([])
@@ -83,10 +82,13 @@ function Skills({ admin, at }: { admin: boolean; at: string | undefined }): Reac
   }))
 
   const open = place.kind === 'skill' ? active.find((k) => k.id === place.id) : undefined
-  const edit = (k: Skill): void => setDraft({
-    input: { id: k.id, name: k.name, description: k.description, body: k.body, agents: k.agents, ...(!pg && k.source ? { source: k.source } : {}) },
-    expectedAt: pg ? k.updatedAt : undefined
-  })
+  const write = (input: SkillInput, expectedAt?: number): void => {
+    setDraft(openedSkill(input, expectedAt))
+  }
+  const edit = (k: Skill): void => write(
+    { id: k.id, name: k.name, description: k.description, body: k.body, agents: k.agents, ...(!pg && k.source ? { source: k.source } : {}) },
+    pg ? k.updatedAt : undefined
+  )
   const toList = (): void => setPlace({ kind: 'list' })
   const picker = useRef<HTMLInputElement>(null)
   const all = useRef<HTMLInputElement>(null)
@@ -122,6 +124,8 @@ function Skills({ admin, at }: { admin: boolean; at: string | undefined }): Reac
         key={draft.input.id ?? 'new'}
         draft={draft.input}
         expectedAt={draft.expectedAt}
+        sent={draft.sent}
+        changed={draft.changed}
         onChange={(input) => setDraft({ ...draft, input })}
         onClose={() => setDraft(null)}
       />
@@ -175,7 +179,7 @@ function Skills({ admin, at }: { admin: boolean; at: string | undefined }): Reac
                 {L('ui.skills.findExistingSkills')}
               </button>
             )}
-            <button className="btn btn--primary btn--sm" onClick={() => setDraft({ input: { name: '', description: '', body: '', agents: [] } })}>
+            <button className="btn btn--primary btn--sm" onClick={() => write({ name: '', description: '', body: '', agents: [] })}>
               <Icon name="plus" size={14} /> {L('ui.skills.newSkill')}
             </button>
           </>

@@ -1,0 +1,1047 @@
+// What someone is writing in the window of a skill or of a routine as the page
+// starts over, which it also does by itself when its line to the server comes
+// back (src/renderer/src/form-drafts.ts). With the whole app and a stand-in for
+// the server, which cleans and keeps what it saves as src/core/postgres does. In
+// Chromium, with the server going down, it is in
+// test/postgres-web-form-drafts-ui.test.ts.
+import { parseHTML } from "linkedom";
+import { act } from "react";
+import type { Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { routineAsked } from "../src/core/postgres/routine-rules";
+import { skillRecipe } from "../src/core/postgres/skills";
+import { postgresSnapshot } from "../src/server/postgres-chat";
+import { toAgent } from "../src/shared/agents";
+import { L, setLang } from "../src/shared/lang";
+import type { Method } from "../src/shared/rpc";
+import type {
+  Conversation,
+  Person,
+  Routine,
+  RoutineInput,
+  Skill,
+  SkillInput,
+} from "../src/shared/types";
+
+const KEY = "tucano-form-drafts";
+const noop = (): void => undefined;
+const { document, window } = parseHTML(
+  '<html><body><div id="root"></div></body></html>'
+);
+// What the browser keeps for this tab, through a reload.
+const tab = new Map<string, string>();
+let isFull = false;
+const location = { hash: "", pathname: "/", search: "" };
+Object.assign(document, { oninput: null });
+Object.assign(window, {
+  __TUCANO_WEB__: true,
+  tucano: { onNavigate: noop, viewing: noop },
+});
+Object.assign(globalThis, {
+  HTMLElement: window.HTMLElement,
+  IS_REACT_ACT_ENVIRONMENT: true,
+  Node: window.Node,
+  ResizeObserver: class {
+    disconnect = noop;
+    observe = noop;
+    unobserve = noop;
+  },
+  cancelAnimationFrame: noop,
+  document,
+  getComputedStyle: () => ({ getPropertyValue: () => "" }),
+  history: {
+    replaceState: (_state: unknown, _title: string, to: string) => {
+      location.hash = to.slice(to.indexOf("#"));
+    },
+  },
+  innerHeight: 840,
+  innerWidth: 1200,
+  localStorage: { getItem: () => null, removeItem: noop, setItem: noop },
+  location,
+  matchMedia: () => ({
+    addEventListener: noop,
+    matches: false,
+    removeEventListener: noop,
+  }),
+  requestAnimationFrame: () => 1,
+  sessionStorage: {
+    getItem: (key: string) => tab.get(key) ?? null,
+    removeItem: (key: string) => tab.delete(key),
+    setItem: (key: string, value: string) => {
+      if (isFull) {
+        throw new DOMException("No room", "QuotaExceededError");
+      }
+      tab.set(key, value);
+    },
+  },
+  window,
+});
+vi.mock(import("open-bot-avatar/dom"), () => ({
+  mountAvatar: () => ({ destroy: noop, update: noop }),
+}));
+
+const agentOf = (id: string, name: string) =>
+  toAgent(
+    {
+      createdAt: 1,
+      handle: id,
+      id,
+      instructions: "",
+      name,
+      updatedAt: 1,
+      wiki: "none",
+    },
+    false
+  );
+const person = (id: string, role: Person["role"]): Person => ({
+  about: "",
+  id,
+  name: `Person ${id}`,
+  role,
+});
+const GARDEN: Conversation = {
+  createdAt: 1,
+  createdBy: "oak",
+  id: "garden",
+  kind: "channel",
+  members: ["desk", "books"],
+  name: "garden",
+  unread: 0,
+};
+const DM: Conversation = {
+  ...GARDEN,
+  id: "dm-desk",
+  kind: "dm",
+  members: ["desk"],
+  name: "desk",
+  owner: "fern",
+};
+const WEEKLY: Skill = {
+  agents: [],
+  body: "List what was done.",
+  createdAt: 1,
+  description: "At the end of the week",
+  id: "weekly",
+  name: "weekly",
+  state: "active",
+  updatedAt: 10,
+};
+const SEEDS: Routine = {
+  agentId: "desk",
+  conversationId: DM.id,
+  createdAt: 1,
+  enabled: true,
+  id: "seeds",
+  name: "Seeds",
+  owner: "fern",
+  prompt: "Review the garden log.",
+  schedule: { days: [1, 2, 3, 4, 5], time: "09:00" },
+  scope: "me",
+};
+
+// The server's side, as it is by now.
+let you = "fern";
+let role: Person["role"] = "admin";
+let skills: Skill[] = [];
+let routines: Routine[] = [];
+// What each new one was asked with, and what it made (made-once.ts).
+let made = new Map<string, { content: string; id: string }>();
+let clock = 100;
+interface Asked {
+  clientId?: string;
+  expectedAt?: number;
+  id?: string;
+  on?: boolean;
+  routine?: RoutineInput;
+  skill?: SkillInput;
+}
+// What the page asked to be saved, in the order it came.
+let asked: [string, Asked][] = [];
+// What happens to a save whose answer never comes: it gets there or not.
+let lost: "done" | "never" | undefined;
+
+const tick = (): number => {
+  clock += 1;
+  return clock;
+};
+const skillChanges = (id: string, to: Partial<Skill>): void => {
+  skills = skills.map((k) =>
+    k.id === id ? { ...k, ...to, updatedAt: tick() } : k
+  );
+};
+const routineChanges = (id: string, to: Partial<Routine>): void => {
+  routines = routines.map((r) => (r.id === id ? { ...r, ...to } : r));
+};
+const madeBefore = (clientId: string, input: unknown): string | undefined => {
+  const before = made.get(clientId);
+  if (before !== undefined && before.content !== JSON.stringify(input)) {
+    throw new Error("This id was for another one");
+  }
+  return before?.id;
+};
+const saveSkill = (
+  input: SkillInput,
+  expectedAt?: number,
+  clientId = ""
+): Skill | undefined => {
+  const { id } = input;
+  const recipe = skillRecipe(input);
+  if (id !== undefined) {
+    if (skills.find((k) => k.id === id)?.updatedAt !== expectedAt) {
+      throw new Error("This page changed");
+    }
+    skillChanges(id, { ...recipe, state: "active" });
+    return skills.find((k) => k.id === id);
+  }
+  const before = madeBefore(clientId, recipe);
+  if (before === undefined) {
+    if (skills.some((k) => k.name === recipe.name)) {
+      throw new Error("There is one with this name");
+    }
+    const at = tick();
+    made.set(clientId, { content: JSON.stringify(recipe), id: `skill-${at}` });
+    skills = [
+      ...skills,
+      {
+        ...recipe,
+        createdAt: at,
+        id: `skill-${at}`,
+        state: "active",
+        updatedAt: at,
+      },
+    ];
+  }
+  return skills.find((k) => k.id === made.get(clientId)?.id);
+};
+const saveRoutine = (
+  routine: RoutineInput,
+  clientId = ""
+): Routine | undefined => {
+  const {
+    id,
+    wasEnabled: _on,
+    wasSchedule: _times,
+    ...input
+  } = routineAsked(routine);
+  if (id !== undefined) {
+    routineChanges(id, input);
+    return routines.find((r) => r.id === id);
+  }
+  if (madeBefore(clientId, input) === undefined) {
+    const at = tick();
+    made.set(clientId, { content: JSON.stringify(input), id: `routine-${at}` });
+    routines = [
+      ...routines,
+      { ...input, createdAt: at, id: `routine-${at}`, owner: you },
+    ];
+  }
+  return routines.find((r) => r.id === made.get(clientId)?.id);
+};
+const METHODS: Method[] = [
+  "listRoutines",
+  "listSkills",
+  "openDm",
+  "saveRoutine",
+  "saveSkill",
+  "snapshot",
+  "watchRoutine",
+];
+const snapshot = () => ({
+  ...postgresSnapshot(
+    {
+      agents: [agentOf("desk", "Desk"), agentOf("books", "Books")],
+      boardReplies: [],
+      conversations: [GARDEN, { ...DM, owner: you }],
+      former: [],
+      managesAgents: false,
+      messages: [],
+      pendingDms: [],
+      people: [person(you, role), person("oak", "owner")],
+      you,
+    },
+    {
+      agents: { manage: false, service: "available" },
+      installation: "Team",
+      methods: METHODS,
+      name: "Fern",
+      prefs: { language: "en" },
+    }
+  ),
+  routines,
+  skills,
+});
+const answer = (method: string, params: Asked): unknown => {
+  const { clientId, expectedAt, routine, skill } = params;
+  if (method === "snapshot") {
+    return snapshot();
+  }
+  if (method === "listSkills") {
+    return skills;
+  }
+  if (method === "listRoutines") {
+    return routines;
+  }
+  if (skill !== undefined) {
+    return saveSkill(skill, expectedAt, clientId);
+  }
+  return routine && saveRoutine(routine, clientId);
+};
+const call = async (method: string, params: Asked = {}): Promise<unknown> => {
+  await Promise.resolve();
+  if (method.startsWith("save") || method === "watchRoutine") {
+    asked.push([method, params]);
+  }
+  if (lost !== undefined && method.startsWith("save")) {
+    if (lost === "done") {
+      answer(method, params);
+    }
+    return await new Promise(noop);
+  }
+  return answer(method, params);
+};
+const callWithTimeout = async (
+  _ms: number,
+  method: string,
+  params?: Asked
+): Promise<unknown> => await call(method, params);
+vi.mock(import("../src/renderer/src/rpc"), () => ({
+  // oxlint-disable-next-line no-unsafe-type-assertion -- the test's own server answers for every method
+  call: call as never,
+  // oxlint-disable-next-line no-unsafe-type-assertion -- the same server
+  callWithTimeout: callWithTimeout as never,
+  connect: async () => {
+    await Promise.resolve();
+  },
+  disconnect: noop,
+}));
+
+const { createRoot } = await import("react-dom/client");
+const at = document.querySelector<HTMLElement>("#root")!;
+let root: Root;
+let store: typeof import("../src/renderer/src/store");
+// What the page listens to goes with it.
+let heeding: [string, EventListener][] = [];
+const listen = window.addEventListener.bind(window);
+Object.assign(window, {
+  addEventListener: (
+    type: string,
+    heed: EventListener,
+    options?: AddEventListenerOptions
+  ) => {
+    heeding.push([type, heed]);
+    listen(type, heed, options);
+  },
+});
+const settle = async (work: () => void = noop): Promise<void> => {
+  await act(async () => {
+    work();
+    await new Promise((resolve) => {
+      setTimeout(resolve, 0);
+    });
+  });
+};
+const hear = async (name: string): Promise<void> => {
+  await settle(() => {
+    window.dispatchEvent(new window.Event(name));
+  });
+};
+// The page's own code, which a reload starts again from nothing.
+const start = async (): Promise<void> => {
+  vi.resetModules();
+  store = await import("../src/renderer/src/store");
+  const { App } = await import("../src/renderer/src/App");
+  const { closeWithAccess } = await import("../src/renderer/src/signed-out");
+  // The pages of the app that come on their own.
+  await import("../src/renderer/src/components/Skills");
+  root = createRoot(at);
+  closeWithAccess(root);
+  await settle(() => {
+    root.render(<App />);
+  });
+  await act(store.start);
+  await settle();
+  await settle();
+};
+// The page goes, with nothing left of it but its tab.
+const leave = async (): Promise<void> => {
+  await hear("tucano:reloading");
+  await hear("pagehide");
+  const left = new Map(tab);
+  for (const [type, heed] of heeding) {
+    window.removeEventListener(type, heed);
+  }
+  heeding = [];
+  await settle(() => {
+    root.unmount();
+  });
+  tab.clear();
+  for (const [key, value] of left) {
+    tab.set(key, value);
+  }
+  lost = undefined;
+};
+const reload = async (meanwhile: () => void = noop): Promise<void> => {
+  await leave();
+  meanwhile();
+  await start();
+};
+
+const form = (): HTMLElement | null => at.querySelector(".agent-form");
+const formText = (): string => form()?.textContent ?? "";
+// A field for lines that React has just drawn has its words only as the ones it
+// starts with, here.
+const valueOf = (field: HTMLInputElement): string =>
+  field.value === "" ? (field.defaultValue ?? "") : field.value;
+const fields = (): string[] =>
+  [
+    ...(form()?.querySelectorAll<HTMLInputElement>("input, textarea") ?? []),
+  ].map(valueOf);
+const click = async (label: string, within: Element = at): Promise<void> => {
+  const found = [...within.querySelectorAll<HTMLElement>("button")].find(
+    (b) =>
+      b.textContent?.trim() === label ||
+      b.getAttribute("title") === label ||
+      b.getAttribute("aria-label") === label
+  );
+  if (found === undefined) {
+    throw new Error(`no button ${label}`);
+  }
+  await settle(() => {
+    found.dispatchEvent(new window.Event("click", { bubbles: true }));
+  });
+};
+const type = async (selector: string, value: string): Promise<void> => {
+  const field = form()?.querySelector<HTMLInputElement>(selector);
+  if (!field) {
+    throw new Error(`no field ${selector}`);
+  }
+  await settle(() => {
+    if (field.tagName === "INPUT" && !field.hasAttribute("type")) {
+      field.setAttribute("type", "text");
+    }
+    Object.getOwnPropertyDescriptor(
+      Object.getPrototypeOf(field),
+      "value"
+    )!.set!.call(field, value);
+    field.dispatchEvent(new window.Event("input", { bubbles: true }));
+  });
+};
+const go = async (kind: "routines" | "skills"): Promise<void> => {
+  await settle(() => {
+    store.navigate({ kind });
+  });
+  await settle();
+};
+const last = (): Asked | undefined => asked.at(-1)?.[1];
+setLang("en");
+
+// With what the server takes out: the line at the end, and the name's capital.
+const NEW_SKILL = ["Meeting notes", "After a meeting", "List the decisions.\n"];
+const writeSkill = async (): Promise<void> => {
+  await click(L("ui.skills.newSkill"));
+  await type(".grid2 .field:nth-child(1) input", NEW_SKILL[0]!);
+  await type(".grid2 .field:nth-child(2) input", NEW_SKILL[1]!);
+  await type("textarea", NEW_SKILL[2]!);
+};
+const openSkill = async (body?: string): Promise<void> => {
+  await settle(() => {
+    at.querySelector(".skill-line")!.dispatchEvent(
+      new window.Event("click", { bubbles: true })
+    );
+  });
+  await click(L("ui.skills.skillPage.edit"));
+  if (body !== undefined) {
+    await type("textarea", body);
+  }
+};
+const createSkill = async (): Promise<void> => {
+  await click(L("ui.skills.skillForm.createSkill"));
+};
+const saveOpenSkill = async (): Promise<void> => {
+  await click(L("ui.skills.skillForm.save"));
+};
+const SKILL_CHANGED = L("ui.skills.changedSinceOpened");
+
+const NEW_ROUTINE = ["Watering", "Say what is dry.\n"];
+const writeRoutine = async (): Promise<void> => {
+  await click(L("ui.routines.newRoutine"));
+  await type(".form-title", NEW_ROUTINE[0]!);
+  await type("textarea", NEW_ROUTINE[1]!);
+};
+const openRoutine = async (act_ = "edit"): Promise<void> => {
+  await click(L("ui.routines.list"));
+  await settle(() => {
+    at.querySelector(".rt-row .rt-open, .rt-open")!.dispatchEvent(
+      new window.Event("click", { bubbles: true })
+    );
+  });
+  await click(L(`ui.routines.${act_}`));
+};
+const createRoutine = async (): Promise<void> => {
+  await click(L("ui.routines.createRoutine"));
+};
+const ROUTINE_CHANGED = L("ui.routines.changedSinceOpened");
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  // A Wednesday.
+  vi.setSystemTime(new Date("2027-03-10T12:00:00Z"));
+  tab.clear();
+  isFull = false;
+  lost = undefined;
+  you = "fern";
+  role = "admin";
+  skills = [WEEKLY];
+  routines = [SEEDS];
+  made = new Map();
+  asked = [];
+});
+afterEach(async () => {
+  await leave();
+  vi.useRealTimers();
+});
+
+describe("a skill being written as the page starts over", () => {
+  beforeEach(async () => {
+    location.hash = "#/skills";
+    await start();
+  });
+
+  it("comes back in its window, with who follows it, and is saved from there", async () => {
+    await writeSkill();
+    await click(L("ui.skills.skillPeople.selectedAgents"));
+    await reload();
+    expect(fields()).toStrictEqual(NEW_SKILL);
+    // Out of the tab as soon as the page knows who it is.
+    expect(tab.has(KEY)).toBeFalsy();
+    await reload();
+    expect(fields()).toStrictEqual(NEW_SKILL);
+    await createSkill();
+    expect(form()).toBeNull();
+    expect(last()?.skill).toMatchObject({ name: NEW_SKILL[0] });
+    expect(last()?.skill?.agents).toStrictEqual(["desk", "books"]);
+    await reload();
+    expect(form()).toBeNull();
+  });
+
+  it("comes back over the one it changes", async () => {
+    await openSkill("List what is late.");
+    await reload();
+    expect(formText()).toContain("Edit weekly");
+    expect(fields()[2]).toBe("List what is late.");
+    expect(formText()).not.toContain(SKILL_CHANGED);
+    await saveOpenSkill();
+    expect(form()).toBeNull();
+    expect(last()).toMatchObject({ expectedAt: 10, skill: { id: "weekly" } });
+    expect(last()?.clientId).toBeUndefined();
+  });
+
+  it("waits for its own page when the tab opens on another one", async () => {
+    await writeSkill();
+    await leave();
+    location.hash = "#/routines";
+    await start();
+    expect(form()).toBeNull();
+    await reload();
+    expect(form()).toBeNull();
+    await go("skills");
+    expect(fields()).toStrictEqual(NEW_SKILL);
+  });
+
+  it("doesn't come back once its window is closed, also while the line is down", async () => {
+    await writeSkill();
+    await click(L("ui.skills.skillForm.cancel"));
+    await reload();
+    expect(form()).toBeNull();
+    await writeSkill();
+    await hear("tucano:reloading");
+    expect(tab.get(KEY)).toContain("List the decisions.");
+    await click(L("ui.skills.skillForm.cancel"));
+    await reload();
+    expect(form()).toBeNull();
+  });
+
+  it("doesn't come back once the person went to another page", async () => {
+    await writeSkill();
+    await go("routines");
+    await go("skills");
+    expect(form()).toBeNull();
+  });
+
+  it("doesn't come back when nothing was typed", async () => {
+    await click(L("ui.skills.newSkill"));
+    await reload();
+    expect(form()).toBeNull();
+    await openSkill();
+    await reload(() => {
+      skillChanges("weekly", { body: "Someone else's" });
+    });
+    expect(form()).toBeNull();
+  });
+
+  it("doesn't come back when it was saved and the answer was lost", async () => {
+    await writeSkill();
+    lost = "done";
+    await createSkill();
+    await reload();
+    expect(form()).toBeNull();
+    expect(skills).toHaveLength(2);
+    await openSkill("List what is late.");
+    lost = "done";
+    await saveOpenSkill();
+    await reload();
+    expect(form()).toBeNull();
+    expect(skills).toHaveLength(2);
+  });
+
+  it("comes back when the save never got there, and goes with the same id", async () => {
+    await writeSkill();
+    lost = "never";
+    await createSkill();
+    const first = last()?.clientId;
+    await reload();
+    expect(fields()).toStrictEqual(NEW_SKILL);
+    // It gets there after all, a moment after the page read what there was.
+    saveSkill(last()!.skill!, undefined, first);
+    await createSkill();
+    expect(first).toMatch(/^[\w-]{1,100}$/u);
+    expect(last()?.clientId).toBe(first);
+    expect(form()).toBeNull();
+    expect(skills).toHaveLength(2);
+  });
+
+  it("makes no other one of what was typed after a save whose answer was lost", async () => {
+    await writeSkill();
+    lost = "done";
+    await createSkill();
+    await type("textarea", "List the decisions and the doubts.");
+    await reload();
+    expect(formText()).toContain("Edit Meeting notes");
+    expect(formText()).not.toContain(SKILL_CHANGED);
+    // The answer to a change is lost too, with more typed since.
+    lost = "done";
+    await saveOpenSkill();
+    await type("textarea", "List only the doubts.");
+    await reload();
+    expect(formText()).not.toContain(SKILL_CHANGED);
+    await saveOpenSkill();
+    expect(form()).toBeNull();
+    expect(skills.map((k) => k.body)).toStrictEqual([
+      WEEKLY.body,
+      "List only the doubts.",
+    ]);
+  });
+
+  it("is still a new one when an older one has the same words", async () => {
+    await click(L("ui.skills.newSkill"));
+    await type(".grid2 .field:nth-child(1) input", WEEKLY.name);
+    await type(".grid2 .field:nth-child(2) input", WEEKLY.description);
+    await type("textarea", WEEKLY.body);
+    await createSkill();
+    expect(formText()).toContain("There is one with this name");
+    await type(".grid2 .field:nth-child(1) input", "monthly");
+    await reload();
+    expect(formText()).toContain("New skill");
+    await createSkill();
+    expect(form()).toBeNull();
+    expect(skills.map((k) => k.name)).toStrictEqual(["weekly", "monthly"]);
+  });
+
+  it("says that someone else changed it meanwhile, and only then goes over it", async () => {
+    await openSkill("List what is late.");
+    await reload(() => {
+      skillChanges("weekly", { body: "Someone else's" });
+    });
+    expect(fields()[2]).toBe("List what is late.");
+    expect(formText()).toContain(SKILL_CHANGED);
+    await reload();
+    expect(formText()).toContain(SKILL_CHANGED);
+    // One that they make now is refused, as in any open window.
+    skillChanges("weekly", { body: "Someone else's again" });
+    await saveOpenSkill();
+    expect(skills[0]?.body).toBe("Someone else's again");
+    expect(formText()).toContain("This page changed");
+    await reload();
+    await saveOpenSkill();
+    expect(form()).toBeNull();
+    expect(skills[0]?.body).toBe("List what is late.");
+  });
+
+  it("doesn't take one that was archived meanwhile out of the archive", async () => {
+    await openSkill("List what is late.");
+    await reload(() => {
+      skillChanges("weekly", { state: "archived" });
+    });
+    expect(fields()[2]).toBe("List what is late.");
+    expect(formText()).not.toContain(SKILL_CHANGED);
+    await saveOpenSkill();
+    expect(formText()).toContain("This page changed");
+    expect(skills[0]).toMatchObject({ body: WEEKLY.body, state: "archived" });
+  });
+
+  it("is never shown to another account, nor kept for it", async () => {
+    await writeSkill();
+    await reload(() => {
+      expect(tab.get(KEY)).toContain("List the decisions.");
+      you = "ivy";
+    });
+    expect(form()).toBeNull();
+    expect(tab.has(KEY)).toBeFalsy();
+    await go("routines");
+    await go("skills");
+    expect(form()).toBeNull();
+    await reload(() => {
+      you = "fern";
+    });
+    expect(form()).toBeNull();
+  });
+
+  it("closes for another account that takes over the same page", async () => {
+    await writeSkill();
+    you = "ivy";
+    await act(store.start);
+    await settle();
+    expect(form()).toBeNull();
+    await hear("pagehide");
+    expect(tab.has(KEY)).toBeFalsy();
+  });
+
+  it("stays nowhere once this device is signed out", async () => {
+    await writeSkill();
+    await hear("tucano:reloading");
+    expect(tab.get(KEY)).toContain("List the decisions.");
+    await hear("tucano:signed-out");
+    expect(tab.has(KEY)).toBeFalsy();
+    await hear("pagehide");
+    expect(tab.has(KEY)).toBeFalsy();
+    await reload();
+    expect(form()).toBeNull();
+  });
+
+  it("is gone for someone who can't write skills any more", async () => {
+    await openSkill("List what is late.");
+    await reload(() => {
+      role = "member";
+    });
+    expect(form()).toBeNull();
+    await hear("pagehide");
+    expect(tab.has(KEY)).toBeFalsy();
+  });
+
+  it("leaves the page as it was when the tab has no room, or something else in it", async () => {
+    await writeSkill();
+    isFull = true;
+    await hear("tucano:reloading");
+    expect(fields()).toStrictEqual(NEW_SKILL);
+    await reload();
+    expect(form()).toBeNull();
+    isFull = false;
+    const account = JSON.stringify(["", "fern"]);
+    for (const kept of [
+      "not JSON",
+      "null",
+      JSON.stringify({ account }),
+      JSON.stringify({ account, routine: 3, skill: { input: "text" } }),
+      JSON.stringify({
+        account,
+        routine: { input: { ...SEEDS, prompt: "Changed", schedule: {} } },
+        skill: { input: { body: "Text", description: "When", name: "A name" } },
+      }),
+    ]) {
+      // oxlint-disable-next-line no-await-in-loop -- one page after another
+      await reload(() => {
+        tab.set(KEY, kept);
+      });
+      expect(form()).toBeNull();
+      expect(at.querySelector(".skill-line")).toBeTruthy();
+      expect(tab.has(KEY)).toBeFalsy();
+    }
+  });
+});
+
+describe("a routine being written as the page starts over", () => {
+  beforeEach(async () => {
+    location.hash = "#/routines";
+    await start();
+  });
+
+  it("comes back in its window, with when it runs, and is saved from there", async () => {
+    await writeRoutine();
+    await click(L("ui.routines.monthly"));
+    await type("input[type=time]", "10:30");
+    await reload();
+    expect(fields().slice(0, 2)).toStrictEqual(NEW_ROUTINE);
+    expect(tab.has(KEY)).toBeFalsy();
+    await createRoutine();
+    expect(form()).toBeNull();
+    expect(last()?.routine).toMatchObject({
+      conversationId: DM.id,
+      name: NEW_ROUTINE[0],
+      schedule: { monthDay: 10, time: "10:30" },
+    });
+  });
+
+  it("comes back over the one it changes, as it was when it was opened", async () => {
+    await openRoutine();
+    await type("textarea", "Say what is dry.");
+    await reload(() => {
+      // It ran, and someone turned it off.
+      routineChanges("seeds", { enabled: false, lastAt: 5 });
+    });
+    expect(formText()).not.toContain(ROUTINE_CHANGED);
+    expect(fields()[1]).toBe("Say what is dry.");
+    await click(L("ui.routines.save"));
+    expect(form()).toBeNull();
+    expect(last()?.routine).toStrictEqual({
+      agentId: "desk",
+      conversationId: DM.id,
+      enabled: true,
+      id: "seeds",
+      name: "Seeds",
+      prompt: "Say what is dry.",
+      schedule: { days: [1, 2, 3, 4, 5], time: "09:00", times: ["09:00"] },
+      scope: "me",
+      wasEnabled: true,
+      wasSchedule: SEEDS.schedule,
+    });
+  });
+
+  // The server leaves it on or off as it is by then.
+  it("still lets another request be saved to one whose date passed meanwhile", async () => {
+    const schedule = {
+      date: "2027-03-10",
+      days: [3],
+      once: true,
+      time: "23:00",
+    };
+    await reload(() => {
+      routineChanges("seeds", { schedule });
+    });
+    await openRoutine();
+    await type("textarea", "Say what is dry.");
+    await reload(() => {
+      vi.setSystemTime(new Date("2027-03-12T12:00:00Z"));
+    });
+    await click(L("ui.routines.save"));
+    expect(form()).toBeNull();
+    expect(routines[0]?.prompt).toBe("Say what is dry.");
+  });
+
+  it("comes back as a copy, and not once the one it copies is out of reach", async () => {
+    await openRoutine("duplicate");
+    await type("textarea", "Say what is dry.");
+    await reload();
+    expect(fields()[1]).toBe("Say what is dry.");
+    await reload(() => {
+      routines = [];
+      location.hash = "#/skills";
+    });
+    await hear("pagehide");
+    expect(tab.has(KEY)).toBeFalsy();
+    await go("routines");
+    expect(form()).toBeNull();
+  });
+
+  it("doesn't come back when it was closed, or nothing was typed", async () => {
+    await writeRoutine();
+    await click(L("ui.routines.cancel"));
+    await reload();
+    expect(form()).toBeNull();
+    await click(L("ui.routines.newRoutine"));
+    await reload();
+    expect(form()).toBeNull();
+    await openRoutine();
+    await reload(() => {
+      routineChanges("seeds", { prompt: "Someone else's" });
+    });
+    expect(form()).toBeNull();
+  });
+
+  it("doesn't come back when it was saved and the answer was lost, also if it ran since", async () => {
+    await writeRoutine();
+    await click(L("ui.routines.once"));
+    lost = "done";
+    await createRoutine();
+    await reload(() => {
+      routines = routines.map((r) =>
+        r.id === "seeds" ? r : { ...r, enabled: false, lastAt: 5 }
+      );
+    });
+    expect(form()).toBeNull();
+    expect(routines).toHaveLength(2);
+    expect(asked).toHaveLength(1);
+  });
+
+  it("comes back when the save never got there, and goes with the same id", async () => {
+    await writeRoutine();
+    lost = "never";
+    await createRoutine();
+    const first = last()?.clientId;
+    await reload();
+    expect(fields().slice(0, 2)).toStrictEqual(NEW_ROUTINE);
+    saveRoutine(last()!.routine!, first);
+    await createRoutine();
+    expect(first).toMatch(/^[\w-]{1,100}$/u);
+    expect(last()?.clientId).toBe(first);
+    expect(form()).toBeNull();
+    expect(routines).toHaveLength(2);
+  });
+
+  it("makes no other one of what was typed after a save whose answer was lost", async () => {
+    await writeRoutine();
+    // The days as they were picked, which the server puts in order.
+    const monday = form()!.querySelector(".days button:nth-child(2)")!;
+    for (const day of [monday, monday]) {
+      // oxlint-disable-next-line no-await-in-loop -- one click after another
+      await settle(() => {
+        day.dispatchEvent(new window.Event("click", { bubbles: true }));
+      });
+    }
+    lost = "done";
+    await createRoutine();
+    await type("textarea", "Say what is dry, and where.");
+    await reload();
+    expect(formText()).not.toContain(ROUTINE_CHANGED);
+    await click(L("ui.routines.save"));
+    expect(form()).toBeNull();
+    expect(routines.map((r) => r.prompt)).toStrictEqual([
+      SEEDS.prompt,
+      "Say what is dry, and where.",
+    ]);
+  });
+
+  it("is still a new one when an older one has the same words", async () => {
+    await writeRoutine();
+    await createRoutine();
+    expect(routines).toHaveLength(2);
+    // The page has it by now.
+    await reload();
+    expect(form()).toBeNull();
+    await writeRoutine();
+    lost = "never";
+    await createRoutine();
+    await reload();
+    expect(formText()).toContain(L("ui.routines.createRoutine"));
+    await type("textarea", "Say what is wet.");
+    await reload();
+    await createRoutine();
+    expect(form()).toBeNull();
+    expect(routines.map((r) => r.prompt)).toStrictEqual([
+      SEEDS.prompt,
+      "Say what is dry.",
+      "Say what is wet.",
+    ]);
+  });
+
+  it("asks to be told of its runs when only that was left of a save", async () => {
+    await writeRoutine();
+    await click(L("ui.routines.channels"));
+    lost = "done";
+    await createRoutine();
+    await reload();
+    expect(form()).toBeNull();
+    // Not asked for.
+    expect(asked.map(([method]) => method)).toStrictEqual(["saveRoutine"]);
+
+    asked = [];
+    await click(L("ui.routines.newRoutine"));
+    await type(".form-title", "Watering with a notice");
+    await type("textarea", NEW_ROUTINE[1]!);
+    await click(L("ui.routines.channels"));
+    await click(L("ui.routines.letMeKnow"));
+    await reload();
+    expect(
+      form()?.querySelector("[role=switch]")?.getAttribute("aria-checked")
+    ).toBe("true");
+    lost = "done";
+    await createRoutine();
+    await reload();
+    expect(form()).toBeNull();
+    expect(asked.map(([method]) => method)).toStrictEqual([
+      "saveRoutine",
+      "watchRoutine",
+    ]);
+    expect(last()).toStrictEqual({ id: routines[2]?.id, on: true });
+  });
+
+  it("says that someone else changed it meanwhile", async () => {
+    await openRoutine();
+    await type("textarea", "Say what is dry.");
+    await reload(() => {
+      routineChanges("seeds", { prompt: "Someone else's" });
+    });
+    expect(fields()[1]).toBe("Say what is dry.");
+    expect(formText()).toContain(ROUTINE_CHANGED);
+    await reload();
+    expect(formText()).toContain(ROUTINE_CHANGED);
+    lost = "done";
+    await click(L("ui.routines.save"));
+    await type("textarea", "Say what is wet.");
+    await reload();
+    expect(formText()).not.toContain(ROUTINE_CHANGED);
+  });
+
+  // One that is called has a secret address. Only the desktop app, without
+  // PostgreSQL, shows those, so the window is a stand-in here.
+  it("keeps no more of a saved one than the form has, and nothing in the desktop app", async () => {
+    await reload(() => {
+      routineChanges("seeds", { lastMessageId: "not-in-the-form" });
+    });
+    await openRoutine();
+    await type("textarea", "Say what is dry.");
+    await hear("tucano:reloading");
+    expect(tab.get(KEY)).toContain("Say what is dry.");
+    expect(tab.get(KEY)).not.toContain("not-in-the-form");
+    await click(L("ui.routines.cancel"));
+
+    const { stashFormDrafts, useFormDraft } =
+      await import("../src/renderer/src/form-drafts");
+    let write: ReturnType<typeof useFormDraft<"routine">>[1] = noop;
+    const Called = (): null => {
+      [, write] = useFormDraft("routine");
+      return null;
+    };
+    await settle(() => {
+      root.render(<Called />);
+    });
+    const open = async (trigger?: Routine["trigger"]): Promise<void> => {
+      const input = { ...SEEDS, prompt: "Say what is dry." };
+      await settle(() => {
+        write({
+          input: trigger === undefined ? input : { ...input, trigger },
+          newest: 0,
+          sent: new Map(),
+          was: "",
+        });
+      });
+      stashFormDrafts();
+    };
+    await open({ kind: "webhook", token: "a-secret" });
+    expect(tab.get(KEY)).toContain("Say what is dry.");
+    expect([...tab.values()].join("")).not.toContain("a-secret");
+    tab.clear();
+    const { setServed } = await import("../src/renderer/src/served");
+    setServed({});
+    await open();
+    expect(tab.has(KEY)).toBeFalsy();
+  });
+
+  it("is never shown to another account", async () => {
+    await writeRoutine();
+    await reload(() => {
+      expect(tab.get(KEY)).toContain("Say what is dry.");
+      you = "ivy";
+    });
+    expect(form()).toBeNull();
+    expect(tab.has(KEY)).toBeFalsy();
+  });
+
+  it("stays nowhere once this device is signed out", async () => {
+    await writeRoutine();
+    await hear("tucano:reloading");
+    await hear("tucano:signed-out");
+    await hear("pagehide");
+    expect(tab.has(KEY)).toBeFalsy();
+  });
+});

@@ -30,6 +30,18 @@ A phone in another time zone learns the server's clock from the routines it list
 
 The answer to that second save can be lost too, and the form then says that the routine is saved and its time is not. The next save first asks how the routine is by now, and changes only what this person wrote since it was made. What someone else changed in the other fields stays. If it was turned off, or already ran its only time, it stays off, unless this person turns it on or picks another time for one that runs only once. If the phone can't read it, it saves nothing. If someone deleted it, the server says that it no longer exists, and only another save after that makes a new one.
 
+### When the page starts over
+
+The page reloads by itself when its line to the server comes back: the server restarted, the computer slept or the network changed. The routine being written, new or not, is kept in the tab for that moment, and its form opens again with it. It is read only by the account that wrote it, and signing out of the device erases it. Before it opens, the page compares it with what the server has by then:
+
+- **Nothing left to save:** the form stays closed. The routine was saved and only the answer was lost, or nothing had been typed. If a new one in a channel was to tell this person of its runs, the page asks for that now.
+- **A new one that was made, with more typed since:** the form opens on the routine that was made, so saving changes it and makes no other.
+- **A new one that never got there:** the form opens with it, and saving sends the same id as before.
+- **Someone changed it meanwhile:** the form opens with what this person wrote and says that the routine changed. Only their own save goes over it.
+- **It was deleted, or this person can't see it any more:** nothing opens, as when that happens with the form open.
+
+Nothing is saved again by itself. The tab keeps only what the form has.
+
 ## The team's log
 
 `saveRoutine`, `removeRoutine`, `docRemind` and that approval record `routine.created`, `routine.updated` and `routine.removed` in `activity`, in the transaction of the change. A refusal or a rollback records nothing, and a change that cannot be recorded does not happen. Watching a routine, a run and the pause after a failed permission check are not recorded. Archiving or deleting an agent and removing a person have their own entries.
