@@ -99,7 +99,10 @@ export function useInboxUpload({ review = false } = {}) {
       else ok.push({ f, key: ++seq.current })
     }
     if (no.length) setRefused((r) => [...r, ...no])
-    if (review && onPostgres()) return setQueue((q) => [...q, ...ok])
+    if (review && onPostgres()) {
+      setQueue((q) => [...q, ...ok])
+      return
+    }
     await upload(ok)
   }
   const upload = async (ok: Arrival[], consent = false): Promise<void> => {

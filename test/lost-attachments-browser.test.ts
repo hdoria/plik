@@ -1,6 +1,7 @@
 // A page that reloads with files still in a message field, in a real browser and in the app itself
 // (test/fixtures/conversation-files.ts): the words come back, the files don't, and the field says so, on the screen and
 // to a screen reader, until the person does something about it. What is kept and counted: test/lost-attachments.test.ts.
+// The same of what they had ticked for that message alone, and when it counts: test/lost-message-choices-ui.test.tsx.
 // Playwright's Chromium when this machine has it, otherwise the Chrome installed; with neither, skipped.
 import { existsSync } from "node:fs";
 
@@ -34,6 +35,13 @@ const ONE =
 const TWO =
   "The page reloaded and your 2 attachments weren't kept. Attach them again to send them.";
 
+// What the field calls each choice for one message, and what it says once a reload took it.
+const FILES_HERE = "Files of this conversation";
+const DOCUMENTS = "Read text from my personal documents for this request only";
+const SEARCH = "Search the web";
+const unticked = (option: string): string =>
+  `The page reloaded and what you had ticked for this message wasn't kept: “${option}”. It only counts if you tick it again.`;
+
 const CHANNEL = ".conversation";
 const THREAD = ".side-panel--thread";
 const text = (page: Page, where = CHANNEL): Locator =>
@@ -65,6 +73,12 @@ const openThread = async (page: Page, nth: number): Promise<void> => {
   await message.locator(".msg__reply").click();
   await text(page, THREAD).waitFor();
 };
+// What the tab keeps of the fields as the page goes.
+const kept = async (page: Page): Promise<unknown> =>
+  await page.evaluate<unknown>(`
+    dispatchEvent(new Event("tucano:reloading"));
+    JSON.parse(sessionStorage.getItem("tucano-drafts")).drafts;
+  `);
 // What a screen reader is told by the message fields since the page opened: only
 // what changes inside a region that was already there.
 const heard = async (page: Page): Promise<string[]> =>
@@ -282,6 +296,110 @@ describe.skipIf(!browser)("a page reloaded with files in a message", () => {
         },
         { timeout: 20_000 }
       );
+    });
+  });
+
+  const tick = async (page: Page, option: string): Promise<void> => {
+    if (option === FILES_HERE) {
+      await page.getByRole("button", { name: option }).click();
+      await page.getByRole("checkbox", { name: "proposta-comercial" }).check();
+      await page.getByRole("button", { name: option }).click();
+      return;
+    }
+    await page.getByRole("checkbox", { name: option }).check();
+  };
+  // The option is back by then, and nothing is ticked in it.
+  const isOffered = async (page: Page, option: string): Promise<void> => {
+    const at = page.getByRole(option === FILES_HERE ? "button" : "checkbox", {
+      name: option,
+    });
+    await at.waitFor();
+    if (option === FILES_HERE) {
+      await at.click();
+      await page
+        .getByRole("checkbox", { name: "proposta-comercial" })
+        .waitFor();
+    }
+    await expect(
+      page.locator(".composer__bar input:checked").count()
+    ).resolves.toBe(0);
+  };
+  const toLia = async (page: Page): Promise<void> => {
+    await page.evaluate(() => {
+      location.hash = "#/c/lia-dm";
+    });
+    await page.getByRole("checkbox", { name: DOCUMENTS }).waitFor();
+  };
+
+  it.each([
+    [FILES_HERE, "files", "planning"],
+    [SEARCH, "searchWeb", "planning"],
+    [DOCUMENTS, "personalDocs", "lia-dm"],
+  ])(
+    "says that “%s” has to be ticked again, once, and keeps its kind alone",
+    async (option, kind, where) => {
+      await visit("&choices", async (page) => {
+        if (where === "lia-dm") {
+          await toLia(page);
+        }
+        const wrote = "@lia compare the two contracts";
+        await text(page).fill(wrote);
+        await tick(page, option);
+        await expect(kept(page)).resolves.toStrictEqual({
+          [where]: { lostChoices: [kind], text: wrote },
+        });
+        await reload(page);
+
+        await expect(text(page).inputValue()).resolves.toBe(wrote);
+        await notice(page).getByText(unticked(option)).waitFor();
+        await isOffered(page, option);
+        await expect(heard(page)).resolves.toStrictEqual([unticked(option)]);
+        if (option === FILES_HERE) {
+          await page.getByRole("button", { name: option }).click();
+        }
+        await tick(page, option);
+        await notice(page).waitFor({ state: "detached" });
+      });
+    }
+  );
+
+  it("says it with the attachments at once, and then what is left", async () => {
+    await visit("&choices", async (page) => {
+      await toLia(page);
+      await text(page).fill("Compare the two contracts");
+      await attach(page, FILES);
+      await tick(page, DOCUMENTS);
+      await reload(page);
+      const both = `${TWO} What you had ticked for this message wasn't kept either: “${DOCUMENTS}”. It only counts if you tick it again.`;
+      await notice(page).getByText(both).waitFor();
+      await expect(heard(page)).resolves.toStrictEqual([both]);
+
+      await attach(page, FILES);
+      await notice(page).getByText(unticked(DOCUMENTS)).waitFor();
+      await expect(heard(page)).resolves.toStrictEqual([
+        both,
+        unticked(DOCUMENTS),
+      ]);
+      await page.getByRole("button", { name: "Close notice" }).click();
+      await notice(page).waitFor({ state: "detached" });
+    });
+  });
+
+  it("says nothing of a choice that was unticked, nor where there are none", async () => {
+    await visit("&choices", async (page) => {
+      await text(page).fill("@lia compare the two contracts");
+      await tick(page, SEARCH);
+      await page.getByRole("checkbox", { name: SEARCH }).uncheck();
+      await reload(page);
+      await isOffered(page, SEARCH);
+      await expect(notice(page).count()).resolves.toBe(0);
+      await expect(heard(page)).resolves.toStrictEqual([]);
+    });
+    await visit("&choices&sqlite", async (page) => {
+      await text(page).fill("@lia compare the two contracts");
+      await expect(page.locator(".composer__consent").count()).resolves.toBe(0);
+      await reload(page);
+      await expect(notice(page).count()).resolves.toBe(0);
     });
   });
 });

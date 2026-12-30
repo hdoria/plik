@@ -9,7 +9,8 @@ export type Route =
   | { readonly kind: 'thread'; readonly conversationId: string; readonly rootId: string }
   | { readonly kind: 'agent'; readonly id: string }
   | { readonly kind: 'wiki'; readonly title: string }
-  | { readonly kind: 'wikiChange'; readonly id: string }
+  /** `waiting`: opened from what needs this person, so once it is decided the ones that still wait are shown. */
+  | { readonly kind: 'wikiChange'; readonly id: string; readonly waiting: boolean }
   | { readonly kind: 'wikiHistory'; readonly title: string }
   | { readonly kind: 'connector'; readonly id: string }
   | { readonly kind: 'skill'; readonly id: string }
@@ -36,7 +37,7 @@ export const Route = {
   Thread: (conversationId: string, rootId: string): Route => ({ kind: 'thread', conversationId, rootId }),
   Agent: (id: string): Route => ({ kind: 'agent', id }),
   Wiki: (title: string): Route => ({ kind: 'wiki', title }),
-  WikiChange: (id: string): Route => ({ kind: 'wikiChange', id }),
+  WikiChange: (id: string, waiting = false): Route => ({ kind: 'wikiChange', id, waiting }),
   WikiHistory: (title: string): Route => ({ kind: 'wikiHistory', title }),
   Connector: (id: string): Route => ({ kind: 'connector', id }),
   Skill: (id: string): Route => ({ kind: 'skill', id }),

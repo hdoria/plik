@@ -5,7 +5,7 @@
 // file and kept in memory: the page's script is ~3.6 MB as is and ~1 MB compressed.
 import { createHash } from 'node:crypto'
 import { readFileSync, statSync } from 'node:fs'
-import { sep } from 'node:path'
+import { join, sep } from 'node:path'
 import { brotliCompressSync, constants, gzipSync } from 'node:zlib'
 
 export type Encoding = 'br' | 'gzip' | 'identity'
@@ -61,6 +61,18 @@ const contentOf = (file: Kept): string => (file.version ??= createHash('sha256')
 export const versionOf = (path: string): string | undefined => {
   const file = read(path)
   return file === undefined ? undefined : contentOf(file)
+}
+
+// Which page a server gives: the built one, which names the app's files by what is in them, the bridge it runs on and
+// what opens it again. By their content, so a server that only started again gives the same one. Undefined when it isn't
+// there, or is being replaced as it is read.
+export const pageVersion = (root: string, bridge: string): string | undefined => {
+  try {
+    const app = versionOf(join(root, 'index.html'))
+    return app === undefined ? undefined : [app, bridge, versionOf(join(root, 'lost-app.js')) ?? ''].join('-')
+  } catch {
+    return undefined
+  }
 }
 
 function encoded(file: Kept, encoding: Encoding): Buffer {

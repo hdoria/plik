@@ -120,16 +120,12 @@ const widen = async (page: Page, width: number): Promise<void> => {
     document.querySelector(".dc-doc")?.scrollTo(0, 0);
   });
 };
-// Focus, with its two buttons already where they stay in the corner.
+// Focus, with its two buttons already where they stay in the corner, and the page where it goes under them.
 const focusOn = async (page: Page): Promise<Locator> => {
   await page.keyboard.press("ControlOrMeta+Shift+F");
   const corner = page.locator(".desk-corner");
   await corner.waitFor();
-  await corner.evaluate(async (held) => {
-    await Promise.all(
-      held.getAnimations().map(async ({ finished }) => await finished)
-    );
-  });
+  await untilStill(page);
   return corner;
 };
 // The buttons and labels of a bar, and the menu's button, that aren't whole or can't be pressed all over: one is

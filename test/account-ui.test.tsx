@@ -3,7 +3,7 @@
 import { parseHTML } from 'linkedom'
 import { act } from 'react'
 import type { Root } from 'react-dom/client'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AccountState } from '../src/shared/account'
 import { setLang } from '../src/shared/lang'
 import type { Person, Settings } from '../src/shared/types'
@@ -41,12 +41,14 @@ const { AccountCard } = await import('../src/renderer/src/components/Account')
 
 const ana: Person = { id: 'ana', name: 'Ana', role: 'owner', about: '' }
 const bia: Person = { id: 'bia', name: 'Bia', role: 'admin', about: '' }
+// Noon, days away from any change of the clocks, so that three days ago reads the same in any time zone, on any day.
+const NOW = new Date(2026, 11, 18, 12).getTime()
 const signedIn: AccountState = {
   account: { email: 'ana@example.org', name: 'Ana', admin: false },
   linked: true,
   tucanos: [
-    { id: 't-mac', name: 'Estudio', platform: 'mac', version: '0.5.1', linkedAt: '2026-12-15T10:00:00Z', lastSeenAt: new Date().toISOString(), here: true },
-    { id: 't-pro', name: 'Escritório', platform: 'server', version: '0.5.0', linkedAt: '2026-12-01T10:00:00Z', lastSeenAt: new Date(Date.now() - 3 * 86_400_000).toISOString(), here: false }
+    { id: 't-mac', name: 'Estudio', platform: 'mac', version: '0.5.1', linkedAt: '2026-12-15T10:00:00Z', lastSeenAt: new Date(NOW).toISOString(), here: true },
+    { id: 't-pro', name: 'Escritório', platform: 'server', version: '0.5.0', linkedAt: '2026-12-01T10:00:00Z', lastSeenAt: new Date(NOW - 3 * 86_400_000).toISOString(), here: false }
   ]
 }
 
@@ -64,6 +66,9 @@ const button = (has: string): HTMLButtonElement => {
 }
 const click = (el: Element): Promise<void> => act(async () => void el.dispatchEvent(new window.Event('click', { bubbles: true })))
 
+beforeAll(() => {
+  vi.useFakeTimers({ toFake: ['Date'], now: NOW })
+})
 beforeEach(() => {
   setLang('pt')
   rpc.mockReset()
@@ -72,6 +77,10 @@ beforeEach(() => {
   root = createRoot(document.getElementById('root')!)
 })
 afterEach(() => act(async () => root.unmount()))
+
+afterAll(() => {
+  vi.useRealTimers()
+})
 
 describe('the account card', () => {
   it('signed out: optional, says what goes to the account, and opens the sign-in', async () => {
