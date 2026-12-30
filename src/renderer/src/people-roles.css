@@ -6,6 +6,13 @@
   gap: 16px;
   min-width: 0;
 }
+/* Around who left and the activity, which keeps their height while they are away (components/kept-place.tsx). */
+.people-roles__history {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
 .people-roles__line {
   display: flex;
   flex-wrap: wrap;

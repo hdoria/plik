@@ -78,7 +78,7 @@ export function PeopleRolesPage(): ReactNode {
   // Both change with the events a committed change sends: this page reads its part again then.
   const people = useStore((s) => s.people)
   const invitesRev = useStore((s) => s.invitesRev)
-  // A people event may be a demotion. Hide history and close access editors until this list is verified.
+  // A people event may be a demotion. Empty the history and close access editors until this list is verified.
   const [loaded, setLoaded] = useState<{ view: PeopleAndRoles; people: typeof people } | null>(null)
   const view = loaded?.view
   const access = view?.access
@@ -86,11 +86,16 @@ export function PeopleRolesPage(): ReactNode {
   const [invitesTries, setInvitesTries] = useState(0)
   const [lost, setLost] = useState(0)
   const [tries, setTries] = useState(0)
+  // How many times the server refused to say who reads: what the reader chose in the history goes then.
+  const [refusals, setRefusals] = useState(0)
 
   useEffect(() => readAgain(async () => await call('peopleAndRoles'), (view) => {
     setLoaded({ view, people })
     setLost(0)
-  }, () => {
+  }, (_again, _before, reason) => {
+    if (!(reason instanceof NoAnswer)) {
+      setRefusals((n) => n + 1)
+    }
     // Without an answer the last list stays, and any window open over it, unless the reader's role changed.
     setLoaded((last) => (last && people.some((p) => p.id === last.view.access.id && p.role === last.view.access.role) ? last : null))
     setLost((n) => n + 1)
@@ -159,7 +164,10 @@ export function PeopleRolesPage(): ReactNode {
             {mayInvite && <InvitesCard access={access} invites={invites} retry={() => { setInvitesTries((n) => n + 1) }} shared={shared} people={view.people} canIssue={verified && !restricted(me)} mayScope={mayScope} />}
             {(abilities(access).editRoles || view.roles.length > 0) && <RolesCard access={access} view={view} />}
             {(oversees(access) || abilities(access).editDefaults) && <DefaultsCard access={access} members={view.members} />}
-            {loaded?.people === people && (access.role === 'owner' || access.role === 'admin') && access.permissions.includes('manage_members') && <TeamHistory people={view.people} suspended={view.suspended ?? []} owner={access.role === 'owner'} />}
+            {(access.role === 'owner' || access.role === 'admin') && access.permissions.includes('manage_members') && (
+              // One for each reader and role, as the last answer says and as the news say: what was chosen as another goes with it.
+              <TeamHistory key={['history', access.id, access.role, me?.id, me?.role, refusals].join(' ')} confirmed={loaded?.people === people} lost={lost > 0} people={view.people} suspended={view.suspended ?? []} owner={access.role === 'owner'} />
+            )}
           </>
         )}
       </div>
