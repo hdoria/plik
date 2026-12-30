@@ -17,14 +17,15 @@ import { conversationRevision, getState, messageById, toast } from "./store";
 // src/server/opening-room.ts). The rest is for the change itself. Any less, and it could go over the one that waited.
 const ANSWER_MS = 160_000;
 
-// Why the server didn't do it, or undefined when it did. An answer lost on its way back counts as a no: nothing else ever
-// says so, and what waits for it would wait for good.
-const failureOf = async (
-  asked: Promise<void>
-): Promise<{ error: unknown } | undefined> => {
+// Keep the answer to this request separate from later events from other tabs.
+type SaveOutcome<T> =
+  | { result: T; failure?: never }
+  | { result?: never; failure: { error: unknown } };
+
+const settleSave = async <T>(asked: Promise<T>): Promise<SaveOutcome<T>> => {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    await Promise.race([
+    const result = await Promise.race([
       asked,
       // oxlint-disable-next-line promise/avoid-new -- a timer has a callback, not a promise
       new Promise<never>((_resolve, reject) => {
@@ -33,13 +34,18 @@ const failureOf = async (
         }, ANSWER_MS);
       }),
     ]);
-    return undefined;
+    return { result };
   } catch (error) {
-    return { error };
+    return { failure: { error } };
   } finally {
     clearTimeout(timer);
   }
 };
+
+const acknowledgedAt = (result: unknown): number | undefined =>
+  typeof result === "number" && Number.isSafeInteger(result) && result >= 0
+    ? result
+    : undefined;
 
 const passed = async (ms: number): Promise<void> => {
   if (ms > 0) {
@@ -231,7 +237,13 @@ export const closeEdit = (messageId: string): void => {
 
 // An answer is only for the words it was asked with. The field they were sent from may have closed by now, and another
 // be open in its place, or it may have more in it.
-const answered = (messageId: string, save: Save, isMade: boolean): void => {
+const answered = (
+  messageId: string,
+  save: Save,
+  isMade: boolean,
+  recordedAt?: number,
+  versioned?: boolean
+): void => {
   const edit = edits.get(messageId);
   if (edit === undefined) {
     if (!isMade) {
@@ -244,28 +256,46 @@ const answered = (messageId: string, save: Save, isMade: boolean): void => {
     } else {
       keep(messageId, {
         text: edit.text,
-        expectedAt: edit.expectedAt,
-        versioned: edit.versioned,
+        expectedAt: recordedAt ?? edit.expectedAt,
+        versioned: versioned ?? edit.versioned,
       });
     }
   }
 };
 
-const send = async (messageId: string, save: Save): Promise<void> => {
+function stillHere(message: Message): () => boolean {
+  const { id, conversationId } = message;
+  const revision = conversationRevision(conversationId);
+  return () => {
+    const here = messageById(getState(), id, conversationId);
+    return (
+      here !== undefined &&
+      !getState().coreDown &&
+      window.tucano.isSignedOut?.() !== true &&
+      conversationRevision(conversationId) === revision &&
+      here.deletedAt === undefined
+    );
+  };
+}
+
+const send = async (
+  messageId: string,
+  save: Save,
+  current: () => boolean,
+  expectedAt = save.expectedAt
+): Promise<void> => {
   const line: Line = { sent: save };
   lines.set(messageId, line);
   keepUnsaved();
   const until = Date.now() + ANSWER_MS;
-  const failure = await failureOf(
+  const { failure, result } = await settleSave(
     call("editMessage", {
       messageId,
       text: save.text,
       ...(serves("showVersion")
         ? {
             answerAgain: false,
-            ...(save.expectedAt === undefined
-              ? {}
-              : { expectedAt: save.expectedAt }),
+            ...(expectedAt === undefined ? {} : { expectedAt }),
           }
         : {}),
     })
@@ -279,19 +309,30 @@ const send = async (messageId: string, save: Save): Promise<void> => {
   if (lines.get(messageId) !== line) {
     return;
   }
+  if (!current()) {
+    lines.delete(messageId);
+    keepUnsaved();
+    return;
+  }
+  const recordedAt = acknowledgedAt(result);
   if (line.next !== undefined) {
-    // Whatever came of these words, others took their place. What its person hears of is the last.
-    await send(messageId, line.next);
+    // Advance only work based on the same revision, using this call's own result.
+    const nextAt =
+      line.next.expectedAt === save.expectedAt
+        ? (recordedAt ?? expectedAt)
+        : line.next.expectedAt;
+    await send(messageId, line.next, current, nextAt);
     return;
   }
   lines.delete(messageId);
   if (failure !== undefined) {
     say(L("ui.store.iCouldntEditTheMessage"), failure.error);
   }
-  answered(messageId, save, failure === undefined);
+  answered(messageId, save, failure === undefined, recordedAt);
 };
 
-export const saveEdit = async ({ id, text }: Message): Promise<void> => {
+export const saveEdit = async (message: Message): Promise<void> => {
+  const { id, text } = message;
   const edit = edits.get(id);
   if (edit === undefined || edit.save !== undefined) {
     return;
@@ -307,7 +348,7 @@ export const saveEdit = async ({ id, text }: Message): Promise<void> => {
   keep(id, { ...edit, save });
   const line = lines.get(id);
   if (line === undefined) {
-    await send(id, save);
+    await send(id, save, stillHere(message));
   } else {
     line.next = save;
     keepUnsaved();
@@ -315,7 +356,7 @@ export const saveEdit = async ({ id, text }: Message): Promise<void> => {
 };
 
 const erase = async (messageId: string): Promise<boolean> => {
-  const failure = await failureOf(call("deleteMessage", { messageId }));
+  const { failure } = await settleSave(call("deleteMessage", { messageId }));
   deletions.delete(messageId);
   if (failure !== undefined) {
     say(L("ui.store.iCouldntDeleteTheMessage"), failure.error);
@@ -372,19 +413,9 @@ export async function requestVersion(
   message: Message,
   choice: { text: string } | { n: number }
 ): Promise<void> {
-  const { id: messageId, conversationId } = message;
+  const { id: messageId } = message;
   const expectedAt = edits.get(messageId)?.expectedAt ?? message.editedAt ?? 0;
-  const revision = conversationRevision(conversationId);
-  const current = () => {
-    const here = messageById(getState(), messageId, conversationId);
-    return (
-      here !== undefined &&
-      !getState().coreDown &&
-      window.tucano.isSignedOut?.() !== true &&
-      conversationRevision(conversationId) === revision &&
-      here.deletedAt === undefined
-    );
-  };
+  const current = stillHere(message);
   if (!current() || lines.has(messageId) || deletions.has(messageId)) {
     return;
   }
@@ -396,7 +427,7 @@ export async function requestVersion(
   if (save && edit) {
     keep(messageId, { ...edit, save });
   }
-  const failure = await failureOf(
+  const { failure, result } = await settleSave(
     "text" in choice
       ? call("editMessage", {
           messageId,
@@ -414,6 +445,12 @@ export async function requestVersion(
     return;
   }
   if (save && edits.get(messageId)?.save === save) {
-    answered(messageId, save, made);
+    answered(
+      messageId,
+      save,
+      made,
+      acknowledgedAt(result),
+      made ? true : undefined
+    );
   }
 }

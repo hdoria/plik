@@ -3196,7 +3196,7 @@ const api: Handlers = {
 
   // Edited, it is as if sent again: whoever its new words call answers them, and what followed the old ones goes
   // with them to the version they are now (src/shared/message-versions.ts). Unanswered, it is only corrected.
-  editMessage: ({ messageId, text }, ctx) => {
+  editMessage: ({ messageId, text }, ctx): undefined => {
     reachMessage(ctx, messageId)
     const m = db.message(messageId)
     if (!m) throw new Error(L('core.index.thatMessageNoLongerExists'))

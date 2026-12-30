@@ -129,7 +129,8 @@ let emit: (e: CoreEvent) => void = noop;
 let snapshot: Result<"snapshot">;
 const archive = vi.fn<(asked: Params<"archiveThread">) => Promise<void>>();
 const pick = vi.fn<(asked: Params<"showVersion">) => Promise<void>>();
-const edit = vi.fn<(asked: Params<"editMessage">) => Promise<void>>();
+const edit =
+  vi.fn<(asked: Params<"editMessage">) => Promise<number | undefined>>();
 const erase = vi.fn<(asked: Params<"deleteMessage">) => Promise<void>>();
 const inbox = vi.fn<() => Promise<Inbox>>();
 const older = vi.fn<() => Promise<Result<"olderMessages">>>();
@@ -147,9 +148,7 @@ const answers: Answers = {
   deleteMessage: async (asked) => {
     await erase(asked);
   },
-  editMessage: async (asked) => {
-    await edit(asked);
-  },
+  editMessage: edit,
   inbox,
   markRead: async () => {
     await Promise.resolve();
@@ -756,6 +755,76 @@ describe("changing", () => {
     });
   });
 
+  it.each([false, true])(
+    "keeps typing on the revision acknowledged for answerAgain=%s",
+    async (answerAgain) => {
+      await show([{ ...mine, editedAt: 24, version: { n: 2, of: 2 } }]);
+      const held = latch();
+      edit.mockImplementationOnce(async () => {
+        await held.opened;
+        return 25;
+      });
+      await click(editButton());
+      await type("Thursday");
+      await (answerAgain
+        ? click(within(row(mine.id), L("ui.ownMessage.again")))
+        : press("Enter"));
+      expect(edit).toHaveBeenCalledWith({
+        messageId: mine.id,
+        text: "Thursday",
+        answerAgain,
+        expectedAt: 24,
+      });
+      await type("Friday");
+      // A different tab wins locally before the RPC confirmation arrives.
+      // Its later revision must not be used as authority to edit.
+      await changed({
+        editedAt: 26,
+        text: "From another tab",
+        version: { n: 1, of: 3 },
+      });
+      await act(async () => {
+        held.open();
+        await held.opened;
+      });
+      expect(field()?.value).toBe("Friday");
+      await press("Enter");
+      expect(edit).toHaveBeenLastCalledWith({
+        messageId: mine.id,
+        text: "Friday",
+        answerAgain: false,
+        expectedAt: 25,
+      });
+    }
+  );
+
+  it("uses the acknowledged revision for a correction saved while another was pending", async () => {
+    await show([{ ...mine, editedAt: 24, version: { n: 2, of: 2 } }]);
+    const held = latch();
+    edit.mockImplementationOnce(async () => {
+      await held.opened;
+      return 25;
+    });
+    await click(editButton());
+    await type("Thursday");
+    await press("Enter");
+    await press("Escape");
+    await click(editButton());
+    await type("Friday");
+    await press("Enter");
+    expect(edit).toHaveBeenCalledOnce();
+    await act(async () => {
+      held.open();
+      await held.opened;
+    });
+    expect(edit).toHaveBeenLastCalledWith({
+      messageId: mine.id,
+      text: "Friday",
+      expectedAt: 25,
+      answerAgain: false,
+    });
+  });
+
   it("confirms a lost version change from the thread without a second send", async () => {
     await show([mine]);
     await click(editButton());
@@ -926,7 +995,9 @@ describe("changing", () => {
     edit.mockReturnValueOnce(
       // oxlint-disable-next-line promise/avoid-new -- answered below
       new Promise((resolve) => {
-        take = resolve;
+        take = () => {
+          resolve(undefined);
+        };
       })
     );
     await click(editButton());

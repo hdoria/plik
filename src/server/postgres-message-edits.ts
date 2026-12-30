@@ -36,7 +36,7 @@ export function serveMessageEdits(pages: PostgresChatPages, pool: Pool): void {
   });
   pages.register("editMessage", async ({ person, params, now }) => {
     check("editMessage", params);
-    await edits.edit(person.id, params, now);
+    return await edits.edit(person.id, params, now);
   });
   pages.register("deleteMessage", async ({ person, params, now }) => {
     check("deleteMessage", params);

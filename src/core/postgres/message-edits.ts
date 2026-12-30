@@ -435,6 +435,16 @@ async function readersOf(
     .filter((person) => sees(person, conversation, ownerId));
 }
 
+function checkRevision(
+  editedAt: number,
+  expectedAt: number | undefined,
+  required: boolean
+): void {
+  if (expectedAt === undefined ? required : expectedAt !== editedAt) {
+    staleVersion();
+  }
+}
+
 type Change = (
   c: PoolClient,
   conversation: Conversation,
@@ -471,7 +481,7 @@ export class PostgresMessageEdits {
       expectedAt?: number;
     },
     now: number
-  ): Promise<void> {
+  ): Promise<number | undefined> {
     if (p.text.includes("\0")) {
       throw new Refusal(L("core.postgresTasks.invalid"));
     }
@@ -479,7 +489,7 @@ export class PostgresMessageEdits {
     if (p.answerAgain === true && !text) {
       throw new Refusal(L("core.messageEdits.empty"));
     }
-    await this.write(
+    const recordedAt = await this.write(
       personId,
       {
         messageId: p.messageId,
@@ -489,6 +499,7 @@ export class PostgresMessageEdits {
       },
       now
     );
+    return p.answerAgain === undefined ? undefined : recordedAt;
   }
 
   async show(
@@ -510,7 +521,8 @@ export class PostgresMessageEdits {
       | { text: string; answerAgain?: boolean }
     ),
     when: number
-  ): Promise<void> {
+  ): Promise<number> {
+    let recordedAt = 0;
     await this.change(
       personId,
       p.messageId,
@@ -529,16 +541,11 @@ export class PostgresMessageEdits {
           return gone();
         }
         const now = Math.max(when, own.editedAt + 1);
-        if (p.expectedAt !== undefined && p.expectedAt !== own.editedAt) {
-          return staleVersion();
-        }
-        if (
-          "text" in p &&
-          p.expectedAt === undefined &&
-          (own.count > 1 || p.answerAgain === true)
-        ) {
-          return staleVersion();
-        }
+        checkRevision(
+          own.editedAt,
+          p.expectedAt,
+          "text" in p && (own.count > 1 || p.answerAgain === true)
+        );
         if ("text" in p && p.answerAgain !== true) {
           const corrected = await rewrite(c, conversation, own, p.text, now);
           if (corrected && p.answerAgain === false) {
@@ -547,6 +554,7 @@ export class PostgresMessageEdits {
               ...(await stopPrevious(c, own.id, now)),
             ];
           }
+          recordedAt = corrected ? now : own.editedAt;
           return corrected;
         }
         if (
@@ -579,9 +587,11 @@ export class PostgresMessageEdits {
           );
           done.queued = message;
         }
+        recordedAt = now;
         return done;
       }
     );
+    return recordedAt;
   }
 
   // The caller's own message goes, with its files, for everyone. It takes no permission but reading it there, and works

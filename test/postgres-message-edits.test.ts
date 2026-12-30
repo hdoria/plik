@@ -1851,6 +1851,59 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         await expect(visibleWords(channel)).resolves.toContain("answer one");
       }, 60_000);
 
+      it("acknowledges only the committed revision of each explicit edit", async () => {
+        const { dm } = await desk();
+        const messageId = await send(boss, dm, "Original");
+        await finish(1, "First answer");
+        const second = await boss.call<number>("editMessage", {
+          messageId,
+          text: "Second request",
+          answerAgain: true,
+          expectedAt: 0,
+        });
+        await finish(2, "Second answer");
+        const afterResend = await read(boss, dm);
+        expect(afterResend[0]).toMatchObject({
+          editedAt: second,
+          version: { n: 2, of: 2 },
+        });
+        const correction = {
+          messageId,
+          text: "Corrected",
+          answerAgain: false,
+          expectedAt: second,
+        };
+        const firstSave = await boss.call<number>("editMessage", correction);
+        expect(firstSave).toBeGreaterThan(second);
+        await expect(
+          boss.call("editMessage", {
+            ...correction,
+            expectedAt: firstSave,
+          })
+        ).resolves.toBe(firstSave);
+        const nextSave = await boss.call<number>("editMessage", {
+          ...correction,
+          expectedAt: firstSave,
+          text: "Corrected again",
+        });
+        expect(nextSave).toBeGreaterThan(firstSave);
+        const saved = await read(boss, dm);
+        expect(saved[0]).toMatchObject({
+          editedAt: nextSave,
+          text: "Corrected again",
+        });
+        await show(messageId, 1);
+        await expect(
+          refusal(
+            boss.call("editMessage", {
+              ...correction,
+              expectedAt: nextSave,
+            })
+          )
+        ).resolves.toBe(L("core.messageEdits.changed"));
+        expect(s.calls).toHaveLength(2);
+      }, 60_000);
+
       it("refuses corrections to a version switched in another tab", async () => {
         const { dm } = await desk();
         const id = await send(boss, dm, "original");

@@ -2689,7 +2689,9 @@ export const stopRun = (messageId: string): void => void fire(L('ui.store.iCould
 export const stopBackground = (messageId: string, id: string): void => void fire(L('ui.store.iCouldntStopTheReply'), 'stopBackground', { messageId, id })
 // A message of mine sent again with other words, or shown in another of its versions; one gone for good, with its
 // thread (src/shared/message-rights.ts says who may).
-export const editMessage = (messageId: string, text: string): Promise<void> => call('editMessage', { messageId, text })
+export const editMessage = async (messageId: string, text: string): Promise<void> => {
+  await call('editMessage', { messageId, text })
+}
 export const showVersion = (messageId: string, n: number): Promise<void> => fire(L('ui.store.iCouldntSwitchVersions'), 'showVersion', { messageId, n })
 export const deleteMessage = (messageId: string): Promise<void> => fire(L('ui.store.iCouldntDeleteTheMessage'), 'deleteMessage', { messageId })
 // Only the mark is in doubt. Keep the words, files and reactions already here,
