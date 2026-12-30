@@ -68,6 +68,7 @@ import { permissionsIn, shareAdministration } from './administration'
 import { refuseWhilePaused } from './agent-pause'
 import { attachmentDetails, attachmentFile, attachmentText, olderMessages, searchMessages, threadMessages } from './history'
 import type { AttachmentDetails, AttachmentFile, LargePage } from './history'
+import { keepable } from '../../shared/keepable'
 import type { Answer } from '../../shared/questions'
 import { cardSend, closed, questionDm, questionFor, type QuestionAnswer } from './agent-questions'
 import { contentHash, isClientId, resend, type SentContent } from './message-receipts'
@@ -411,7 +412,7 @@ export class PostgresChat {
       const [person, conversation] = reach(at)
       const p = card ? { ...params, ...await cardSend(c, person.id, conversation.id, card.messageId, card.submitted) } : params
       const attachments = p.attachments ?? []
-      const typed = withoutGoal(p.text.trim())
+      const typed = withoutGoal(keepable(p.text).trim())
       if (card && !typed) return closed()
       const hash = p.clientId !== undefined ? contentHash(p) : undefined
       const receipt = p.clientId !== undefined && hash ? { clientId: p.clientId, contentHash: hash } : undefined
@@ -492,9 +493,10 @@ export class PostgresChat {
   agentMessage(p: { conversationId: string; agentId: string; text: string; attachments?: NewAttachment[]; withoutFiles?: string; threadId?: string; picked?: Message['picked']; pickedWhy?: string; failed?: boolean; asked?: boolean }, gate: AgentGate, now = Date.now()): Promise<Message | undefined> {
     return this.write(p.conversationId, '', now, async (c, at): Promise<Writing | undefined> => {
       const conversation = at.conversation
-      if (!p.text.trim() || !conversation || conversation.archived || !(await gate.allowed(c, conversation, at.ownerId))) return undefined
+      const text = keepable(p.text)
+      if (!text.trim() || !conversation || conversation.archived || !(await gate.allowed(c, conversation, at.ownerId))) return undefined
       const threadId = p.threadId === undefined ? undefined : threadIn(conversation, p.threadId, await storedMessage(c, p.threadId))
-      return { by: 'agent', agentId: p.agentId, attachments: p.attachments ?? [], withoutFiles: p.withoutFiles ?? p.text, gate, conversation, text: p.text, ...(threadId === undefined ? {} : { threadId }), ...(p.picked ? { picked: p.picked } : {}), ...(p.pickedWhy === undefined ? {} : { pickedWhy: p.pickedWhy }), failed: p.failed === true, asked: p.asked === true }
+      return { by: 'agent', agentId: p.agentId, attachments: p.attachments ?? [], withoutFiles: keepable(p.withoutFiles ?? text), gate, conversation, text, ...(threadId === undefined ? {} : { threadId }), ...(p.picked ? { picked: p.picked } : {}), ...(p.pickedWhy === undefined ? {} : { pickedWhy: p.pickedWhy }), failed: p.failed === true, asked: p.asked === true }
     })
   }
 

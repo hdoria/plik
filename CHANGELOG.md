@@ -75,6 +75,7 @@ The app also shows a version's section after an update: of each item, what is in
 
 ### Fixed
 
+- **On PostgreSQL, a message pasted with an invisible null character is sent.** The server leaves the character out and keeps the rest. Before, the message was never sent, however many times you tried, and saving an edit or answering an agent's question with one failed too. An agent's answer or question that had one is no longer lost.
 - **On PostgreSQL, a page still opening when your access changes shows only the people as they are now.** The list it opens with, and any that follows, is from after the change.
 - **On PostgreSQL, what an agent asked for no longer reads as approved when nobody approved it.** If the agent leaves the channel, or another answers there, its request ends as **Didn’t run**, on the page, and says that your access or the agent’s changed. The card used to say **Approved · didn’t run**, and that your access had changed, even when it hadn’t. The phone apps say the same of whose access changed.
 - **On PostgreSQL, long conversations and threads load in smaller parts.** A single history request could exhaust the server's memory. Update the phone apps to open very large histories on the new server. Older versions can still open smaller ones.
