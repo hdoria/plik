@@ -837,6 +837,130 @@ describe("changing", () => {
     });
   });
 
+  it.each([false, true])(
+    "clears a queued correction after loss of access when the first is refused=%s",
+    async (refused) => {
+      await show([mine]);
+      const held = latch();
+      edit.mockImplementationOnce(async () => {
+        await held.opened;
+        if (refused) {
+          throw new Error("Could not save");
+        }
+        return 25;
+      });
+      await click(editButton());
+      await type("Thursday");
+      await press("Enter");
+      await press("Escape");
+      await click(editButton());
+      await type("Friday");
+      await press("Enter");
+      await news({ type: "conversation_removed", id: room.id });
+      const before = store.getState().toasts.at(-1)?.id;
+      await act(async () => {
+        held.open();
+        await held.opened;
+      });
+      expect(edit).toHaveBeenCalledOnce();
+      expect(store.getState().toasts.at(-1)?.id).toBe(before);
+    }
+  );
+
+  it("advances a third correction started from the second request's revision", async () => {
+    const versions = { n: 2, of: 2 };
+    await show([{ ...mine, editedAt: 24, version: versions }]);
+    const first = latch();
+    const second = latch();
+    edit
+      .mockImplementationOnce(async () => {
+        await first.opened;
+        return 25;
+      })
+      .mockImplementationOnce(async () => {
+        await second.opened;
+        return 26;
+      });
+    await click(editButton());
+    await type("Thursday");
+    await press("Enter");
+    await press("Escape");
+    await click(editButton());
+    await type("Friday");
+    await press("Enter");
+    await press("Escape");
+    await act(async () => {
+      first.open();
+      await first.opened;
+    });
+    expect(edit).toHaveBeenLastCalledWith({
+      messageId: mine.id,
+      text: "Friday",
+      answerAgain: false,
+      expectedAt: 25,
+    });
+    await changed({ editedAt: 25, text: "Thursday", version: versions });
+    await click(editButton());
+    await type("Saturday");
+    await press("Enter");
+    await act(async () => {
+      second.open();
+      await second.opened;
+    });
+    expect(edit).toHaveBeenLastCalledWith({
+      messageId: mine.id,
+      text: "Saturday",
+      answerAgain: false,
+      expectedAt: 26,
+    });
+  });
+
+  it.each([
+    { askAgain: false, versioned: false },
+    { askAgain: false, versioned: true },
+    { askAgain: true, versioned: true },
+  ])(
+    "saves a draft equal to the old row after review, askAgain=$askAgain versioned=$versioned",
+    async ({ askAgain, versioned }) => {
+      const version = versioned ? { n: 2, of: 2 } : undefined;
+      await show([{ ...mine, editedAt: 24, version }]);
+      const held = latch();
+      edit.mockImplementationOnce(async () => {
+        await held.opened;
+        throw new NoAnswer();
+      });
+      inThread.mockResolvedValueOnce([
+        {
+          ...mine,
+          text: "Thursday",
+          editedAt: 25,
+          version: askAgain ? { n: 3, of: 3 } : version,
+        },
+      ]);
+      await click(editButton());
+      await type("Thursday");
+      await (askAgain
+        ? click(within(row(mine.id), L("ui.ownMessage.again")))
+        : press("Enter"));
+      await type(mine.text);
+      await act(async () => {
+        held.open();
+        await held.opened;
+      });
+      expect(inThread).toHaveBeenCalledOnce();
+      expect(field()?.value).toBe(mine.text);
+      await click(within(row(mine.id), L("ui.ownMessage.editSelected")));
+      await press("Enter");
+      expect(edit).toHaveBeenCalledTimes(2);
+      expect(edit).toHaveBeenLastCalledWith({
+        messageId: mine.id,
+        text: mine.text,
+        answerAgain: false,
+        expectedAt: 25,
+      });
+    }
+  );
+
   it("confirms a lost version change from the thread without a second send", async () => {
     await show([mine]);
     await click(editButton());
@@ -968,6 +1092,7 @@ describe("changing", () => {
           messageId: mine.id,
           text: "The meeting is on Tuesday",
           answerAgain: false,
+          expectedAt: 0,
         },
       ],
     ]);
@@ -1027,7 +1152,7 @@ describe("changing", () => {
     expect(save()!.hasAttribute("disabled")).toBeFalsy();
     await press("Enter");
     expect(edit.mock.calls).toStrictEqual([
-      [{ messageId: mine.id, text: "", answerAgain: false }],
+      [{ messageId: mine.id, text: "", answerAgain: false, expectedAt: 0 }],
     ]);
   });
 
@@ -1082,7 +1207,14 @@ describe("what is being typed", () => {
     expect(focused).not.toContain(L("ui.ownMessage.field"));
     await press("Enter");
     expect(edit.mock.calls).toStrictEqual([
-      [{ messageId: mine.id, text: "On Tuesday, perhaps", answerAgain: false }],
+      [
+        {
+          messageId: mine.id,
+          text: "On Tuesday, perhaps",
+          answerAgain: false,
+          expectedAt: 0,
+        },
+      ],
     ]);
     await back();
     expect(field()).toBeNull();

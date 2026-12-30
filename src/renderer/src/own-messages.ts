@@ -5,7 +5,13 @@ import { useCallback, useSyncExternalStore } from "react";
 import { L } from "../../shared/lang";
 import { TAB_TEXTS } from "../../shared/tab-texts";
 import type { Message } from "../../shared/types";
-import { edits } from "./changed-messages";
+import {
+  deletions,
+  edits,
+  keepUnsavedEdits,
+  lines,
+  refused,
+} from "./changed-messages";
 import { readHistory } from "./history-pages";
 import { call } from "./rpc";
 import { NoAnswer, FailedError } from "./rpc-errors";
@@ -74,13 +80,13 @@ interface Save {
 
 // A message of mine open to be changed, until it is saved or left. Kept out of its row, which goes from the page with the
 // scroll, or with another conversation, and comes back to the field as it is by then.
-type Review = Pick<Message, "text" | "editedAt" | "version">;
+type Review = Pick<Message, "text" | "editedAt">;
 
 export interface Edit {
+  comparedText?: string;
   expectedAt?: number;
   // A read can show what is selected without proving which request wrote it.
   review?: Review | null;
-  versioned?: boolean;
   // What the server is still to answer for. More can be typed meanwhile.
   save?: Save;
   text: string;
@@ -88,43 +94,17 @@ export interface Edit {
 
 // A message's changes on their way, one at a time: the server keeps the last to arrive, and two sent together may arrive
 // in either order.
-interface Line {
+export interface Line {
   // Saved since, and the last there is: it goes once `sent` is answered for.
   next?: Save;
   sent: Save;
 }
 
 const listeners = new Set<() => void>();
-const lines = new Map<string, Line>();
-// Those being deleted.
-const deletions = new Map<string, Promise<boolean>>();
-// Those the server refused with no field open to keep them in. "Edit" brings them back.
-const refused = new Map<string, string>();
-
 const KEY = TAB_TEXTS.unsavedEdits;
 
-// What waits its turn has not left this page, which may start over before it does, also by itself, to reconnect. So it is
-// kept in the tab meanwhile, and so is what was refused, until "Edit" opens with it.
 const keepUnsaved = (): void => {
-  const waiting = [...lines].flatMap(([id, { next }]) =>
-    next === undefined ? [] : [[id, next.text] as const]
-  );
-  try {
-    if (waiting.length === 0 && refused.size === 0) {
-      sessionStorage.removeItem(KEY);
-    } else {
-      sessionStorage.setItem(
-        KEY,
-        JSON.stringify({
-          account: getState().you,
-          refused: Object.fromEntries(refused),
-          waiting: Object.fromEntries(waiting),
-        })
-      );
-    }
-  } catch {
-    // Storage is off or full: it lasts while the page is open.
-  }
+  keepUnsavedEdits(getState().you);
 };
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
@@ -176,6 +156,7 @@ export const forgetMessageEdits = (): void => {
   edits.clear();
   lines.clear();
   refused.clear();
+  deletions.clear();
   keepUnsaved();
 };
 
@@ -216,14 +197,13 @@ const lastSaved = (messageId: string): string | undefined => {
 
 // It starts from the last words saved, also while the server is to answer for them: that is what the message is about to
 // say, and refused, they are still here.
-export const openEdit = ({ id, text, editedAt, version }: Message): void => {
+export const openEdit = ({ id, text, editedAt }: Message): void => {
   const last = lastSaved(id) ?? refused.get(id) ?? text;
   refused.delete(id);
   keepUnsaved();
   keep(id, {
     text: last,
     expectedAt: editedAt ?? 0,
-    versioned: version !== undefined,
   });
 };
 
@@ -245,13 +225,12 @@ interface Answered {
   made: boolean;
   recordedAt?: number;
   review?: Review | null;
-  versioned?: boolean;
 }
 
 const answered = (
   messageId: string,
   save: Save,
-  { made, recordedAt, review, versioned }: Answered
+  { made, recordedAt, review }: Answered
 ): void => {
   const edit = edits.get(messageId);
   if (edit === undefined) {
@@ -266,7 +245,7 @@ const answered = (
       keep(messageId, {
         text: edit.text,
         expectedAt: recordedAt ?? edit.expectedAt,
-        versioned: versioned ?? edit.versioned,
+        comparedText: made ? save.text : edit.comparedText,
         review,
       });
     }
@@ -310,7 +289,6 @@ const reviewOf = (selected?: Message): Review | null =>
     ? {
         text: selected.text,
         editedAt: selected.editedAt,
-        version: selected.version,
       }
     : null;
 
@@ -331,7 +309,7 @@ export async function reviewEdit(message: Message): Promise<void> {
   keep(message.id, {
     text: edit.text,
     expectedAt: edit.review.editedAt ?? 0,
-    versioned: edit.review.version !== undefined,
+    comparedText: edit.review.text,
   });
 }
 
@@ -370,6 +348,9 @@ const send = async (
   current: () => boolean,
   expectedAt = save.expectedAt
 ): Promise<void> => {
+  if (!current()) {
+    return;
+  }
   const { id: messageId } = message;
   const line: Line = { sent: save };
   lines.set(messageId, line);
@@ -379,12 +360,7 @@ const send = async (
     call("editMessage", {
       messageId,
       text: save.text,
-      ...(serves("showVersion")
-        ? {
-            answerAgain: false,
-            ...(expectedAt === undefined ? {} : { expectedAt }),
-          }
-        : {}),
+      ...(expectedAt === undefined ? {} : { answerAgain: false, expectedAt }),
     })
   );
   if (
@@ -400,7 +376,7 @@ const send = async (
   if (lines.get(messageId) !== line) {
     return;
   }
-  if (expectedAt !== undefined && !current()) {
+  if (!current()) {
     lines.delete(messageId);
     keepUnsaved();
     return;
@@ -413,6 +389,7 @@ const send = async (
   if (line.next !== undefined) {
     // Advance only work based on the same revision, using this call's own result.
     const nextAt =
+      line.next.expectedAt === expectedAt ||
       line.next.expectedAt === save.expectedAt
         ? (recordedAt ?? expectedAt)
         : line.next.expectedAt;
@@ -441,9 +418,9 @@ export const saveEdit = async (message: Message): Promise<void> => {
   }
   const save = {
     text: edit.text.trim(),
-    expectedAt: edit.versioned === true ? edit.expectedAt : undefined,
+    expectedAt: serves("showVersion") ? edit.expectedAt : undefined,
   };
-  if (save.text === (lastSaved(id) ?? text).trim()) {
+  if (save.text === (lastSaved(id) ?? edit.comparedText ?? text).trim()) {
     closeEdit(id);
     return;
   }
@@ -542,7 +519,6 @@ export async function requestVersion(
     answered(messageId, save, {
       ...answer,
       recordedAt: acknowledgedAt(result),
-      versioned: answer.made ? true : undefined,
     });
   }
 }

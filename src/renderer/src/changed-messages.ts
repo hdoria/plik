@@ -1,15 +1,50 @@
 // PostgreSQL: the messages edited or deleted since the page opened, each as it was left. A page of the history read
 // before the change still brings the words it had, and nothing would put it right later.
+import { TAB_TEXTS } from "../../shared/tab-texts";
 import type { Message } from "../../shared/types";
-import type { Edit } from "./own-messages";
+import type { Edit, Line } from "./own-messages";
 
 // An editor can remain open offscreen, including while it waits for a new answer.
 export const edits = new Map<string, Edit>();
+export const lines = new Map<string, Line>();
+export const deletions = new Map<string, Promise<boolean>>();
+export const refused = new Map<string, string>();
 
-export function forgetOwnMessages(messages: readonly Message[]): void {
+// Keep what has not been sent, or was refused after the editor closed, for
+// this tab to restore for the same account.
+export function keepUnsavedEdits(account: string): void {
+  const waiting = [...lines].flatMap(([id, { next }]) =>
+    next === undefined ? [] : [[id, next.text] as const]
+  );
+  try {
+    if (waiting.length === 0 && refused.size === 0) {
+      sessionStorage.removeItem(TAB_TEXTS.unsavedEdits);
+    } else {
+      sessionStorage.setItem(
+        TAB_TEXTS.unsavedEdits,
+        JSON.stringify({
+          account,
+          refused: Object.fromEntries(refused),
+          waiting: Object.fromEntries(waiting),
+        })
+      );
+    }
+  } catch {
+    // Storage is off or full. The editor keeps the text while open.
+  }
+}
+
+export function forgetOwnMessages(
+  messages: readonly Message[],
+  account: string
+): void {
   for (const { id } of messages) {
     edits.delete(id);
+    lines.delete(id);
+    refused.delete(id);
+    deletions.delete(id);
   }
+  keepUnsavedEdits(account);
 }
 
 const removed = new Map<string, string>();

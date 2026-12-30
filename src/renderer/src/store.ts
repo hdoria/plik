@@ -1243,7 +1243,7 @@ function apply(e: CoreEvent): void {
   if (e.type === 'conversation_removed') {
     removedAt.set(e.id, ++historyClock)
     forgetChanged(e.id)
-    forgetOwnMessages(messagesIn(state, e.id))
+    forgetOwnMessages(messagesIn(state, e.id), state.you)
     loadingOlder.delete(e.id)
     lastIndex.delete(e.id)
     if (openNext?.conversationId === e.id) openNext = null
@@ -1270,7 +1270,7 @@ function apply(e: CoreEvent): void {
     // bring the old ones is on its way.
     const { deletedAt, id } = e.message
     if (deletedAt !== undefined) {
-      forgetOwnMessages([e.message])
+      forgetOwnMessages([e.message], state.you)
     }
     const listed = state.inbox.notices?.some((n) => n.id === id) === true
     if (listed && deletedAt !== undefined) {
