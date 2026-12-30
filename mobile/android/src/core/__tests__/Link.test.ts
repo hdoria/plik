@@ -608,11 +608,11 @@ describe('LinkTests', { timeout: 30_000 }, () => {
   })
 
   /** A server that answers each file as the test says. */
-  const files = async (answer: (res: ServerResponse) => void): Promise<Link> => {
+  const files = async (answer: (res: ServerResponse) => void, opening = 200): Promise<Link> => {
     const s = createServer((_, res) => answer(res))
     await new Promise<void>((done) => s.listen(0, '127.0.0.1', done))
     closing.push({ close: () => { s.closeAllConnections(); s.close() } })
-    return link(`http://127.0.0.1:${(s.address() as AddressInfo).port}`, 'key', null, 200)
+    return link(`http://127.0.0.1:${(s.address() as AddressInfo).port}`, 'key', null, opening)
   }
 
   test.each([500, 502, 503, 504, 408, 425, 429])('a file the server can’t give just now (%i) was no refusal', async (status) => {
@@ -632,8 +632,8 @@ describe('LinkTests', { timeout: 30_000 }, () => {
     expect(await failure(cut.fetch('artifact/a1/x.png'))).toBeInstanceOf(Link.Failure.Offline)
     const slow = await files((res) => {
       res.writeHead(200, { 'Content-Length': 6 })
-      for (let i = 0; i < 6; i++) setTimeout(() => res.write('a'), 100 * i)
-    })
+      for (let i = 0; i < 6; i++) setTimeout(() => res.write('a'), 250 * i)
+    }, 1000)
     expect(await slow.fetch('artifact/a1/x.png')).toHaveLength(6)
     const nobody = link('http://127.0.0.1:1', 'key')
     expect(await failure(nobody.fetch('artifact/a1/x.png'))).toBeInstanceOf(Link.Failure.Offline)

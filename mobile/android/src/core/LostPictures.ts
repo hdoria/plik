@@ -5,10 +5,9 @@ import { Link } from './Link'
 // waits. The iPhone has the same (LostPictures.swift), and
 // test/mobile-lost-pictures.test.ts holds the three together.
 //
-// A picture is asked for as it comes on screen, whatever else is on its way. Once
-// lost, it is one question at a time for all of them: what doesn't bring one makes
-// the others wait too, so a conversation full of pictures asks no more than one of
-// them would.
+// The ones that come on screen are asked for a few at a time. Once lost, it is one
+// question at a time for all of them: what doesn't bring one makes the others wait
+// too, so a conversation full of pictures asks no more than one of them would.
 
 /** How long before each new request. After the last one, only the line coming back or the person asks. */
 const WAITS_MS = [1000, 2000, 4000, 8000, 16_000]
@@ -16,6 +15,11 @@ const WAITS_MS = [1000, 2000, 4000, 8000, 16_000]
 const PATIENCE = 3
 /** The ones to be asked for this soon after one that didn't come wait with it. */
 const TOGETHER_MS = 1000
+/**
+ * How many that came on screen are on their way at once. Android sends five requests at a time to a server, and the open
+ * line is one of them: a picture left behind the others would be given up on before it was sent.
+ */
+const AT_ONCE = 3
 const NEVER = Number.POSITIVE_INFINITY
 
 export interface PictureNews<P> {
@@ -36,15 +40,20 @@ export interface WatchedPicture {
 
 interface Asked<P> {
   /** Only `Link.Failure.Offline` says that asking again may bring it. */
-  readonly bring: (signal?: AbortSignal) => Promise<P>
+  readonly bring: (signal: AbortSignal) => Promise<P>
   /** When to ask for it again, on `performance.now()`. */
   due: number
+  /** Lets go of the first request. */
+  readonly leave: AbortController
   readonly news: PictureNews<P>
   onScreen: boolean
   tries: number
 }
 
 export class LostPictures<P> {
+  /** On screen, and not asked for yet, in the order they came. */
+  private readonly fresh = new Set<Asked<P>>()
+  private loading = 0
   private readonly lost = new Set<Asked<P>>()
   private presses = 0
   /** The one that is being asked for again. */
@@ -53,7 +62,7 @@ export class LostPictures<P> {
   private timer: ReturnType<typeof setTimeout> | undefined
 
   watch(bring: Asked<P>['bring'], news: PictureNews<P>): WatchedPicture {
-    const picture: Asked<P> = { bring, due: NEVER, news, onScreen: false, tries: 0 }
+    const picture: Asked<P> = { bring, due: NEVER, leave: new AbortController(), news, onScreen: false, tries: 0 }
     return {
       ask: () => {
         // Before all the others, and the last one pressed before the first.
@@ -68,13 +77,16 @@ export class LostPictures<P> {
       forget: () => {
         picture.onScreen = false
         picture.tries = 0
+        this.fresh.delete(picture)
+        picture.leave.abort()
         this.lost.delete(picture)
         if (this.question?.of === picture) this.cut()
         this.plan()
       },
       load: () => {
         picture.onScreen = true
-        void this.load(picture)
+        this.fresh.add(picture)
+        this.loadMore()
       },
     }
   }
@@ -103,8 +115,19 @@ export class LostPictures<P> {
     this.question = null
   }
 
+  private loadMore(): void {
+    for (const picture of this.fresh) {
+      if (this.loading >= AT_ONCE) return
+      this.fresh.delete(picture)
+      void this.load(picture)
+    }
+  }
+
   private async load(picture: Asked<P>): Promise<void> {
-    const end = await this.bring(picture)
+    this.loading += 1
+    const end = await this.bring(picture, picture.leave.signal)
+    this.loading -= 1
+    this.loadMore()
     // It left the screen, or the person is asking for it already.
     if (!picture.onScreen || this.lost.has(picture)) return
     if (end === 'lost') {
@@ -129,7 +152,7 @@ export class LostPictures<P> {
     this.plan()
   }
 
-  private async bring(picture: Asked<P>, signal?: AbortSignal): Promise<'lost' | 'refused' | { readonly here: P }> {
+  private async bring(picture: Asked<P>, signal: AbortSignal): Promise<'lost' | 'refused' | { readonly here: P }> {
     try {
       return { here: await picture.bring(signal) }
     } catch (e) {
@@ -166,8 +189,7 @@ export class LostPictures<P> {
     for (const picture of this.lost) if (picture.due < (next?.due ?? NEVER)) next = picture
     if (next === undefined) return
     const picture = next
-    const left = picture.due - performance.now()
-    if (left <= 0) void this.askAgain(picture)
-    else this.timer = setTimeout(() => this.plan(), left)
+    // Not at once: many that leave the screen together would each start the next one.
+    this.timer = setTimeout(() => void this.askAgain(picture), Math.max(0, picture.due - performance.now()))
   }
 }

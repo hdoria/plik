@@ -19,6 +19,8 @@ const PATH = 'artifact/f1/chart.png'
 /** A server on the test's clock. `there`: whether anything gets to it. */
 class Reached implements Http {
   there = true
+  /** Whether it can give the picture just now. */
+  gives = true
   /** The picture, each time it was asked for. */
   asked: (AbortSignal | undefined)[] = []
   private down: { say: (text: string) => void; fall: () => void } | null = null
@@ -53,7 +55,7 @@ class Reached implements Http {
     const answer = (status: number, bytes = new Uint8Array()): HttpResponse => ({ status, text: '', bytes })
     if (asked.url.endsWith(PATH)) this.asked.push(asked.signal)
     if (!this.there) throw new Error('no way there')
-    if (asked.url.endsWith(PATH)) return answer(200, Uint8Array.of(1, 2, 3))
+    if (asked.url.endsWith(PATH)) return this.gives ? answer(200, Uint8Array.of(1, 2, 3)) : answer(503)
     if (!asked.url.includes('/rpc')) return answer(204)
     const body = obj(parseJSON(String(asked.body)))
     const state = { you: 'me', people: [{ id: 'me', name: 'Me' }], artifacts: [{ id: 'f1', agentId: 'a', name: 'chart.png' }] }
@@ -73,14 +75,16 @@ let server: Reached
 let store: Store
 let said: string[]
 
-/** The picture on screen, lost on its way and given up on, with the line gone too. */
-async function lost(): Promise<void> {
-  server.falls()
-  const picture = store.lostPictures.watch(
+/** The picture, on screen. */
+const watched = () =>
+  store.lostPictures.watch(
     async (signal) => ({ uri: String(await store.fetch(PATH, signal)), width: 1, height: 1 }),
     { onHere: ({ uri }) => said.push(uri), onMissing: () => said.push('missing') },
   )
-  picture.load()
+/** The picture on screen, lost on its way and given up on, with the line gone too. */
+async function lost(): Promise<void> {
+  server.falls()
+  watched().load()
   await pass(60)
   expect(server.asked).toHaveLength(6)
   expect(said.at(-1)).toBe('missing')
@@ -110,7 +114,7 @@ test('comes by itself when the line is back', async () => {
   await lost()
   server.there = true
   for (let i = 0; i < 600 && store.phase !== 'live'; i++) await pass(0.1)
-  await pass(0)
+  await pass(0.1)
   expect([store.phase, said, server.asked.length]).toEqual(['live', ['1,2,3'], 1])
 })
 
@@ -125,12 +129,25 @@ test('is not asked for with the app out of sight, and is once it comes back', as
   expect(said).toEqual(['1,2,3'])
 })
 
+test('is asked for as soon as the app comes back, with the line there all along', async () => {
+  server.gives = false
+  watched().load()
+  await pass(0.5)
+  store.pause()
+  await pass(3)
+  expect(server.asked).toHaveLength(1)
+  server.gives = true
+  store.resume()
+  await pass(0)
+  expect([store.phase, said, server.asked.length]).toEqual(['live', ['1,2,3'], 2])
+})
+
 test.each([
   ['the person left this server', () => store.close()],
   ['the server took the sign-in', () => { store.phase = 'signedOut' }],
 ])('is not asked for again once %s', async (_, leave) => {
   server.falls()
-  store.lostPictures.watch(() => store.fetch(PATH).then(() => ({ uri: '', width: 1, height: 1 })), { onHere: () => said.push('here'), onMissing: () => said.push('missing') }).load()
+  watched().load()
   await pass(0.5)
   leave()
   await pass(600)

@@ -41,6 +41,15 @@ test("Android waits as the page does", () => {
   ).toStrictEqual(page);
 });
 
+test("each phone asks for as many at once as the other", () => {
+  const [android, iphone] = [
+    read("mobile/android/src/core/LostPictures.ts"),
+    read("mobile/ios/Core/Sources/TucanoCore/LostPictures.swift"),
+  ].map((rules) => numbers(rules, /(?:AT_ONCE|atOnce) = (?<numbers>\d+)/u));
+  expect(android).toHaveLength(1);
+  expect(iphone).toStrictEqual(android);
+});
+
 test("the iPhone waits as the page does", () => {
   const core = "mobile/ios/Core/Sources/TucanoCore";
   const rules = read(`${core}/LostPictures.swift`);

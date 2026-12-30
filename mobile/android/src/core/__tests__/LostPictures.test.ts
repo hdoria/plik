@@ -96,6 +96,7 @@ describe('a picture that the network lost', () => {
     answers = () => 'holds'
     await seconds(1)
     there.back()
+    await seconds(0)
     expect(holding.map((h) => h.signal?.aborted)).toEqual([true, false])
     holding[0]!.bring()
     await seconds(0)
@@ -124,6 +125,7 @@ describe('a picture that the network lost', () => {
     await seconds(600)
     expect(asked).toHaveLength(1)
     there.back()
+    await seconds(0)
     expect(asked).toHaveLength(2)
   })
 
@@ -187,6 +189,31 @@ describe('a refusal', () => {
 describe('many pictures', () => {
   const names = Array.from({ length: 20 }, (_, i) => `p${i}`)
 
+  test('that come on screen together are asked for three at a time', async () => {
+    answers = () => 'holds'
+    for (const name of names) shown(name)
+    await seconds(600)
+    expect(holding.map((h) => h.name)).toEqual(['p0', 'p1', 'p2'])
+    holding[1]!.bring()
+    holding[0]!.lose()
+    await seconds(0)
+    expect(holding.map((h) => h.name)).toEqual(['p0', 'p1', 'p2', 'p3', 'p4'])
+  })
+
+  test('that leave the screen together are let go, and nothing is asked for in their place', async () => {
+    const lost = names.map(shown)
+    await seconds(0)
+    expect(asked).toHaveLength(20)
+    answers = () => 'holds'
+    await seconds(1)
+    const fresh = names.map((name) => shown(`n${name}`))
+    expect(holding.map((h) => h.name)).toEqual(['p0', 'np0', 'np1', 'np2'])
+    for (const picture of [...lost, ...fresh]) picture.forget()
+    await seconds(600)
+    expect(asked).toHaveLength(24)
+    expect(holding.map((h) => h.signal?.aborted)).toEqual([true, true, true, true])
+  })
+
   test('lost together are asked for one at a time', async () => {
     for (const name of names) shown(name)
     await seconds(0)
@@ -199,6 +226,19 @@ describe('many pictures', () => {
       await seconds(0)
     }
     expect(holding.map((h) => h.name)).toEqual(names)
+  })
+
+  test('go on one at a time when another is lost meanwhile', async () => {
+    shown('a')
+    await seconds(0)
+    answers = (name) => (name === 'a' ? 'holds' : 'loses')
+    await seconds(1)
+    shown('b')
+    await seconds(600)
+    expect([holding.length, times('b')]).toEqual([1, [1]])
+    holding[0]!.bring()
+    await seconds(0)
+    expect(times('b')).toEqual([1, 601])
   })
 
   test('wait together: the one that doesn’t come speaks for the others', async () => {
@@ -220,6 +260,7 @@ describe('the person asking', () => {
     await seconds(0.6)
     expect(holding.map((h) => h.name)).toEqual(['a'])
     b.ask()
+    await seconds(0)
     expect(holding.map((h) => [h.name, h.signal?.aborted])).toEqual([['a', true], ['b', false]])
     holding[1]!.bring()
     await seconds(0)
@@ -239,6 +280,16 @@ describe('the person asking', () => {
     await seconds(0)
     expect(picture.said).toEqual(['missing'])
     expect(times('a')).toEqual([100])
+  })
+
+  test('hears it at once of one that was refused before, too', async () => {
+    answers = () => 'refuses'
+    const picture = shown('a')
+    await seconds(0)
+    answers = () => 'loses'
+    picture.ask()
+    await seconds(0)
+    expect(picture.said).toEqual(['missing', 'missing'])
   })
 
   test('is what brings one that was refused', async () => {

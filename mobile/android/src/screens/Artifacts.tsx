@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Animated, PanResponder, PixelRatio, Pressable, StyleSheet, Text, View, type ImageStyle, type StyleProp, type ViewStyle } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, Animated, PanResponder, PixelRatio, Pressable, StyleSheet, Text, View, type ImageStyle, type StyleProp, type ViewStyle } from 'react-native';
 import { Image, type ImageContentFit } from 'expo-image';
 import { File } from 'expo-file-system';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -211,7 +211,7 @@ function picture(data: Uint8Array): Picture | null {
   return { uri: `data:image/${read.type};base64,${base64(data)}`, width: read.width, height: read.height };
 }
 
-/** What a picture's place shows. `asked`: the person asked for it again, and it hasn't come since. */
+/** What a picture's place shows. `asked`: the person asked for it again. Still so once it came: it may be one that can't be drawn. */
 type Shown = { readonly key: string; readonly image: Picture | null; readonly missing: boolean; readonly asked: boolean };
 
 /**
@@ -261,7 +261,7 @@ export function RemoteImage({
         store.pictures.put(path, came);
         return came;
       },
-      { onHere: (came) => setShown({ key, image: came, missing: false, asked: false }), onMissing: isMissing },
+      { onHere: (came) => setShown((was) => ({ key, image: came, missing: false, asked: was.key === key && was.asked })), onMissing: isMissing },
     );
     watched.current = mine;
     if (now.image == null) mine.load();
@@ -325,6 +325,10 @@ function NoPicture({ missing, asked, fill, style, again }: { missing: boolean; a
   const T = useTheme();
   // Whoever pressed the button still has it, waiting.
   const button = missing || asked;
+  useEffect(() => {
+    // Only to whoever asked: many may be lost at once.
+    if (missing && asked) AccessibilityInfo.announceForAccessibility(t('Não consegui abrir este arquivo.'));
+  }, [missing, asked]);
   const waiting = (
     <View pointerEvents="none" style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center' }]}>
       <ActivityIndicator size="small" color={T.text3} accessibilityLabel={t('Carregando…')} style={{ width: 20, height: 20 }} />
@@ -334,9 +338,6 @@ function NoPicture({ missing, asked, fill, style, again }: { missing: boolean; a
     <View style={[{ minWidth: 160, minHeight: 120, padding: 12, backgroundColor: T.panel, alignItems: 'center', justifyContent: 'center' }, fill ? { alignSelf: 'stretch' } : null, style]}>
       <View>
         <Text
-          // Drawn anew as it shows: that is when a screen reader says it, and only to whoever asked. Many may be lost at once.
-          key={missing ? 'missing' : 'waits'}
-          accessibilityLiveRegion={missing && asked ? 'polite' : 'none'}
           importantForAccessibility={missing ? 'auto' : 'no-hide-descendants'}
           style={[body(13), { color: T.text2, textAlign: 'center', opacity: missing ? 1 : 0 }]}
         >

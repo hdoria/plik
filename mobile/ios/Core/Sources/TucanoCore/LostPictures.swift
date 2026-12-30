@@ -6,14 +6,16 @@ private let waits: [TimeInterval] = [1, 2, 4, 8, 16]
 private let patience = 3
 /// The ones to be asked for this soon after one that didn't come wait with it.
 private let together: TimeInterval = 1
+/// How many that came on screen are on their way at once. The system sends four requests at a time to a server, and counts
+/// the time of the ones behind them too: a picture left there would be given up on before it was sent.
+private let atOnce = 3
 
 /// The pictures of the conversations, and the ones the network lost on their way, asked for again as the page does
 /// (src/renderer/src/lost-pictures.ts), with its waits. Android has the same (LostPictures.ts), and
 /// test/mobile-lost-pictures.test.ts holds the three together.
 ///
-/// A picture is asked for as it comes on screen, whatever else is on its way. Once lost, it is one question at a time for
-/// all of them: what doesn't bring one makes the others wait too, so a conversation full of pictures asks no more than one
-/// of them would.
+/// The ones that come on screen are asked for a few at a time. Once lost, it is one question at a time for all of them: what
+/// doesn't bring one makes the others wait too, so a conversation full of pictures asks no more than one of them would.
 @MainActor
 public final class LostPictures<Shown: Sendable> {
     public enum News: Sendable {
@@ -33,6 +35,8 @@ public final class LostPictures<Shown: Sendable> {
         fileprivate var due = TimeInterval.infinity
         fileprivate var tries = 0
         fileprivate var onScreen = true
+        /// The first request.
+        fileprivate var first: Task<Void, Never>?
         private weak var all: LostPictures?
 
         fileprivate init(in all: LostPictures, _ bring: @escaping @MainActor () async throws -> Shown) {
@@ -47,6 +51,9 @@ public final class LostPictures<Shown: Sendable> {
         public func forget() { all?.forget(self) }
     }
 
+    /// On screen, and not asked for yet, in the order they came.
+    private var fresh: [Picture] = []
+    private var loading = 0
     /// The ones to be asked for again, in the order they were lost.
     private var lost: [Picture] = []
     private var presses = 0
@@ -67,18 +74,8 @@ public final class LostPictures<Shown: Sendable> {
     /// A picture that came on screen. `bring`: only `Link.Failure.offline` says that asking again may bring it.
     public func watch(_ bring: @escaping @MainActor () async throws -> Shown) -> Picture {
         let picture = Picture(in: self, bring)
-        Task {
-            let end = await Self.bring(picture)
-            // It left the screen, or the person is asking for it already.
-            guard picture.onScreen, !lost.contains(where: { $0 === picture }) else { return }
-            if case .lost = end {
-                lost.append(picture)
-                wait(picture)
-                plan()
-            } else {
-                said(picture, end)
-            }
-        }
+        fresh.append(picture)
+        loadMore()
         return picture
     }
 
@@ -98,6 +95,29 @@ public final class LostPictures<Shown: Sendable> {
         plan()
     }
 
+    private func loadMore() {
+        while loading < atOnce, !fresh.isEmpty {
+            let picture = fresh.removeFirst()
+            loading += 1
+            picture.first = Task { await load(picture) }
+        }
+    }
+
+    private func load(_ picture: Picture) async {
+        let end = await Self.bring(picture)
+        loading -= 1
+        loadMore()
+        // It left the screen, or the person is asking for it already.
+        guard picture.onScreen, !lost.contains(where: { $0 === picture }) else { return }
+        if case .lost = end {
+            lost.append(picture)
+            wait(picture)
+            plan()
+        } else {
+            said(picture, end)
+        }
+    }
+
     private func ask(_ picture: Picture) {
         guard picture.onScreen else { return }
         // Before all the others, and the last one pressed before the first.
@@ -112,6 +132,8 @@ public final class LostPictures<Shown: Sendable> {
     private func forget(_ picture: Picture) {
         picture.onScreen = false
         picture.say.finish()
+        fresh.removeAll { $0 === picture }
+        picture.first?.cancel()
         lost.removeAll { $0 === picture }
         if question?.of === picture { cut() }
         plan()
@@ -171,10 +193,10 @@ public final class LostPictures<Shown: Sendable> {
         timer = nil
         guard !resting, question == nil, let next = lost.min(by: { $0.due < $1.due }), next.due < .infinity else { return }
         let left = next.due - now()
-        if left <= 0 { return askAgain(next) }
+        // Not at once: many that leave the screen together would each start the next one.
         timer = Task { [weak self, rest] in
-            await rest(left)
-            if !Task.isCancelled { self?.plan() }
+            if left > 0 { await rest(left) }
+            if !Task.isCancelled { self?.askAgain(next) }
         }
     }
 }

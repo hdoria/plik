@@ -7,10 +7,10 @@ import { ArtifactStrip } from '../Artifacts'
 import { clearScreen, onScreen, type Piece, spoken } from './onScreen'
 
 // The place of a picture that didn't come: what it says, its button, and that asking again moves nothing around it.
-const phone = vi.hoisted(() => ({ store: {} as Record<string, unknown> }))
+const phone = vi.hoisted(() => ({ heard: [] as string[], store: {} as Record<string, unknown> }))
 const named = vi.hoisted(() => (...names: string[]) => Object.fromEntries(names.map((name) => [name, name])))
 vi.mock('react', async (original) => ({ ...(await original<object>()), ...(await import('./onScreen')).hooks }))
-vi.mock('react-native', () => ({ ...named('ActivityIndicator', 'Pressable', 'Text', 'View'), Animated: {}, PanResponder: {}, PixelRatio: { get: () => 1 }, StyleSheet: { absoluteFill: {} } }))
+vi.mock('react-native', () => ({ ...named('ActivityIndicator', 'Pressable', 'Text', 'View'), AccessibilityInfo: { announceForAccessibility: (words: string) => phone.heard.push(words) }, Animated: {}, PanResponder: {}, PixelRatio: { get: () => 1 }, StyleSheet: { absoluteFill: {} } }))
 vi.mock('react-native-safe-area-context', () => ({}))
 vi.mock('expo-image', () => named('Image'))
 vi.mock('expo-file-system', () => ({}))
@@ -48,7 +48,7 @@ async function ends(n: number, e: unknown): Promise<void> {
 
 beforeEach(() => {
   clearScreen()
-  ;[asked, spoiled, kept] = [[], [], new Map()]
+  ;[asked, spoiled, kept, phone.heard] = [[], [], new Map(), []]
   artifacts = [{ id: 'a', kind: 'image', path: 'artifact/a/chart.png', name: 'chart.png' } as unknown as Artifact]
   phone.store = {
     server: { id: 's' },
@@ -63,7 +63,10 @@ test('that a refusal left empty says so, and its button brings it', async () => 
   expect(spoken(all())).toEqual(['Carregando…'])
   await ends(0, new Link.Failure.Refused('HTTP 404'))
   expect(spoken(all())).toEqual([SAYS, AGAIN])
+  // The finger that moves a little is still on the button: in the viewer it would move the picture.
+  expect(button().props).toMatchObject({ cancelable: false })
   button().props.onPress!()
+  await settled()
   expect(asked).toHaveLength(2)
   // Still there for whoever pressed it, waiting.
   expect(spoken(all())).toEqual(['Carregando…', AGAIN])
@@ -79,18 +82,21 @@ test('takes the same room while it comes, once it didn’t, and while it is aske
   await ends(0, new Link.Failure.Refused('HTTP 404'))
   expect(words()).toEqual([SAYS, AGAIN])
   button().props.onPress!()
+  await settled()
   expect(words()).toEqual([SAYS, AGAIN])
 })
 
 test('that didn’t come is said aloud only to who asked for it again', async () => {
-  const live = (): unknown => all().find((p) => p.props.children === SAYS)!.props.accessibilityLiveRegion
   all()
   await ends(0, new Link.Failure.Refused('HTTP 404'))
-  expect(live()).toBe('none')
+  all()
+  expect(phone.heard).toEqual([])
   button().props.onPress!()
+  await settled()
   all()
   await ends(1, new Link.Failure.Refused('HTTP 404'))
-  expect(live()).toBe('polite')
+  all()
+  expect(phone.heard).toEqual([SAYS])
 })
 
 test('opens in full only once it is there', async () => {
@@ -102,15 +108,19 @@ test('opens in full only once it is there', async () => {
 })
 
 test.each([
-  ['is no picture', async () => { asked[0]!.brings(Uint8Array.of(1, 2, 3)); await settled() }],
-  ['can’t be drawn', async () => { asked[0]!.brings(PNG); await settled(); (image()!.props as { onError: () => void }).onError() }],
+  ['is no picture', async (n: number) => { asked[n]!.brings(Uint8Array.of(1, 2, 3)); await settled() }],
+  ['can’t be drawn', async (n: number) => { asked[n]!.brings(PNG); await settled(); (image()!.props as { onError: () => void }).onError() }],
 ])('that came whole and %s waits for the person, and nothing of it is kept', async (_, comes) => {
   all()
-  await comes()
+  await comes(0)
   expect(spoken(all())).toEqual([SAYS, AGAIN])
-  expect([spoiled, kept.size, asked.length]).toEqual([['artifact/a/chart.png'], 0, 1])
+  expect([spoiled, kept.size, asked.length, phone.heard]).toEqual([['artifact/a/chart.png'], 0, 1, []])
   button().props.onPress!()
+  await settled()
   expect(asked).toHaveLength(2)
+  await comes(1)
+  all()
+  expect(phone.heard).toEqual([SAYS])
 })
 
 test('of another server is another picture, though it has the same path', async () => {
