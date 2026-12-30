@@ -163,6 +163,7 @@ describe('G. every event reaches only who may see what it is about', () => {
       ready_team: { event: { type: 'ready_team' }, is: 'none' },
       team_board: { event: { type: 'team_board', id: 'team' }, is: 'none' },
       company_sign_in: { event: { type: 'company_sign_in' }, is: 'none' },
+      notice: { event: { type: 'notice', id: 'n1', note: { again: false, body: '', conversationId: 'c1', tag: '', title: '' } }, is: 'none' },
       thinking: { event: { type: 'thinking', id: 'm-dm', text: 'segredo' }, is: 'hidden' },
       agent: { event: { type: 'agent', agent: db.agent('a1')! }, is: 'shown' },
       agent_removed: { event: { type: 'agent_removed', id: 'a9' }, is: 'shown' },

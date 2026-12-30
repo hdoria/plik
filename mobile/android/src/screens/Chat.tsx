@@ -1039,6 +1039,30 @@ function SystemLine({ text }: { text: string }) {
   );
 }
 
+function Delivered({ message }: { message: Message }) {
+  const store = useStore()
+  const open = useOpenUrl()
+  const T = useTheme()
+  const result = message.result
+  if (!result) return null
+  const { status, run, passed, needs, unchecked, link, image, imageBefore } = result
+  const files = store.artifactsOf(message.id)
+  const after = files.find(f => f.id === image && f.kind === 'image')
+  const before = files.find(f => f.id === imageBefore && f.kind === 'image')
+  const checked = status === 'checked' && (!image || after)
+  return (
+    <View style={{ alignSelf: 'stretch', backgroundColor: T.panel, padding: 12, gap: 6, borderRadius: 12 }}>
+      <Text style={[body(15, 'bold'), { color: T.text }]}>{checked ? t('Conferido') : status === 'stopped' ? t('Parou no meio') : t('Não conferido')}</Text>
+      {run != null && <Text style={[body(14), { color: T.text2 }]}>{passed ? t('Execução %lld concluída com sucesso', run) : t('A execução %lld falhou', run)}</Text>}
+      {before && <Text style={[body(14), { color: T.text2 }]}>{t('Antes')} · {before.name}</Text>}
+      {after && <Text style={[body(14), { color: T.text2 }]}>{before && t('Depois') + ' · '}{after.name}</Text>}
+      {unchecked && <Text style={[body(14), { color: T.text }]}>{unchecked}</Text>}
+      {needs && <Text style={[body(14), { color: T.text }]}>{t('Próximo passo')} · {needs}</Text>}
+      {link && <Pressable accessibilityRole="link" onPress={() => open(link)}><Text style={[body(14), { color: T.actionText }]}>{link}</Text></Pressable>}
+    </View>
+  )
+}
+
 /**
  * An agent's reply: no bubble, its words straight on the page, the screen's whole width (a table or a
  * long answer isn't squeezed into a column). In a channel, a small face and its name over it; in a DM
@@ -1078,6 +1102,7 @@ function Theirs({ message, text, grouped, tail, inThread, openThread }: RowProps
           <SourceChips text={text} />
         </View>
       ) : null}
+      {message.result && <Delivered message={message} />}
       {made.length > 0 ? <ArtifactStrip artifacts={made} /> : null}
       <NoNews message={message} />
       <ThreadChip message={message} inThread={inThread} openThread={openThread} />

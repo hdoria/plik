@@ -324,12 +324,20 @@ describe("the computer of an answer", () => {
   it("is as new after a reset", async () => {
     const { close, use } = setup();
     await use.run(does("x", "/work/a.csv"), time);
+    await use.run(does("y"), time);
+    const previous = use.seen.check;
+    expect(previous).toMatchObject({ run: 2, passed: true });
     expect(use.ran).toBeTruthy();
     use.reset();
     expect(use.used).toBeFalsy();
     expect(use.ran).toBeFalsy();
+    expect(use.seen.check).toBeUndefined();
     expect(use.attached).toStrictEqual([]);
     expect(close).toHaveBeenCalledOnce();
+
+    await use.run(does("z"), time);
+    expect(use.seen.check).toMatchObject({ run: 1, passed: true });
+    expect(use.seen.check?.id).not.toBe(previous?.id);
   });
 
   it("ends a script with the time of the answer, asked anew for each", async () => {

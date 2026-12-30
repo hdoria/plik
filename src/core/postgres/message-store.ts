@@ -35,6 +35,7 @@ export async function insertMessage(c: PoolClient, message: NewMessage, unreadBy
     steerReplyId: steerReplyId ?? null,
     picked: message.picked ?? null,
     pickedWhy: message.pickedWhy ?? null,
+    replyResult: message.result ?? null,
     webPages: message.webPages ?? null,
     webSearches: message.webSearches ?? null
   })

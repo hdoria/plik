@@ -4,7 +4,7 @@ Decision for #1310. Use the published work card from #1308 (`58a49e9a1c22fdc6e01
 
 Use an explicit direction to a reply ID. This is a text message in the reply's existing conversation and thread, with the same readers as the original where it is posted. Its text reaches only that reply's worker through this feature. Sending it neither calls more agents nor grants tools or access. This avoids guessing which request a message refers to. Keep the normal chat action for asking something new. Agent-to-agent delegation and the splitting of one message into named pieces require #166.
 
-Migration 0119 follows the work-card migration on this base. Draft #1545 is an independent branch that may use the same number. Whoever integrates second must move that branch's pending migration after the last number on `main` and verify the upgrade before merging.
+Migration `0120_reply_directions.sql` follows the work-card and reply-result migrations on `main`.
 
 A direction has up to 1,000 characters and an attempt takes up to three. Pending replies read directions as they start. Running replies read them before their next provider round. The worker can discard a superseded provider answer while retaining completed lookups and their accounting. It establishes the latest direction again before publishing words, attachments, or a proposal. If a direction already sent to the provider is edited or removed, the worker drops the answer. A direction never restarts a tool invocation.
 
