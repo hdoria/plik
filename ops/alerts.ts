@@ -603,15 +603,19 @@ export async function alert(
     };
     // Before the email, or one that doesn't go could be forgotten.
     const keepFirst = (where: string, entries: Entry[]): string | undefined => {
-      const isTelling = isNews(newsIn(entries, reading, now));
+      if (!isNews(newsIn(entries, reading, now))) {
+        // Still nobody answered, or a problem that comes and goes would send an
+        // email each time. But one that a killed run was sending doesn't wait.
+        const isKilled = last.telling === last.at;
+        return keep(where, entries, isKilled ? undefined : last.telling);
+      }
       // An older one stays, or runs that are killed one after the other would
       // all send. But what is told for the first time doesn't wait behind it.
       const since = isFirstTime(last.entries, entries)
         ? undefined
         : last.telling;
       // The time that `keep` gives to this run, which the next one looks for.
-      const telling = since ?? Math.max(now, at + 1);
-      return keep(where, entries, isTelling ? telling : undefined);
+      return keep(where, entries, since ?? Math.max(now, at + 1));
     };
     // A disk that keeps nothing is one more thing that is wrong with this host.
     const entriesWith = (trouble: string): Entry[] => {

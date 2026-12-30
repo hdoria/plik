@@ -717,19 +717,48 @@ describe.skipIf(process.platform === "win32")("the alerts of a host", () => {
     }
   );
 
-  it("a mail server that never answers is given a new problem once, also when it comes and goes", async () => {
+  // What each run finds, in order and over again.
+  it.each<[string, Host[], number[]]>([
+    [
+      "a new problem once, also when it comes and goes",
+      [DOWN, DOWN, DOWN, BOTH, BOTH, BOTH],
+      [0, 5, 20, 65, 130],
+    ],
+    ["nothing of what only stumbles", [DOWN, BOTH, DOWN], [0, 5, 65, 130]],
+    [
+      "the only problem as often, when it comes and goes",
+      [DOWN, WELL],
+      [0, 130],
+    ],
+    [
+      "the same of one that is away longer",
+      [DOWN, DOWN, WELL, WELL],
+      [0, 5, 65],
+    ],
+  ])(
+    "a mail server that never answers is given about one email an hour, and %s",
+    async (_what, hosts, expected) => {
+      await settle();
+      await run(DOWN);
+      smtp.hangUp(true);
+      const minutes: number[] = [];
+      for (let i = 0; i < 28; i += 1) {
+        // eslint-disable-next-line no-await-in-loop
+        await run(hosts[i % hosts.length] ?? WELL);
+        minutes.push(...mails().map(() => i * 5));
+      }
+      expect(minutes).toStrictEqual(expected);
+    }
+  );
+
+  it("an email that was going when the run was killed doesn't wait when its problem comes back", async () => {
     await settle();
     await run(DOWN);
-    smtp.hangUp(true);
-    const minutes: number[] = [];
-    for (let i = 0; i < 28; i += 1) {
-      // From the fifth run on, down for three runs and well for three.
-      const isDown = i >= 4 && Math.floor((i - 4) / 3) % 2 === 0;
-      // eslint-disable-next-line no-await-in-loop
-      await expect(run(isDown ? BOTH : DOWN)).resolves.toBeFalsy();
-      minutes.push(...mails().map(() => i * 5));
-    }
-    expect(minutes).toStrictEqual([0, 5, 25, 65, 130]);
+    await kill(DOWN);
+    await run(WELL);
+    expect(mails()).toStrictEqual([]);
+    await run(DOWN);
+    expect(subjects()).toStrictEqual(["PopOS: problem: acme (server)"]);
   });
 
   it.each([
@@ -1247,12 +1276,15 @@ describe.skipIf(process.platform === "win32")("the alerts of a host", () => {
     expect(said).toContain(
       "How this email ended can't be kept, so it may come again"
     );
+    // Its end goes with the next of those, about an hour after the last.
     storage.code = "";
-    await run(DOWN);
-    await run(DOWN);
-    await run(WELL);
-    await run(WELL);
-    expect(subjects().at(-1)).toBe("PopOS: over: acme (server)");
+    const later: string[] = [];
+    for (let i = 14; i <= 27; i += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      await run(i < 16 ? DOWN : WELL);
+      later.push(...mails().map(({ subject }) => `${i * 5}: ${subject}`));
+    }
+    expect(later).toStrictEqual(["130: PopOS: over: acme (server)"]);
   });
 
   it("keeps its folder and what it told from the other users of the host", async () => {
