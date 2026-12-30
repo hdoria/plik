@@ -17,14 +17,11 @@ struct Server: Identifiable, Codable, Hashable, Sendable {
 @MainActor @Observable
 final class Servers {
     private(set) var list: [Server] = []
-    private let defaults: UserDefaults
-    private static let listKey = "servers"
+    private let index: ServerIndex<Server>
 
     init(defaults: UserDefaults = .standard) {
-        self.defaults = defaults
-        if let data = defaults.data(forKey: Self.listKey), let saved = try? JSONDecoder().decode([Server].self, from: data) {
-            list = saved.filter { Keychain.token(for: $0.id) != nil }
-        }
+        index = ServerIndex(defaults: defaults, readable: { Keychain.token(for: $0.id)?.isEmpty == false })
+        list = index.list
     }
 
     /// A pairing: a new server, or a new key for one already here. A one-time code is traded at the
@@ -61,7 +58,7 @@ final class Servers {
     /// gave it another), the QR read again updates the one here instead of adding a second.
     @discardableResult
     func keep(origin: URL, key: String, pin: String? = nil) -> Server {
-        let known = list.first { $0.origin == origin } ?? pin.flatMap { pin in list.first { $0.pin == pin } }
+        let known = at(origin) ?? pin.flatMap { pin in list.first { $0.pin == pin } }
         let server = Server(id: known?.id ?? UUID(), origin: origin, pin: pin)
         if let known, token(for: known) != key { Offline.erase(known.id) }
         Keychain.setToken(key, for: server.id)
@@ -69,6 +66,22 @@ final class Servers {
         list.append(server)
         save()
         return server
+    }
+
+    func at(_ origin: URL) -> Server? { list.first { $0.origin == origin } }
+
+    /// The directory knows no account already on this phone. Never change one of its keys.
+    func addSpace(_ space: CloudSignIn.Space, key: String) -> Bool {
+        guard at(space.origin) == nil else { return false }
+        let server = Server(id: UUID(), origin: space.origin)
+        Keychain.setToken(key, for: server.id)
+        guard token(for: server) == key, index.write(list + [server]) else {
+            Keychain.deleteToken(for: server.id)
+            return false
+        }
+        BrandNames.rememberSpace(server.id, name: space.name)
+        list = index.list
+        return true
     }
 
     func token(for server: Server) -> String? { Keychain.token(for: server.id) }
@@ -82,7 +95,7 @@ final class Servers {
     }
 
     private func save() {
-        defaults.set(try? JSONEncoder().encode(list), forKey: Self.listKey)
+        index.write(list)
     }
 }
 
