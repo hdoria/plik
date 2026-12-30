@@ -166,9 +166,8 @@ export async function sendChange(
       ),
     ])
   );
-  let confirmed = false;
   try {
-    const problem = await pending.send(
+    return await pending.send(
       key,
       async (clientId): Promise<ChangeProblem | null> => {
         if (!unchanged()) {
@@ -212,17 +211,15 @@ export async function sendChange(
         return null;
       }
     );
-    confirmed = problem === null;
-    return problem;
   } catch (error) {
     if (error instanceof OfferUnavailableError) {
       return { scope: error.scope, text: error.message || unavailable };
     }
     throw error;
   } finally {
-    // Even the receipt lookup can discover a missed pause or lose its
-    // response. Refresh only the open draft, never repeat the write.
-    if (!confirmed && current()) {
+    // The receipt can confirm this send and report a pause at the same
+    // time. Check availability for the next note without repeating a write.
+    if (current()) {
       refresh();
     }
   }

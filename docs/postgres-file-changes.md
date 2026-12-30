@@ -81,3 +81,7 @@ Decision after review of 4bc521596. Only the exact offer the person approved can
 ## A missing receipt and a refusal about the notes
 
 Decision after review of 690f133af. Keep the outcome of an attempted send separate from the offer that describes the file. A refusal about the submitted notes belongs to the open draft. It remains visible across availability changes. Only local preparation warnings expire with the initiating offer. After an unconfirmed attempt, retain the request ID and check availability again for the same open draft, including when the receipt read reports a pause or cannot finish. None of these reads can repeat a write or grant consent.
+
+## A receipt can confirm a send during a pause
+
+Decision after review of c9af1e633. Confirmation settles the previous request. Availability governs the next one. Recheck the file in the same open editor after each attempt, including a confirmed receipt on the initial read or after a lost answer. The extra read uses the existing session and pause ordering guards. It cannot repeat the write, restore consent or change the outcome of the previous request.

@@ -156,6 +156,47 @@ describe("an explicit change request", () => {
     expect(rpc.mock.calls[2]?.[2]).toStrictEqual(rpc.mock.calls[0]?.[2]);
   });
 
+  it.each([
+    ["initial", true],
+    ["initial", false],
+    ["recovery", true],
+    ["recovery", false],
+  ] as const)(
+    "keeps a confirmed %s receipt and refreshes the next permission only while open (%s)",
+    async (when, open) => {
+      let current = true;
+      if (when === "recovery") {
+        rpc.mockResolvedValueOnce(offer).mockRejectedValueOnce(new NoAnswer());
+      }
+      rpc.mockImplementationOnce(async () => {
+        current = open;
+        return await Promise.resolve({
+          ...offer,
+          paused: true,
+          pauseRevision: 9,
+          sent: true,
+          supported: false,
+        });
+      });
+      await expect(
+        sendChange(change, image, { ...editor, current: () => current })
+      ).resolves.toBeNull();
+      expect(editor.refresh).toHaveBeenCalledTimes(Number(open));
+      expect(rpc.mock.calls.map(([, method]) => method)).toStrictEqual(
+        when === "initial"
+          ? ["fileChange"]
+          : ["fileChange", "sendMessage", "fileChange"]
+      );
+    }
+  );
+
+  it("refreshes the next permission after an acknowledged write", async () => {
+    rpc.mockResolvedValueOnce(offer).mockResolvedValueOnce(undefined);
+    await expect(send()).resolves.toBeNull();
+    expect(editor.refresh).toHaveBeenCalledOnce();
+    expect(rpc).toHaveBeenCalledTimes(2);
+  });
+
   it.each([true, false])(
     "rechecks an uncertain write only on the same open draft (%s) and keeps its ID",
     async (open) => {
@@ -309,7 +350,7 @@ describe("an explicit change request", () => {
       });
       expect(editor.refresh).toHaveBeenCalledOnce();
       await expect(sendChange(draft, image, editor)).resolves.toBeNull();
-      expect(editor.refresh).toHaveBeenCalledOnce();
+      expect(editor.refresh).toHaveBeenCalledTimes(2);
       expect(rpc.mock.calls.map(([, method]) => method)).toStrictEqual([
         "fileChange",
         "fileChange",
@@ -372,7 +413,7 @@ describe("an explicit change request", () => {
     });
     expect(refresh).toHaveBeenCalledOnce();
     await expect(attempt()).resolves.toBeNull();
-    expect(refresh).toHaveBeenCalledOnce();
+    expect(refresh).toHaveBeenCalledTimes(2);
     expect(rpc.mock.calls.map(([, method]) => method)).toStrictEqual([
       "fileChange",
       "fileChange",

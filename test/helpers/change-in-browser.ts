@@ -72,7 +72,7 @@ export async function allowStreamLoss(page: Page): Promise<void> {
   });
 }
 
-function loseFirstWrite(page: Page, reads: string[], writes: string[]) {
+function loseWriteAnswers(page: Page, reads: string[], writes: string[]) {
   return async (route: Route): Promise<void> => {
     const body: unknown = route.request().postDataJSON();
     if (
@@ -82,11 +82,9 @@ function loseFirstWrite(page: Page, reads: string[], writes: string[]) {
     ) {
       if (body.method === "sendMessage" && typeof body.id === "number") {
         writes.push(body.params.clientId);
-        if (writes.length === 1) {
-          await page.evaluate((id) => {
-            document.documentElement.dataset.loseAnswer = String(id);
-          }, body.id);
-        }
+        await page.evaluate((id) => {
+          document.documentElement.dataset.loseAnswer = String(id);
+        }, body.id);
       } else if (body.method === "fileChange") {
         reads.push(body.params.clientId);
       }
@@ -98,7 +96,7 @@ function loseFirstWrite(page: Page, reads: string[], writes: string[]) {
 async function loseImageAnswer(page: Page, submit: Locator): Promise<void> {
   const reads: string[] = [];
   const writes: string[] = [];
-  const track = loseFirstWrite(page, reads, writes);
+  const track = loseWriteAnswers(page, reads, writes);
   await page.route("**/rpc?*", track);
   try {
     await submit.press("Enter");
@@ -624,7 +622,7 @@ async function pauseDuringChange(page: Page, db: Pool): Promise<void> {
   const send = panel.getByRole("button", { name: "Enviar", exact: true });
   const reads: string[] = [];
   const writes: string[] = [];
-  const track = loseFirstWrite(page, reads, writes);
+  const track = loseWriteAnswers(page, reads, writes);
   let observer = page;
   const pause = async () => {
     await admin.locator(".workspace-picker__button").click();
@@ -847,12 +845,33 @@ async function pauseDuringChange(page: Page, db: Pool): Promise<void> {
     await panel.getByRole("button", { name: "Tentar de novo" }).press("Enter");
     await ready();
     await expect(requests()).resolves.toStrictEqual([]);
+    // This second explicit attempt commits. Its receipt also discovers
+    // a pause that started after the write, before the recovery read.
+    await page.evaluate(() => {
+      delete document.documentElement.dataset.answerLost;
+    });
     await allow.press("Space");
     await send.press("Enter");
-    await panel.getByText("Enviado pra Escritor").waitFor();
+    await page.locator('html[data-answer-lost="true"]').waitFor();
     await expect(requests()).resolves.toStrictEqual(["string"]);
+    await pause();
+    await page.locator('html[data-drop-pauses="11"]').waitFor();
+    await page.evaluate(() => window.dispatchEvent(new Event("lost-answer")));
+    await panel.getByText("Enviado pra Escritor").waitFor();
+    await panel.locator('.work-panel__body[aria-busy="false"]').waitFor();
     expect(writes).toStrictEqual([reads[0], reads[0]]);
-    expect(reads).toStrictEqual([reads[0], reads[0], reads[0]]);
+    expect(reads).toStrictEqual([reads[0], reads[0], reads[0], reads[0]]);
+    await panel.locator(".patch__line").nth(24).press("Enter");
+    await panel.locator("textarea").fill("Somar os valores de amanhã");
+    await panel.locator("textarea").press("Enter");
+    await expect(allow.isDisabled()).resolves.toBe(true);
+    await expect(send.isDisabled()).resolves.toBe(true);
+    await page.locator(".paused-banner").waitFor();
+    await resume();
+    await page.locator('html[data-drop-pauses="12"]').waitFor();
+    await panel.getByRole("button", { name: "Tentar de novo" }).press("Enter");
+    await ready();
+    await expect(requests()).resolves.toStrictEqual(["string"]);
   } finally {
     await page.unroute("**/rpc?*", track);
     await page.unroute("**/rpc?*", lateRead);
