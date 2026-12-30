@@ -3,14 +3,16 @@
 // (test/conversation-files-browser.test.ts), and to reload with files in the message field
 // (test/lost-attachments-browser.test.ts). Nothing was said in the others, one of them a channel without agents
 // (test/empty-channel-browser.test.ts). `?lang=` says in which language, and `?sqlite` is an installation without
-// PostgreSQL. Made-up people, agents and files.
+// PostgreSQL. With `?choices`, Lia may search the web and has a direct conversation, "lia-dm", where the person's
+// Documents can be shared. Made-up people, agents and files.
 import { getState } from "../../src/renderer/src/store";
 import { toAgent } from "../../src/shared/agents";
 import type { Method, Request, Snapshot } from "../../src/shared/rpc";
 import type { Agent, Artifact, Message } from "../../src/shared/types";
 
 const query = new URLSearchParams(location.search);
-const agentOf = (id: string, name: string): Agent =>
+const choices = query.has("choices");
+const agentOf = (id: string, name: string, more = {}): Agent =>
   toAgent(
     {
       createdAt: 1,
@@ -20,6 +22,7 @@ const agentOf = (id: string, name: string): Agent =>
       name,
       updatedAt: 1,
       wiki: "none",
+      ...more,
     },
     false
   );
@@ -72,10 +75,15 @@ const messages = [
     ],
   ]),
 ];
-const METHODS: Method[] = ["agentsWithComputer", "sendMessage", "snapshot"];
+const METHODS: Method[] = [
+  "agentsWithComputer",
+  "sendMessage",
+  "snapshot",
+  ...(choices ? (["docs"] as const) : []),
+];
 const snapshot = (): Snapshot => ({
   agents: [
-    agentOf("lia", "Lia"),
+    agentOf("lia", "Lia", choices ? { web: true, webSearch: true } : {}),
     agentOf("rex", "Rex"),
     agentOf("care", "Assistente de Atendimento ao Cliente"),
   ],
@@ -125,6 +133,18 @@ const snapshot = (): Snapshot => ({
       name: "desenvolvimentoorganizacionaleatendimento",
       unread: 0,
     },
+    ...(choices
+      ? [
+          {
+            createdAt: 1,
+            id: "lia-dm",
+            kind: "dm" as const,
+            members: ["lia"],
+            name: "lia",
+            unread: 0,
+          },
+        ]
+      : []),
   ],
   delegations: [],
   inbox: { approvals: [], questions: [] },

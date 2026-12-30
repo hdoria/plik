@@ -171,7 +171,7 @@ export function PeopleContent({ inviting = false, onInviting = () => {} }: { inv
           {store.isOwner ? (
             <Text style={[body(13), { color: T.text3, paddingHorizontal: 4 }]}>
               {t(
-                'Este servidor é seu: ele não tem como sair de você. Pra apagar tudo, desligue e apague a pasta de dados dele. Neste celular, dá pra só esquecer o servidor em Você › Trocar de servidor.',
+                'Este servidor é seu: ele não tem como sair de você. Pra apagar tudo, desligue e apague a pasta de dados dele. Neste celular, dá pra só esquecer o espaço em Você › Trocar de espaço.',
               )}
             </Text>
           ) : (

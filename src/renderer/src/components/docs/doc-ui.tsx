@@ -9,6 +9,7 @@ import { initials, type State } from '../../store'
 import { radioKeys } from '../../radio-keys'
 import { ownClick } from '../../repeat-click'
 import { message } from '../Invite'
+import { NoAnswerCame, WhatCame } from '../agent-answer'
 import type { MenuItem, MenuState } from '../Dialogs'
 import { Modal } from '../Modal'
 import { Field } from '../Pages'
@@ -80,17 +81,25 @@ export function DocsLoading({ label }: { label?: string }): ReactNode {
   )
 }
 
-// No alert icon in the set: the lock stays. The raw error goes last, small and muted.
-export function DocsError({ title = L('ui.docs.docUi.iCouldntOpenYourDocuments'), text, onRetry }: { title?: string; text: string; onRetry: () => void }): ReactNode {
+// No alert icon in the set: the lock stays. The raw error goes last, small and muted. In a WhatCame, around it and
+// what comes in its place.
+export function DocsError({ title = L('ui.docs.docUi.iCouldntOpenYourDocuments'), lost, text, onRetry }: { title?: string; lost: number; text: string; onRetry: () => void }): ReactNode {
   return (
-    <div className="dc-state">
-      <Icon name="lock" size={22} />
-      <p className="dc-state__title">{title}</p>
-      <p className="small muted">{text}</p>
-      <button className="btn" onClick={onRetry}>
-        {L('ui.docs.docUi.tryAgain')}
-      </button>
-    </div>
+    <NoAnswerCame
+      buttonClassName="btn"
+      lost={lost}
+      onRetry={onRetry}
+      render={(reason, again) => (
+        <div className="dc-state" role="alert">
+          <Icon name="lock" size={22} />
+          <p className="dc-state__title">{title}</p>
+          <p className="small muted">{reason}</p>
+          {again}
+        </div>
+      )}
+      text={text}
+      tryAgain={L('ui.docs.docUi.tryAgain')}
+    />
   )
 }
 
@@ -207,7 +216,7 @@ function pickable(tree: DocsTree): { folder: DocFolder; depth: number }[] {
 // Where a file goes: the folders this person may write in, as an indented list, with a suggestion
 // already marked and a way to make a new folder right there.
 export function FolderPicker({ title, confirm, suggest, current, onPick, onClose }: { title: string; confirm: string; suggest?: string | null; current?: string; onPick: (folderId: string) => Promise<void>; onClose: () => void }): ReactNode {
-  const { tree, loading, error, retry } = useDocs()
+  const { tree, loading, error, lost, retry } = useDocs()
   const [chosen, setChosen] = useState<string | null>(suggest ?? null)
   const [made, setMade] = useState<Set<string>>(new Set())
   const [naming, setNaming] = useState(false)
@@ -240,7 +249,9 @@ export function FolderPicker({ title, confirm, suggest, current, onPick, onClose
   return (
     <Modal usage="document" title={title} onClose={onClose} className="dc-picker">
       {loading && <DocsLoading label={L('ui.docs.docUi.lookingForTheFolders')} />}
-      {error && <DocsError text={error} onRetry={retry} />}
+      <WhatCame lost={lost} name={L('ui.docs.documents.folders')}>
+        {error && <DocsError lost={lost} text={error} onRetry={retry} />}
+      </WhatCame>
       {tree && rows.length === 0 && !made.size && (
         <div className="dc-state">
           <Icon name="folder" size={22} />

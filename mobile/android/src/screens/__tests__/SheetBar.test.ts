@@ -93,9 +93,9 @@ const laidOut = (piece: Piece, layout: Room): void => {
 };
 /** The room left empty on each side of the title. */
 const besideTitle = (pieces: Piece[]): unknown[] => {
-  const cell = saying(pieces, TITLE).within.at(-1);
+  const [cell] = insideBar(saying(pieces, TITLE));
   return pieces
-    .filter(({ type, within }) => type === "View" && within.at(-1) === cell)
+    .filter((piece) => piece.within.at(-1) === cell && typeof styleOf(piece).width === "number")
     .map((piece) => styleOf(piece));
 };
 

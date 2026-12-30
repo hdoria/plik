@@ -3,7 +3,8 @@
 // little longer each time, and opens once the database answers. And a page
 // whose line of events is refused: it asks for the line again. And one whose
 // app is slow to come: it asks for its state meanwhile. And one whose bridge is
-// slower still: its opening screen says so from the start. Needs
+// slower still: its opening screen says so from the start. And one that Back
+// brings from before an update: it loads the server's page. Needs
 // `npm run build`, Chromium (Playwright) and Docker: runs only with
 // POSTGRES_PROOF=1.
 import { existsSync } from "node:fs";
@@ -248,6 +249,53 @@ describe.skipIf(!ready)("a page that can't open at first", () => {
       await page.locator(APP).waitFor({ timeout: 60_000 });
       expect(lines).toBe(5);
       expect(loads).toBe(1);
+      expect(problems.flatMap((ofPage) => ofPage())).toStrictEqual([]);
+    },
+    LATE
+  );
+
+  // The address gives a page that says it is another, as many times as `older`
+  // says, to one that Back brings after something was written in it.
+  it.each([
+    ["loads the server's page", 1, 2],
+    ["stays with the older page that a proxy keeps giving", Infinity, 3],
+  ])(
+    "%s when the browser brings an older one, with what was written still there",
+    async (_what, older, most) => {
+      const { asked, page } = await ownerPage();
+      const field = page.locator(APP);
+      await field.fill("not sent yet");
+      await page.goto("about:blank");
+      let loads = 0;
+      await page.route(
+        ({ pathname }) => pathname === "/",
+        async (route) => {
+          if (route.request().method() !== "GET") {
+            await route.continue();
+            return;
+          }
+          loads += 1;
+          const answer = await route.fetch();
+          const html = await answer.text();
+          const given = html.replace(/data-page="[^"]+"/u, 'data-page="older"');
+          expect(given).not.toBe(html);
+          await route.fulfill({
+            body: loads > older ? html : given,
+            response: answer,
+          });
+        }
+      );
+      asked.length = 0;
+      await page.goBack();
+      await waitFor("the last load", () => loads === most, 60_000);
+      await field.waitFor();
+      await expect(field.inputValue()).resolves.toBe("not sent yet");
+      // Only the page that stays asks for the workspace.
+      expect(asked).toHaveLength(1);
+      await field.press("End");
+      await field.pressSequentially(", nor lost");
+      await expect(field.inputValue()).resolves.toBe("not sent yet, nor lost");
+      expect(loads).toBe(most);
       expect(problems.flatMap((ofPage) => ofPage())).toStrictEqual([]);
     },
     LATE

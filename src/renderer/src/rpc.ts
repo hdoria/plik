@@ -53,6 +53,7 @@ declare global {
       openLending?: () => void // a server's page in the desktop app: this computer's Tucano, on Settings › Servers
       // A server's page in the desktop app: this computer's workspaces and the servers, for its own
       // workspace menu; going to one; and whether that menu is drawn (own), so the app's bar goes away.
+      changeSpace?: () => void
       places?: {
         list: () => Promise<DesktopPlaces | null>
         onChanged: (cb: () => void) => () => void // returns the unsubscribe
@@ -116,8 +117,22 @@ const IN_A_CONVERSATION: ReadonlySet<Method> = new Set<Method>([
   'cancelAgentReply', 'stopRun', 'stopBackground', 'retryRun', 'continueRun', 'continueJob', 'cancelRequest',
   'answerQuestion', 'confirmQuestion', 'answerDecision', 'submitDecisions', 'cancelQuestion'
 ])
-const noAnswer = (method: Method): NoAnswer =>
-  new NoAnswer(IN_A_CONVERSATION.has(method) ? L('ui.rpc.noConfirmation') : L('ui.rpc.changeNotConfirmed'))
+
+// What only reads: with no answer, the person is told to try again. That sentence on something that changes makes it
+// happen twice, so a method comes in here once it was looked up in both servers, never by its name, and one nobody
+// looked up yet is told as a change. Two of them keep something the first time, and find it there after that: docs, the
+// person's own folder, and whatsappState, a token of the older server. docAsk uses the AI each time, but only once the
+// person agrees to send that question.
+const ONLY_READS: ReadonlySet<Method> = new Set<Method>([
+  'agentComputers', 'docAsk', 'docHistory', 'docs', 'docSearch', 'exportAgents', 'previewAgentFile', 'readyTeam',
+  'whatsappChats', 'whatsappState', 'wikiChanges', 'wikiOpenOriginal', 'wikiReview', 'wikiSchema', 'wikiSource', 'wikiSources'
+])
+const noAnswer = (method: Method): NoAnswer => {
+  if (ONLY_READS.has(method)) {
+    return new NoAnswer(L('ui.rpc.notAnswered'))
+  }
+  return new NoAnswer(IN_A_CONVERSATION.has(method) ? L('ui.rpc.noConfirmation') : L('ui.rpc.changeNotConfirmed'))
+}
 
 const turnedDown = (words: string, code: string | undefined): Error => {
   if (code === FAILED) {

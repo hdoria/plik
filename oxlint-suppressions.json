@@ -11473,7 +11473,7 @@
       "count": 2
     },
     "unicorn/switch-case-braces": {
-      "count": 8
+      "count": 7
     }
   },
   "src/core/postgres/sessions.ts": {
@@ -12075,12 +12075,9 @@
   },
   "src/core/postgres/wiki-messages.ts": {
     "curly": {
-      "count": 8
+      "count": 5
     },
     "require-await": {
-      "count": 1
-    },
-    "typescript/consistent-type-definitions": {
       "count": 1
     },
     "typescript/parameter-properties": {
@@ -17891,7 +17888,7 @@
       "count": 1
     },
     "react/button-has-type": {
-      "count": 90
+      "count": 89
     },
     "react/capitalized-calls": {
       "count": 1
@@ -18110,10 +18107,10 @@
       "count": 1
     },
     "react/set-state-in-effect": {
-      "count": 2
+      "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 4
+      "count": 3
     }
   },
   "src/renderer/src/components/Dialogs.tsx": {
@@ -20052,7 +20049,7 @@
       "count": 1
     },
     "typescript/strict-boolean-expressions": {
-      "count": 50
+      "count": 49
     },
     "typescript/strict-void-return": {
       "count": 2
@@ -21980,9 +21977,6 @@
       "count": 1
     },
     "curly": {
-      "count": 3
-    },
-    "import/consistent-type-specifier-style": {
       "count": 1
     },
     "no-use-before-define": {
@@ -21998,9 +21992,6 @@
       "count": 3
     },
     "react/exhaustive-effect-dependencies": {
-      "count": 2
-    },
-    "react/set-state-in-effect": {
       "count": 1
     },
     "typescript/consistent-return": {
@@ -22619,7 +22610,7 @@
       "count": 5
     },
     "no-void": {
-      "count": 9
+      "count": 7
     },
     "prefer-destructuring": {
       "count": 1
@@ -22640,7 +22631,7 @@
       "count": 1
     },
     "react/button-has-type": {
-      "count": 15
+      "count": 11
     },
     "react/exhaustive-effect-dependencies": {
       "count": 2
@@ -22658,7 +22649,7 @@
       "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 23
+      "count": 22
     },
     "typescript/no-unsafe-type-assertion": {
       "count": 1
@@ -22717,7 +22708,7 @@
       "count": 1
     },
     "react/button-has-type": {
-      "count": 2
+      "count": 1
     },
     "react/exhaustive-effect-dependencies": {
       "count": 1
@@ -22729,7 +22720,7 @@
       "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 13
+      "count": 12
     },
     "typescript/no-deprecated": {
       "count": 1
@@ -22785,7 +22776,7 @@
       "count": 1
     },
     "react/button-has-type": {
-      "count": 4
+      "count": 3
     },
     "react/exhaustive-effect-dependencies": {
       "count": 1
@@ -22873,7 +22864,7 @@
       "count": 1
     },
     "react/button-has-type": {
-      "count": 5
+      "count": 4
     },
     "react/exhaustive-effect-dependencies": {
       "count": 1
@@ -23050,7 +23041,7 @@
       "count": 2
     },
     "no-void": {
-      "count": 32
+      "count": 30
     },
     "prefer-destructuring": {
       "count": 3
@@ -23877,13 +23868,10 @@
       "count": 1
     },
     "react/button-has-type": {
-      "count": 4
+      "count": 3
     },
     "react/exhaustive-effect-dependencies": {
       "count": 2
-    },
-    "react/jsx-handler-names": {
-      "count": 1
     },
     "react/set-state-in-effect": {
       "count": 2
@@ -24172,7 +24160,7 @@
   },
   "src/renderer/src/components/docs/Documents.tsx": {
     "curly": {
-      "count": 7
+      "count": 6
     },
     "import/consistent-type-specifier-style": {
       "count": 3
@@ -24263,7 +24251,7 @@
       "count": 3
     },
     "react/button-has-type": {
-      "count": 8
+      "count": 7
     },
     "react/set-state-in-effect": {
       "count": 1
@@ -24911,7 +24899,7 @@
       "count": 1
     },
     "react/button-has-type": {
-      "count": 9
+      "count": 7
     },
     "react/exhaustive-effect-dependencies": {
       "count": 2
@@ -28057,7 +28045,7 @@
       "count": 3
     },
     "typescript/no-confusing-void-expression": {
-      "count": 44
+      "count": 43
     },
     "typescript/no-meaningless-void-operator": {
       "count": 4
@@ -28078,7 +28066,7 @@
       "count": 5
     },
     "typescript/promise-function-async": {
-      "count": 155
+      "count": 154
     },
     "typescript/return-await": {
       "count": 1
@@ -28739,7 +28727,7 @@
       "count": 2
     },
     "typescript/dot-notation": {
-      "count": 9
+      "count": 8
     },
     "typescript/no-confusing-void-expression": {
       "count": 12
@@ -28760,7 +28748,7 @@
       "count": 2
     },
     "typescript/prefer-nullish-coalescing": {
-      "count": 4
+      "count": 3
     },
     "typescript/promise-function-async": {
       "count": 6
@@ -28769,7 +28757,7 @@
       "count": 2
     },
     "typescript/strict-boolean-expressions": {
-      "count": 10
+      "count": 9
     },
     "typescript/strict-void-return": {
       "count": 2
@@ -31401,7 +31389,7 @@
       "count": 3
     },
     "no-inline-comments": {
-      "count": 256
+      "count": 255
     },
     "typescript/consistent-type-definitions": {
       "count": 5
@@ -41117,9 +41105,6 @@
       "count": 1
     },
     "require-unicode-regexp": {
-      "count": 1
-    },
-    "typescript/no-confusing-void-expression": {
       "count": 1
     },
     "typescript/no-unnecessary-type-assertion": {
@@ -59022,16 +59007,13 @@
   },
   "test/side-by-side.test.ts": {
     "curly": {
-      "count": 27
+      "count": 26
     },
     "no-await-in-loop": {
       "count": 9
     },
     "no-inline-comments": {
-      "count": 8
-    },
-    "no-plusplus": {
-      "count": 1
+      "count": 7
     },
     "no-promise-executor-return": {
       "count": 1
@@ -66153,7 +66135,7 @@
       "count": 1
     },
     "no-promise-executor-return": {
-      "count": 4
+      "count": 3
     },
     "no-sequences": {
       "count": 14
@@ -66168,7 +66150,7 @@
       "count": 1
     },
     "promise/param-names": {
-      "count": 5
+      "count": 4
     },
     "require-unicode-regexp": {
       "count": 4
@@ -66201,7 +66183,7 @@
       "count": 2
     },
     "typescript/strict-void-return": {
-      "count": 4
+      "count": 3
     },
     "unicorn/consistent-function-scoping": {
       "count": 3

@@ -4,6 +4,7 @@ import { parseHTML } from 'linkedom'
 import { act } from 'react'
 import type { Root } from 'react-dom/client'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { L } from '../src/shared/lang'
 import type { Agent, Person } from '../src/shared/types'
 import type { State } from '../src/renderer/src/store'
 
@@ -15,6 +16,7 @@ vi.mock('open-bot-avatar/dom', () => ({ mountAvatar: () => new Proxy({}, { get: 
 
 const REFUSED = 'Já tem uma pessoa chamada Bia aqui. Dê outro nome e outro @ ao agente.'
 let fake: State
+const { startStudy } = vi.hoisted(() => ({ startStudy: vi.fn<() => Promise<unknown>>() }))
 vi.mock('../src/renderer/src/store', async (original) => {
   const real = await original<typeof import('../src/renderer/src/store')>()
   return {
@@ -28,8 +30,19 @@ vi.mock('../src/renderer/src/store', async (original) => {
 // The wizard drafts the agent from what it will do: the core's answer, here.
 vi.mock('../src/renderer/src/rpc', async (original) => {
   const real = await original<typeof import('../src/renderer/src/rpc')>()
+  const { NoAnswer } = await import('../src/renderer/src/rpc-errors')
+  // The agent's DM never answers, and says what it says of a conversation.
+  const lost = async (): Promise<never> => { throw new NoAnswer(L('ui.rpc.noConfirmation')) }
   const call = (method: string, params: unknown): unknown => (method === 'draftAgentFromJob' ? Promise.resolve({ name: 'Bia', role: 'Pesquisa', area: 'pesquisa', topics: ['Fontes confiáveis', 'Erros comuns'] }) : (real.call as (m: string, p: unknown) => unknown)(method, params))
-  return { ...real, call }
+  return {
+    ...real,
+    call: (method: string, params: unknown): unknown => {
+      if (method === 'openDm') {
+        return lost()
+      }
+      return method === 'specializeAgent' ? startStudy() : call(method, params)
+    }
+  }
 })
 const { getState, saveAgent } = await import('../src/renderer/src/store')
 const { createRoot } = await import('react-dom/client')
@@ -103,5 +116,23 @@ describe('a refused save', () => {
     expect(document.querySelector('.note--error')?.textContent).toContain(REFUSED)
     expect(button(/^Criar e começar o estudo$/)).toBeTruthy() // can try again
     expect(crashes).toEqual([])
+  })
+
+  it.each([
+    ['as its study began', async () => ({ id: 'study-1' }), 'ui.onboarding.createdNotOpened'],
+    ['with no study, its first task not sent', async () => { throw new Error('No study now') }, 'ui.onboarding.createdTaskNotSent']
+  ] as const)('in the wizard, says that the agent was created when only what comes after it got no answer, %s', async (_when, study, words) => {
+    startStudy.mockImplementationOnce(study)
+    vi.mocked(saveAgent).mockResolvedValueOnce()
+    await act(async () => { root.render(<Onboarding build />) })
+    await click(/Prefiro montar eu mesmo/u)
+    await click(/^Pesquisa$/u)
+    await click(/^Continuar$/u)
+    await click(/^Continuar$/u)
+    await click(/^Criar e começar o estudo$/u)
+    expect(saveAgent).toHaveBeenCalledOnce()
+    expect(startStudy).toHaveBeenCalledOnce()
+    expect(document.querySelector('.note--error')?.textContent).toBe(L(words))
+    expect(crashes).toStrictEqual([])
   })
 })

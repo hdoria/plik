@@ -80,6 +80,8 @@ config:
   TUCANO_PROXY_ELSEWHERE: ""
   # TUCANO_LOCALE is "pt" (the server's default) or "en".
   TUCANO_LOCALE: ""
+  # TUCANO_WORKSPACE_NAME is the visible workspace label, separate from installation.name.
+  TUCANO_WORKSPACE_NAME: ""
   # TUCANO_CONNECTOR_INTERNAL_ORIGINS lists the servers inside your network that connectors may
   # reach: whole origins, separated by commas. Empty allows only public https addresses.
   TUCANO_CONNECTOR_INTERNAL_ORIGINS: ""
