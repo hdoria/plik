@@ -605,6 +605,17 @@ describe("until the server says who reads", () => {
     expect(height()).toBeFalsy();
   });
 
+  it("does not ask for the news that were waiting their turn", async () => {
+    // The second change waits for the first to have been here a while.
+    await invites();
+    await invites();
+    held.add("peopleAndRoles");
+    await people();
+    asked = [];
+    await seconds(5);
+    expect(asked).toStrictEqual([]);
+  });
+
   it.each(comesBack)("starts over after %s", async (_name, happens) => {
     await choose(PERSON, "noa");
     await choose(KIND, "invite");
@@ -819,6 +830,25 @@ describe("someone's data, deleted", () => {
   );
 });
 
+describe("a doubt about a deletion", () => {
+  it("goes with everything else when the server refuses", async () => {
+    held.add("purgePerson");
+    fails.set("purgePerson", "silent");
+    await purge("Noa");
+    team.removed = [NOA, ARI];
+    await letGo("purgePerson");
+    inDoubt();
+    fails.set("activity", "refused");
+    await invites();
+    nothingOfIt();
+    fails.clear();
+    await press(alert()?.querySelector("button"));
+    expect(alert()).toBeNull();
+    expect(purgeOf("Noa")).toBeDefined();
+    expect(rowsIn(WHO_LEFT)).toHaveLength(2);
+  });
+});
+
 describe("the keyboard", () => {
   it.each([PERSON, KIND] as const)(
     "goes back to the filter it was in, %s",
@@ -984,6 +1014,53 @@ describe("an invite or an agent that changes", () => {
     await seconds(60);
     expect(paramsOf("activity")).toHaveLength(2);
   });
+
+  it("is brought by who asks again, after no answer came", async () => {
+    fails.set("activity", "silent");
+    team.log = [did("new"), ...team.log];
+    await invites();
+    await seconds(13);
+    expect(alert()).not.toBeNull();
+    expect(rowsIn(ACTIVITY)).toHaveLength(FULL);
+    fails.clear();
+    await press(alert()?.querySelector("button"));
+    expect(alert()).toBeNull();
+    expect(rowsIn(ACTIVITY)).toHaveLength(FULL + 1);
+  });
+
+  it("is not missed when it happens before the first page is here", async () => {
+    held.add("activity");
+    await people();
+    team.log = [did("new"), ...team.log];
+    await invites();
+    expect(rowsIn(ACTIVITY)).toHaveLength(0);
+    await letGo("activity");
+    expect(rowsIn(ACTIVITY)).toHaveLength(FULL + 1);
+  });
+
+  it.each(["an answer", "a refusal"] as const)(
+    "is not heard of in %s that comes after another choice",
+    async (what) => {
+      held.add("activity");
+      if (what === "a refusal") {
+        fails.set("activity", "refused");
+      }
+      team.log = [did("new"), ...team.log];
+      await invites();
+      const late = asked.at(-1);
+      held.clear();
+      fails.clear();
+      await choose(KIND, "invite");
+      const before = rowsIn(ACTIVITY);
+      expect(before).toHaveLength(FULL);
+      await during(() => {
+        late?.answer();
+      });
+      expect(rowsIn(ACTIVITY)).toStrictEqual(before);
+      expect(chosen(KIND)).toBe(L("ui.people.invites"));
+      expect(alert()).toBeNull();
+    }
+  );
 
   it("leaves the keyboard on what asks for older entries", async () => {
     const button = older();
