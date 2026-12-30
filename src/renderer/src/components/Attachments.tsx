@@ -140,19 +140,24 @@ async function uploadHash(uploads: ReturnType<typeof uploadsOf>, leave: FilesLea
 export class MessageDraft {
   private state = empty()
   private listeners = new Set<() => void>()
-  // Pressing send again on what didn't go (the same text and the same attachments) is the same send asked again,
+  // Pressing send again on what didn't go (the same text, attachments and choices) is the same send asked again,
   // with the same id: if the first one was written and only its answer was lost, the server writes it once. Anything
   // else, or anything after a send that went, is a new send with a new id, even with the same words. Nothing here
   // sends again by itself.
   private attempt: Attempt | undefined
+  // How many times it was forgotten, for a send still on its way out to know that it was meanwhile.
+  private forgotten = 0
   // Files being read, or on their way to the server's disk: in no list yet, and a reload takes them too.
   private readonly arriving = new Set<File>()
   // The choices for this message alone that are ticked in the field now (message-choices.ts): a reload takes them.
   private ticked = NO_CHOICES
   read = (): DraftState => this.state
-  // The person changed a choice that travels with the send (their personal Documents): whatever follows is a new
-  // request, with an id of its own, even if they change it back.
-  forgetAttempt = (): void => { this.attempt = undefined }
+  // The person took back a leave that travels with the send (their personal Documents): whatever follows is a new
+  // request, with an id of its own, even if they give it again. Giving it needs none of this: `send` compares choices.
+  forgetAttempt = (): void => {
+    this.attempt = undefined
+    this.forgotten += 1
+  }
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener)
     return () => { this.listeners.delete(listener) }
@@ -191,14 +196,16 @@ export class MessageDraft {
     const { text, items, pending, sending } = this.state
     if (pending || sending || (!text.trim() && !items.length)) return false
     this.update({ sending: true })
-    const { ticked } = this
+    const { attempt: previous, forgotten, ticked } = this
     try {
       const uploads = uploadsOf(items)
       const hash = items.length ? await uploadHash(uploads, leave) : undefined
-      const previous = this.attempt
       const request = requestOf(text, hash, { chosen, personalDocs, searchWeb })
       const attempt = previous && sameRequest(previous, request) ? previous : { ...request, clientId: crypto.randomUUID() }
-      this.attempt = attempt
+      // Taken back as the files were read for the hash: this one goes as it was asked, and the next one is another.
+      if (this.forgotten === forgotten) {
+        this.attempt = attempt
+      }
       if (!(await deliver(text, uploads, attempt.clientId))) return false
       if (this.attempt === attempt) this.attempt = undefined
       // They went with it, a moment before the field shows them gone. One made meanwhile is for the next message.
