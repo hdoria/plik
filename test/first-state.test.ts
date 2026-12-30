@@ -14,7 +14,9 @@ import { promisify } from "node:util";
 import { parseHTML } from "linkedom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { languageOf, pageIn } from "../src/server/page-language";
 import { ACCESS_SHIM, RELOAD_SHIM } from "../src/server/web-shim";
+import { setLang } from "../src/shared/lang";
 import { Gate } from "./helpers/gate";
 
 const SERVER = readFileSync(
@@ -143,6 +145,9 @@ const browserKeeps: Record<string, string> = Object.defineProperty(
 const tries = (): string | undefined => kept.get("tucano:first-state-tries");
 // Which page is loaded, as it says itself.
 let thisPage: string | undefined;
+// The language that whoever opens it chose in the app, and their browser's.
+let chosen: string | undefined = "en";
+let browserSpeaks = "en-US";
 const settle = async (): Promise<void> => {
   await vi.advanceTimersByTimeAsync(0);
 };
@@ -162,7 +167,7 @@ const start = async (
   reading = false
 ) => {
   const { document, Event: PageEvent } = parseHTML(
-    "<html lang='en'><body></body></html>"
+    pageIn('<html lang="pt-BR"><body></body></html>', languageOf(chosen))
   );
   Object.assign(document, {
     currentScript: { dataset: { page: thisPage } },
@@ -237,7 +242,7 @@ const start = async (
       },
     },
     localStorage: browserKeeps,
-    navigator: {},
+    navigator: { language: browserSpeaks },
     sessionStorage: {
       getItem: (key: string) => kept.get(key) ?? null,
       removeItem: (key: string) => kept.delete(key),
@@ -990,6 +995,63 @@ describe("a page whose app is still being read", () => {
     expect(page.reloads()).toBe(1);
     expect(page.lines).toHaveLength(1);
   });
+});
+
+// The server gives the page in the language of whoever opens it, and what the
+// page says once their access ends is in that one, whatever their browser's is.
+describe("what a page says when its device is signed out as it opens", () => {
+  beforeEach(() => {
+    kept = new Map();
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    chosen = "en";
+    browserSpeaks = "en-US";
+    setLang("pt");
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  const EN = "This device has been signed out of";
+  const PT = "Este aparelho foi desconectado de";
+  const TR = "oturumu kapatıldı";
+  describe.each([
+    { browser: "pt-BR", language: "en", says: EN },
+    { browser: "en-US", language: "pt", says: PT },
+    { browser: "pt-BR", language: "tr", says: TR },
+    // None of theirs is known: the installation's.
+    { browser: "en-US", installation: "tr", language: undefined, says: TR },
+    // The pseudo-language, which is made of English.
+    { browser: "pt-BR", language: "qps", says: EN },
+  ])(
+    "to someone whose language is $language, in a browser in $browser",
+    ({ browser, installation = "pt", language, says }) => {
+      it.each([
+        { app: false, state: false, when: "before the app is read" },
+        { app: true, state: false, when: "between the app and its state" },
+        { app: true, state: true, when: "after the state" },
+      ])("is in their language $when", async ({ app, state }) => {
+        setLang(installation);
+        chosen = language;
+        browserSpeaks = browser;
+        const page = await reading();
+        await page.hello();
+        if (app) {
+          await page.read();
+        }
+        if (state) {
+          await page.stateComes();
+        }
+        expect(page.connected()).toBe(app);
+        expect(page.app()).toStrictEqual(state ? STATE : "waiting");
+        page.signOut();
+        page.lines[0]?.refused();
+        await settle();
+        expect(page.document.body.textContent).toContain(says);
+      });
+    }
+  );
 });
 
 describe("a line refused before its first word", () => {
