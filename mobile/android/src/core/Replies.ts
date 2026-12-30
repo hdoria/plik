@@ -1,4 +1,4 @@
-import { type JSON, Author, type Conversation, Decodable, type Message, arr, at, keyed, listOf, obj, str } from './Models'
+import { type JSON, Author, type Conversation, Decodable, type Message, arr, at, keyed, listOf, num, obj, str } from './Models'
 import { ToolProposal } from './Proposals'
 import { Reread } from './Reread'
 
@@ -49,6 +49,32 @@ export function atWorkAtOpening(postgres: JSON | undefined, conversations: reado
   return [...known, ...others]
 }
 
+export interface ReplyWork {
+  readonly current: string | undefined
+  readonly showAt: number
+  readonly start: number
+  readonly end: number | null
+  readonly stages: readonly { readonly at: number; readonly kinds: string[] }[]
+}
+
+function workOf(o: Record<string, JSON>): ReplyWork | null {
+  const work = obj(at(o, 'work'))
+  const showAt = num(at(work, 'showAt'))
+  const start = num(at(o, 'createdAt'))
+  const stages = arr(at(work, 'stages'))
+  if (showAt === undefined || start === undefined || stages === undefined || !Number.isSafeInteger(start) || !Number.isSafeInteger(showAt)) return null
+  const end = num(at(o, 'finishedAt')) ?? null
+  if (end !== null && !Number.isSafeInteger(end)) return null
+  const steps = stages.flatMap((item) => {
+    const stage = obj(item)
+    const time = num(at(stage, 'at'))
+    const kinds = arr(at(stage, 'kinds'))?.filter((kind): kind is string => typeof kind === 'string')
+    return time !== undefined && Number.isSafeInteger(time) && kinds?.length ? [{ at: time, kinds }] : []
+  })
+  const current = str(at(obj(at(o, 'step')), 'kind'))
+  return { current, showAt, start, end, stages: [{ at: start, kinds: [] }, ...steps] }
+}
+
 /** A reply this person asked an agent for (src/shared/agents.ts AgentReplyView). Stopping it or asking again goes by its id, not the message's. */
 export class AgentReply {
   private constructor(
@@ -78,6 +104,7 @@ export class AgentReply {
     /** What its answer proposed, for this person to decide. */
     readonly proposal: ToolProposal | null,
     /** What it is reading or writing now, and all the rest of it, as they came: only to tell news apart. */
+    readonly work: ReplyWork | null,
     readonly now: string,
     readonly rest: string,
   ) {}
@@ -86,7 +113,7 @@ export class AgentReply {
     return new AgentReply(
       this.id, this.agentId, this.conversationId, this.requestId, this.threadId, this.answerId, p.status ?? this.status, this.picked, this.reason,
       this.considering, this.leadOut, p.draft ?? this.draft, this.searching, this.truncated, this.unavailable,
-      p.proposal === undefined ? this.proposal : p.proposal, this.now, this.rest,
+      p.proposal === undefined ? this.proposal : p.proposal, this.work, this.now, this.rest,
     )
   }
 
@@ -120,7 +147,7 @@ export class AgentReply {
 
   static decode(json: JSON): AgentReply {
     const c = keyed(json)
-    const { step, draft, ...rest } = c.o
+    const { step, draft, work, ...rest } = c.o
     return new AgentReply(
       c.need('id', Decodable.string),
       c.str('agentId', ''),
@@ -138,7 +165,8 @@ export class AgentReply {
       c.bool('truncated', false),
       c.bool('attemptUnavailable', false),
       c.maybe('proposal', ToolProposal),
-      JSON.stringify([step, draft]),
+      workOf(c.o),
+      JSON.stringify([step, draft, work]),
       JSON.stringify(rest),
     )
   }
@@ -312,6 +340,10 @@ export class ReplyBook {
     if (asked?.since !== since) return false
     this.asked.delete(conversationId)
     return asked.reads.ended().again
+  }
+
+  work(conversationId: string, requestId: string): AgentReply[] {
+    return (this.lists.get(conversationId) ?? []).filter((r) => r.requestId === requestId && r.work !== null && !r.leadOut)
   }
 
   /** What can be stopped, the latest last. In a thread, only its own. */
