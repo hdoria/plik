@@ -558,7 +558,7 @@ export const onlyLooks = (command: string): boolean => each(command, looks)
 
 // The words of a command without what comes before it: a loop's `do`, a variable set for it, `timeout 60`, `env`.
 const bare = (command: string[]): string[] => {
-  const at = command.findIndex((x, i) => !BEFORE_COMMAND.has(x) && !(x === '-p' && command[i - 1] === 'time') && !/^[A-Za-z_]\w*=/u.test(x))
+  const at = command.findIndex((x, i) => !BEFORE_COMMAND.has(x) && x !== 'command' && !(x === '-p' && command[i - 1] === 'time') && !/^[A-Za-z_]\w*=/u.test(x))
   const w = at === -1 ? [] : command.slice(at)
   const [head = ''] = w
   const valued = ['env', 'nice', 'nohup', 'timeout'].includes(head) ? WRAPPERS[head] : undefined
@@ -621,6 +621,10 @@ export const onlyChecks = (command: string): boolean => each(sends(command).left
 
 // For these `-w` is to write, not a word or a workspace.
 const FORMATS = new Set(['gofmt', 'goimports', 'prettier'])
+const writesWithW = (head: string, rest: string[]): boolean => {
+  const at = RUNNERS.has(head) ? rest.findIndex((x) => !x.startsWith('-') && x !== 'run' && x !== 'exec') : -1
+  return FORMATS.has(base(rest[at] ?? head)) && rest.includes('-w', at + 1)
+}
 // Whether a command waits: what was left at work may write meanwhile.
 export const waits = (command: string): boolean => simpleCommands(command).some((one) => bare(one)[0] === 'sleep')
 
@@ -646,7 +650,7 @@ export function writesTo(command: string): string[] {
     } else if (head === 'git') {
       const { sub, rest: of } = gitSub(rest)
       out.push(...(['checkout', 'mv', 'restore', 'rm'].includes(sub) ? of : []))
-    } else if (rest.some((x) => ((head === 'sed' || head === 'perl') && /^-[a-zA-Z]*i/u.test(x)) || /^--(?:apply|fix|in-place|write)/u.test(x)) || (rest.includes('-w') && [head, ...rest].some((x) => FORMATS.has(base(x))))) {
+    } else if (rest.some((x) => ((head === 'sed' || head === 'perl') && /^-[a-zA-Z]*i/u.test(x)) || /^--(?:apply|fix|in-place|write)/u.test(x)) || writesWithW(head, rest)) {
       out.push(...given)
     }
   }

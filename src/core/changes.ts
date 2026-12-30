@@ -354,9 +354,13 @@ export function touchedBy(m: Worked, read: Read, now: number, asked = now, other
       if (place === '') {
         return true
       }
-      const went = [...ran.slice(0, ran.indexOf(s) + 1).map(text).join('\n').matchAll(WENT), ...text(s).matchAll(IN_GIT)].map(({ groups: { quoted, plain } = {} }) => quoted ?? plain ?? '')
-      const last = [...went, to].findLast((folder) => ELSEWHERE.test(folder))
-      return last === undefined ? wentThere : inside(`${last}/`, place)
+      const foldersIn = (steps: string, by: RegExp): string[] => [...steps.matchAll(by)].map(({ groups: { quoted, plain } = {} }) => quoted ?? plain ?? '').filter((folder) => ELSEWHERE.test(folder))
+      if (ELSEWHERE.test(to)) {
+        return inside(to, place)
+      }
+      const last = foldersIn(ran.slice(0, ran.indexOf(s) + 1).map(text).join('\n'), WENT).at(-1)
+      // With `git -C` in the same step, which of the two folders it wrote in isn't told.
+      return (last === undefined ? wentThere : inside(`${last}/`, place)) && foldersIn(text(s), IN_GIT).every((folder) => inside(`${folder}/`, place))
     }
     // A step sure to have written the file: it didn't fail, and what it says fits no other file changed there better.
     const surelyWrote = (s: Ran, { path }: FileChange): boolean =>

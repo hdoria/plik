@@ -58,7 +58,7 @@ describe('a command that only looks', () => {
     expect(writesTo('cp -t lib x/a.ts b.ts')).toStrictEqual(['lib/a.ts', 'lib/b.ts'])
     expect(writesTo('install --target-directory=lib/ a.ts')).toStrictEqual(['lib/a.ts'])
     expect(writesTo('npx prettier -w a.ts; gofmt -w b.go; npx biome check --apply c.ts')).toStrictEqual(['prettier', 'a.ts', 'b.go', 'biome', 'check', 'c.ts'])
-    expect(writesTo('wc -w a.ts; npm -w web test b.ts')).toStrictEqual([])
+    expect(writesTo('wc -w a.ts; npm -w web test b.ts; npm -w prettier test b.ts; docker run -w /app node prettier a.ts')).toStrictEqual([])
     expect(writesTo("node - <<'E'\nconst f = () => b.ts\nE")).toStrictEqual([])
   })
 

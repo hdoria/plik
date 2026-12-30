@@ -228,6 +228,8 @@ describe('whose a file is when the place is slow to tell', () => {
     { gets: FILE, wrote: ranStep('bash', 'ls /w/copy-a; echo x > ../other/src/b.txt', 101_000) },
     { gets: FILE, wrote: ranStep('bash', 'ls /w/copy-a; git -C /w/copy-b checkout src/b.txt', 101_000) },
     { gets: FILE, wrote: ranStep('bash', 'ls /w/copy-a; cp -t /tmp src/b.txt', 101_000) },
+    { gets: FILE, wrote: ranStep('bash', 'cd /w/copy-b && git -C /w/copy-a status && echo x > src/b.txt', 101_000) },
+    { gets: [], wrote: ranStep('bash', 'git -C /w/copy-b status; echo x > /w/copy-a/src/b.txt', 101_000) },
     { gets: [], wrote: ranStep('bash', 'git -C /w/copy-a checkout src/b.txt', 101_000) },
     { gets: [], wrote: ranStep('edit_file', '/w/copy-a/src/b.txt', 101_000) },
     { gets: [], wrote: ranStep('bash', 'cd /w/copy-a && echo x > src/b.txt', 101_000) }
@@ -253,7 +255,8 @@ describe('whose a file is when the place is slow to tell', () => {
     { gets: [], tool: 'read_file', what: 'src/a.txt' },
     { gets: [], tool: 'bash', what: 'tail out.log' },
     { gets: [], tool: 'bash', what: 'grep sleep src/a.txt; echo sleep 5' },
-    { gets: FILE, tool: 'bash', what: 'sleep 5; tail out.log' }
+    { gets: FILE, tool: 'bash', what: 'sleep 5; tail out.log' },
+    { gets: FILE, tool: 'bash', what: 'command sleep 5' }
   ])('what changes while one with a server at work runs $what is $gets', ({ gets, tool, what }) => {
     const steps = [...ranStep('bash', 'npm run dev &', 50_000).run!.steps, ...ranStep(tool, what, 99_900, tool === 'bash' ? {} : { work: 'look' }).run!.steps]
     expect(toldLate({ run: { status: 'done', steps } })).toStrictEqual(gets)
