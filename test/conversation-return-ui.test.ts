@@ -252,21 +252,37 @@ const openLost = async (page: Page, id = "long-30"): Promise<void> => {
   await open(page, "long");
   await expect.poll(async () => await refusals(page)).toBe(1);
 };
-// How far down the screen a message is: the first of the last page, or another. A long list has only the rows around what
-// is on the screen (src/renderer/src/virtual-rows.ts), so for one that it doesn't have, the error says which it has.
-const topOf = async (page: Page, id = "long-160"): Promise<number> =>
-  await page.evaluate((message) => {
-    const rows = [
-      ...document.querySelectorAll<HTMLElement>(".messages > [data-id]"),
-    ];
-    const row = rows.find((one) => one.matches(`[data-id$="${message}"]`));
-    if (!row) {
-      throw new Error(
-        `${message} is not in the list, which has ${rows.length} rows: from ${rows[0]?.dataset.id} to ${rows.at(-1)?.dataset.id}`
-      );
-    }
-    return row.getBoundingClientRect().top;
-  }, id);
+// The rows the list has: of a long conversation, only those around what is on the screen (src/renderer/src/virtual-rows.ts).
+const drawn = async (page: Page): Promise<string> =>
+  await page.evaluate(() => {
+    const rows = document.querySelectorAll<HTMLElement>(
+      ".messages > [data-id]"
+    );
+    const ids = [...rows].map((row) => row.dataset.id);
+    return `${ids.length} rows, from ${ids[0]} to ${ids.at(-1)}`;
+  });
+// How far down the screen a message is: the first of the last page, or another.
+const topOf = async (page: Page, id = "long-160"): Promise<number> => {
+  const top = await page.evaluate(
+    (message) =>
+      document
+        .querySelector(`.messages > [data-id$="${message}"]`)
+        ?.getBoundingClientRect().top,
+    id
+  );
+  if (top === undefined) {
+    throw new Error(`${id} is not in the list, which has ${await drawn(page)}`);
+  }
+  return top;
+};
+// The number of the first message on the screen.
+const firstSeen = async (page: Page): Promise<number> => {
+  const { row } = await where(page);
+  if (row === undefined) {
+    throw new Error(`The screen shows none of the list's ${await drawn(page)}`);
+  }
+  return Number(row.replace("long-", ""));
+};
 // All the times the page asks by itself go by.
 const giveUp = async (page: Page): Promise<void> => {
   const before = await refusals(page);
@@ -1141,20 +1157,24 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
           await giveUp(page);
           await refuse(page, false);
           await page.clock.fastForward(5000);
-          const start = await listTop(page);
+          await expect(firstSeen(page)).resolves.toBe(160);
           await move(page, false);
           await expect
-            .poll(async () => await listTop(page))
-            .toBeGreaterThan(start + 100);
+            .poll(async () => await firstSeen(page))
+            .toBeGreaterThan(160);
           // A finger that leaves while it moves sends the list on, and where that ends is where the person leaves it: so
-          // far down, maybe, that the list no longer has its first message.
+          // far down, maybe, that the list no longer has the first message of the last page.
           await stopped(page);
-          const { row } = await where(page);
-          const top = await topOf(page, row);
+          const first = await firstSeen(page);
+          expect(first).toBeGreaterThan(160);
+          const top = await topOf(page, `long-${first}`);
           await page.clock.fastForward(600_000);
           await page.waitForTimeout(500);
           await expect(asked(page)).resolves.not.toContain("long-30");
-          await expect(topOf(page, row)).resolves.toBeCloseTo(top, -1);
+          await expect(topOf(page, `long-${first}`)).resolves.toBeCloseTo(
+            top,
+            -1
+          );
         });
       }, 180_000);
     });
