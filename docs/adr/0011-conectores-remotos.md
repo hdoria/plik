@@ -16,6 +16,14 @@ Token, credenciais OAuth e o aplicativo próprio da empresa ficam no banco, cifr
 
 O servidor só guarda uma conexão depois que o serviço lista as ferramentas. Um erro diz o que houve nas palavras do servidor, nunca nas do serviço, que poderiam repetir o que foi enviado.
 
+### Mudar um conector adicionado por endereço
+
+Decisão da [#1315](https://github.com/hdoria/popos/issues/1315), sobre a base PopOS `2faeb674a8c9cf75dcd89daf59d47827839d99a6`. O dono ou um administrador edita a conexão existente. Seu identificador e os acessos atuais dos agentes ficam, inclusive ao trocar de domínio. Toda troca de origem (esquema, domínio ou porta) exige que quem está fazendo a mudança confirme explicitamente a nova origem e saiba que os agentes com acesso passarão a usá-la. A confirmação vale para a configuração que a pessoa viu. Ela não aprova nenhuma execução de ferramenta.
+
+O endereço completo pode conter segredos. A tela mostra a origem atual e aceita um novo endereço, sem devolver o endereço completo salvo. Um token só pode ser reaproveitado na mesma origem. Uma edição que usa OAuth requer uma nova autorização, com descoberta e credenciais de aplicativo fornecidas para o novo pedido. O destino passa pelas regras de rede e de destinos permitidos. Só depois de listar as ferramentas a configuração substitui a anterior em uma transação que confere o acesso do administrador, preserva os acessos dos agentes, encerra as aprovações pendentes da configuração anterior e registra o autor sem credenciais ou caminho do endereço.
+
+O Tucano `564bf7aea18f0db8b30fb4135ab00a4001586e48` (`ConnectorManager.update`, `updateConnector`, `test/connector-edit.test.ts`) mantém a identidade e aceita um token salvo apenas na mesma origem. A confirmação de origem, a validação das ferramentas antes de gravar e o encerramento transacional de aprovações são regras desta instalação PostgreSQL. O catálogo continua com a configuração que oferece, e o PopOS usa MCP remoto.
+
 ## Entrar na página do serviço
 
 A entrada por OAuth usa a descoberta do MCP, PKCE e registro dinâmico quando o serviço oferece. Quando não oferece, a tela pede o aplicativo que a empresa criou lá.
