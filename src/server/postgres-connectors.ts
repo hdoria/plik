@@ -63,8 +63,8 @@ export function serveConnectors(
     }
     return outcome;
   });
-  on("reconnectService", async (actorId, p) => {
-    const outcome = await connectors.reconnect(actorId, p);
+  on("reconnectService", async (actorId, p, device) => {
+    const outcome = await connectors.reconnect(actorId, p, device);
     if ("id" in outcome) {
       pages.connectionsChanged();
     }

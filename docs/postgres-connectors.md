@@ -66,6 +66,8 @@ Choose no sign-in, a token or the service's sign-in page. You can leave the toke
 
 The server keeps the previous configuration until the new destination passes the same network and allowed-destinations checks and lists its tools. It saves the new configuration, keeps the connector's identity and current agent access, and ends requests waiting for approval in one transaction. It checks that the administrator and the device that started the edit still have access. The team history records the administrator and connector name. Where an edit's answer was lost, the app checks the receipt before reporting whether it can confirm the change. The receipt holds no address or credential. A late edit cannot overwrite a configuration another administrator already saved.
 
+Reconnecting checks the configuration shown when the form opened before sending a token or starting OAuth. After a connector has been edited, a client that cannot include that configuration's revision must update before it can reconnect. An agent's lookup also stays with the configuration it was offered in its round. A later edit can end its reply before it sends a tool call or uses the result.
+
 ## What an agent may do
 
 Access is per agent and connector: none (the default), read, or read and write. Only the owner and administrators set it. `manage_agents` is not enough.

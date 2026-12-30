@@ -1704,6 +1704,67 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(next.calls).toHaveLength(1);
     }, 60_000);
 
+    it.each([
+      "during the tool list",
+      "during a late tool response",
+      "before the first tool call",
+      "during the next model round",
+    ])(
+      "ends an agent reading when the connector moves %s",
+      async (when) => {
+        const old = await service();
+        const next = await service();
+        const s = await server();
+        const d = await desk(s, { fake: old });
+        const { connections } = await s.connectors.list(owner);
+        const move = async (): Promise<void> => {
+          await s.connectors.edit(owner, {
+            auth: "none",
+            clientId: `move-during-read-${d.id}`,
+            confirmedOrigin: next.origin,
+            id: d.id,
+            revision: connections[0]?.revision,
+            url: next.url,
+          });
+        };
+        const phrase = "Fictional notes from the old service";
+        old.answers[READ.name] = () => text(phrase);
+        const late = async (body: string) => {
+          await move();
+          return await read({ q: phrase })(body);
+        };
+        let steps = [read(), say("The lookup worked")];
+        if (when === "before the first tool call") {
+          steps = [late, say("The lookup worked")];
+        } else if (when === "during the next model round") {
+          steps = [read(), late];
+        } else if (when === "during a late tool response") {
+          old.answers[READ.name] = async () => {
+            await move();
+            return text(phrase);
+          };
+        } else {
+          old.beforeList = move;
+        }
+        await expect(d.ask(steps)).resolves.toMatchObject({
+          reason: "revoked",
+        });
+        const after = await s.connectors.list(owner);
+        expect(after.connections.find((c) => c.id === d.id)?.origin).toBe(
+          next.origin
+        );
+        const sent =
+          when === "during the next model round" ||
+          when === "during a late tool response";
+        expect(old.calls).toHaveLength(sent ? 1 : 0);
+        expect(next.calls).toStrictEqual([]);
+        expect(s.sent.some((body) => body.includes(phrase))).toBe(
+          when === "during the next model round"
+        );
+      },
+      60_000
+    );
+
     it("reads nothing in a round that carries what the agent knows of the person", async () => {
       const fake = await service();
       const s = await server();

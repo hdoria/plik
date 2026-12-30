@@ -305,6 +305,7 @@ public enum ServiceTarget: Equatable, Sendable {
             if auth == .token { p["token"] = value("token") }
         case .again(let c, _):
             p["id"] = .string(c.id)
+            p["revision"] = c.revision.map(JSON.number)
             if c.auth == .token { p["token"] = value("token") }
         case .edit(let c):
             let auth = typed["auth"].flatMap(ConnectionAuth.init(rawValue:)) ?? c.auth

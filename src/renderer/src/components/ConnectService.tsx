@@ -140,10 +140,11 @@ async function send(target: Target, values: Values): Promise<ConnectOutcome> {
     });
   }
   if ("again" in target) {
-    const { auth, id } = target.again;
+    const { auth, id, revision } = target.again;
     return await call("reconnectService", {
       ...own,
       id,
+      ...(revision === undefined ? {} : { revision }),
       ...(auth === "token" ? { token: values.token ?? "" } : {}),
     });
   }

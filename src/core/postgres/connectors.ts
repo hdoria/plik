@@ -103,7 +103,7 @@ type Row = typeof connectors.$inferSelect;
 export type ConnectorRow = Row;
 
 // What the seal of a connector holds.
-type Secret = { url: string } & (
+type Secret = { url: string; requiresRevision?: true } & (
   | { auth: "none" }
   | { auth: "token"; token: string }
   // app: the company's own, to sign in with it again.
@@ -272,6 +272,19 @@ async function replacementRow(db: Tx, next: Replacement): Promise<Row> {
     throw new SaidRefusal(() => L("core.remote.configurationChanged"));
   }
   return row;
+}
+
+function checkReconnectRevision(
+  asked: unknown,
+  current: number,
+  kept: Secret | undefined
+): void {
+  if (
+    (asked !== undefined || kept?.requiresRevision === true) &&
+    asked !== current
+  ) {
+    throw new SaidRefusal(() => L("core.remote.configurationChanged"));
+  }
 }
 
 // The one the same request connected before, whatever its name or its sign-in
@@ -1246,13 +1259,19 @@ export class PostgresConnectors {
   // use it stays.
   async reconnect(
     actorId: string,
-    p: Record<string, unknown>
+    p: Record<string, unknown>,
+    device?: string
   ): Promise<ConnectOutcome> {
     const askedAt = Date.now();
     const reopenings = await reopeningsNow(this.pool);
-    const row = await this.read(actorId, p.id);
-    const replacement = { id: row.id, revision: row.signedInAt };
+    const row = await this.read(actorId, p.id, device);
+    const replacement = {
+      ...(device === undefined ? {} : { device }),
+      id: row.id,
+      revision: row.signedInAt,
+    };
     const kept = this.unseal(row);
+    checkReconnectRevision(p.revision, row.signedInAt, kept);
     const entry = entryNamed(row.catalog);
     // Sealed under another key, the address is gone too, unless it is the
     // catalog's own, with nothing of the person's in it.
@@ -1319,6 +1338,14 @@ export class PostgresConnectors {
       name: before.name,
       target: id,
     });
+    // Older clients did not send the revision they displayed. Once changed
+    // in place, their saved form must never send a credential to this address.
+    const requiresRevision =
+      edit !== undefined || this.unseal(before)?.requiresRevision === true;
+    const saved = this.seal(
+      id,
+      requiresRevision ? { ...secret, requiresRevision: true } : secret
+    );
     await this.change(
       actorId,
       async (c, db, now) => {
@@ -1346,7 +1373,7 @@ export class PostgresConnectors {
             leftOut: found.leftOut,
             // The catalog's address may have moved since it was connected.
             origin: new URL(secret.url).origin,
-            sealed: this.seal(id, secret),
+            sealed: saved,
             signedInAt: Math.max(now, signedInAt + 1),
             status: "ready",
           })
@@ -1545,9 +1572,13 @@ export class PostgresConnectors {
     return saved;
   }
 
-  private async read(actorId: string, id: unknown): Promise<Row> {
+  private async read(
+    actorId: string,
+    id: unknown,
+    device?: string
+  ): Promise<Row> {
     return await transaction(this.pool, async (c) => {
-      await administrator(c, actorId);
+      await administrator(c, actorId, undefined, device);
       return await rowOf(drizzleOn(c), id);
     });
   }

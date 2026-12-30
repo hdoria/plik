@@ -323,11 +323,25 @@ describe.skipIf(!builtServerReady)("connected services on a phone", () => {
       owner.call("connectionEditDone", { clientId })
     ).resolves.toBeFalsy();
     const edited = await listed(admin);
-    expect(edited.find(id)).toMatchObject({
+    const current = edited.find(id);
+    expect(current).toMatchObject({
       id,
       name: "Balcão",
       origin: signsIn.origin,
     });
+    if (current === null) {
+      throw new Error("The edited connector is missing");
+    }
+    await expect(
+      admin.call(
+        "reconnectService",
+        app.connectParams(
+          { connection: current, entry: null, kind: "again" },
+          {}
+        ),
+        app.connectOutcome
+      )
+    ).resolves.toMatchObject({ kind: "page" });
     expect(JSON.stringify(signsIn.asked)).not.toContain(TOKEN);
     await owner.call("removeConnection", { id });
   }, 60_000);

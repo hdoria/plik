@@ -67,6 +67,9 @@ private func catalog(_ language: ServiceCatalog.Language = .en) throws -> Servic
         #expect(edit.params(["auth": "token", "token": " "]) == [
             "id": .string("c1"), "revision": .number(42), "auth": .string("token")
         ])
+        #expect(ServiceTarget.again(connection, nil).params(["token": "fixture"]) == [
+            "id": .string("c1"), "revision": .number(42), "token": .string("fixture")
+        ])
         let typed = ["auth": "oauth", "url": "https://NEXT.example:443/mcp", "confirmedOrigin": "https://next.example"]
         #expect(connection.changedOrigin(typed) == "https://next.example")
         #expect(edit.atItsPage(typed))

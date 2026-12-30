@@ -1241,6 +1241,35 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         reads: 1,
         writes: 0,
       });
+      await expect(
+        refusal(
+          s.connectors.reconnect(admin, {
+            id,
+            revision: before.revision,
+            token: TOKEN,
+          })
+        )
+      ).resolves.toBe(L("core.remote.configurationChanged"));
+      await expect(
+        refusal(
+          s.connectors.reconnect(admin, {
+            id,
+            token: TOKEN,
+          })
+        )
+      ).resolves.toBe(L("core.remote.configurationChanged"));
+      expect(next.asked).toHaveLength(requests);
+      const moved = await current();
+      await expect(
+        s.connectors.reconnect(admin, {
+          id,
+          revision: moved.revision,
+          token: OTHER_TOKEN,
+        })
+      ).resolves.toStrictEqual({ id });
+      await expect(
+        refusal(s.connectors.reconnect(admin, { id, token: TOKEN }))
+      ).resolves.toBe(L("core.remote.configurationChanged"));
       await expect(s.connectors.tools(owner, id)).resolves.toMatchObject([
         { name: READ.name },
       ]);

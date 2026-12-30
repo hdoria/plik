@@ -289,8 +289,10 @@ export function connectParams(target: ServiceTarget, typed: Typed): Record<strin
       const auth = AUTHS.find((a) => a === typed.auth) ?? 'oauth'
       return { ...app, url: typed.url ?? '', name: typed.name ?? '', auth, ...(auth === 'token' && token) }
     }
-    case 'again':
-      return { ...app, id: target.connection.id, ...(target.connection.auth === 'token' && token) }
+    case 'again': {
+      const { auth, id, revision } = target.connection
+      return { ...app, id, ...(revision === undefined ? {} : { revision }), ...(auth === 'token' && token) }
+    }
     case 'edit': {
       const { id, revision } = target.connection
       const auth = AUTHS.find((a) => a === (typed.auth ?? target.connection.auth)) ?? 'oauth'
