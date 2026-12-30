@@ -448,7 +448,8 @@ describe("what an agent is told of them", () => {
   it("has no half of an emoji where a name or a title is cut", () => {
     const { name: most } = LOOK_LIMITS;
     const names = [
-      ...longAt(most),
+      // The spaces before it don't count.
+      ...longAt(most).map((name) => `  ${name}`),
       // What is before the emoji is a space, which goes too.
       `${"x".repeat(most - 2)} 😀 and more`,
     ];
