@@ -23,6 +23,7 @@ import type {
 } from "../src/shared/types";
 import { defaultSettings } from "../src/shared/whatsapp";
 import type { WhatsAppNumber } from "../src/shared/whatsapp";
+import { focusShows } from "./helpers/focus-shows";
 import { keyboardOf } from "./helpers/keyboard";
 
 const dom = parseHTML(
@@ -64,6 +65,8 @@ vi.mock(import("open-bot-avatar/dom"), () => ({
   }),
 }));
 const { active, focus, press } = keyboardOf(dom);
+let byMouse = false;
+focusShows(window, () => byMouse);
 
 // What a page asked of the server, or of the person, and what a part alone was told to change.
 const asked = vi.fn<(what: string, how?: unknown) => void>();
@@ -461,6 +464,11 @@ beforeEach(() => {
   root = createRoot(document.querySelector("#root")!);
 });
 afterEach(async () => {
+  byMouse = false;
+  // A window that closed goes on holding back an Enter until it is let go: the next test's too.
+  window.dispatchEvent(
+    Object.assign(new window.Event("keyup"), { key: "Enter" })
+  );
   await focus(undefined);
   await settled(() => {
     root.unmount();
@@ -681,6 +689,329 @@ const saved = async (): Promise<unknown> => {
   });
   return asked.mock.calls.find(([method]) => method === "saveRoutine")?.[1];
 };
+
+interface Answer {
+  refuse: (why: Error) => void;
+  save: () => void;
+}
+// The option that is picked on that screen.
+const option = (name: string): Element | undefined => {
+  const { group, picks } = SCREENS[name]!;
+  return [...groupOf(group).querySelectorAll('[role="radio"]')].find((one) =>
+    one.textContent.startsWith(picks[0])
+  );
+};
+const sentTo = (method: string): unknown[] =>
+  asked.mock.calls.filter(([what]) => what === method);
+// What the server says to it, once the test does.
+const answerTo = (method: string): Answer => {
+  const answer: Answer = {
+    refuse: vi.fn<Answer["refuse"]>(),
+    save: vi.fn<Answer["save"]>(),
+  };
+  answers[method] = new Promise<void>((resolve, reject) => {
+    answer.refuse = reject;
+    answer.save = resolve;
+  });
+  return answer;
+};
+const save = async (
+  name: string,
+  answer: Answer,
+  after: Partial<State>
+): Promise<void> => {
+  await settled(() => {
+    answer.save();
+  });
+  await settled(() => {
+    state = { ...state, ...after };
+    root.render(SCREENS[name]!.show());
+  });
+};
+// Up to the pick, with the server yet to answer it.
+const pick = async (name: string, method: string): Promise<Answer> => {
+  const answer = answerTo(method);
+  await open(SCREENS[name]!);
+  asked.mockClear();
+  await focus(option(name));
+  await press(" ");
+  expect(sentTo(method)).toHaveLength(1);
+  return answer;
+};
+// Of the roles, which can't be picked.
+const off = (): boolean[] =>
+  [...groupOf("Role").querySelectorAll('[role="radio"]')].map((one) =>
+    one.matches(":disabled")
+  );
+// The choices of a model given up on, and open again.
+const reopen = async (): Promise<void> => {
+  await focus(button("Not now"));
+  await press("Enter");
+  await press("Enter");
+};
+const pill = (): HTMLElement =>
+  document.querySelector<HTMLElement>(".pill-pick__btn")!;
+const isOpen = (): boolean => pill().getAttribute("aria-expanded") === "true";
+// With the menu open, and the keyboard on an option that Space would pick.
+const enter = async (): Promise<void> => {
+  await open(SCREENS["what an agent may do with a service"]!);
+  asked.mockClear();
+  await focus(groupOf("Tasks").querySelector('[tabindex="0"]')!);
+  await press("End");
+  expect([isOpen(), active().textContent]).toStrictEqual([true, "Writes"]);
+};
+
+// The browser takes the keyboard from what is disabled, hidden or taken off the page, and the next Tab starts again from
+// the top. Here it stays where the pick was made or, when that goes, on what is there in its place.
+describe("the place of whoever picks with the keyboard, where it is saved at once", () => {
+  // `after`: what the page is once it is saved. `place`: what has the keyboard by then.
+  const SAVED: {
+    after: Partial<State>;
+    method: string;
+    screen: string;
+    place: () => Element | null | undefined;
+  }[] = [
+    {
+      after: { connectors: [{ ...TASKS, scope: "person" }] },
+      method: "setConnectorScope",
+      screen: "whose an account is",
+      place: () => option("whose an account is"),
+    },
+    {
+      after: { people: [ANA, { ...BIA, role: "admin" }] },
+      method: "setRole",
+      screen: "a person's role",
+      place: () => option("a person's role"),
+    },
+    {
+      after: { agents: [{ ...LIA, modelId: "haiku" }] },
+      method: "setAgentModels",
+      screen: "a colleague's model",
+      place: () => document.querySelector(".lv-brain__now button"),
+    },
+  ];
+  afterEach(() => {
+    for (const { method } of SAVED) {
+      Reflect.deleteProperty(answers, method);
+    }
+  });
+
+  it.each(SAVED)(
+    "is kept on $screen while it is saved, and nothing more is sent",
+    async ({ after, method, place, screen }) => {
+      const answer = await pick(screen, method);
+      const picked = option(screen);
+      expect(active()).toBe(picked);
+      expect(picked?.getAttribute("aria-disabled")).toBe("true");
+      await press(" ");
+      await press("Enter");
+      // Nor on another option, which the arrows still go to.
+      await press("ArrowUp");
+      expect(active()).not.toBe(picked);
+      expect(active().getAttribute("role")).toBe("radio");
+      await press(" ");
+      await press("ArrowDown");
+      expect(active()).toBe(picked);
+      expect(sentTo(method)).toHaveLength(1);
+
+      await save(screen, answer, after);
+      expect(place()).toBeInstanceOf(window.Element);
+      expect(active()).toBe(place());
+      expect(active().getAttribute("aria-disabled")).toBeNull();
+      // The Enter that picked it, still held down, does nothing more.
+      await press("Enter", { repeat: true });
+      expect(active()).toBe(place());
+      expect(sentTo(method)).toHaveLength(1);
+    }
+  );
+
+  it.each(SAVED)(
+    "is kept on $screen when the server refuses, and it can be picked again",
+    async ({ method, screen }) => {
+      const answer = await pick(screen, method);
+      await settled(() => {
+        answer.refuse(new Error("Not now."));
+      });
+      const picked = option(screen);
+      expect(document.body.textContent).toContain("Not now.");
+      expect(active()).toBe(picked);
+      expect(picked?.getAttribute("aria-checked")).toBe("false");
+      expect(picked?.getAttribute("aria-disabled")).toBeNull();
+      await press("Enter", { repeat: true });
+      expect(sentTo(method)).toHaveLength(1);
+      await press("Enter");
+      expect(sentTo(method)).toHaveLength(2);
+    }
+  );
+
+  it.each(SAVED)(
+    "is where whoever went on from $screen is by then",
+    async ({ after, method, screen }) => {
+      const answer = await pick(screen, method);
+      const elsewhere = document.createElement("button");
+      document.body.append(elsewhere);
+      await focus(elsewhere);
+      await save(screen, answer, after);
+      expect(active()).toBe(elsewhere);
+      elsewhere.remove();
+    }
+  );
+
+  it("goes to the choices of a colleague's model and, given up on, back", async () => {
+    await open({ group: "Model", show: () => <Colleague id="a1" /> });
+    const change = (): Element | null =>
+      document.querySelector(".lv-brain__now button");
+    asked.mockClear();
+    await focus(change()!);
+    await press("Enter");
+    const choices = document.querySelector(".lv-brain__pick");
+    expect(choices?.contains(active())).toBeTruthy();
+    // Still held down, it picks none of them, nor opens the field for another where none is listed yet.
+    await press("Enter", { repeat: true });
+    expect(change()).toBeNull();
+    await focus(document.querySelector(".lv-brain__opt--other")!);
+    await press("Enter", { repeat: true });
+    expect(document.querySelector(".lv-brain__custom")).toBeNull();
+    await focus(button("Not now"));
+    await press("Enter", { repeat: true });
+    expect(change()).toBeNull();
+    await press("Enter");
+    expect(active()).toBe(change());
+    await press("Enter", { repeat: true });
+    expect(active()).toBe(change());
+    expect(sentTo("setAgentModels")).toHaveLength(0);
+  });
+
+  // With one program and more models than fit, the first thing there is the field to find one.
+  it("isn't the field to find a model for a finger, whose phone would open its keyboard", async () => {
+    answers.engineModels = {
+      models: Array.from({ length: 9 }, (_, at) => `model-${at + 1}`),
+    };
+    const { engines } = getState().settings;
+    await open({
+      ...SCREENS["a colleague's model"]!,
+      settings: {
+        engines: {
+          ...engines,
+          claude: { ...engines.claude, route: "gateway" },
+        },
+      },
+    });
+    await reopen();
+    expect(active()).toBe(find());
+    byMouse = true;
+    await reopen();
+    expect(document.querySelector(".lv-brain__pick")).not.toBeNull();
+    expect(active()).toBe(groupOf("Model").querySelector('[tabindex="0"]'));
+  });
+
+  it("is kept on the button of a model written by hand", async () => {
+    const answer = answerTo("setAgentModels");
+    await open(SCREENS["a colleague's model"]!);
+    await settled(() => {
+      document.querySelector<HTMLElement>(".lv-brain__opt--other")?.click();
+    });
+    await type(document.querySelector(".lv-brain__custom input")!, "opus-9");
+    const use = document.querySelector(".lv-brain__custom button")!;
+    await focus(use);
+    asked.mockClear();
+    const submit = async (): Promise<void> => {
+      await settled(() => {
+        document
+          .querySelector(".lv-brain__custom")!
+          .dispatchEvent(
+            new window.Event("submit", { bubbles: true, cancelable: true })
+          );
+      });
+    };
+    await submit();
+    await submit();
+    expect(sentTo("setAgentModels")).toHaveLength(1);
+    expect(active()).toBe(use);
+    await settled(() => {
+      answer.save();
+    });
+    expect(active()).toBe(document.querySelector(".lv-brain__now button"));
+  });
+
+  it("is nowhere among the roles for whoever can't give another", async () => {
+    await open(SCREENS["a person's role"]!);
+    // The owner's is nobody's to give.
+    expect(off()).toStrictEqual([true, false, false]);
+    const LEO: Person = { about: "", id: "leo", name: "Leo", role: "admin" };
+    await open({
+      ...SCREENS["a person's role"]!,
+      state: { people: [ANA, BIA, LEO], you: "leo" },
+    });
+    expect(off()).toStrictEqual([true, true, true]);
+  });
+});
+
+describe("the keyboard's place as the menu of a level closes", () => {
+  it.each([" ", "Enter"])(
+    "is its button, after a pick with %j",
+    async (key) => {
+      await enter();
+      await press(key);
+      expect(asked.mock.calls).toStrictEqual([["access", "write"]]);
+      expect(isOpen()).toBeFalsy();
+      expect(active()).toBe(pill());
+      // Still held down, it doesn't open the menu again.
+      await press("Enter", { repeat: true });
+      expect(isOpen()).toBeFalsy();
+      await press("Enter");
+      expect(isOpen()).toBeTruthy();
+    }
+  );
+
+  it("is its button, after the level it already had", async () => {
+    await enter();
+    await press("Home");
+    await press(" ");
+    expect(asked).not.toHaveBeenCalled();
+    expect(isOpen()).toBeFalsy();
+    expect(active()).toBe(pill());
+  });
+
+  it("is its button, after Esc", async () => {
+    await enter();
+    await press("Escape");
+    expect(asked).not.toHaveBeenCalled();
+    expect(isOpen()).toBeFalsy();
+    expect(active()).toBe(pill());
+  });
+
+  it("is its button, after the page moves under it", async () => {
+    await enter();
+    await settled(() => {
+      window.dispatchEvent(new window.Event("scroll"));
+    });
+    expect(isOpen()).toBeFalsy();
+    expect(active()).toBe(pill());
+  });
+
+  it("is where whoever left the menu is by then", async () => {
+    await enter();
+    const elsewhere = document.createElement("button");
+    document.body.append(elsewhere);
+    await focus(elsewhere);
+    await press("Escape");
+    expect(isOpen()).toBeFalsy();
+    expect(active()).toBe(elsewhere);
+    elsewhere.remove();
+  });
+
+  it("is left to a click outside", async () => {
+    await enter();
+    await settled(() => {
+      document.body.dispatchEvent(
+        new window.Event("mousedown", { bubbles: true })
+      );
+    });
+    expect(isOpen()).toBeFalsy();
+    expect(active()).not.toBe(pill());
+  });
+});
 
 // The arrows pick each option they go by, and an option may put other fields under it: whoever goes around them all and
 // comes back to where they were finds what was there.
