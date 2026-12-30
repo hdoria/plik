@@ -835,7 +835,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           const [offered, last] = bodies;
           expect(names(offered)).toContain(FILE_TOOL);
           expect(offered?.instructions).not.toContain(NO_FILE_RULE);
-          expect(names(last)).toStrictEqual(["deliver_result"]);
+          // The first attempt can finish with a result even when making a file would take too long.
+          expect(names(last)).toStrictEqual(
+            why === "no time left" ? ["deliver_result"] : []
+          );
           expect(last?.instructions).toContain(NO_FILE_RULE);
         },
         60_000
