@@ -17466,7 +17466,7 @@ button.agent-card__now:hover {
    A team's board (TeamBoard.tsx) says only which card is open. Closing its window leaves the keyboard on the card, and
    after a click the browser draws nothing there by itself. */
 .bd-card.focus:not(.ghost, .bd-clone),
-.tb-column .bd-card:focus:not(.ghost, .tb-before) {
+.tb-column .bd-card:focus:not(.ghost) {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
