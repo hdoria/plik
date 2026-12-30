@@ -90,6 +90,8 @@ const doing = (): string =>
   row()?.querySelector(".steps__now")?.textContent ?? "";
 const heard = (): string =>
   row()?.querySelector('[role="status"]')?.textContent ?? "";
+const workProgress = (): string =>
+  document.querySelector(".reply-work__person")?.textContent ?? "";
 
 const hears = async (...next: AgentReplyView[]): Promise<void> => {
   await act(async () => {
@@ -275,6 +277,23 @@ describe("an agent at work, where its answer will be", () => {
     );
     expect(card?.textContent).toContain("Desk · Reading the wiki");
   });
+
+  it.each(["lead", "auto"] as const)(
+    "shows work progress in the card for %s replies",
+    async (picked) => {
+      const createdAt = Date.now() - 125_000;
+      const work = { showAt: createdAt, stages: [] };
+
+      await hears(reply({ createdAt, picked, status: "pending", work }));
+      expect(workProgress()).toContain(L("ui.replyRows.queued"));
+
+      await hears(reply({ createdAt, picked, step: { kind: "wiki" }, work }));
+      expect(workProgress()).toContain(L("ui.replyRows.wiki"));
+
+      await hears(reply({ createdAt, draft: "First words", picked, work }));
+      expect(workProgress()).toContain(L("ui.replyRows.writing"));
+    }
+  );
 
   it("crosses the threshold without more news and removes even the expanded history", async () => {
     const now = Date.now();

@@ -1035,7 +1035,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     it("of a deleted agent are erased on every machine, whenever it comes", async () => {
       const [one, two] = [await machine(), await machine()];
       const agentId = await agent();
-      await puts(one, agentId, "an older one");
+      const older = await puts(one, agentId, "an older one");
+      // Of two kept in the same millisecond, neither is the newer one.
+      await vi.waitUntil(() => Date.now() > older.at, SOON);
       const newer = await puts(two, agentId, "a newer one");
       await asks(agentId);
       await desks.open(owner, agentId, newer.id);
