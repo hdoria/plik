@@ -656,28 +656,29 @@ const asItIs = (list: HTMLElement, row: HTMLElement | undefined): AsItWas => ({ 
 
 // Puts a row that far down the list, and says how to let go of it. Chromium replaces content-visibility estimates a few
 // frames later: a row above that takes its real height pushes this one down, and scroll anchoring can move it too. Held
-// until they are done, or a hand moves it. `next`: the next frame that does.
-const holdAt = (list: HTMLElement, row: HTMLElement, offset: number, next: RefObject<number>): (() => void) => {
+// until they are done, whatever comes into the list meanwhile, or until a hand moves it.
+const holdAt = (list: HTMLElement, row: HTMLElement, offset: number): (() => void) => {
   const restore = (): void => { list.scrollTop += downIn(list, row) - offset }
   restore()
   const done = new AbortController()
+  let left = 10
+  let next = 0
   const letGo = (): void => {
-    cancelAnimationFrame(next.current)
+    cancelAnimationFrame(next)
     done.abort()
   }
-  let left = 10
   const hold = (): void => {
     if (row.isConnected) {
       restore()
       left -= 1
       if (left > 0) {
-        next.current = requestAnimationFrame(hold)
+        next = requestAnimationFrame(hold)
         return
       }
     }
     done.abort()
   }
-  next.current = requestAnimationFrame(hold)
+  next = requestAnimationFrame(hold)
   onHand(list, done.signal, letGo)
   return letGo
 }
@@ -759,8 +760,8 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
   const leftThere = useRef(false)
   const hand = useRef(false)
   const before = useRef<AsItWas | null>(null) // the list as it was, while older messages come
-  // The next frame that keeps the list on the place it went back to.
-  const holding = useRef(0)
+  // Lets go of the row that the list is held on (`holdAt`).
+  const letGo = useRef<() => void>(undefined)
   const [looking, setLooking] = useState(!!saved)
   const mine = useStore((s) => {
     const newest = messages.at(-1)
@@ -781,7 +782,7 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
       if (went === 'end') {
         goToEnd(el, rest)
       } else {
-        holdAt(el, went.row, went.offset, holding)
+        letGo.current = holdAt(el, went.row, went.offset)
       }
     }
     if (before.current) {
@@ -790,7 +791,7 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
   })
   const toEnd = useCallback((): void => {
     leaveFocus()
-    cancelAnimationFrame(holding.current)
+    letGo.current?.()
     goes('end')
     restored.current = true
     stick.current = true
@@ -888,6 +889,7 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
     const el = focusAt ? ref.current?.querySelector<HTMLElement>(`:scope > [data-id="${CSS.escape(focusAt)}"]`) : null
     if (!el) return
     stick.current = false
+    letGo.current?.()
     goes(null)
     let t: ReturnType<typeof setTimeout> | undefined
     const show = (): void => {
@@ -917,7 +919,6 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
     const el = ref.current
     if (!back || !el || restored.current || focus) return
     setLooking(false)
-    let letGo: (() => void) | undefined
     const goBack = (): void => {
       const row = back === 'end' ? null : el.querySelector<HTMLElement>(`:scope > [data-id="${CSS.escape(back.id)}"]`)
       restored.current = true
@@ -927,7 +928,7 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
         // None is near, or that one draws nothing: never a screen with no rows.
         goToEnd(el, rest)
       } else {
-        letGo = holdAt(el, row, back.offset, holding)
+        letGo.current = holdAt(el, row, back.offset)
       }
       if (before.current) {
         before.current = asItIs(el, before.current.row)
@@ -935,9 +936,6 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
     }
     if (!whenDressed(goBack)) {
       goBack()
-    }
-    return () => {
-      letGo?.()
     }
   }, [back, unreached, shown, focus, whenDressed])
 

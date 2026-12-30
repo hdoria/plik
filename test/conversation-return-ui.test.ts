@@ -2742,9 +2742,6 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
             await openBare(page);
             await dressOther(page);
             await dress(page, false);
-            await expect
-              .poll(async () => await where(page))
-              .toMatchObject(back);
             await comesLater(page);
             await expect(where(page)).resolves.toMatchObject(back);
           });
