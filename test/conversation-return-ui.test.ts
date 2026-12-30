@@ -3,6 +3,7 @@
 // (test/fixtures/conversation-return.tsx). With a server and a database: test/postgres-reading-places.test.ts. Playwright's
 // Chromium when this machine has it, otherwise the Chrome installed; with neither, skipped.
 import { existsSync } from "node:fs";
+import { setTimeout as wait } from "node:timers/promises";
 
 import { chromium } from "playwright";
 import type { Browser, Page } from "playwright";
@@ -14,6 +15,8 @@ import { FIXTURE_PAGE, fixturePage, untilReady } from "./helpers/fixture-page";
 declare global {
   interface Window {
     talk?: Talk;
+    tellWheel?: () => Promise<void>;
+    wheelHeard?: Promise<void>;
   }
 }
 
@@ -168,14 +171,52 @@ const HANDS = {
     await wheel(page, up ? -300 : 300);
   },
 };
+// The page hears of the next turn of the wheel only a while later, as on a busy machine. The while goes by here: the
+// page's own time may be standing still.
+const tellWheelLate = async (page: Page): Promise<void> => {
+  await page.exposeFunction("tellWheel", async () => {
+    await wait(400);
+    await page.locator(".messages").evaluate((list) => {
+      list.dispatchEvent(
+        new WheelEvent("wheel", { bubbles: true, deltaY: -300 })
+      );
+    });
+  });
+  await page.evaluate(() => {
+    window.addEventListener(
+      "wheel",
+      (event) => {
+        event.stopImmediatePropagation();
+        void window.tellWheel?.();
+      },
+      { capture: true, once: true, passive: true }
+    );
+  });
+};
 // The same hand, told of again and again: a key already down repeats.
 const HELD = {
   key: async (page: Page): Promise<void> => {
     await focusList(page);
     await page.keyboard.down("PageUp");
   },
+  // Over once the page heard of it, which the browser doesn't wait for: with its time moved on before that, the turns are
+  // further apart than they were made, and the page rightly takes the next one for another movement.
   wheel: async (page: Page): Promise<void> => {
+    await page.evaluate(() => {
+      window.wheelHeard = new Promise((resolve) => {
+        window.addEventListener(
+          "wheel",
+          () => {
+            resolve();
+          },
+          { once: true, passive: true }
+        );
+      });
+    });
     await wheel(page, -300);
+    await page.evaluate(async () => {
+      await window.wheelHeard;
+    });
   },
 };
 const listTop = async (page: Page): Promise<number> =>
@@ -1798,6 +1839,20 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
       },
       180_000
     );
+
+    it("asks once for a wheel that goes on turning, when the page hears late of one of its turns", async () => {
+      await visit(short, async (page) => {
+        await deniedAndStill(page);
+        await HELD.wheel(page);
+        await expect.poll(async () => await messagesOf(page)).toHaveLength(3);
+        await page.clock.runFor(100);
+        await tellWheelLate(page);
+        await HELD.wheel(page);
+        await page.clock.runFor(100);
+        await page.waitForTimeout(1000);
+        await expect(messagesOf(page)).resolves.toHaveLength(3);
+      });
+    }, 180_000);
 
     it("counts one lost answer once, for a wheel and its scroll told of before the page draws", async () => {
       await visit(short, async (page) => {
