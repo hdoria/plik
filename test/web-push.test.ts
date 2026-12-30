@@ -6,6 +6,7 @@ import { createPublicKey, randomBytes, verify } from "node:crypto";
 import { Pool } from "pg";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { DesktopNotices } from "../src/core/desktop-notices";
 import { PostgresPush } from "../src/core/postgres/push";
 import { PostgresPushDevices } from "../src/core/postgres/push-devices";
 import type { PushTarget } from "../src/core/postgres/push-devices";
@@ -940,6 +941,7 @@ describe("a notice whose reason changes while it waits", () => {
     devices = new Devices();
     push = new PostgresPush(devices, {
       brand: "Pomar",
+      desktop: new DesktopNotices(),
       log: () => {},
       send: async (_, { tag, text: note }) => {
         const thread = /"threadId":"(?<id>\w+)"/u.exec(note);
