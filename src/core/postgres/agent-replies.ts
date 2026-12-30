@@ -2635,6 +2635,8 @@ export class AgentReplies implements ChatAgents {
     // The first read excludes other open work as of this send. Further
     // rounds keep the same source IDs, even if an earlier request is retried.
     // Only the server can write a receipt with a space in its id. A typed @mention stays in the input.
+    // A to-do started from the board still supplies its context to a later chat message. It is a separate, explicit entry point.
+    const fromBoard = `EXISTS (SELECT 1 FROM message_receipts r WHERE r.message_id = messages.id AND r.client_id LIKE 'task %')`
     const { rows: read } = await c.query<{ id: string; author_kind: string; author_id: string | null; text: string; deleted: boolean; edited_at: string | null; named: boolean; files: AttachmentKind[]; moved: AttachmentKind[]; got: boolean; removed: number; task: boolean }>(
       `SELECT id, author_kind, author_id, text, deleted_at IS NOT NULL AS deleted, edited_at,
               (edited_at IS NOT NULL AND sent_with_handles IS TRUE) AS named,
@@ -2642,7 +2644,7 @@ export class AgentReplies implements ChatAgents {
               ARRAY(SELECT f.kind FROM message_attachments f WHERE f.message_id = messages.id AND f.id = ANY($13) ORDER BY f.ordinal) AS moved,
               coalesce(files_removed, 0) AS removed,
               EXISTS (SELECT 1 FROM agent_replies r WHERE r.request_id = messages.id AND r.agent_id = $10 AND (r.id = $11 OR r.status = 'done') AND ${FILES_WENT}) AS got,
-              EXISTS (SELECT 1 FROM message_receipts r WHERE r.message_id = messages.id AND r.client_id LIKE 'task %') AS task
+              ${fromBoard} AS task
          FROM messages
         WHERE conversation_id = $1 AND seq <= $2 AND at >= $3
           AND (author_kind IN ('person', 'agent') OR (id = $8 AND author_kind = 'routine'))
@@ -2651,6 +2653,7 @@ export class AgentReplies implements ChatAgents {
           AND (id = $8 OR CASE WHEN $16::boolean THEN id = ANY($12) ELSE NOT EXISTS (
             SELECT 1 FROM agent_replies other
             WHERE other.request_id = messages.id AND other.requested_by = $14 AND other.agent_id = $10
+              AND NOT ${fromBoard}
               AND (other.created_at < $15 OR (other.created_at = $15 AND other.parent_reply_id IS NULL))
               AND (other.finished_at IS NULL OR other.finished_at >= $15)) END)
           AND (id = $8 OR CASE WHEN $6::bigint IS NULL THEN at > $7 ELSE at >= $7 AND seq > $6 END)

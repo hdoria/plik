@@ -359,7 +359,25 @@ describe.skipIf(!ready)("following a request on PostgreSQL", () => {
       );
       await coffee.getByRole("button", { name: "Orientar" }).click();
       const form = coffee.locator("form");
+      let dropped = false;
+      await page.route("**/rpc?*", async (route) => {
+        if (
+          !dropped &&
+          route.request().postData()?.includes('"mode":"steer"') === true
+        ) {
+          dropped = true;
+          await route.abort("connectionreset");
+        } else {
+          await route.fallback();
+        }
+      });
       await form.locator("textarea").fill("Capa marrom");
+      await form.getByRole("button").click();
+      await form
+        .getByRole("status")
+        .filter({ hasText: "Não deu para confirmar" })
+        .waitFor();
+      expect(dropped).toBeTruthy();
       await form.getByRole("button").click();
       await form.waitFor({ state: "detached" });
       phone.stop();
