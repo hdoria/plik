@@ -539,6 +539,14 @@ const dressOther = async (page: Page): Promise<void> => {
   });
   await page.waitForTimeout(300);
 };
+// The messages before and the next one come, and what the page does with them is over.
+const allCome = async (page: Page): Promise<void> => {
+  await answer(page);
+  await found(page, "long-100");
+  await arrive(page, 260);
+  await found(page, "long-260");
+  await page.waitForTimeout(500);
+};
 // How far a message is below the top of the list, or of the page's window while it is the page that scrolls.
 const downTo = async (page: Page, id: string): Promise<number> =>
   await page.evaluate((row) => {
@@ -2745,9 +2753,7 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
             await expect
               .poll(async () => await where(page))
               .toMatchObject(back);
-            await answer(page);
-            await found(page, "long-100");
-            await comesNext(page);
+            await allCome(page);
             await expect(where(page)).resolves.toMatchObject(back);
           });
         },
@@ -2760,8 +2766,9 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
           await openBare(page);
           await answer(page);
           await found(page, "long-30");
+          await composer(page).click();
           await composer(page).pressSequentially("Hello there");
-          await page.waitForTimeout(500);
+          await pageTo(page, "long-45");
           await dress(page, false);
           await expect
             .poll(async () => await where(page))
@@ -2801,8 +2808,7 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
             await page.waitForTimeout(300);
             const down = await downTo(page, "long-200");
             expect(down).toBeGreaterThan(100);
-            await found(page, "long-100");
-            await comesNext(page);
+            await allCome(page);
             await inView(page, "long-200");
             await expect(downTo(page, "long-200")).resolves.toBeCloseTo(
               down,
@@ -2861,9 +2867,40 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
                 .toBeLessThan(3);
             };
             await stays();
+            await allCome(page);
+            await stays();
+          });
+        },
+        180_000
+      );
+
+      it.each([
+        ["the place", undefined, "long-180"],
+        ["the message", "long-30", "long-240"],
+      ])(
+        "leaves whoever scrolls while %s is looked for where they are, also once it is found",
+        async (_, message, from) => {
+          await visit("web", async (page) => {
+            if (message === undefined) {
+              await readUpTo(page, "long-30");
+            }
+            await openBare(page, message);
+            await pageTo(page, from);
+            await PAGE_HANDS.wheel(page, true);
+            await pageStopped(page);
+            const row = await firstOfPage(page);
+            const down = await downTo(page, row);
+            expect(row).not.toBe(from);
+            await dress(page, false);
+            const stays = async (): Promise<void> => {
+              await expect
+                .poll(async () => Math.abs((await downTo(page, row)) - down))
+                .toBeLessThan(3);
+            };
+            await stays();
             await answer(page);
-            await found(page, "long-100");
-            await comesNext(page);
+            await found(page, "long-30");
+            await page.waitForTimeout(500);
             await stays();
           });
         },
@@ -2874,7 +2911,7 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
         await visit("web", async (page) => {
           await readUpTo(page, "long-235");
           await openBare(page);
-          await pageTo(page, "long-259");
+          await pageTo(page, "long-258");
           await PAGE_HANDS.wheel(page, false);
           await pageStopped(page);
           await dress(page, true);
@@ -2935,7 +2972,8 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
           await page.evaluate(() => {
             window.talk?.notice("long");
           });
-          await comesNext(page);
+          await arrive(page, 260);
+          await found(page, "long-260");
           await dress(page, true);
           await found(page, "long-100");
           await page.waitForTimeout(500);
