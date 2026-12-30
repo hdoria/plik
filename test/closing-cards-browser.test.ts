@@ -232,7 +232,9 @@ describe.skipIf(!browser)("the card of a proposal, as it is closed", () => {
         await page.keyboard.press("Tab");
         await page.keyboard.type("new-");
         await expect(
-          itemOf(page, ONE).getByRole("textbox").inputValue()
+          itemOf(page, ONE)
+            .getByRole("textbox", { name: L("ui.toolApprovals.fieldName") })
+            .inputValue()
         ).resolves.toContain("new-");
       });
     });
