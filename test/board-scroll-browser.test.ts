@@ -1275,6 +1275,35 @@ const colorsOf = async (page: Page, lines: Line[]): Promise<string[][]> => {
 const LOOKS = [...SKINS, "desktop", ""].flatMap((skin) =>
   ["light", "dark"].map((theme) => ({ skin, theme }))
 );
+const wear = async (
+  page: Page,
+  look: (typeof LOOKS)[number]
+): Promise<void> => {
+  await page.evaluate(({ skin, theme }) => {
+    const { dataset } = document.documentElement;
+    dataset.theme = theme;
+    if (skin === "") {
+      delete dataset.skin;
+    } else {
+      dataset.skin = skin;
+    }
+  }, look);
+};
+// What is wrong in the page in each look, by the name of the look.
+const wrongInLooks = async (
+  page: Page,
+  wrongs: () => string[]
+): Promise<string[]> => {
+  const found: string[] = [];
+  for (const look of LOOKS) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- one look at a time
+    await wear(page, look);
+    // oxlint-disable-next-line eslint/no-await-in-loop -- one look at a time
+    const wrong = await page.evaluate(wrongs);
+    found.push(...wrong.map((what) => `${look.skin} ${look.theme}: ${what}`));
+  }
+  return found;
+};
 
 describe.skipIf(!browser)("what passes for the page of the board", () => {
   it.each([
@@ -1345,18 +1374,7 @@ describe.skipIf(!browser)("what passes for the page of the board", () => {
           const wrong: string[] = [];
           for (const { skin, theme } of LOOKS) {
             // oxlint-disable-next-line eslint/no-await-in-loop -- one look at a time
-            await page.evaluate(
-              (to) => {
-                const { dataset } = document.documentElement;
-                dataset.theme = to.theme;
-                if (to.skin === "") {
-                  delete dataset.skin;
-                } else {
-                  dataset.skin = to.skin;
-                }
-              },
-              { skin, theme }
-            );
+            await wear(page, { skin, theme });
             // oxlint-disable-next-line eslint/no-await-in-loop -- one look at a time
             await untilStill(page);
             // At the edge, beside the faces, there is nothing but the page. On a phone the titles reach the edge.
@@ -1408,4 +1426,62 @@ describe.skipIf(!browser)("what passes for the page of the board", () => {
       await expect.poll(lines).toStrictEqual(["page"]);
     });
   });
+});
+
+describe.skipIf(!browser)("the faces together on a task", () => {
+  it("have around them the color of the card they are on, in every look", async () => {
+    await visit("", async (page) => {
+      // Two agents are on it: they are together on its card, and larger in the card open beside the board.
+      await click(page, "m:q-dug");
+      await page.locator(".bd-side .bd-crew.big").waitFor();
+      await expect(
+        page.locator("[data-card] .bd-crew-face").count()
+      ).resolves.toBe(2);
+      await expect(
+        page.locator(".bd-side .bd-crew-face").count()
+      ).resolves.toBe(2);
+      const wrong = await wrongInLooks(page, () =>
+        [...document.querySelectorAll(".bd-crew-face")].flatMap((face) => {
+          const on = face.closest("[data-card], .bd-side");
+          const color = on ? getComputedStyle(on).backgroundColor : "nothing";
+          const line = getComputedStyle(face).boxShadow;
+          return line.startsWith(`${color} `) ? [] : [`${line} on ${color}`];
+        })
+      );
+      expect(wrong).toStrictEqual([]);
+    });
+  });
+});
+
+describe.skipIf(!browser)("the titles of the board's columns", () => {
+  it.each([
+    { by: "", view: "all together" },
+    { by: "By agent", view: "by agent" },
+  ])(
+    "have what is said beside them on their own line, in every look, $view",
+    async ({ by }) => {
+      await visit("", async (page) => {
+        if (by) {
+          await group(page, by);
+        }
+        await expect(page.locator(".bd-ch .hint").count()).resolves.toBe(2);
+        const wrong = await wrongInLooks(page, () =>
+          [...document.querySelectorAll(".bd-ch")].flatMap((head) => {
+            const [title, words] = ["h2", ".hint"].map((part) =>
+              head.querySelector(part)?.getBoundingClientRect()
+            );
+            if (!title || !words) {
+              return [];
+            }
+            const away =
+              (words.top + words.bottom - title.top - title.bottom) / 2;
+            return Math.abs(away) < 1
+              ? []
+              : [`${head.textContent} is ${away} away`];
+          })
+        );
+        expect(wrong).toStrictEqual([]);
+      });
+    }
+  );
 });
