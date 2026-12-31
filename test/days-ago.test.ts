@@ -16,6 +16,7 @@ import {
   whenWords,
 } from "../src/renderer/src/components/leve/team/home-data.ts";
 import { ago } from "../src/renderer/src/components/ui.tsx";
+import { rel } from "../src/renderer/src/components/Wiki.tsx";
 import { setLang } from "../src/shared/lang.ts";
 
 const HOUR = 3_600_000;
@@ -81,6 +82,45 @@ describe.each([
     expect(ago(at(-1, 12), at(1, 12))).toBe("há 2 dias");
   });
 
+  // The wiki has words of its own: "anteontem", and the date from the seventh day.
+  it.each([
+    [0, 1],
+    [12, 0],
+    [23, 59],
+  ])("counts them in the wiki at %i:%i", (hour, minute) => {
+    process.env.TZ = tz;
+    expect((at(1) - at(0)) / HOUR).toBe(hours);
+
+    for (const today of [1, 2, 3, 4, 5, 6, 7]) {
+      const now = at(today, hour, minute);
+      const said = [2, 3, 4, 5, 6].map((days) =>
+        rel(at(today - days, hour, minute), now)
+      );
+      expect(said).toStrictEqual([
+        "anteontem",
+        "há 3 dias",
+        "há 4 dias",
+        "há 5 dias",
+        "há 6 dias",
+      ]);
+      const weekAgo = at(today - 7, hour, minute);
+      expect(rel(weekAgo, now)).toMatch(
+        new RegExp(`^${new Date(weekAgo).getDate()} de `, "u")
+      );
+    }
+  });
+
+  it.each([-1, 0, 1])("counts midnights in the wiki, from day %i", (day) => {
+    process.env.TZ = tz;
+    expect((at(1) - at(0)) / HOUR).toBe(hours);
+
+    expect(rel(at(day, 23, 30), at(day + 2, 0, 30))).toBe("anteontem");
+    expect(rel(at(day, 0, 30), at(day + 1, 23, 30))).toBe("ontem");
+    // Almost seven days, and still the sixth; just over six, and already the seventh.
+    expect(rel(at(day, 0, 30), at(day + 6, 23, 30))).toBe("há 6 dias");
+    expect(rel(at(day, 23, 30), at(day + 7, 0, 30))).toMatch(/^\d+ de /u);
+  });
+
   // Leve says the hour too, and has a wording of its own in each place.
   it.each([-1, 0, 1, 2])(
     "says yesterday and tomorrow in Leve, %i days on",
@@ -117,6 +157,8 @@ describe.each([
 
     expect(ago(at(0, 1), at(23, 59))).toBe(`há ${hours} h`);
     expect(ago(at(0, 10), at(23, 45))).toBe(`há ${hours} h`);
+    expect(rel(at(0, 1), at(23, 59))).toBe(`há ${hours} horas`);
+    expect(rel(at(0, 10), at(23, 45))).toBe(`há ${hours} horas`);
   });
 
   it("goes on as it was the day after", () => {
@@ -127,5 +169,54 @@ describe.each([
     expect(ago(at(12), noon)).toBe("ontem");
     expect(ago(at(12, 20), noon)).toBe("ontem");
     expect(ago(at(13), noon)).toBe("há 23 h");
+    expect(rel(at(12), noon)).toBe("ontem");
+    expect(rel(at(12, 20), noon)).toBe("ontem");
+    expect(rel(at(12, 40), noon)).toBe("há 23 horas");
+    expect(rel(at(13), noon)).toBe("há 23 horas");
+  });
+});
+
+const timeOf = (date: readonly [number, number, number, number]): number => {
+  const [month, day, hour, minute] = date;
+  return new Date(2026, month, day, hour, minute).getTime();
+};
+
+describe("what changed in the wiki", () => {
+  // Said by Intl, which has a word for two days ago in some languages.
+  it.each([
+    {
+      at: [11, 14, 23, 0],
+      now: [11, 16, 8, 0],
+      said: { en: "2 days ago", pt: "anteontem", tr: "evvelsi gün" },
+      tz: "America/Sao_Paulo",
+    },
+    {
+      at: [11, 14, 8, 0],
+      now: [11, 15, 23, 0],
+      said: { en: "yesterday", pt: "ontem", tr: "dün" },
+      tz: "America/Sao_Paulo",
+    },
+    {
+      at: [9, 25, 0, 1],
+      now: [9, 25, 23, 59],
+      said: { en: "25 hours ago", pt: "há 25 horas", tr: "25 saat önce" },
+      tz: "Europe/Lisbon",
+    },
+  ] as const)("was $said.pt, in each language", ({ at, now, said, tz }) => {
+    process.env.TZ = tz;
+
+    for (const lang of ["pt", "en", "tr"] as const) {
+      setLang(lang);
+      expect(rel(timeOf(at), timeOf(now))).toBe(said[lang]);
+    }
+  });
+
+  it("was now, minutes or hours ago, also by a clock that is ahead", () => {
+    const now = new Date(2026, 11, 16, 12).getTime();
+
+    expect(rel(now + HOUR, now)).toBe("agora");
+    expect(rel(now, now)).toBe("agora");
+    expect(rel(now - HOUR / 12, now)).toBe("há 5 minutos");
+    expect(rel(now - 3 * HOUR, now)).toBe("há 3 horas");
   });
 });

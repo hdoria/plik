@@ -10,6 +10,7 @@ import { FACE } from '../../../shared/felt'
 import { CHEER_MS, hasFelt } from '../felt'
 import { AgentHat } from './AgentHat'
 import { FeltAvatar } from './Felt'
+import { daysSince } from './leve/leve-data'
 
 const PATHS: Record<string, ReactNode> = {
   hash: <path d="M5 9h14M5 15h14M10 4 8 20M16 4l-2 16" />,
@@ -486,8 +487,7 @@ export function ago(at: number, now = Date.now()): string {
   if (min < 1) return L('ui.ui.justNow')
   if (min < 60) return L('ui.ui.minMinAgo', { min })
   const h = Math.round(min / 60)
-  // Rounded, because a day has 23 or 25 hours when the clocks change.
-  const days = Math.round((new Date(now).setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 86_400_000)
+  const days = daysSince(at, now)
   // From 00:01 to 23:59 rounds up to 24 hours, and it is still today.
   if (h < 24 || days < 1) return L('ui.ui.hHAgo', { h })
   if (days <= 1) return L('ui.ui.yesterday')
