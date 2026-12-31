@@ -24,10 +24,10 @@ vi.mock('../src/renderer/src/rpc', async (original) => ({ ...(await original<typ
 vi.mock('../src/renderer/src/components/Dialogs', async (original) => ({ ...(await original<typeof import('../src/renderer/src/components/Dialogs')>()), confirmDialog: ask }))
 vi.mock('../src/renderer/src/store', async (original) => ({
   ...(await original<typeof import('../src/renderer/src/store')>()),
-  navigate, useStore: <T,>(select: (s: State) => T) => select(state)
+  getState: () => state, navigate, useStore: <T,>(select: (s: State) => T) => select(state)
 }))
 const { createRoot } = await import('react-dom/client')
-const { getState } = await import('../src/renderer/src/store')
+const { getState } = await vi.importActual<typeof import('../src/renderer/src/store')>('../src/renderer/src/store')
 const { setAgentAccess } = await import('../src/renderer/src/postgres-agents')
 const { WikiView } = await import('../src/renderer/src/components/Wiki')
 const { NoAnswer } = await import('../src/renderer/src/rpc-errors')
