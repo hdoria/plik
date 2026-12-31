@@ -889,6 +889,8 @@ export class ChromeBrowsers {
       }
       if (t && op === 'close') await this.leave(t, agentId, false)
       else if (t) {
+        // As in shutDown: nobody closed its window, and nothing may open on a profile about to go.
+        t.closedAll = undefined
         t.close()
         await gone(t.proc)
       }
