@@ -259,7 +259,7 @@ struct ServerPage: View {
             }
             .sheet(item: $shared, onDismiss: takeOut) { file in ShareSheet(items: [file]).presentationDetents([.medium, .large]) }
         }
-        .tint(Theme.accent)
+        .tint(Theme.tint)
         .onDisappear { saver.close() }
     }
 

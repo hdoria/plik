@@ -16,19 +16,24 @@ enum Theme {
     static let text = dynamic(light: 0x1D1A16, dark: 0xEFEAE2)
     static let text2 = dynamic(light: 0x5F584E, dark: 0xAAA39A)
     static let text3 = dynamic(light: 0x69635A, dark: 0x99938A)
+    /// The toucan's orange: icons, dots and fills. Too light for words, which take `actionText`, or `tint` from their screen.
     static let accent = dynamic(light: 0xD9581A, dark: 0xFF8A3D)
     static let accentSoft = dynamic(light: 0xFBE9DE, dark: 0x3A2316)
     /// Went well, or goes in. Small words too, also inside a tag: on the light paper it's deep enough to read.
     static let good = dynamic(light: 0x166D3B, dark: 0x3CCB7F)
     /// Asks for care. Small words too, as `good`.
     static let warn = dynamic(light: 0x88570A, dark: 0xF2B84B)
-    static let danger = dynamic(light: 0xD23B3B, dark: 0xFF6B6B)
+    /// Went wrong, or goes away. Small words too, as `good`: a cool red, so it doesn't pass for the orange.
+    static let danger = dynamic(light: 0xB02437, dark: 0xFF6B6B)
 
     // The 2026 redesign (the "nova proposta" canvas): fewer boxes, soft fills instead of hairlines.
     /// A primary button's fill: a deeper orange, so white text on it reads (4.5:1).
     static let action = dynamic(light: 0xC84E12, dark: 0xE8692A)
-    /// The orange for text and links on the paper.
-    static let actionText = dynamic(light: 0xB8460F, dark: 0xFF9A55)
+    /// The orange for text and links on the paper, also inside a tag or a small button.
+    static let actionText = dynamic(light: 0x9A390A, dark: 0xFF9A55)
+    /// A screen's `.tint`. It colors the words of its plain buttons, so on the light paper it's `actionText`; in the dark it stays
+    /// `accent`, because it also fills buttons under white words.
+    static let tint = dynamic(light: 0x9A390A, dark: 0xFF8A3D)
     /// The dark pill: the tab bar, a chosen chip, a strong button. Inverts in dark mode.
     static let ink = dynamic(light: 0x1D1A16, dark: 0xEFEAE2)
     static let onInk = dynamic(light: 0xF4EFE6, dark: 0x1D1A16)

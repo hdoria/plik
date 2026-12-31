@@ -217,9 +217,9 @@ function Mark({ name }: { name: string }) {
     <View
       accessible={false}
       importantForAccessibility="no-hide-descendants"
-      style={{ width: 36, height: 36, borderRadius: 10, backgroundColor: alpha(T.accent, 0.13), alignItems: 'center', justifyContent: 'center' }}
+      style={{ width: 36, height: 36, borderRadius: 10, backgroundColor: alpha(T.actionText, 0.13), alignItems: 'center', justifyContent: 'center' }}
     >
-      <Text style={[display(17, 'bold'), { color: T.accent }]}>{name.slice(0, 1)}</Text>
+      <Text style={[display(17, 'bold'), { color: T.actionText }]}>{name.slice(0, 1)}</Text>
     </View>
   );
 }

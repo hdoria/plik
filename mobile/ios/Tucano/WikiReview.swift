@@ -85,7 +85,7 @@ struct WikiChangesScreen: View {
     @ViewBuilder private func ending(_ c: WikiChange, _ may: [WikiDecision]) -> some View {
         if may.contains(.refuse) { Button("Descartar", systemImage: "xmark", role: .destructive) { decide { await refuse(c) } } }
         if may.contains(.undo) { Button("Desfazer", systemImage: "arrow.uturn.backward") { decide { await undo(c) } }.tint(Theme.warn) }
-        if may.contains(.redo) { Button("Refazer", systemImage: "arrow.clockwise") { decide { await redo(c) } }.tint(Theme.accent) }
+        if may.contains(.redo) { Button("Refazer", systemImage: "arrow.clockwise") { decide { await redo(c) } }.tint(Theme.tint) }
     }
 
     /// A swipe that was on its way when this person stopped being an administrator asks nothing of the server.
@@ -243,7 +243,7 @@ struct WikiChangeScreen: View {
                 }
             }
             .disabled(busy)
-            .tint(Theme.accent)
+            .tint(Theme.tint)
         }
     }
 
@@ -321,7 +321,7 @@ struct WikiChangeScreen: View {
     }
 
     static func word(_ op: String) -> String { ["create": String(localized: "nova página"), "append": String(localized: "acrescenta"), "replace": String(localized: "troca")][op] ?? op }
-    static func color(_ op: String) -> Color { op == "replace" ? Theme.warn : op == "create" ? Theme.good : Theme.accent }
+    static func color(_ op: String) -> Color { op == "replace" ? Theme.warn : op == "create" ? Theme.good : Theme.actionText }
 }
 
 /// A page, to write: the whole Markdown. A save on an older copy is refused (someone changed it meanwhile).
@@ -357,7 +357,7 @@ struct WikiEditor: View {
                     }
                 }
         }
-        .tint(Theme.accent)
+        .tint(Theme.tint)
         .onAppear { body_ = page.body }
     }
 

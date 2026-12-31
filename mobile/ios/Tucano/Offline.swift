@@ -224,7 +224,7 @@ struct OutboxRows: View {
         case .sending: HStack { ProgressView(); Text("Enviando…") }
         case .queued: Text("Aguardando conexão")
         case .failed:
-            Text(item.doubt ? "Sem confirmação" : "Não enviado").foregroundStyle(.red)
+            Text(item.doubt ? "Sem confirmação" : "Não enviado").foregroundStyle(Theme.danger)
             if standing != .gone { Button("Tentar novamente") { if item.mayRepeat { repeating = item } else { retry(item, sure: false) } } }
         }
     }
