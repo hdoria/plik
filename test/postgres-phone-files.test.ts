@@ -245,10 +245,11 @@ describe.skipIf(!PROOF)("a file for the agent, from a phone", () => {
   }, 60_000);
 
   it("goes as text when it is a document, only when the person says so", async () => {
+    const slides = fileOf("slides.pptx", "", Buffer.from("left on the phone"));
     const media = {
       docs: [
         fileOf("prices.csv", "text/csv", Buffer.from("fruit;price\nfig;7")),
-        fileOf("slides.pptx", "", Buffer.from("left on the phone")),
+        slides,
       ],
       images: [],
     };
@@ -266,10 +267,11 @@ describe.skipIf(!PROOF)("a file for the agent, from a phone", () => {
     expect(asked).toHaveLength(before + 2);
     expect(asked[before + 1]).toContain("| fig | 7 |");
     expect(asked[before + 1]).not.toContain("left on the phone");
+    expect(asked[before + 1]).not.toContain(slides.data);
     expect(store.problem).toBeNull();
   }, 60_000);
 
-  it("goes as text beside a ZIP, only when the person was told of both", async () => {
+  it("goes as text beside a ZIP, only when the person let both go", async () => {
     const basket = await new JSZip()
       .file("notes.txt", "cherry")
       .generateAsync({ type: "nodebuffer" });
@@ -290,7 +292,7 @@ describe.skipIf(!PROOF)("a file for the agent, from a phone", () => {
       to: [agentId],
       zip: true,
     });
-    // The app of before told its person of the ZIP alone.
+    // The app of before asked for the ZIP alone.
     const zipOnly = { any: false, to: [agentId], zip: true };
     store.enqueue(dm, null, text, media, zipOnly);
     await settled();
@@ -351,6 +353,7 @@ describe.skipIf(!PROOF)("a file for the agent, from a phone", () => {
       /withheld|secret\.txt|private-title|left on the phone/u
     );
     expect(sent).not.toContain(archive.data);
+    expect(sent).not.toContain(other.data);
     const broken = {
       docs: [
         fileOf(

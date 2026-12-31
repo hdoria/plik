@@ -298,6 +298,8 @@ test.each([
   ['Store.swift', 'a line that went isn’t a message that may have arrived', /if case Link\.Failure\.gone = error \{ return \.unsent \}/],
   ['Store.swift', 'back in the app, a new line waits for its state', /func resume\(\) \{(?:(?!link\.reconnect)[\s\S])*private func startOver\(\) \{\s+if phase == \.live \{ phase = \.connecting \}\s+Task \{ await link\.reconnect\(\) \}/],
   ['Store.swift', 'the option goes by what the server said', /return FileOffer\(draft, in: conversation\(conversationId\), agents: agents, people: people,\s+replies: loaded \? replyBook\.access : nil, reads: served\.readsDocuments, computers: computers\)/],
+  ['Chat.swift', 'the option says that the text of the documents goes', /case \.read: String\(localized: "[^"]*o texto dos arquivos Word[^"]*"\)\s+case \.mixed: String\(localized: "[^"]*recebem lá todos os arquivos[^"]*o texto dos arquivos Word/],
+  ['Chat.swift', 'beside a ZIP too', /let read = String\(localized: "[^"]*o texto dos arquivos Word[^"]*"\)[\s\S]*case \.read: zip \+ " " \+ read\s+case \.mixed: zip \+ " " \+ read \+ " "/],
   ['Chat.swift', 'a screen reader hears whether it is on', /accessibilityRepresentation \{\s+Toggle\(isOn: Binding\(get: \{ on \}/],
 ])('on the iPhone (%s), %s', (file, _what, code) => {
   expect(readFileSync(new URL(`../../../../ios/Tucano/${file}`, import.meta.url), 'utf8')).toMatch(code)
