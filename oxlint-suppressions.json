@@ -49632,7 +49632,7 @@
       "count": 1
     },
     "typescript/no-unnecessary-type-assertion": {
-      "count": 11
+      "count": 10
     },
     "typescript/no-unsafe-type-assertion": {
       "count": 20
