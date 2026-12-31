@@ -88,6 +88,7 @@ vi.mock(import("../src/renderer/src/rpc"), async (original) => ({
 let state: State;
 vi.mock(import("../src/renderer/src/store"), async (original) => ({
   ...(await original()),
+  getState: () => state,
   useStore: <T,>(select: (s: State) => T): T => select(state),
 }));
 
@@ -95,7 +96,10 @@ const { createRoot } = await import("react-dom/client");
 const { WikiView } = await import("../src/renderer/src/components/Wiki");
 const { setAgentAccess } = await import("../src/renderer/src/postgres-agents");
 const { setServed } = await import("../src/renderer/src/served");
-const { getState } = await import("../src/renderer/src/store");
+const actualStore = await vi.importActual<
+  typeof import("../src/renderer/src/store")
+>("../src/renderer/src/store");
+const opening = actualStore.getState();
 
 const read = (path: string): Buffer =>
   readFileSync(new URL(`../${path}`, import.meta.url));
@@ -267,12 +271,11 @@ const draw = async (lang: Lang, shown: Shown): Promise<string> => {
     title: word,
     ...source,
   }));
-  const now = getState();
   state = {
-    ...now,
+    ...opening,
     people: [{ about: "", id: "ana", name: "Ana", role: "owner" }],
     ready: true,
-    settings: { ...now.settings, language: lang },
+    settings: { ...opening.settings, language: lang },
     view: { kind: "wiki", tab },
     you: "ana",
   };
