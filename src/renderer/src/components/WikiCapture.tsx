@@ -1,9 +1,11 @@
-import { useRef, useState } from "react";
-import type { ReactNode } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
+import type { ReactNode, RefObject } from "react";
 
 import { L } from "../../../shared/lang";
-import { confirmDialog } from "../confirm";
+import { answerQuestion, confirmDialog, questionNow } from "../confirm";
+import type { Ask } from "../confirm";
 import { pressOnce } from "../held-key";
+import { goesByItself } from "../keep-keyboard";
 import { callWithTimeout } from "../rpc";
 import { RpcRejection } from "../rpc-errors";
 import {
@@ -18,7 +20,8 @@ import {
 
 async function confirmCapture(
   name: string,
-  stillCurrent: () => boolean
+  stillCurrent: () => boolean,
+  questionRef: RefObject<Ask | null>
 ): Promise<boolean> {
   if (!stillCurrent()) {
     return false;
@@ -29,12 +32,13 @@ async function confirmCapture(
     valid &&= stillCurrent();
   });
   try {
-    const confirmed = await confirmDialog({
+    const answer = confirmDialog({
       body: L("ui.wiki.captureBody"),
       confirm: L("ui.wiki.captureConfirm"),
       title: L("ui.wiki.captureQuestion", { name }),
     });
-    return confirmed && valid;
+    questionRef.current = questionNow();
+    return (await answer) && valid;
   } finally {
     stop();
   }
@@ -44,16 +48,25 @@ export function WikiCapture({ id }: { id: string }): ReactNode {
   const [busy, setBusy] = useState(false);
   // The same, known at once: a second press may come before the page is drawn again.
   const isBusy = useRef(false);
+  // The last one asked before turning it on.
+  const questionRef = useRef<Ask | null>(null);
   const conv = useStore((s) => s.conversations.find((c) => c.id === id));
   const admin = useStore(reportAdmin);
   const on = conv?.wikiCapture === true;
-  if (
-    conv?.kind !== "channel" ||
-    conv.pair === true ||
-    conv.people ||
-    conv.archived === true ||
-    !(on || admin)
-  ) {
+  const isOpenChannel =
+    conv?.kind === "channel" &&
+    conv.pair !== true &&
+    !conv.people &&
+    conv.archived !== true;
+  const hasButton = isOpenChannel && admin;
+  // Someone else may take the button away, and what it was asking goes with it. After it:
+  // the window has the keyboard until then, for `goesByItself` to know that it was here.
+  useLayoutEffect(() => {
+    if (!hasButton && questionRef.current !== null) {
+      answerQuestion(questionRef.current, false);
+    }
+  }, [hasButton]);
+  if (!isOpenChannel || !(on || admin)) {
     return null;
   }
   const label = on ? L("ui.wiki.disable") : L("ui.wiki.enable");
@@ -79,7 +92,10 @@ export function WikiCapture({ id }: { id: string }): ReactNode {
       );
     };
     try {
-      if (!on && !(await confirmCapture(conv.name, () => current(on)))) {
+      if (
+        !on &&
+        !(await confirmCapture(conv.name, () => current(on), questionRef))
+      ) {
         return;
       }
       if (current(on)) {
@@ -124,6 +140,7 @@ export function WikiCapture({ id }: { id: string }): ReactNode {
           className="btn btn--ghost btn--sm"
           onClick={submit}
           onKeyDown={pressOnce}
+          ref={goesByItself}
           type="button"
         >
           {label}

@@ -42,7 +42,8 @@ Object.assign(globalThis, {
   requestAnimationFrame: (run: () => void) => setTimeout(run, 0),
   window,
 });
-Object.assign(document, { oninput: null });
+// As in a window behind another: this DOM can't tell whether a focus shows (keep-keyboard.ts).
+Object.assign(document, { hasFocus: () => false, oninput: null });
 Object.assign(window, {
   innerHeight: 800,
   innerWidth: 1200,
@@ -75,6 +76,7 @@ const timed = vi.mocked(rpcModule.callWithTimeout);
 const { RpcRejection } = await import("../src/renderer/src/rpc-errors");
 const store = await import("../src/renderer/src/store");
 const { setServed } = await import("../src/renderer/src/served");
+const { confirmDialog } = await import("../src/renderer/src/confirm");
 const { Dialogs } = await import("../src/renderer/src/components/Dialogs");
 const { GroupTalk } =
   await import("../src/renderer/src/components/leve/team/Group");
@@ -889,6 +891,56 @@ describe("the automatic wiki notice beside the field", () => {
       theSwitch().click();
     });
     expect(timed).toHaveBeenCalledOnce();
+  });
+
+  // Where the keyboard goes on from then: test/wiki-capture-browser.test.ts.
+  it.each([
+    {
+      goes: async () => {
+        await settle(() => {
+          emit({ people: [{ ...ana, role: "member" }, bruno], type: "people" });
+        });
+      },
+      what: "who asked no longer manages the installation",
+    },
+    {
+      goes: async () => {
+        await someoneElse({ archived: true });
+      },
+      what: "the channel is archived",
+    },
+  ])("closes what it asks, and saves nothing, once $what", async ({ goes }) => {
+    await click(L("ui.wiki.enable"));
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+    await goes();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    // And it can be asked again once the button is back.
+    held = team;
+    await settle(() => {
+      tell();
+      emit({ people: [ana, bruno], type: "people" });
+    });
+    expect(waits()).toBeFalsy();
+    expect(timed).not.toHaveBeenCalled();
+    await click(L("ui.wiki.enable"));
+    await click(L("ui.dialogs.cancel"));
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+  });
+
+  it("leaves what something else asks open as the button goes", async () => {
+    await click(L("ui.wiki.enable"));
+    await click(L("ui.dialogs.cancel"));
+    await settle(() => {
+      void confirmDialog({ confirm: "Go", title: "Another" });
+    });
+    await settle(() => {
+      emit({ people: [{ ...ana, role: "member" }, bruno], type: "people" });
+    });
+    expect(at.textContent).not.toContain(L("ui.wiki.enable"));
+    expect(
+      document.querySelector('[role="dialog"]')?.getAttribute("aria-label")
+    ).toBe("Another");
+    await click(L("ui.dialogs.cancel"));
   });
 
   it("doesn't ask to turn it on again with the Enter that turned it off", async () => {
