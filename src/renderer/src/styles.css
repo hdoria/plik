@@ -17507,7 +17507,9 @@ button.agent-card__now:hover {
 .bd-ch { position: sticky; top: -16px; z-index: 4; display: flex; align-items: center; gap: 9px; padding: 16px 6px 12px; background: linear-gradient(var(--bd-page) 80%, transparent); }
 .bd-ch h2 { margin: 0; font-size: 13.5px; font-weight: 600; letter-spacing: -0.005em; }
 .bd-ch .n { font-weight: 600; font-size: 12px; line-height: 1; color: var(--text-3); font-variant-numeric: tabular-nums; }
-.bd-ch .hint { margin: 0 0 0 auto; color: var(--text-3); font-size: 12px; }
+/* The room every hint has above it, half on each side: on the line of the title, with the titles still as tall as the button of
+   what comes over them (use-still-board.ts). */
+.bd-ch .hint { margin: 4px 0 4px auto; color: var(--text-3); font-size: 12px; }
 .bd-ch.wait .n { color: var(--warn); }
 .bd-glyph { width: 16px; height: 16px; flex: none; }
 .bd-glyph.doing { animation: bd-orbit 2.4s linear infinite; }
@@ -17535,7 +17537,8 @@ button.agent-card__now:hover {
 .bd-mention small { color: var(--text-3); margin-left: auto; font-size: 12px; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ---------- a card ---------- */
-/* A card says its color by this name, here and wherever it has another one: the line around each of the faces together on it goes along. */
+/* A card says its color by this name, here and wherever it has another one: the line around each of the faces together on it goes along.
+   In a look, what waits for the person is a gradient (completo.css), and has one face, with no line. */
 .bd-card { --bd-card: var(--panel); position: relative; padding: 13px 14px 12px; border-radius: 15px; background: var(--bd-card); box-shadow: var(--bd-shadow1), inset 0 0 0 1px var(--bd-line); cursor: pointer; user-select: none; -webkit-user-select: none; transition: box-shadow var(--dur-hover-out) var(--ease-out), transform var(--dur-hover-out) var(--ease-out), opacity var(--duration-fast) var(--ease-out); outline: none; }
 .bd-card.task { touch-action: none; }
 .bd-card:hover { box-shadow: var(--bd-shadow2), inset 0 0 0 1px var(--bd-line2); transform: translateY(-1px); }
