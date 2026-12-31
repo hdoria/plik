@@ -481,6 +481,7 @@ export function weekRange(week: number): string {
 }
 
 // How many days of the calendar ago: 1 is yesterday. Rounded, because a day has 23 or 25 hours when the clocks change.
+// Leve has the same in leve-data.ts. Importing it here would move code between the files the page opens with.
 export const daysSince = (at: number, now: number): number => Math.round((new Date(now).setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 86_400_000)
 
 // "agora", "há 5 min", "ontem", "há 3 dias"; older than a month, the date.
