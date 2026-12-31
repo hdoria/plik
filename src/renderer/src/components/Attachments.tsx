@@ -160,7 +160,9 @@ export class MessageDraft {
   }
   // The person took back the leave to read their personal Documents: a send that carried it is forgotten, so that the
   // same request with the leave given again is a new one. A send without it had nothing to take back, and asked again it
-  // is still the same. Giving the leave needs none of this: `send` compares choices.
+  // is still the same, unless one with the leave was already on its way out in its place. Kept then, its id would outlive
+  // that one, and the same words sent later would pass for a message already written. Giving the leave needs none of
+  // this: `send` compares choices.
   takeBackPersonalDocs = (): void => {
     if (this.going?.personalDocs === true) {
       this.forgetAttempt()
