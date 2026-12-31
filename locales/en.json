@@ -12866,6 +12866,8 @@
   "ui.calls.openTheConversation": "Open the conversation",
   "ui.calls.out": "You are no longer in the call.",
   "ui.calls.over": "The call is over.",
+  "ui.calls.overQuiet": "The call ended because nobody spoke for {minutes} minutes.",
+  "ui.calls.quiet": "Nobody has spoken for {minutes} minutes. The call ends in a minute if it stays that way.",
   "ui.calls.retrying": "Reconnecting…",
   "ui.calls.ringing": "Calling {name}…",
   "ui.calls.screenBlocked": "This computer doesn't let the browser show the screen. Allow it in the system's privacy settings, under screen recording, and open the browser again.",
@@ -13178,5 +13180,12 @@
   "ui.skills.batch.name": "Give the skill a name.",
   "ui.skills.batch.description": "Say when to use it.",
   "ui.skills.batch.body": "Write the recipe.",
-  "ui.skills.batch.duplicate": "There's already a skill called {name}."
+  "ui.skills.batch.duplicate": "There's already a skill called {name}.",
+  "shared.replyResult.deliver": "Finish concrete work with this call alone. Put your answer in title, the person's next step in needs (required when stopped), and a web address to open in link. For proof copy the latest run_code check ID into ran, or its image IDs into image and optionally image_before. If you did not check, explain why in not_checked. Never include commands or raw output. Use empty strings for unused fields.",
+  "ui.replyResult.next": "Next step",
+  "ui.replyResult.checked": "Checked",
+  "ui.replyResult.unchecked": "Not checked",
+  "ui.replyResult.stopped": "Stopped halfway",
+  "ui.replyResult.passed": "Run {n} succeeded",
+  "ui.replyResult.failed": "Run {n} failed"
 }

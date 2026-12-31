@@ -68,6 +68,8 @@ export function startCalls(
     installation: { id: string; name: string };
     // How long someone waits for an agent to speak, when not the usual.
     listening?: Listening;
+    // How often the calls are looked at, when not the usual.
+    looksMs?: number;
     // The models agents answer with.
     services: AiServices;
     // Whose key a request carries.
@@ -108,6 +110,7 @@ export function startCalls(
       voice?.ended(callId);
     },
     failed,
+    ...(o.looksMs === undefined ? {} : { sweepMs: o.looksMs }),
   });
   if (voice !== undefined) {
     pages.offerAgentVoice();

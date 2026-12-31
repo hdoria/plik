@@ -3,6 +3,18 @@
 // "ontem", not even at the end of the day.
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { dayWord } from "../src/renderer/src/components/leve/Done.tsx";
+import {
+  ago as agoInLeve,
+  dayStart,
+  dayTitle,
+  shortAgo,
+} from "../src/renderer/src/components/leve/leve-data.ts";
+import { when } from "../src/renderer/src/components/leve/Routine.tsx";
+import {
+  untilWords,
+  whenWords,
+} from "../src/renderer/src/components/leve/team/home-data.ts";
 import { ago } from "../src/renderer/src/components/ui.tsx";
 import { setLang } from "../src/shared/lang.ts";
 
@@ -59,6 +71,26 @@ describe.each([
     expect(ago(at(0, 12), at(1, 12))).toBe("ontem");
     expect(ago(at(-1, 12), at(1, 12))).toBe("há 2 dias");
   });
+
+  // Leve says the hour too, and has a wording of its own in each place.
+  it.each([-1, 0, 1, 2])(
+    "says yesterday and tomorrow in Leve, %i days on",
+    (day) => {
+      process.env.TZ = tz;
+      expect((at(1) - at(0)) / HOUR).toBe(hours);
+      const now = at(day, 9);
+
+      const titleOf = (t: number): string => dayTitle(dayStart(t), now);
+      for (const say of [agoInLeve, whenWords, when, titleOf, shortAgo]) {
+        expect(say(at(day - 1, 9), now)).toMatch(/^ontem/iu);
+        expect(say(at(day - 2, 9), now)).not.toMatch(/ontem/iu);
+      }
+      for (const say of [whenWords, when, untilWords, dayWord]) {
+        expect(say(at(day + 1, 9), now)).toMatch(/^amanhã/iu);
+        expect(say(at(day + 2, 9), now)).not.toMatch(/amanhã/iu);
+      }
+    }
+  );
 });
 
 describe.each([

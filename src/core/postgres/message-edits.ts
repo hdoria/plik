@@ -15,6 +15,7 @@ import {
   mentionedHandles,
   refuseAgent,
 } from "../../shared/agents";
+import { keepable } from "../../shared/keepable";
 import { L } from "../../shared/lang";
 import type {
   Conversation,
@@ -311,8 +312,8 @@ async function erase(
   // The AI that chose who answers wrote why from these words, for everyone there to read, and the addresses of the pages an
   // answer opened are these words. What it searched for came from them too.
   const answers = await c.query<{ id: string }>(
-    `UPDATE messages m SET picked_why = NULL, web_pages = NULL, web_searches = NULL FROM agent_replies r
-      WHERE r.request_id = $1 AND r.answer_id = m.id AND (m.picked_why IS NOT NULL OR m.web_pages IS NOT NULL OR m.web_searches IS NOT NULL)
+    `UPDATE messages m SET reply_result = NULL, picked_why = NULL, web_pages = NULL, web_searches = NULL FROM agent_replies r
+      WHERE r.request_id = $1 AND r.answer_id = m.id AND (m.reply_result IS NOT NULL OR m.picked_why IS NOT NULL OR m.web_pages IS NOT NULL OR m.web_searches IS NOT NULL)
       RETURNING m.id`,
     [message.id]
   );
@@ -434,10 +435,7 @@ export class PostgresMessageEdits {
     p: { messageId: string; text: string },
     now: number
   ): Promise<void> {
-    if (p.text.includes("\0")) {
-      throw new Refusal(L("core.postgresTasks.invalid"));
-    }
-    const text = withoutGoal(p.text.trim());
+    const text = withoutGoal(keepable(p.text).trim());
     await this.change(personId, p.messageId, async (c, conversation, own) => {
       if (conversation.archived === true) {
         throw new Refusal(setAsideError());

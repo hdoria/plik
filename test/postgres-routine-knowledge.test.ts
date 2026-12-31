@@ -377,6 +377,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(d.sent.map(tools)).toStrictEqual([
         [
           ...ASKS,
+          "deliver_result",
           ...DOCS,
           FILE_TOOL,
           ...SKILLS,
@@ -386,13 +387,14 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         [
           "create_wiki_page",
           "edit_wiki_page",
+          "deliver_result",
           ...DOCS,
           FILE_TOOL,
           ...SKILLS,
           ...WIKI,
         ].toSorted(),
-        [...DOCS, FILE_TOOL, ...SKILLS, ...WIKI].toSorted(),
-        [...DOCS, FILE_TOOL, ...SKILLS, ...WIKI].toSorted(),
+        ["deliver_result", ...DOCS, FILE_TOOL, ...SKILLS, ...WIKI].toSorted(),
+        ["deliver_result", ...DOCS, FILE_TOOL, ...SKILLS, ...WIKI].toSorted(),
       ]);
       const [page, found] = d.sent.at(-1)?.reads ?? [];
       expect(page?.results[0]?.output).toContain(OLD);
@@ -575,6 +577,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
       expect(tools(d.sent[0])).toStrictEqual([
         ...ASKS,
+        "deliver_result",
         ...DOCS,
         FILE_TOOL,
         ...WIKI,
@@ -638,7 +641,12 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         { id: channel, people: [owner, reader, late] }
       );
       await d.run(owner, routine.id);
-      expect(tools(d.sent[2])).toStrictEqual([...ASKS, FILE_TOOL, ...WIKI]);
+      expect(tools(d.sent[2])).toStrictEqual([
+        ...ASKS,
+        "deliver_result",
+        FILE_TOOL,
+        ...WIKI,
+      ]);
       await docs.saveFolder(owner, {
         access: {
           ...noAccess(),
@@ -656,6 +664,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(tools(d.sent[3])).toStrictEqual([
         "create_document",
         "create_task",
+        "deliver_result",
         ...DOCS,
         FILE_TOOL,
       ]);
@@ -703,7 +712,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         const second = await d.run(owner, routine.id);
         expect(second).toMatchObject({ reason: null, status: "done" });
         expect(d.sent).toHaveLength(3);
-        expect(tools(d.sent[2])).toStrictEqual([FILE_TOOL]);
+        expect(tools(d.sent[2])).toStrictEqual(["deliver_result", FILE_TOOL]);
         expect(JSON.stringify(d.sent[2])).not.toContain(OLD);
         // Nor does it get the channel's messages, once they no longer read them.
         expect(given(d.sent[2])).toStrictEqual(

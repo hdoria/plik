@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 
 import type { Pool, PoolClient } from "pg";
 
+import { CALLS } from "../../shared/calls";
 import type { Call, CallPerson } from "../../shared/calls";
 import type { CoreEvent } from "../../shared/rpc";
 import type { Person } from "../../shared/types";
@@ -29,7 +30,10 @@ export interface Entered {
   entry: string;
 }
 
-export interface StoredCall extends Call {
+export interface StoredCall extends Omit<Call, "endsAt"> {
+  // In a call with an agent, when something was last said or written there.
+  // Undefined while the agent works on what a person asked for there.
+  quietSince?: number;
   state: "ending" | "open" | "opening";
 }
 
@@ -43,6 +47,7 @@ interface CallRow {
   conversation_id: string;
   id: string;
   people: PersonRow[];
+  quiet_since: string | null;
   started_at: string;
   started_by: string;
   state: StoredCall["state"];
@@ -51,12 +56,32 @@ interface CallRow {
 const toPerson = ({ id, joinedAt, ringsUntil }: PersonRow): CallPerson =>
   joinedAt === null ? { id, ringsUntil } : { id, joinedAt };
 
+// The last thing said or written there, or the end of the last work a person
+// asked for, which may have left no message. Undefined while there is such work,
+// asked by voice or in writing. One that waits for an approval has ended, and
+// goes on as another reply. What a routine asks and gets back is nobody talking.
+const QUIET_SINCE = `
+  CASE WHEN EXISTS (SELECT 1 FROM conversations v WHERE v.id = k.conversation_id AND v.kind = 'dm')
+        AND NOT EXISTS (SELECT 1 FROM agent_replies r JOIN messages q ON q.id = r.request_id
+                         WHERE r.conversation_id = k.conversation_id AND q.author_kind = 'person'
+                           AND r.status IN ('pending', 'running'))
+    THEN greatest(k.started_at, (
+      SELECT m.at FROM messages m
+       WHERE m.conversation_id = k.conversation_id AND m.author_kind IN ('person', 'agent')
+         AND NOT EXISTS (SELECT 1 FROM agent_replies r JOIN messages q ON q.id = r.request_id
+                          WHERE r.answer_id = m.id AND q.author_kind = 'routine')
+       ORDER BY m.at DESC LIMIT 1), (
+      SELECT max(r.finished_at) FROM agent_replies r JOIN messages q ON q.id = r.request_id
+       WHERE r.conversation_id = k.conversation_id AND q.author_kind = 'person'
+         AND r.finished_at > k.started_at))
+  END`;
+
 async function callsIn(
   db: Db,
   conversationIds: string[]
 ): Promise<StoredCall[]> {
   const { rows } = await db.query<CallRow>(
-    `SELECT k.id, k.conversation_id, k.state, k.started_by, k.started_at,
+    `SELECT k.id, k.conversation_id, k.state, k.started_by, k.started_at, ${QUIET_SINCE} AS quiet_since,
             coalesce(json_agg(json_build_object('id', p.person_id, 'joinedAt', p.joined_at, 'ringsUntil', p.rings_until)
               ORDER BY p.joined_at NULLS LAST, p.person_id) FILTER (WHERE p.person_id IS NOT NULL), '[]') AS people
        FROM calls k LEFT JOIN call_people p ON p.call_id = k.id
@@ -67,6 +92,9 @@ async function callsIn(
     conversationId: row.conversation_id,
     id: row.id,
     people: row.people.map(toPerson),
+    ...(row.quiet_since === null
+      ? {}
+      : { quietSince: Number(row.quiet_since) }),
     startedAt: Number(row.started_at),
     startedBy: row.started_by,
     state: row.state,
@@ -81,15 +109,41 @@ export async function callIn(
   return call;
 }
 
+// When a call nobody talks in ends.
+export const quietEnd = (call: StoredCall): number =>
+  (call.quietSince ?? Infinity) + CALLS.quietMs;
+
+export const endsSoon = (call: StoredCall, now: number): boolean =>
+  now >= quietEnd(call) - CALLS.quietWarnMs;
+
 // What a page may know of a call: not that one is being made or closed.
-export const toCall = ({ state: _state, ...call }: StoredCall): Call => call;
+export const toCall = (stored: StoredCall, now = Date.now()): Call => {
+  const { quietSince: _quietSince, state: _state, ...call } = stored;
+  return endsSoon(stored, now) ? { ...call, endsAt: quietEnd(stored) } : call;
+};
 
 export async function openCalls(
   db: Db,
   conversationIds: string[]
 ): Promise<Call[]> {
   const all = await callsIn(db, conversationIds);
-  return all.filter((call) => call.state === "open").map(toCall);
+  return all
+    .filter((call) => call.state === "open")
+    .map((call) => toCall(call));
+}
+
+// Every call under way with an agent.
+export async function agentCalls(db: Db): Promise<StoredCall[]> {
+  const { rows } = await db.query<{ conversation_id: string }>(
+    `SELECT k.conversation_id FROM calls k JOIN conversations v ON v.id = k.conversation_id
+      WHERE k.state = 'open' AND v.kind = 'dm'`
+  );
+  return rows.length === 0
+    ? []
+    : await callsIn(
+        db,
+        rows.map((row) => row.conversation_id)
+      );
 }
 
 // The call going on in a conversation, for whoever only now came to read it. The
