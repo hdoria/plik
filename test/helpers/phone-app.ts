@@ -292,6 +292,7 @@ export interface PhoneLeave {
   // With documents: which of them get the files on a computer.
   there?: readonly string[];
   to: readonly string[];
+  zip?: boolean;
 }
 
 export interface PhoneSend extends PhoneMedia {

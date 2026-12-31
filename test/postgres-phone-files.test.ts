@@ -269,17 +269,49 @@ describe.skipIf(!PROOF)("a file for the agent, from a phone", () => {
     expect(store.problem).toBeNull();
   }, 60_000);
 
+  it("goes as text beside a ZIP, only when the person was told of both", async () => {
+    const basket = await new JSZip()
+      .file("notes.txt", "cherry")
+      .generateAsync({ type: "nodebuffer" });
+    const media = {
+      docs: [
+        fileOf("basket.zip", "application/zip", basket),
+        fileOf("prices.csv", "text/csv", Buffer.from("fruit;price\nplum;9")),
+      ],
+      images: [],
+    };
+    await store.computers.read();
+    const before = asked.length;
+    const text = "What is in the basket, and what does a plum cost?";
+    const leave = await ticked(text, dm, media);
+    expect(leave).toStrictEqual({
+      any: true,
+      there: [],
+      to: [agentId],
+      zip: true,
+    });
+    // The app of before told its person of the ZIP alone.
+    const zipOnly = { any: false, to: [agentId], zip: true };
+    store.enqueue(dm, null, text, media, zipOnly);
+    await settled();
+    expect(asked[before]).toContain("cherry");
+    expect(asked[before]).not.toContain("| plum | 9 |");
+    store.enqueue(dm, null, text, media, leave);
+    await settled();
+    expect(asked).toHaveLength(before + 2);
+    expect(asked[before + 1]).toContain("cherry");
+    expect(asked[before + 1]).toContain("| plum | 9 |");
+    expect(store.problem).toBeNull();
+  }, 60_000);
+
   it("sends only the ZIP listing and readable text through the phone's choice and the isolated reader", async () => {
     const archive = fileOf(
       "private-title.ZIP",
       "application/zip",
       await agentZip()
     );
-    const other = fileOf(
-      "other.txt",
-      "text/plain",
-      Buffer.from("left on the phone")
-    );
+    // Not one that the server reads: with it, the ZIP is all that goes.
+    const other = fileOf("other.pptx", "", Buffer.from("left on the phone"));
     const names = fileOf("names.zip", "application/zip", await oldNames());
     const media = { docs: [archive, other, names], images: [] };
     const before = asked.length;
