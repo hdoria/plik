@@ -110,6 +110,15 @@ const QUIET = ['--no-startup-window', ...COVERED]
 // under a lane for reasons of the app's (a window opened or put away, one closed for idling), which is no goodbye of
 // the person's: these go from the old one to the new, in memory, and are never written anywhere.
 interface Cookie { name: string; value: string; domain: string; path: string; expires: number; secure: boolean; httpOnly: boolean; session: boolean; sameSite?: string; priority?: string; sourceScheme?: string; sourcePort?: number; partitionKey?: unknown }
+function isCookie(value: unknown): value is Cookie {
+  if (value === null || typeof value !== 'object') { return false }
+  const { name, value: text, domain, path, expires, secure, httpOnly, session, sameSite, priority, sourceScheme, sourcePort } = value as Partial<Cookie>
+  return [name, text, domain, path].every((word) => typeof word === 'string')
+    && typeof expires === 'number' && Number.isFinite(expires)
+    && [secure, httpOnly, session].every((flag) => typeof flag === 'boolean')
+    && [sameSite, priority, sourceScheme].every((word) => word === undefined || typeof word === 'string')
+    && (sourcePort === undefined || Number.isInteger(sourcePort))
+}
 // With no leading dot it is of that host alone, which is said by its address and not by a domain.
 const cookieAgain = ({ session, expires, domain, ...c }: Cookie): Record<string, unknown> => ({
   ...Object.fromEntries((['name', 'value', 'path', 'secure', 'httpOnly', 'sameSite', 'priority', 'sourceScheme', 'sourcePort', 'partitionKey'] as const).flatMap((k) => (c[k] === undefined ? [] : [[k, c[k]]]))),
@@ -131,6 +140,7 @@ export type OnFrame = (agentId: string, jpeg: string) => boolean
 // (a command an agent runs) could find and drive this profile through.
 class Tab {
   private closed = false
+  get disconnected(): boolean { return this.closed }
   private n = 0
   private pending = new Map<number, Pending>()
   session = '' // the tab we drive
@@ -217,12 +227,13 @@ class Tab {
 
   // Everything this Chrome is signed in to: it stays in memory, and is never said in an error or a log.
   async cookies(): Promise<Cookie[]> {
-    const { cookies } = (await this.send('Storage.getCookies')) as unknown as { cookies: Cookie[] }
+    const { cookies } = await this.send('Storage.getCookies')
+    if (!Array.isArray(cookies) || !cookies.every(isCookie)) { throw new Error(L('core.chrome.chromeError')) }
     return cookies
   }
 
   async dropCookie(c: Cookie): Promise<void> {
-    await this.cmd('Network.deleteCookies', { name: c.name, domain: c.domain, path: c.path, ...(c.partitionKey ? { partitionKey: c.partitionKey } : {}) }).catch(() => {})
+    await this.cmd('Network.deleteCookies', { name: c.name, domain: c.domain, path: c.path, ...(c.partitionKey ? { partitionKey: c.partitionKey } : {}) })
   }
 
   // In the tab we drive.
@@ -618,7 +629,7 @@ export class ChromeBrowsers {
         await Promise.all(
           now.map(async (c) => {
             if (!had.has(cookieKey(c))) {
-              await tab.dropCookie(c)
+              await tab.dropCookie(c).catch(() => {})
             }
           })
         )
@@ -1107,28 +1118,30 @@ export class ChromeBrowsers {
   // stored there go; every other site stays signed in. A profile that was never made has nothing to forget,
   // and a Chrome isn't started to find that out. One started only for this closes again, which is also what
   // writes the change to the profile.
-  private async forget(agentId: string, site: string): Promise<BrowserReply> {
+  private async forget(agentId: string, site: string, retry = true): Promise<BrowserReply> {
     if (!site || !existsSync(this.profile(agentId))) return { url: '', title: '' }
     const { quits } = this
     const running = this.tabs.has(agentId) || this.starting.has(agentId)
     const tab = await this.tab(agentId)
-    // A page of that site left open would write its storage back, and still show who was signed in.
-    // Its own origin is cleared by name too: it may be a part of the site, or on a port of its own.
-    const here = onSite(tab.url, site) ? new URL(tab.url).origin : undefined
-    if (here) {
-      await tab.cmd('Page.navigate', { url: 'about:blank' }).catch(() => {})
-      await this.settle(tab)
-    }
-    for (const c of await tab.cookies()) {
-      if (cookieOfSite(c.domain, site)) {
-        await tab.dropCookie(c)
+    const replaced = (): boolean => this.tabs.get(agentId) !== tab
+    try {
+      await this.clearSite(tab, site)
+    } catch (error) {
+      if (!retry || this.quits !== quits || !(replaced() || tab.disconnected)) { throw error }
+      // The debugging pipe can close before the process exit removes this tab.
+      if (!replaced()) {
+        this.tabs.delete(agentId)
+        await this.leave(agentId, async () => { await this.shutDown(tab, agentId) })
       }
+      if (this.quits !== quits) { throw error }
+      return await this.forget(agentId, site, false)
     }
-    for (const origin of new Set([...siteOrigins(site), ...(here ? [here] : [])])) await tab.cmd('Storage.clearDataForOrigin', { origin, storageTypes: 'all' }).catch(() => {})
     const url = tab.url
     // Closed or changed for another meanwhile, it may have handed the site on before it was forgotten.
-    if (this.tabs.get(agentId) !== tab && this.quits === quits) {
-      return await this.forget(agentId, site)
+    if (this.quits !== quits) { throw new Error(L('core.chrome.appQuit')) }
+    if (replaced()) {
+      if (retry) { return await this.forget(agentId, site, false) }
+      throw new Error(L('core.chrome.chromeClosed'))
     }
     if (!running && !tab.inView) {
       this.tabs.delete(agentId)
@@ -1139,6 +1152,26 @@ export class ChromeBrowsers {
       await Promise.allSettled([left])
     }
     return { url, title: '' }
+  }
+
+  private async clearSite(tab: Tab, site: string): Promise<void> {
+    // A page of that site left open would write its storage back, and still show who was signed in.
+    // Its own origin is cleared by name too: it may be a part of the site, or on a port of its own.
+    const here = onSite(tab.url, site) ? new URL(tab.url).origin : undefined
+    if (here) {
+      await tab.cmd('Page.navigate', { url: 'about:blank' })
+      await this.settle(tab)
+    }
+    for (const c of await tab.cookies()) {
+      if (cookieOfSite(c.domain, site)) {
+        await tab.dropCookie(c)
+      }
+    }
+    for (const origin of new Set([...siteOrigins(site), ...(here ? [here] : [])])) {
+      if (URL.canParse(origin)) {
+        await tab.cmd('Storage.clearDataForOrigin', { origin, storageTypes: 'all' })
+      }
+    }
   }
 
   private async click(tab: Tab, x: number, y: number): Promise<void> {

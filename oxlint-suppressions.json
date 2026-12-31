@@ -5110,7 +5110,7 @@
       "count": 3
     },
     "curly": {
-      "count": 94
+      "count": 93
     },
     "default-case": {
       "count": 1
@@ -5128,7 +5128,7 @@
       "count": 5
     },
     "no-empty-function": {
-      "count": 23
+      "count": 21
     },
     "no-inline-comments": {
       "count": 45
@@ -5200,7 +5200,7 @@
       "count": 8
     },
     "typescript/no-unsafe-type-assertion": {
-      "count": 24
+      "count": 23
     },
     "typescript/parameter-properties": {
       "count": 13

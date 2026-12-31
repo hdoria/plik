@@ -137,21 +137,50 @@ describe.skipIf(!hasChrome())('closing an agent’s Chrome', () => {
     expect(`${title}. ${how()}`).toMatch(/^anonymous\./u)
   }, 60_000)
 
-  it('forgets a site also when its browser is closed halfway through', async () => {
-    await chrome.run('hal', 'open', { url: `${url}login` })
-    const tab = tabOf(chrome, 'hal')
+  it.each(['Storage.getCookies', 'Network.deleteCookies'])('forgets a site when Chrome closes during %s', async (interrupted) => {
+    const lane = `forget-${interrupted}`
+    await chrome.run(lane, 'open', { url: `${url}login` })
+    const tab = tabOf(chrome, lane)
     const send = tab.send.bind(tab)
     let closing: Promise<unknown> | undefined
     tab.send = async (method, ...rest) => {
-      if (method === 'Network.deleteCookies') {
-        closing ??= chrome.run('hal', 'close')
+      if (method === interrupted && closing === undefined) {
+        closing = Promise.resolve().then(async () => await chrome.run(lane, 'close'))
         await closing
       }
       return await send(method, ...rest)
     }
-    await chrome.run('hal', 'forget', { site: '127.0.0.1' })
+    await chrome.run(lane, 'forget', { site: '127.0.0.1' })
     expect(closing).toBeDefined()
-    await expect(titleOf('hal')).resolves.toBe('anonymous')
+    await expect(titleOf(lane)).resolves.toBe('anonymous')
+  }, 60_000)
+
+  it('uses another browser when its debugging pipe closes before its process exits', async () => {
+    const lane = 'closed-pipe'
+    await chrome.run(lane, 'open', { url: `${url}login` })
+    await chrome.run(lane, 'close')
+    await expect(titleOf(lane)).resolves.toBe('signed in')
+    const tab = tabOf(chrome, lane)
+    const send = tab.send.bind(tab)
+    tab.send = async (method, ...rest) => {
+      if (method === 'Storage.getCookies') { tab.close() }
+      return await send(method, ...rest)
+    }
+    await chrome.run(lane, 'forget', { site: '127.0.0.1' })
+    await expect(titleOf(lane)).resolves.toBe('anonymous')
+  }, 60_000)
+
+  it('reports a live browser refusing to forget a site', async () => {
+    const lane = 'failed-forget'
+    await chrome.run(lane, 'open', { url: `${url}login` })
+    const tab = tabOf(chrome, lane)
+    const send = tab.send.bind(tab)
+    tab.send = async (method, ...rest) => {
+      if (method === 'Network.deleteCookies') { throw new Error('Deletion refused') }
+      return await send(method, ...rest)
+    }
+    await expect(chrome.run(lane, 'forget', { site: '127.0.0.1' })).rejects.toThrow('Deletion refused')
+    await expect(titleOf(lane)).resolves.toBe('signed in')
   }, 60_000)
 
   it('brings nothing back to a profile cleared while its Chrome was closing', async () => {
