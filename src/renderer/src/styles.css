@@ -15405,8 +15405,6 @@ button.agent-card__now:hover {
   transition: top var(--dur-base) var(--ease-out), left var(--dur-base) var(--ease-out), width var(--dur-base) var(--ease-out), height var(--dur-base) var(--ease-out);
 }
 .coach__card {
-  /* The keyboard's ring is in the page's accent, which fades on this plate. */
-  --accent: var(--ember);
   position: fixed;
   pointer-events: auto;
   display: flex;
@@ -15483,6 +15481,10 @@ button.agent-card__now:hover {
 }
 .coach__skip:hover {
   text-decoration: underline;
+}
+/* The ring the missions and the introduction have is an orange for a light card: here it is on a dark plate. */
+.coach button:focus-visible {
+  outline-color: var(--ember);
 }
 .coach__arrow {
   position: absolute;

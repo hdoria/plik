@@ -82,7 +82,7 @@ function paintedWith([file, selector]: Rule, property: 'outline' | 'background')
 function declared([file, selector]: Rule): Record<string, string> {
   const [, rule] = readFileSync(join(import.meta.dirname, '..', 'src/renderer/src', file), 'utf-8').split(`\n${selector} {`)
   expect(rule, `${selector} is in ${file}`).toBeDefined()
-  return Object.fromEntries([...rule!.slice(0, rule!.indexOf('}')).matchAll(/(?<name>[\w-]+): (?<value>[^;]+);/gu)].map((m) => [m.groups!.name!, m.groups!.value!]))
+  return Object.fromEntries([...rule!.slice(0, rule!.indexOf('}')).replaceAll(/\/\*[\s\S]*?\*\//gu, '').matchAll(/(?<name>[\w-]+): (?<value>[^;]+);/gu)].map((m) => [m.groups!.name!, m.groups!.value!]))
 }
 // What a value comes to, followed from variable to variable as the page does, and the color that is.
 function follow(value: string, vars: Record<string, string>): string {
@@ -112,12 +112,12 @@ function shownOver(background: string, under: string, vars: Record<string, strin
 // reads on both.
 const COMPANIES = { edge: { dark: '#111111', light: '#00c2d1' }, faint: { dark: '#16306b', light: '#ffd400' }, plain: { dark: '#7fb2ff', light: '#1b53a6' }, tinted: { dark: '#c07ca5', light: '#e30613' } } as const
 const EVERY_LOOK = declared(['skins.css', ":root[data-skin]:not([data-skin='desktop'])[data-skin]"])
-const PAPER = declared(['skins.css', `:root[data-skin='${DEFAULT_SKIN}'][data-skin][data-skin][data-skin]`])
+const PAPER = declared(['skins.css', ":root[data-skin='papel'][data-skin][data-skin][data-skin]"])
 const NO_LOOK = { dark: declared(['styles.css', ":root[data-theme='dark']"]), light: declared(['styles.css', ':root']) }
 // Of a value with one for each side, the one of this side.
 const onSide = (value: string, side: Side): string => /^light-dark\((?<light>.+), (?<dark>[^,]+)\)$/u.exec(value)?.groups?.[side] ?? value
 const inLook = (skin: Skin, side: Side): Record<string, string> => {
-  const set = { ...NO_LOOK.light, ...EVERY_LOOK, ...(skin === DEFAULT_SKIN ? PAPER : {}), ...Object.fromEntries(Object.entries(colors(skin, side)).map(([name, color]) => [`--${name}`, color])) }
+  const set = { ...NO_LOOK.light, ...EVERY_LOOK, ...declared(['skins.css', `.skin-tile[data-skin='${skin}']`]), ...(skin === 'papel' ? PAPER : {}) }
   return Object.fromEntries(Object.entries(set).map(([name, value]) => [name, onSide(value, side)]))
 }
 const inCompany = (company: keyof typeof COMPANIES, side: Side): Record<string, string> => ({ ...inLook(DEFAULT_SKIN, side), ...brandVars({ [side]: { accent: COMPANIES[company][side], accentText: '#ffffff' } }, side) })
@@ -393,9 +393,11 @@ describe('the looks', () => {
   })
 
   it('show the ring of the keyboard on the buttons of the tour, which are on a dark plate', () => {
-    const { '--accent': accent = 'var(--accent)' } = declared(['styles.css', '.coach__card'])
-    const ring = /^0 0 0 1px (?<color>var\(.+?\)),/u.exec(RULES.find(({ of }) => of.startsWith('button:focus-visible,'))!.set['box-shadow']!)!.groups!.color!
-    const faint = DRESSED.map(({ of, vars }) => ({ got: contrast(colorOf(ring, { ...vars, '--accent': follow(accent, vars) }), colorOf('var(--ink)', vars)), of })).filter(({ got }) => !(got >= 3))
+    // The last rule for them, over the one they share with the missions and the introduction.
+    const ring = RULES.findLast(({ of, set }) => of.split(', ').includes('.coach button:focus-visible') && (set['outline-color'] ?? set.outline) !== undefined)!.set
+    const color = ring['outline-color'] ?? ring.outline!.replace('2px solid ', '')
+    const orange = RULES.find(({ set }) => set['--i-accent'] !== undefined)!.set['--i-accent']!
+    const faint = DRESSED.map(({ of, vars }) => ({ got: contrast(colorOf(color, { ...vars, '--i-accent': orange }), colorOf('var(--ink)', vars)), of })).filter(({ got }) => !(got >= 3))
     expect(faint.map(({ got, of }) => `${of} ${got.toFixed(2)}`)).toStrictEqual([])
   })
 
