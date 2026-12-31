@@ -44,6 +44,7 @@ import { answerRpc } from "../src/core/postgres/server-messages";
 import { PostgresSkills } from "../src/core/postgres/skills";
 import { ThreadSummaries } from "../src/core/postgres/thread-summaries";
 import { transaction } from "../src/core/postgres/transaction";
+import type { ReadPage } from "../src/core/postgres/web-use";
 import { Runners } from "../src/core/runners/runners.ts";
 import { serveChannels } from "../src/server/postgres-channels";
 import { PostgresChatPages } from "../src/server/postgres-chat";
@@ -200,7 +201,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     const server = async (
       instead?: AgentService,
       timeoutMs = 30_000,
-      computer?: (pool: Pool) => PostgresComputers
+      options: {
+        computer?: (pool: Pool) => PostgresComputers;
+        readPage?: ReadPage;
+      } = {}
     ) => {
       const pool = await startInstallation(alpha);
       pools.push(pool);
@@ -229,10 +233,13 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       if (service === undefined) {
         throw new Error("No such model");
       }
-      const computers = computer?.(pool);
+      const computers = options.computer?.(pool);
       const pages = new PostgresChatPages(pool, revocationsOf(alpha), {
         agents: {
           ...(computers === undefined ? {} : { computers }),
+          ...(options.readPage === undefined
+            ? {}
+            : { readPage: options.readPage }),
           limits: { pendingPerPerson: 6, running: 1, timeoutMs },
           service: instead ?? service,
         },
@@ -2024,23 +2031,25 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       it("declines computer permission after a version that the reply read was withdrawn", async () => {
         const checks: boolean[] = [];
         await s.pages.stop();
-        s = await server(undefined, 30_000, (pool) => {
-          const computers = new PostgresComputers(pool, {
-            runners: new Runners(),
-            server: "https://example.org",
-          });
-          vi.spyOn(computers, "available").mockResolvedValue(true);
-          vi.spyOn(computers, "network").mockResolvedValue("no");
-          vi.spyOn(computers, "open").mockImplementation(
-            async (_who, options) => {
-              const permit = options?.permit;
-              checks.push(
-                permit === undefined || (await transaction(pool, permit))
-              );
-              return refuse("not-allowed");
-            }
-          );
-          return computers;
+        s = await server(undefined, 30_000, {
+          computer: (pool) => {
+            const computers = new PostgresComputers(pool, {
+              runners: new Runners(),
+              server: "https://example.org",
+            });
+            vi.spyOn(computers, "available").mockResolvedValue(true);
+            vi.spyOn(computers, "network").mockResolvedValue("no");
+            vi.spyOn(computers, "open").mockImplementation(
+              async (_who, options) => {
+                const permit = options?.permit;
+                checks.push(
+                  permit === undefined || (await transaction(pool, permit))
+                );
+                return refuse("not-allowed");
+              }
+            );
+            return computers;
+          },
         });
         boss = await s.page(owner);
         const { dm } = await desk();
@@ -2062,6 +2071,33 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         );
         expect(checks).toStrictEqual([false]);
         await s.settle();
+        await expect(replyTo(following)).resolves.toMatchObject({
+          status: "refused",
+        });
+      }, 60_000);
+
+      it("declines a web read after a version that the reply read was withdrawn", async () => {
+        const readPage = vi
+          .fn<ReadPage>()
+          .mockResolvedValue({ text: "Fixture page", title: "Example" });
+        await s.pages.stop();
+        s = await server(undefined, 30_000, { readPage });
+        boss = await s.page(owner);
+        const { agent, dm } = await desk();
+        await boss.call("updateAgent", { id: agent.id, web: true });
+        const id = await send(boss, dm, "original instructions");
+        await finish(1, "first answer");
+        await askForVersion(id, "withdrawn instructions");
+        await finish(2, "second answer");
+        const url = "https://example.com/plans";
+        const following = await send(boss, dm, `Read ${url}`);
+        const later = await called(3);
+        expect(later.sent).toContain("withdrawn instructions");
+        expect(later.sent).toContain("web_read");
+        await show(id, 1);
+        later.answer(tool("web_read", { url }));
+        await s.settle();
+        expect(readPage).not.toHaveBeenCalled();
         await expect(replyTo(following)).resolves.toMatchObject({
           status: "refused",
         });

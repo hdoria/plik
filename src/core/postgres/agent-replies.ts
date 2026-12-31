@@ -1899,7 +1899,7 @@ export class AgentReplies implements ChatAgents {
         continue
       }
       begun = true
-      const permit = async (c: PoolClient): Promise<Asked | undefined> => await this.permitted(c, row, call)
+      const permit = async (c: PoolClient): Promise<Asked | undefined> => await this.permitted(c, row, call, state)
       const signal = AbortSignal.any([call.signal, AbortSignal.timeout(Math.max(1, this.left(state, true)))])
       if (l.ask.name === SEARCH_TOOL) {
         // oxlint-disable-next-line eslint/no-await-in-loop -- one search at a time, whatever an answer asks for
