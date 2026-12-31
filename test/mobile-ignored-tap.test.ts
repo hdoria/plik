@@ -21,10 +21,12 @@ test("an ignored tap is said on the iPhone, and in the same words on Android", (
       .split("\n")
       .slice(1, lines + 1)
       .map((line) => line.trim());
+  // It asks both since when the card is there and since when nothing else is over the app.
   expect(
-    after("func takes(_ store: Store, place: Standing? = nil) -> Bool {", 3)
+    after("func takes(_ store: Store, place: Standing? = nil) -> Bool {", 4)
   ).toStrictEqual([
-    "if takes(at: ProcessInfo.processInfo.systemUptime, place: place) { return true }",
+    "let now = ProcessInfo.processInfo.systemUptime",
+    "if takes(at: now, place: place), InSight.shared.takes(at: now) { return true }",
     "store.tellIgnoredTap()",
     "return false",
   ]);
@@ -99,7 +101,7 @@ test("every card of the iPhone that a tap decides counts again once its screen i
   }
 });
 
-test("the screens and the windows of the iPhone say when they come up and when they are gone, and no card that a list scrolls to does", () => {
+test("the screens of the iPhone's tabs say when they come up and when they are gone, and no card that a list scrolls to does", () => {
   expect(read("mobile/ios/Tucano/Standing.swift")).toContain(
     "content.onAppear { screenChanges.oneMore() }.onDisappear { screenChanges.oneMore() }"
   );
@@ -113,9 +115,6 @@ test("the screens and the windows of the iPhone say when they come up and when t
       )
   );
   expect(says).toStrictEqual([
-    // A request read whole, which closes when what it says is no longer that, and other words for it.
-    "ProposalView: } .tint(Theme.tint).countsAsScreen()",
-    "WordsEditor: } .tint(Theme.tint).countsAsScreen()",
     // The screen a tab opens on, and each one that opens over it.
     "RootView: .safeAreaInset(edge: .bottom, spacing: 0) { bar(shown: !keyboard) } .countsAsScreen()",
     "RootView: .safeAreaInset(edge: .bottom, spacing: 0) { bar(shown: !keyboard && !route.isConversation) } .countsAsScreen()",
@@ -139,8 +138,32 @@ test("what covers all of the iPhone's app says so too, as it begins to go and on
     /isPresented: \$scanning, onDismiss: \{[^{}]*(?:\{[^{}]*\}[^{}]*)*openArrived\(\)/u
   );
   expect(home).toContain("item: $inviting, onDismiss: openArrived)");
-  // Whatever is open, for a notification that was tapped.
-  expect(read("mobile/ios/Tucano/Root.swift")).toMatch(
-    /private func closeCovers\(\) \{\s+[^\n]+\.dismiss\(animated: false\)\s+screenChanges\[tab\] \+= 1\n/u
+});
+
+// The photos, the files, a page of the web and the app's own sheets close at the first tap on them, and the conversation
+// under them hears nothing of it. Nor does any of them have to say so, which the next one would forget: what is up is read
+// from the phone, for all of them and for the app away and back. What it makes of that is in StandingTests.swift.
+test("all that a screen of the iPhone presents is seen, and the app away and back, from its start and at each tap", () => {
+  const seen = /^@MainActor final class InSight \{\n(?<code>[^]*?)^\}/mu.exec(
+    read("mobile/ios/Tucano/Standing.swift")
+  )?.groups?.code;
+  // Again before each wait of the app, after all else, also while a list scrolls.
+  expect(seen).toMatch(
+    /func start\(\) \{\s+let look = CFRunLoopObserverCreateWithHandler\(nil, CFRunLoopActivity\.beforeWaiting\.rawValue, true, \.max\) \{ _, _ in\s+MainActor\.assumeIsolated \{ InSight\.shared\.look\(\) \}\s+\}\s+CFRunLoopAddObserver\(CFRunLoopGetMain\(\), look, \.commonModes\)\n/u
+  );
+  expect(seen).toMatch(
+    /func takes\(at now: TimeInterval\) -> Bool \{\s+look\(\)[^\n]*\n\s+return sight\.takes\(at: now\)\n/u
+  );
+  // All that is up over each window of the app, whether it is on its way out, and how the app itself is.
+  for (const line of [
+    "scenes.flatMap(\\.windows).compactMap(\\.rootViewController).flatMap { root in",
+    "sequence(first: root, next: { $0.presentedViewController }).dropFirst()",
+    "Over(app: UIApplication.shared.applicationState.rawValue, windows: up.map { Over.Window($0, leaving: $0.isBeingDismissed) })",
+    "sight.seen(over, at: ProcessInfo.processInfo.systemUptime)",
+  ]) {
+    expect(seen).toContain(line);
+  }
+  expect(read("mobile/ios/Tucano/Push.swift")).toMatch(
+    /didFinishLaunchingWithOptions[^\n]*\{\n(?: {8}[^\n]+\n)* {8}InSight\.shared\.start\(\)\n/u
   );
 });
