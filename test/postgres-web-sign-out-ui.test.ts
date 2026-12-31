@@ -58,11 +58,12 @@ const asked = (page: Page): Locator =>
   page.getByRole("dialog", { name: "Sair da conta?" });
 const answer = (page: Page, name: string): Locator =>
   asked(page).getByRole("button", { exact: true, name });
-// The page the server gives to a browser nobody is signed in on.
+// The page the server gives to a browser nobody is signed in on. The one that says
+// this device was signed out has a title and no rail either, and is not it.
 const wayIn = async (page: Page): Promise<void> => {
   await page.locator(".rail").waitFor({ state: "detached" });
   await page.locator("#root").waitFor({ state: "detached" });
-  await page.locator("h1").waitFor();
+  await page.getByRole("heading", { name: "Entrar no" }).waitFor();
 };
 const keyOf = async (page: Page): Promise<string> => {
   const cookies = await page.context().cookies();
