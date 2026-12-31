@@ -122,11 +122,18 @@ export class Engine {
       this.unwanted = true;
       return;
     }
-    setTimeout(() => {
-      if (this.asked === asked) {
-        void this.lose(thread, coded(QUERY_CANCELED, CANCELED));
-      }
-    }, ms).unref();
+    this.cancelIn(ms, asked, thread).unref();
+  }
+
+  private cancelIn(ms: number, asked: Asked, thread: Worker): NodeJS.Timeout {
+    return setTimeout(() => {
+      // After a pause of the whole process, Node looks at the clock before it looks at an answer that is already here.
+      setImmediate(() => {
+        if (this.asked === asked) {
+          void this.lose(thread, coded(QUERY_CANCELED, CANCELED));
+        }
+      });
+    }, ms);
   }
 
   private async ready(): Promise<Worker> {
@@ -212,16 +219,14 @@ export class Engine {
       throw new Error("the embedded database takes one question at a time");
     }
     let late: NodeJS.Timeout | undefined;
-    if (limitMs > 0) {
-      const error = coded(QUERY_CANCELED, CANCELED);
-      late = setTimeout(() => {
-        void this.lose(thread, error);
-      }, limitMs);
-    }
     try {
       // oxlint-disable-next-line promise/avoid-new -- a thread answers with an event
       return await new Promise<Answer>((resolve, reject) => {
-        this.asked = { fail: reject, settle: resolve };
+        const asked = { fail: reject, settle: resolve };
+        this.asked = asked;
+        if (limitMs > 0) {
+          late = this.cancelIn(limitMs, asked, thread);
+        }
         thread.ref();
         // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a thread has no origin
         thread.postMessage(question);

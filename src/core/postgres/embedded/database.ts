@@ -5,7 +5,7 @@ import type { PoolConfig } from "pg";
 import { DatabaseConnection } from "./connection";
 import { Engine } from "./engine";
 import { hasDatabase, lockFolder, putInPlace, realFolder } from "./folder";
-import { Session } from "./session";
+import { Session, TURN_MS } from "./session";
 import { Upkeep } from "./upkeep";
 
 export interface EmbeddedOptions {
@@ -36,11 +36,13 @@ export class EmbeddedDatabase {
   private readonly unlock: () => void;
   private readonly upkeep: Upkeep;
 
-  private constructor(engine: Engine, unlock: () => void, turnMs?: number) {
+  private constructor(engine: Engine, unlock: () => void, turnMs = TURN_MS) {
     this.unlock = unlock;
     this.session = new Session(engine, turnMs);
     this.upkeep = new Upkeep(this.session);
     this.connection = {
+      // One slow query keeps every connection of a pool, so whoever waits for one waits as long as for a turn.
+      connectionTimeoutMillis: turnMs,
       ssl: false,
       // Called for each connection of a pool.
       stream: () => new DatabaseConnection(this.session),

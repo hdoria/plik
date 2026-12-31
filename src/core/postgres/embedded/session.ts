@@ -5,7 +5,7 @@ import { coded, endsIt } from "./wire";
 import type { Status } from "./wire";
 
 // Someone who waits longer than this waits for whoever is waiting for them.
-const TURN_MS = 60_000;
+export const TURN_MS = 60_000;
 // For what was running when its connection went away. PostgreSQL would let it run to its end, beside the others.
 const ABANDONED_MS = 5000;
 export const NO_TURN = "55P03";

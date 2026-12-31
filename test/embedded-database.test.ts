@@ -483,6 +483,19 @@ describe("the connections of an embedded database", () => {
     await expect(notes(pool)).resolves.toStrictEqual(["kept"]);
   });
 
+  it("wait for a place in the pool as long as for their turn", async () => {
+    const { database } = await open(folder(), { turnMs: 20_000 });
+    const pool = openPool({ ...database.connection, max: 1 });
+    const holder = {};
+    await database.session.take(holder);
+    const both = Promise.all([notes(pool), notes(pool)]);
+    // Longer than a pool waits for a connection to a server.
+    await setTimeout(5500);
+    database.session.give(holder);
+    await expect(both).resolves.toStrictEqual([[], []]);
+    await pool.end();
+  }, 30_000);
+
   it("undo what one of them left open when it closed", async () => {
     const { pool } = await open();
     const first = await pool.connect();
@@ -599,6 +612,22 @@ describe("the limits of a transaction in an embedded database", () => {
     await expect(notes(client)).resolves.toStrictEqual(["before"]);
     client.release();
   }, 20_000);
+
+  it("don't refuse an answer that came in time while the process was busy", async () => {
+    const { database, pool } = await open();
+    await transaction(pool, async (db) => {
+      await db.query("SET LOCAL statement_timeout = 300");
+      const answer = notes(db);
+      setImmediate(() => {
+        const until = performance.now() + 800;
+        while (performance.now() < until) {
+          // Nothing else of the process runs meanwhile, as in a long piece of work of its own.
+        }
+      });
+      await expect(answer).resolves.toStrictEqual([]);
+    });
+    expect(database.session.epoch).toBe(0);
+  });
 
   it("are gone with the transaction", async () => {
     const { pool } = await open();
