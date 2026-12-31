@@ -123,7 +123,6 @@ struct RootView: View {
     /// Whatever sheet or cover is up, closed: what comes next has to be seen.
     private func closeCovers() {
         presented?.presentingViewController?.dismiss(animated: false)
-        screenChanges[tab] += 1
     }
 
     /// A screen pushed while a sheet goes away is dropped by SwiftUI: wait for it to be gone, and
