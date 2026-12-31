@@ -1259,8 +1259,8 @@ const isFileOf = (panel: Panel | null, files: Set<string>): boolean => (panel?.k
 // file was over the whole page.
 const withoutFile = (s: State): Partial<State> => (s.panelUnder ? { panel: { ...s.panelUnder, quiet: true }, panelUnder: null } : { panel: null, panelWide: false })
 
-// The conversations this page asked to delete or to leave, until the server says they are gone.
-const parting = new Set<string>()
+// The attempts from this opening to delete or leave a conversation.
+const parting = new Map<string, { pending: Set<symbol>; wasGone: boolean }>()
 
 function apply(e: CoreEvent): void {
   // Streamed words and the browser's screen come many times a second: they wake only what shows them.
@@ -1378,8 +1378,10 @@ function apply(e: CoreEvent): void {
     heardCall(e, state.you)
     return
   }
-  // Set aside instead, it is still there.
-  if (e.type === 'conversation' && e.conversation.archived === true) {
+  // Set aside or since opened to this person again. An update to a conversation that was still here can
+  // also come while its deletion is on the way.
+  if (e.type === 'conversation' && (e.conversation.archived === true ||
+    parting.get(e.conversation.id)?.wasGone === true || !state.conversations.some((c) => c.id === e.conversation.id))) {
     parting.delete(e.conversation.id)
   }
   // Someone else deleted it, or took this person out of it.
@@ -1741,14 +1743,17 @@ export async function start(): Promise<void> {
     }
   })
   window.tucano.onCoreDown?.(() => {
+    parting.clear()
     disconnect()
     set((s) => ({ ...s, coreDown: true, skillImports: freshImports(s) }))
   })
   window.addEventListener('tucano:signed-out', () => {
+    parting.clear()
     set(s => ({ ...s, skillImports: freshImports(s) }))
   })
   // A server that answers right away reloads the page before this shows.
   window.addEventListener('tucano:reloading', () => {
+    parting.clear()
     set(s => ({ ...s, skillImports: freshImports(s) }))
     setTimeout(() => { set((s) => ({ ...s, serverWait: true })) }, 1000)
   })
@@ -1786,6 +1791,7 @@ export async function start(): Promise<void> {
   const workspace = !web && window.tucano.workspaces?.list().then((w) => w.selected, () => undefined)
   await connect(apply)
   const snap = await call('snapshot')
+  parting.clear()
   setServed(snap)
   inboxRead++
   clearTimeout(inboxRetry)
@@ -2635,13 +2641,38 @@ export const createGroup = (p: { label: string; topic?: string; people?: string[
 export const setChannelPeople = (id: string, change: PeopleChange): Promise<void> => call('setChannelPeople', { id, ...change })
 // Refused, or with no answer, whoever asked may go on writing in it: if it goes after that, it goes by itself.
 const partWith = async (id: string, asked: Promise<void>): Promise<void> => {
-  parting.add(id)
+  const attempts = parting.get(id) ?? { pending: new Set<symbol>(), wasGone: false }
+  const attempt = Symbol('channel departure')
+  attempts.pending.add(attempt)
+  parting.set(id, attempts)
+  const forget = (): void => {
+    attempts.pending.delete(attempt)
+    if (parting.get(id) === attempts && attempts.pending.size === 0) {
+      parting.delete(id)
+    }
+  }
   try {
     await asked
   } catch (error) {
-    parting.delete(id)
+    forget()
     throw error
   }
+  if (parting.get(id) !== attempts) { return }
+  // An already completed change can answer without sending any news. If the conversation is still there, a later
+  // removal belongs to someone else. If the answer beats a real removal event, keep this attempt for that event.
+  const reread = async (): Promise<void> => {
+    try {
+      const { conversations } = await callWithTimeout(15_000, 'snapshot')
+      if (conversations.some((conversation) => conversation.id === id)) {
+        forget()
+      } else if (parting.get(id) === attempts && attempts.pending.has(attempt)) {
+        attempts.wasGone = true
+      }
+    } catch {
+      forget()
+    }
+  }
+  void reread()
 }
 export const leaveChannel = async (id: string, to?: string): Promise<void> => {
   await partWith(id, call('leaveChannel', { id, ...(to ? { to } : {}) }))

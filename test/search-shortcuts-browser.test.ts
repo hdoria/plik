@@ -242,6 +242,12 @@ const answer = async (): Promise<void> => {
     window.heldEsc!.held[0]!();
   });
 };
+const answerGone = async (): Promise<void> => {
+  await page.evaluate(() => {
+    window.heldEsc!.missingConversation = "sales";
+  });
+  await answer();
+};
 // As in a window behind another, which Playwright's pages never are. Nothing shows its focus there, as after the mouse.
 const putBehind = async (): Promise<void> => {
   await page.evaluate(() => {
@@ -2209,7 +2215,7 @@ describe.skipIf(!browser).each(COMPUTERS)("on $which", ({ key, platform }) => {
             await agreeToDelete();
             await isAsked();
             if (when === "after") {
-              await answer();
+              await answerGone();
               await page.waitForTimeout(150);
             }
             await remove();
@@ -2236,6 +2242,81 @@ describe.skipIf(!browser).each(COMPUTERS)("on $which", ({ key, platform }) => {
           await expect(inField()).resolves.toBe("");
         });
 
+        it("goes to the page after a successful delete that changed nothing", async () => {
+          await open("c/sales", MESSAGE, "?harvest");
+          await keepWaiting("deleteConversation");
+          await askToDelete();
+          await agreeToDelete();
+          await isAsked();
+          await answer();
+          await expect
+            .poll(
+              async () =>
+                await page.evaluate(() => window.heldEsc!.snapshotReads)
+            )
+            .toBe(2);
+          await goTo(MESSAGE);
+          await remove();
+          await isOpen("harvest");
+          await expect(isSafe()).resolves.toBeTruthy();
+        });
+
+        it("goes to the page when an already gone channel comes back and is removed again", async () => {
+          await open("c/sales", MESSAGE, "?harvest");
+          await keepWaiting("deleteConversation");
+          await askToDelete();
+          await agreeToDelete();
+          await isAsked();
+          await answerGone();
+          await expect
+            .poll(
+              async () =>
+                await page.evaluate(() => window.heldEsc!.snapshotReads)
+            )
+            .toBe(2);
+          await tell({
+            conversation: {
+              createdBy: "raven",
+              id: "sales",
+              kind: "channel",
+              label: "Sales again",
+              members: [],
+              name: "sales",
+            },
+            type: "conversation",
+          });
+          await inList("Sales again").waitFor();
+          await goTo(MESSAGE);
+          await remove();
+          await isOpen("harvest");
+          await expect(isSafe()).resolves.toBeTruthy();
+        });
+
+        it("keeps an owned deletion after the conversation is updated", async () => {
+          await open("c/sales", MESSAGE, "?harvest");
+          await keepWaiting("deleteConversation");
+          await askToDelete();
+          await agreeToDelete();
+          await isAsked();
+          await tell({
+            conversation: {
+              createdBy: "raven",
+              id: "sales",
+              kind: "channel",
+              label: "Sales update",
+              members: [],
+              name: "sales",
+            },
+            type: "conversation",
+          });
+          await inList("Sales update").waitFor();
+          await remove();
+          await answer();
+          await isOpen("harvest");
+          await expectKeyboardOn(MESSAGE);
+          await expect(inField()).resolves.toBe("");
+        });
+
         it.each(["before", "after"])(
           "goes to the field of the next one for whoever leaves it, with the news %s the answer",
           async (when) => {
@@ -2243,7 +2324,7 @@ describe.skipIf(!browser).each(COMPUTERS)("on $which", ({ key, platform }) => {
             await keepWaiting("leaveChannel");
             await leave();
             if (when === "after") {
-              await answer();
+              await answerGone();
               await page.waitForTimeout(150);
             }
             await remove();

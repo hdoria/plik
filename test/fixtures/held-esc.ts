@@ -173,7 +173,7 @@ const snapshot = (): Snapshot => ({
       : sales,
     ...(asked.has("former") ? [former] : []),
     ...(asked.has("harvest") ? [harvest] : []),
-  ],
+  ].filter(({ id }) => id !== heldEsc.missingConversation),
   delegations: [],
   inbox: { approvals: [], questions: [] },
   isolatedComputers: false,
@@ -261,7 +261,10 @@ const answers: Partial<Record<Method, (params: never) => unknown>> = {
   listInvites: () => [],
   report,
   searchMessages: () => [],
-  snapshot,
+  snapshot: () => {
+    heldEsc.snapshotReads += 1;
+    return snapshot();
+  },
   tasks: () => [task],
   threadMessages: () => messages,
   vaultLogins: () => [],
@@ -306,9 +309,11 @@ const heldEsc: {
   heard: number;
   held: (() => void)[];
   holds?: Method;
+  missingConversation?: string;
   refuses?: Method;
   rings: () => void;
   stops: () => void;
+  snapshotReads: number;
   tells: (event: CoreEvent) => void;
 } = {
   ask,
@@ -316,6 +321,7 @@ const heldEsc: {
   copies: false,
   heard: 0,
   held: [],
+  snapshotReads: 0,
   rings: () => {
     openedWithCalls([
       {
