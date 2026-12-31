@@ -70,7 +70,7 @@ On the page, what was typed stays in the field until the server confirms it. The
 
 ## On the page
 
-The board (Quadro) has a list to go from "My board" to each team's. The address `#/board/team/<id>` opens one. A card is dragged with a mouse; on a phone or with a keyboard, open it and pick its column. The columns the team starts with show in each reader's language until someone renames them.
+The board (Quadro) has a list to go from "My board" to each team's. The address `#/board/team/<id>` opens one. A card opens beside the board, and until it closes there is a line around it on the board. A card is dragged with a mouse; on a phone or with a keyboard, open it and pick its column. The columns the team starts with show in each reader's language until someone renames them.
 
 The notes and the comments of a card come when it opens. Until then its title and notes can't be written. A comment not sent yet, or one being changed, stays there if the card is closed, until the person leaves that board.
 
