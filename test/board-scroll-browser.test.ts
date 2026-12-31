@@ -1,6 +1,6 @@
-// The board with a column scrolled, in a real browser: only there does a column scroll, and a card move under the
-// pointer between the press and the release of a click. Playwright's Chromium when this machine has it, otherwise the
-// Chrome installed; with neither, skipped.
+// The board with a column scrolled, and with cards that come above the one the person is on, in a real browser: only
+// there does a column scroll, and a card move under the pointer between the press and the release of a click.
+// Playwright's Chromium when this machine has it, otherwise the Chrome installed; with neither, skipped.
 import { existsSync } from "node:fs";
 
 import { chromium } from "playwright";
@@ -17,6 +17,8 @@ declare global {
     slides?: { card: string; x: number; y: number }[];
     // The cards that came in as new ones.
     entries?: string[];
+    // Where the card that is watched was in each frame.
+    tops?: number[];
   }
 }
 
@@ -90,7 +92,8 @@ const PHONE: BrowserContextOptions = {
 const visit = async (
   search: string,
   check: (page: Page) => Promise<void>,
-  screen = COMPUTER
+  screen = COMPUTER,
+  prepare?: (page: Page) => Promise<void>
 ): Promise<void> => {
   const context = await browser?.newContext(screen);
   const page = await context?.newPage();
@@ -101,11 +104,13 @@ const visit = async (
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   try {
+    await prepare?.(page);
     await page.addInitScript(keepSlides);
     await serve(page.context());
-    await untilReady(page, "card t:24", async () => {
+    const last = search.includes("long") ? "t:24" : "t:water";
+    await untilReady(page, `card ${last}`, async () => {
       await page.goto(`${FIXTURE_PAGE}?${search}`);
-      await page.waitForSelector('[data-card="t:24"]');
+      await page.waitForSelector(`[data-card="${last}"]`);
     });
     await atRest(page);
     await page.evaluate(() => {
@@ -201,19 +206,19 @@ const isOpen = async (page: Page, id: string): Promise<void> => {
     .toBe(id.replace("t:", "To do: "));
 };
 
+beforeAll(async () => {
+  serve = await fixturePage(
+    "test/fixtures/board-keys.tsx",
+    (code) =>
+      `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><div id="root"></div>${code}</body></html>`
+  );
+});
+
+afterAll(async () => {
+  await browser?.close();
+});
+
 describe.skipIf(!browser)("the board, with a column scrolled", () => {
-  beforeAll(async () => {
-    serve = await fixturePage(
-      "test/fixtures/board-keys.tsx",
-      (code) =>
-        `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><div id="root"></div>${code}</body></html>`
-    );
-  });
-
-  afterAll(async () => {
-    await browser?.close();
-  });
-
   it.each(["long", "long&pg"])(
     "opens a card with the first click, and slides none (%s)",
     async (search) => {
@@ -415,4 +420,664 @@ describe.skipIf(!browser)("the board, with a column scrolled", () => {
       await isOpen(page, card);
     });
   });
+});
+
+// By agent, Cedar's lane is above the one of the to-dos that nobody has. By sector too, with one sector.
+const group = async (page: Page, by: string): Promise<void> => {
+  await page.getByRole("button", { exact: true, name: by }).click();
+  await page.locator(".bd-lane").first().waitFor();
+  await atRest(page);
+};
+const free = async (page: Page, ids: string[]): Promise<void> => {
+  await page.evaluate((all) => {
+    for (const id of all) {
+      window.board?.free(id);
+    }
+  }, ids);
+  await drawn(page);
+  await atRest(page);
+};
+// The middle of the title: no button is there.
+const pointAt = async (page: Page, id: string): Promise<void> => {
+  const title = await page.locator(`${cardOf(id)} .bd-c-title`).boundingBox();
+  if (!title) {
+    throw new Error(`There is no card ${id}`);
+  }
+  await page.mouse.move(title.x + 20, title.y + 5);
+  await page.mouse.move(title.x + 24, title.y + 7);
+  await drawn(page);
+  await atRest(page);
+};
+const leaveBoard = async (page: Page): Promise<void> => {
+  await page.locator(".bd-date").hover();
+  await drawn(page);
+  await atRest(page);
+};
+const lanesAt = async (page: Page): Promise<number> =>
+  await page
+    .locator(".bd-wrap")
+    .evaluate(({ scrollTop }) => Math.round(scrollTop));
+// Where the card was in each frame, from right before something happens until all is at rest. One pixel is the lift of
+// the card under the mouse, which the browser may drop for a frame.
+const farthest = async (
+  page: Page,
+  id: string,
+  happens: () => Promise<void>
+): Promise<number> => {
+  await page.evaluate((card) => {
+    const tops: number[] = [];
+    window.tops = tops;
+    const look = (): void => {
+      if (window.tops === tops) {
+        const top = document
+          .querySelector(`[data-card="${card}"]`)
+          ?.getBoundingClientRect().top;
+        tops.push(top ?? Number.NaN);
+        requestAnimationFrame(look);
+      }
+    };
+    look();
+  }, id);
+  await drawn(page);
+  await happens();
+  await drawn(page);
+  await atRest(page);
+  await drawn(page);
+  return await page.evaluate(() => {
+    const tops = window.tops ?? [];
+    window.tops = undefined;
+    const [first = Number.NaN] = tops;
+    return Math.max(...tops.map((top) => Math.abs(top - first)));
+  });
+};
+const add = async (page: Page, ids: string[], place = 0): Promise<void> => {
+  for (const id of ids) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- one card after the other
+    await page.evaluate(
+      ([card, at]) => {
+        window.board?.add(card, at);
+      },
+      [id, place] as const
+    );
+    // oxlint-disable-next-line eslint/no-await-in-loop -- one card after the other
+    await page.locator(cardOf(`t:${id}`)).waitFor();
+  }
+};
+const STILL = 1.5;
+// What was owed for a card to stay is given back: nothing is left of it on the page.
+const isAsItWas = async (page: Page): Promise<void> => {
+  await expect
+    .poll(
+      async () =>
+        await page.evaluate(() => ({
+          over: document.querySelector("[data-over]") !== null,
+          rooms: [
+            ...document.querySelectorAll<HTMLElement>(
+              ".bd-wrap, .bd-cols, .bd-lane"
+            ),
+          ]
+            .map(({ style }) => style.marginTop + style.paddingBottom)
+            .join(""),
+        }))
+    )
+    .toStrictEqual({ over: false, rooms: "" });
+};
+const NEWS = ["n1", "n2", "n3", "n4", "n5"];
+
+describe.skipIf(!browser)("the card that the person is on", () => {
+  // Without `long`, everything fits in this window: there is nowhere to scroll to.
+  const TALL: BrowserContextOptions = {
+    viewport: { height: 1100, width: 1280 },
+  };
+  const TALLER: BrowserContextOptions = {
+    viewport: { height: 1500, width: 1280 },
+  };
+
+  it.each([
+    { by: "By agent", hand: "mouse", search: "" },
+    { by: "By agent", hand: "keyboard", search: "pg" },
+    { by: "By sector", hand: "mouse", search: "pg&sectors" },
+    { by: "By sector", hand: "keyboard", search: "sectors" },
+  ])(
+    "stays in its place as others come in a lane above, $by, with the $hand ($search)",
+    async ({ by, hand, search }) => {
+      await visit(
+        search,
+        async (page) => {
+          await free(page, ["water"]);
+          await group(page, by);
+          if (hand === "mouse") {
+            await pointAt(page, "t:water");
+          } else {
+            await page.locator(cardOf("t:water")).focus();
+            await page.keyboard.press("Shift");
+          }
+          await expect(
+            farthest(page, "t:water", async () => {
+              // Enough for a part of a pixel with each one to be seen.
+              await add(page, [...NEWS, "n6", "n7", "n8", "n9"]);
+            })
+          ).resolves.toBeLessThan(STILL);
+          // They did make the lane above taller.
+          await expect(lanesAt(page)).resolves.toBeGreaterThan(100);
+          if (hand === "mouse") {
+            await page.mouse.down();
+            await page.waitForTimeout(80);
+            await page.mouse.up();
+          } else {
+            await page.keyboard.press("Enter");
+          }
+          await isOpen(page, "t:water");
+        },
+        TALL
+      );
+    }
+  );
+
+  it("takes the click on its button after others come", async () => {
+    await visit(
+      "pg",
+      async (page) => {
+        await free(page, ["water"]);
+        await group(page, "By agent");
+        await pointAt(page, "t:water");
+        const box = await page
+          .locator(`${cardOf("t:water")} .bd-go`)
+          .boundingBox();
+        await page.mouse.move((box?.x ?? 0) + 10, (box?.y ?? 0) + 10);
+        await page.evaluate((ids) => {
+          for (const id of ids) {
+            window.board?.add(id, 0);
+          }
+        }, NEWS);
+        await page.locator(cardOf("t:n5")).waitFor();
+        await atRest(page);
+        await page.mouse.down();
+        await page.mouse.up();
+        await page.locator(".bd-pop").waitFor();
+        await expect(page.locator(".bd-side").count()).resolves.toBe(0);
+      },
+      TALL
+    );
+  });
+
+  it.each(["no-preference", "reduce"] as const)(
+    "goes to where the board has it once the person leaves (motion: %s)",
+    async (reducedMotion) => {
+      await visit(
+        "pg",
+        async (page) => {
+          await free(page, ["water"]);
+          await group(page, "By agent");
+          const before = await topOf(page, "t:water");
+          await pointAt(page, "t:water");
+          await add(page, NEWS);
+          await atRest(page);
+          await expect(lanesAt(page)).resolves.toBeGreaterThan(100);
+          await slides(page);
+          await page.locator(".bd-date").hover();
+          await expect.poll(async () => await lanesAt(page)).toBe(0);
+          const slid = await slides(page);
+          expect(slid?.some(({ card }) => card === "t:water")).toBe(
+            reducedMotion === "no-preference"
+          );
+          await atRest(page);
+          await isAsItWas(page);
+          await expect(topOf(page, "t:water")).resolves.toBeGreaterThan(
+            before + 100
+          );
+          // And the same when it is the keyboard that leaves.
+          await page.locator(cardOf("t:water")).focus();
+          await page.keyboard.press("Shift");
+          await add(page, ["last"]);
+          await expect(lanesAt(page)).resolves.toBeGreaterThan(50);
+          await page.keyboard.press("/");
+          await expect.poll(async () => await lanesAt(page)).toBe(0);
+          await isAsItWas(page);
+        },
+        { ...TALLER, reducedMotion }
+      );
+    }
+  );
+
+  it("stays in its place when a lane above gets shorter, with the board at its top", async () => {
+    await visit(
+      "pg",
+      async (page) => {
+        await free(page, ["water"]);
+        await add(page, NEWS);
+        await group(page, "By agent");
+        const before = await topOf(page, "t:water");
+        await pointAt(page, "t:water");
+        await expect(
+          farthest(page, "t:water", async () => {
+            await page.evaluate(() => {
+              window.board?.dropTask("n1");
+              window.board?.dropTask("n2");
+            });
+            await page.locator(cardOf("t:n2")).waitFor({ state: "detached" });
+          })
+        ).resolves.toBeLessThan(STILL);
+        await leaveBoard(page);
+        await isAsItWas(page);
+        await expect(topOf(page, "t:water")).resolves.toBeLessThan(
+          before - 100
+        );
+      },
+      TALLER
+    );
+  });
+
+  const UP = Array.from({ length: 12 }, (_, n) => `up${n + 1}`);
+  const DOWN = Array.from({ length: 8 }, (_, n) => `down${n + 1}`);
+  // Two lanes with more than the window has room for, and the board scrolled for the second to be in the middle of it.
+  const scrolled = async (page: Page, id: string): Promise<void> => {
+    await add(page, UP, 100);
+    await add(page, DOWN, 200);
+    await free(page, DOWN);
+    await group(page, "By agent");
+    await page.locator(cardOf(`t:${id}`)).evaluate((card) => {
+      card.scrollIntoView({ block: "center" });
+    });
+    await drawn(page);
+  };
+
+  it.each([
+    { how: "in the middle", id: "down2" },
+    { how: "at the end", id: "down8" },
+  ])(
+    "stays in its place as the lane above changes, with the board $how",
+    async ({ id }) => {
+      await visit("pg", async (page) => {
+        await scrolled(page, id);
+        const at = await lanesAt(page);
+        expect(at).toBeGreaterThan(300);
+        await pointAt(page, `t:${id}`);
+        await expect(
+          farthest(page, `t:${id}`, async () => {
+            // The last of the lane above, in sight for the second card below it.
+            await add(page, ["new", "newer"], 150);
+          })
+        ).resolves.toBeLessThan(STILL);
+        await expect(lanesAt(page)).resolves.toBeGreaterThan(at + 100);
+        await expect(
+          farthest(page, `t:${id}`, async () => {
+            await page.evaluate(() => {
+              for (const gone of ["new", "newer", "up12", "up11"]) {
+                window.board?.dropTask(gone);
+              }
+            });
+            await page.locator(cardOf("t:up11")).waitFor({ state: "detached" });
+          })
+        ).resolves.toBeLessThan(STILL);
+        // The board was not at its top, and stays where it is.
+        const top = await topOf(page, `t:${id}`);
+        await leaveBoard(page);
+        await isAsItWas(page);
+        await expect(topOf(page, `t:${id}`)).resolves.toBeCloseTo(top, -1);
+      });
+    }
+  );
+
+  it("is in sight at the end of the arrows' way, with others coming meanwhile", async () => {
+    await visit("pg", async (page) => {
+      await scrolled(page, "down1");
+      await page.locator(cardOf("t:down1")).focus();
+      for (let cards = 0; cards < 6; cards += 1) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- one card after the other
+        await page.keyboard.press("ArrowDown");
+      }
+      await page.evaluate(() => {
+        window.board?.add("new", 150);
+        window.board?.add("newer", 150);
+      });
+      await page.locator(cardOf("t:newer")).waitFor();
+      await expect
+        .poll(
+          async () =>
+            await page.locator(cardOf("t:down7")).evaluate((card) => {
+              const { bottom, top } = card.getBoundingClientRect();
+              const board = card.closest(".bd-wrap")?.getBoundingClientRect();
+              return (
+                card === document.activeElement &&
+                top > (board?.top ?? 0) &&
+                bottom < (board?.bottom ?? 0)
+              );
+            })
+        )
+        .toBeTruthy();
+    });
+  });
+
+  it("is the one of the mouse or of the keyboard, whichever was used last", async () => {
+    await visit(
+      "pg",
+      async (page) => {
+        await free(page, ["water"]);
+        await group(page, "By agent");
+        await page.locator(cardOf("t:buy")).focus();
+        await pointAt(page, "t:water");
+        await expect(
+          farthest(page, "t:water", async () => {
+            await add(page, NEWS, 50);
+          })
+        ).resolves.toBeLessThan(STILL);
+        await expect(lanesAt(page)).resolves.toBeGreaterThan(100);
+        // And the other way around, with the mouse in the lane that gets taller.
+        await page.locator(".bd-field input").focus();
+        await leaveBoard(page);
+        await isAsItWas(page);
+        await pointAt(page, "t:buy");
+        await page.locator(cardOf("t:water")).focus();
+        await page.keyboard.press("Shift");
+        await expect(
+          farthest(page, "t:water", async () => {
+            await add(page, ["more", "still"], 50);
+          })
+        ).resolves.toBeLessThan(STILL);
+        await expect(lanesAt(page)).resolves.toBeGreaterThan(100);
+      },
+      TALLER
+    );
+  });
+
+  it("is the field that adds a to-do too, until the keyboard leaves it", async () => {
+    await visit("long&pg", async (page) => {
+      const field = page.locator(".bd-add input");
+      await field.focus();
+      await page.keyboard.type("Buy");
+      const top = async (): Promise<number> =>
+        await field.evaluate((el) => el.getBoundingClientRect().top);
+      const before = await top();
+      await page.evaluate(() => {
+        window.board?.stops("job1");
+      });
+      await page.locator(".bd-stuck-row").first().waitFor();
+      await atRest(page);
+      await expect(top()).resolves.toBeCloseTo(before, 0);
+      await page.locator(".bd-field input").focus();
+      await isAsItWas(page);
+      await expect(top()).resolves.toBeGreaterThan(before + 40);
+    });
+  });
+
+  it("goes where the person takes it by choosing what to see", async () => {
+    await visit(
+      "pg",
+      async (page) => {
+        await free(page, ["water"]);
+        await group(page, "By agent");
+        const before = await topOf(page, "t:water");
+        await pointAt(page, "t:water");
+        await page.keyboard.press("/");
+        await page.keyboard.type("water");
+        await page.locator(cardOf("t:buy")).waitFor({ state: "detached" });
+        await atRest(page);
+        await expect(topOf(page, "t:water")).resolves.toBeLessThan(
+          before - 100
+        );
+        await isAsItWas(page);
+      },
+      TALL
+    );
+  });
+
+  it("lets the board back to its top as the person searches, also with a long list left", async () => {
+    await visit(
+      "pg",
+      async (page) => {
+        await free(page, ["water"]);
+        await group(page, "By agent");
+        await pointAt(page, "t:water");
+        await add(page, [...NEWS, "n6", "n7", "n8", "n9"]);
+        await atRest(page);
+        await expect(lanesAt(page)).resolves.toBeGreaterThan(100);
+        await page.keyboard.press("/");
+        // All the to-dos, and not the routine that is with them.
+        await page.keyboard.type("to do");
+        await page
+          .locator('[data-card^="r:"]')
+          .first()
+          .waitFor({ state: "detached" });
+        await atRest(page);
+        await expect(page.locator(cardOf("t:n9")).count()).resolves.toBe(1);
+        await expect(lanesAt(page)).resolves.toBe(0);
+        await isAsItWas(page);
+      },
+      TALL
+    );
+  });
+
+  it("isn't covered by what stopped as the person scrolls the board", async () => {
+    await visit("long&pg", async (page) => {
+      await group(page, "By agent");
+      await pointAt(page, "t:buy");
+      await page.evaluate(() => {
+        window.board?.stops("job1");
+      });
+      await page.locator(".bd-stuck-row").first().waitFor();
+      await atRest(page);
+      const underTitles = async (): Promise<string | undefined> =>
+        await page.evaluate(() => {
+          const title = document.querySelector(".bd-ch");
+          const { bottom = 0, left = 0 } = title?.getBoundingClientRect() ?? {};
+          const under = document.elementFromPoint(left + 60, bottom + 4);
+          return under?.closest(".bd-stuck, .bd-wrap")?.className;
+        });
+      await expect(underTitles()).resolves.toBe("bd-wrap");
+      await page.mouse.wheel(0, 200);
+      await expect
+        .poll(async () => await lanesAt(page))
+        .toBeGreaterThanOrEqual(200);
+      await drawn(page);
+      await expect(underTitles()).resolves.toBe("bd-wrap");
+    });
+  });
+
+  it("goes back after a minute with nobody there, and is let go from then on", async () => {
+    await visit(
+      "pg",
+      async (page) => {
+        await free(page, ["water"]);
+        await group(page, "By agent");
+        await pointAt(page, "t:water");
+        await expect(
+          farthest(page, "t:water", async () => {
+            await add(page, NEWS);
+          })
+        ).resolves.toBeLessThan(STILL);
+        await expect(lanesAt(page)).resolves.toBeGreaterThan(100);
+        await page.clock.fastForward(61_000);
+        await expect.poll(async () => await lanesAt(page)).toBe(0);
+        await isAsItWas(page);
+        const before = await topOf(page, "t:water");
+        await add(page, ["later", "latest"]);
+        await atRest(page);
+        await expect(lanesAt(page)).resolves.toBe(0);
+        await isAsItWas(page);
+        await expect(topOf(page, "t:water")).resolves.toBeGreaterThan(
+          before + 100
+        );
+      },
+      TALLER,
+      async (page) => {
+        await page.clock.install();
+      }
+    );
+  });
+
+  it("stays in its place as the files of what is done are found, after the cards", async () => {
+    await visit("long", async (page) => {
+      await free(page, ["water"]);
+      // The tallest column of the lane above is the one of what is done.
+      await page.evaluate(() => {
+        for (let n = 1; n <= 24; n += 1) {
+          window.board?.dropTask(String(n));
+        }
+      });
+      await page.locator(cardOf("t:24")).waitFor({ state: "detached" });
+      await group(page, "By agent");
+      await page.locator(cardOf("t:water")).evaluate((card) => {
+        card.scrollIntoView({ block: "center" });
+      });
+      await drawn(page);
+      await pointAt(page, "t:water");
+      const done = Array.from({ length: 24 }, (_, n) => `job${n + 1}`);
+      const files = page.locator(".dc-board-doc");
+      await expect(
+        farthest(page, "t:water", async () => {
+          await page.evaluate((ids) => {
+            window.board?.hold("docByArtifact");
+            for (const id of ids) {
+              window.board?.delivers(id);
+            }
+          }, done);
+          await expect
+            .poll(
+              async () => await page.evaluate(() => window.board?.waits() ?? 0)
+            )
+            .toBe(1);
+          await atRest(page);
+          const before = await lanesAt(page);
+          await expect(files.count()).resolves.toBe(0);
+          await page.evaluate(() => {
+            window.board?.letGo();
+          });
+          await expect.poll(async () => await files.count()).toBe(24);
+          await expect(lanesAt(page)).resolves.toBeGreaterThan(before + 300);
+        })
+      ).resolves.toBeLessThan(STILL);
+    });
+  });
+
+  const JOBS = ["job1", "job2", "job3"];
+
+  it.each([
+    { hand: "mouse", search: "long" },
+    { hand: "keyboard", search: "long&pg" },
+  ])(
+    "lets all that stopped be seen once the person goes to it, with the $hand ($search)",
+    async ({ hand, search }) => {
+      await visit(search, async (page) => {
+        const card = "t:buy";
+        // It was opened, and closed: the keyboard is still there.
+        await pointAt(page, card);
+        await page.mouse.down();
+        await page.mouse.up();
+        await isOpen(page, card);
+        await page.keyboard.press("Escape");
+        await page.locator(".bd-side").waitFor({ state: "detached" });
+        await atRest(page);
+        await expect(
+          farthest(page, card, async () => {
+            await page.evaluate((ids) => {
+              for (const id of ids) {
+                window.board?.stops(id);
+              }
+            }, JOBS);
+            await page.locator(".bd-stuck-more").waitFor();
+          })
+        ).resolves.toBeLessThan(STILL);
+        const more = page.locator(".bd-stuck-more");
+        const isSeen = async (): Promise<boolean> =>
+          await more.evaluate((el) => {
+            const { left, top } = el.getBoundingClientRect();
+            return document.elementFromPoint(left + 5, top + 5) === el;
+          });
+        await expect(isSeen()).resolves.toBeFalsy();
+        await (hand === "mouse"
+          ? page.locator(".bd-stuck-row .bd-stuck-msg").first().hover()
+          : more.focus());
+        await isAsItWas(page);
+        await atRest(page);
+        await expect(isSeen()).resolves.toBeTruthy();
+      });
+    }
+  );
+
+  it.each([
+    { by: "All", hand: "mouse", search: "long" },
+    { by: "All", hand: "keyboard", search: "long&pg" },
+    { by: "By agent", hand: "mouse", search: "long&pg" },
+    { by: "By sector", hand: "keyboard", search: "long&sectors" },
+  ])(
+    "stays in its place as what stopped comes and goes, $by, with the $hand ($search)",
+    async ({ by, hand, search }) => {
+      await visit(search, async (page) => {
+        if (by !== "All") {
+          await group(page, by);
+        }
+        // The first of its column: what comes over the columns is right above it.
+        const card = search.includes("pg")
+          ? "reply:q-job24:cedar"
+          : "m:q-job24";
+        if (hand === "mouse") {
+          await pointAt(page, card);
+        } else {
+          await page.locator(cardOf(card)).focus();
+          await page.keyboard.press("Shift");
+        }
+        const rows = page.locator(".bd-stuck-row");
+        await expect(rows.count()).resolves.toBeLessThan(2);
+        for (const id of JOBS) {
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+          await expect(
+            farthest(page, card, async () => {
+              await page.evaluate((job) => {
+                window.board?.stops(job);
+              }, id);
+              await page
+                .locator(cardOf(card.replace("job24", id)))
+                .waitFor({ state: "detached" });
+            })
+          ).resolves.toBeLessThan(STILL);
+        }
+        await expect(rows.count()).resolves.toBe(2);
+        // It is seen, over the titles, and the card below them can be pressed.
+        const seen = await page.evaluate((id) => {
+          const row = document
+            .querySelector(".bd-stuck-row")
+            ?.getBoundingClientRect();
+          const first = document
+            .querySelector(`[data-card="${id}"]`)
+            ?.getBoundingClientRect();
+          return {
+            card: document
+              .elementFromPoint((first?.left ?? 0) + 30, (first?.top ?? 0) + 3)
+              ?.closest<HTMLElement>("[data-card]")?.dataset.card,
+            stopped:
+              document
+                .elementFromPoint((row?.left ?? 0) + 60, (row?.top ?? 0) + 25)
+                ?.closest(".bd-stuck-row") !== null,
+          };
+        }, card);
+        expect(seen).toStrictEqual({ card, stopped: true });
+        for (const id of ["lost", ...JOBS]) {
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+          await expect(
+            farthest(page, card, async () => {
+              await page.evaluate((job) => {
+                window.board?.goesAgain(job);
+              }, id);
+              await drawn(page);
+            })
+          ).resolves.toBeLessThan(STILL);
+        }
+        await expect(rows.count()).resolves.toBe(0);
+        await page.evaluate(() => {
+          window.board?.stops("job1");
+        });
+        await rows.first().waitFor();
+        await (hand === "mouse"
+          ? leaveBoard(page)
+          : page.locator(".bd-field input").focus());
+        await isAsItWas(page);
+        const [stopped, columns] = await page.evaluate(() => [
+          document.querySelector(".bd-stuck")?.getBoundingClientRect().bottom,
+          document.querySelector(".bd-wrap")?.getBoundingClientRect().top,
+        ]);
+        expect(columns).toBeCloseTo(stopped ?? 0, 0);
+      });
+    }
+  );
 });

@@ -3,12 +3,12 @@
 import type { ReactNode } from 'react'
 import { L } from '../../../../shared/lang'
 import { navigate } from '../../store'
+import type { KeptFiles } from './BoardDocs'
 import { FileBadge } from './doc-ui'
-import { useDocs, useSavedArtifacts } from './useDocs'
 
-function Line({ docId }: { docId: string }): ReactNode {
-  const { tree } = useDocs()
-  const doc = tree?.docs.find((d) => d.id === docId && !d.trashedAt)
+export function DocBoardLine({ artifactIds, kept }: { artifactIds: string[]; kept: KeptFiles | undefined }): ReactNode {
+  const hit = artifactIds.map((id) => kept?.saved[id]).find((x) => !!x)
+  const doc = hit && kept?.tree.docs.find((d) => d.id === hit.docId && !d.trashedAt)
   if (!doc) return null
   return (
     <button
@@ -20,15 +20,4 @@ function Line({ docId }: { docId: string }): ReactNode {
       <span>{doc.name}</span>
     </button>
   )
-}
-
-// The lookup runs only for a card that has files; a card without any renders nothing and fetches nothing.
-function Saved({ artifactIds }: { artifactIds: string[] }): ReactNode {
-  const saved = useSavedArtifacts()
-  const hit = artifactIds.map((id) => saved[id]).find((x) => !!x)
-  return hit ? <Line docId={hit.docId} /> : null
-}
-
-export function DocBoardLine({ artifactIds }: { artifactIds: string[] }): ReactNode {
-  return artifactIds.length > 0 ? <Saved artifactIds={artifactIds} /> : null
 }
