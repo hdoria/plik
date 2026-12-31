@@ -899,6 +899,8 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
     goes(null)
     let t: ReturnType<typeof setTimeout> | undefined
     const show = (): void => {
+      // The chosen message takes precedence over the position saved while older messages were loading.
+      before.current = null
       // Of a line of runs, the one someone came for: a line with a day of them can be taller than the screen. A long reply
       // that waits on the person: to what it waits for, not to the middle of its text.
       const run = el.querySelector('.no-news__run.is-open')
