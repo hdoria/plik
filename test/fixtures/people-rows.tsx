@@ -106,6 +106,21 @@ const marked: Result<"openInvites"> = [
   { ...invite, id: "sent", mail: "sent", name: LONG },
 ];
 
+// Someone else's, which answers only them: whose it is goes where mine has a choice.
+const theirs = {
+  agents: 1,
+  answers: "owner",
+  id: "theirs",
+  mine: false,
+  name: "AssinaturaFicticiaDaEquipeDeAtendimentoCompartilhada",
+  owner: UNBROKEN,
+  plan: "plus",
+  provider: "openai",
+  signedInAt: 1,
+  signingIn: false,
+  state: "ready",
+} as const;
+
 // What was asked of the server that changes something, in order.
 const asked: string[] = [];
 const changes: Partial<Record<Method, (id: string) => unknown>> = {
@@ -155,6 +170,7 @@ const answers = {
         signingIn: false,
         state: "ready",
       },
+      ...(query.has("marks") ? [theirs] : []),
     ],
     connections: [
       {

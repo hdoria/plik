@@ -565,6 +565,37 @@ describe.skipIf(!browser)("the actions of each row", () => {
     );
   });
 
+  // Both the account name and the owner's name can be long, and break in different places.
+  it.each([{ touch: false }, { touch: true }])(
+    "keep a long account name and its owner inside the row: %o",
+    async ({ touch }) => {
+      await visit(
+        touch ? PHONE : WIDE,
+        async (page) => {
+          const name = "AssinaturaFicticiaDaEquipeDeAtendimentoCompartilhada";
+          const row = page.locator(`[data-account="${name}"]`);
+          await row.locator(".ai-accounts__name").getByText(name).waitFor();
+          await row
+            .locator(".people-roles__actions")
+            .getByText(`Só para ${UNBROKEN}`, { exact: true })
+            .waitFor();
+          for (const width of [390, 320]) {
+            // oxlint-disable-next-line no-await-in-loop -- one width after the other, on one page
+            await page.setViewportSize({ height: 844, width });
+            // oxlint-disable-next-line no-await-in-loop -- as above
+            const past = await row.evaluate(
+              (el) =>
+                el.scrollWidth > el.clientWidth + 1 ||
+                el.getBoundingClientRect().right > window.innerWidth + 1
+            );
+            expect({ past, width }).toStrictEqual({ past: false, width });
+          }
+        },
+        "lang=pt&marks"
+      );
+    }
+  );
+
   it.each(
     ["en", "pt", "tr"].flatMap((lang) => [
       { lang, touch: false },
