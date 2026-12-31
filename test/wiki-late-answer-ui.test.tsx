@@ -233,12 +233,12 @@ const trash = async (): Promise<void> => {
     document.querySelector(`button[title="${L("ui.wiki.delete")}"]`)
   );
 };
-const drop = async (): Promise<void> => {
+const drop = async (name = "hours.txt"): Promise<void> => {
   await settled(() => {
     document.querySelector(".wk-stage")?.dispatchEvent(
       Object.assign(new window.Event("drop", { bubbles: true }), {
         dataTransfer: {
-          files: [{ name: "hours.txt", size: 3 }],
+          files: [{ name, size: 3 }],
           types: ["Files"],
         },
       })
@@ -445,15 +445,15 @@ describe("a page being deleted", () => {
   });
 });
 
-const SAID = "hours.txt: No room.";
-const refuse = async (from: View) => {
+// Each case has a file of its own: a notice outlives the case that made it.
+const refuse = async (name: string, from: View) => {
   const { open, opened } = latch();
   answers.wikiAddFile = async () => {
     await opened;
     throw new Error("No room.");
   };
   await go(from);
-  await drop();
+  await drop(name);
   await wasAsked("wikiAddFile");
   return async (): Promise<void> => {
     await settled(open);
@@ -464,29 +464,28 @@ const shown = (): string =>
 
 describe("a dropped file that wasn't saved", () => {
   it("is said in the sources to who stayed, and nowhere else", async () => {
-    const answered = await refuse(MAP);
-    const before = toasts();
+    const answered = await refuse("stayed.txt", MAP);
     await answered();
     expect(store.getState().view).toStrictEqual(SOURCES);
-    expect(shown()).toBe(SAID);
-    expect(toasts()).toStrictEqual(before);
+    expect(shown()).toBe("stayed.txt: No room.");
+    expect(toasts()).not.toContain("stayed.txt: No room.");
   });
 
   it("is said over the page of the wiki they opened, and waits in the sources", async () => {
-    const answered = await refuse(MAP);
+    const answered = await refuse("page.txt", MAP);
     await go(OTHER_PAGE);
     await answered();
     expect(store.getState().view).toStrictEqual(OTHER_PAGE);
-    expect(toasts().at(-1)).toBe(SAID);
+    expect(toasts()).toContain("page.txt: No room.");
     await go(SOURCES);
-    expect(shown()).toBe(SAID);
+    expect(shown()).toBe("page.txt: No room.");
   });
 
   it("is said over the conversation they opened", async () => {
-    const answered = await refuse(PAGE);
+    const answered = await refuse("conversation.txt", PAGE);
     await go(CONVERSATION);
     await answered();
     expect(store.getState().view).toStrictEqual(CONVERSATION);
-    expect(toasts().at(-1)).toBe(SAID);
+    expect(toasts()).toContain("conversation.txt: No room.");
   });
 });

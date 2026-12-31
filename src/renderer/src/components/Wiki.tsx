@@ -1009,7 +1009,7 @@ function WikiShell({ view }: { view: WikiViewState }): ReactNode {
     return () => window.removeEventListener('keydown', onKey)
   })
 
-  // The sources say what wasn't saved. Whoever went elsewhere meanwhile is told there.
+  // The sources say what wasn't saved. Whoever left the screen meanwhile is told wherever they are.
   const bringIn = async (files: File[]): Promise<void> => {
     const goOn = goOnFromHere()
     const errs = await addWikiFiles(files, requests.current)
