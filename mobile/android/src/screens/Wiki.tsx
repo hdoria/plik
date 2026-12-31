@@ -14,6 +14,7 @@ import { File } from 'expo-file-system';
 import { LineNotice } from '../app/LineNotice';
 import { useNav, Route, useTabShown } from '../app/Nav';
 import { Refusal, useStore } from '../app/Store';
+import { refused } from '../core/InviteDesk';
 import {
   obj,
   plain,
@@ -1128,71 +1129,80 @@ export function WikiChangesScreen({ decided = false }: { decided?: boolean }) {
   stateNow.current = state;
   const loads = useRef(0);
 
-  /** A tab's list. Only the last load counts, so a tab never shows another tab's changes, nor one that was decided since. */
-  const load = async () => {
+  /** A tab's list. Only the last load for the current tab and visit counts. */
+  const load = async (current = (): boolean => true) => {
+    if (store.phase === 'signedOut' || !current()) return;
+    const visit = store.sessionVisit;
     const asked = stateNow.current;
     const mine = ++loads.current;
+    const shown = () => visit === store.sessionVisit && mine === loads.current && asked === stateNow.current && current();
     try {
       const list = asked === 'pending' ? await store.waitingWikiChanges() : [...(await store.wikiChanges(asked))].sort((a, b) => b.at - a.at);
-      if (mine !== loads.current) return;
+      if (!shown()) return;
       setChanges(list);
       setFailed(null);
     } catch (e) {
-      if (!(e instanceof Refusal)) return;
-      if (mine !== loads.current) return;
-      setFailed(e.why);
+      if (e instanceof Refusal && shown()) setFailed(e.why);
     }
   };
-  useEffect(() => { void load(); }, [state, store.wikiRevision, store.phase === 'live']);
+  useEffect(() => { setChanges(null); setFailed(null); }, [store.sessionVisit]);
+  useEffect(() => { void load(); }, [state, store.sessionVisit, store.wikiRevision, store.phase === 'live']);
 
   const out = keptFromDeciding(store);
   /** Decided, it leaves the tab that is open by then, but for the one that lists what it is `now`. */
   const without = (c: WikiChange, now: WikiChange | null) => { if (stateNow.current !== now?.state) setChanges((cs) => cs?.filter((x) => x.id !== c.id) ?? null); };
-  /** What comes of a swipe once the access ended is told to nobody. */
-  const say = (words: string) => { if (store.phase !== 'signedOut') store.problem = words; };
-  /** A swipe that was on its way when this person stopped being an administrator asks nothing of the server. */
-  const decide = (work: () => Promise<void>) => { if (keptFromDeciding(store) === null) store.launch(work); };
+  /** A swipe belongs to the current visit and can only take effect while this person may decide. */
+  const decide = (work: (current: () => boolean) => Promise<void>) => {
+    const visit = store.sessionVisit;
+    const current = () => visit === store.sessionVisit && keptFromDeciding(store) === null;
+    if (current()) store.launch(async () => { if (current()) await work(current); });
+  };
+  const readDecision = (c: WikiChange, current: () => boolean) => current() ? store.wikiChange(c.id) : Promise.resolve(null);
   const apply = (c: WikiChange) => {
-    decide(async () => {
+    decide(async (current) => {
       try {
-        const done = await WikiDesk.decided('apply', () => store.applyWikiChange(c.id), () => store.wikiChange(c.id));
-        if (done?.state === 'conflict') say(t('A página mudou desde que o curador escreveu essa mudança. Abra pra ver.'));
+        const done = await WikiDesk.decided('apply', () => store.applyWikiChange(c.id), () => readDecision(c, current));
+        if (!current()) return;
+        if (done?.state === 'conflict') store.problem = t('A página mudou desde que o curador escreveu essa mudança. Abra pra ver.');
         else {
           if (done?.state === 'applied') success();
-          else say(t('Essa mudança já foi decidida.'));
+          else store.problem = t('Essa mudança já foi decidida.');
           without(c, done);
         }
       } catch (e) {
-        say(youWords(e));
+        if (current()) store.problem = youWords(e);
       }
     });
   };
   const refuse = (c: WikiChange) => {
-    decide(async () => {
+    decide(async (current) => {
       try {
-        const done = await WikiDesk.decided('refuse', () => store.refuseWikiChange(c.id), () => store.wikiChange(c.id));
-        if (done?.state !== 'refused') say(t('Essa mudança já foi decidida.'));
+        const done = await WikiDesk.decided('refuse', () => store.refuseWikiChange(c.id, current), () => readDecision(c, current));
+        if (!current()) return;
+        if (done?.state !== 'refused') store.problem = t('Essa mudança já foi decidida.');
         without(c, done);
       } catch (e) {
-        say(youWords(e));
+        if (current()) store.problem = youWords(e);
       }
     });
   };
 
   const undo = (c: WikiChange) => {
-    decide(async () => {
-      await store.undoWikiChange(c.id);
-      await load();
+    decide(async (current) => {
+      await store.undoWikiChange(c.id, current);
+      await load(current);
     });
   };
   const redo = (c: WikiChange) => {
-    decide(async () => {
+    decide(async (current) => {
+      let problem: string | undefined;
       try {
-        await WikiDesk.decided('redo', async () => { await store.redoWikiChange(c.id); return null; }, () => store.wikiChange(c.id));
+        await store.redoWikiChange(c.id);
       } catch (e) {
-        say(youWords(e));
+        problem = refused(e) ? youWords(e) : t('Não deu para saber se deu certo. Confira a lista antes de tentar de novo.');
       }
-      await load();
+      await load(current);
+      if (current() && problem !== undefined) store.problem = problem;
     });
   };
   /** The change's line. Without a swipe, it neither moves nor offers one to a screen reader. */
@@ -1210,7 +1220,7 @@ export function WikiChangesScreen({ decided = false }: { decided?: boolean }) {
     );
   };
 
-  const list = changes;
+  const list = store.phase === 'signedOut' ? null : changes;
   let shown: ReactNode;
   if (state !== 'pending' && list != null) {
     shown = list.length > 0 ? (

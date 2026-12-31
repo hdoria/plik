@@ -28,7 +28,9 @@ struct WikiChangesScreen: View {
                 Text("Esperando").tag("pending"); Text("Aplicadas").tag("applied"); Text("Em conflito").tag("conflict")
             }
             .pickerStyle(.segmented).listRowBackground(Color.clear).listRowInsets(EdgeInsets())
-            if state != "pending", let changes {
+            if store.phase == .signedOut {
+                EmptyView()
+            } else if state != "pending", let changes {
                 ForEach(changes) { line($0) }
                 if changes.isEmpty { Text("Nada aqui.").foregroundStyle(Theme.text3).listRowBackground(Color.clear) }
             } else if let changes {
@@ -42,10 +44,13 @@ struct WikiChangesScreen: View {
         .scrollContentBackground(.hidden).background(Theme.bg)
         .navigationTitle("Mudanças na wiki")
         .onChange(of: state) { changes = nil; failed = nil; Task { await load() } }
-        .task(id: "\(store.wikiRevision)\(store.phase == .live)") {
+        .onChange(of: store.sessionVisit) { changes = nil; failed = nil }
+        .task(id: "\(store.sessionVisit)\(store.wikiRevision)\(store.phase == .live)") {
+            let visit = store.sessionVisit
             await load()
             #if DEBUG
-            if ProcessInfo.processInfo.environment["TUCANO_OPEN_FIRST"] != nil, let c = changes?.first { store.go(.wikiChange(c.id)) }
+            if store.phase != .signedOut, visit == store.sessionVisit,
+               ProcessInfo.processInfo.environment["TUCANO_OPEN_FIRST"] != nil, let c = changes?.first { store.go(.wikiChange(c.id)) }
             #endif
         }
         .refreshable { await load() }
@@ -77,37 +82,45 @@ struct WikiChangesScreen: View {
         return NavigationLink(value: Route.wikiChange(c.id)) { WikiChangeRow(change: c) }
             .listRowBackground(Theme.panel)
             .swipeActions(edge: .leading) {
-                if may.contains(.apply) { Button("Aplicar", systemImage: "checkmark") { decide { await apply(c) } }.tint(Theme.good) }
+                if may.contains(.apply) { Button("Aplicar", systemImage: "checkmark") { decide { await apply(c, current: $0) } }.tint(Theme.good) }
             }
             .swipeActions(edge: .trailing) { ending(c, may) }
     }
 
     @ViewBuilder private func ending(_ c: WikiChange, _ may: [WikiDecision]) -> some View {
         // Without the destructive role, which takes the line away at the touch, before the server says that it was discarded.
-        if may.contains(.refuse) { Button("Descartar", systemImage: "xmark") { decide { await refuse(c) } }.tint(Theme.danger) }
-        if may.contains(.undo) { Button("Desfazer", systemImage: "arrow.uturn.backward") { decide { await undo(c) } }.tint(Theme.warn) }
-        if may.contains(.redo) { Button("Refazer", systemImage: "arrow.clockwise") { decide { await redo(c) } }.tint(Theme.accent) }
+        if may.contains(.refuse) { Button("Descartar", systemImage: "xmark") { decide { await refuse(c, current: $0) } }.tint(Theme.danger) }
+        if may.contains(.undo) { Button("Desfazer", systemImage: "arrow.uturn.backward") { decide { await undo(c, current: $0) } }.tint(Theme.warn) }
+        if may.contains(.redo) { Button("Refazer", systemImage: "arrow.clockwise") { decide { await redo(c, current: $0) } }.tint(Theme.accent) }
     }
 
-    /// A swipe that was on its way when this person stopped being an administrator asks nothing of the server.
-    private func decide(_ work: @escaping @MainActor () async -> Void) {
+    private typealias CurrentDecision = @MainActor () -> Bool
+
+    /// A swipe belongs to the current visit and can only take effect while this person may decide.
+    private func decide(_ work: @escaping @MainActor (CurrentDecision) async -> Void) {
         guard out == nil else { return }
-        Task { await work() }
+        let visit = store.sessionVisit
+        let current: CurrentDecision = { visit == store.sessionVisit && out == nil }
+        Task {
+            guard current() else { return }
+            await work(current)
+        }
     }
 
-    /// A tab's list. Loads can end out of order, as when switching tabs fast: only the last one counts, so a tab never
-    /// shows (and swipes) another tab's changes, nor one that was decided since.
-    private func load() async {
+    /// A tab's list. Only the last load for the current tab and visit counts.
+    private func load(current: CurrentDecision = { true }) async {
+        guard store.phase != .signedOut, current() else { return }
+        let visit = store.sessionVisit
         let asked = state
         loads += 1
         let mine = loads
         do {
             let list = asked == "pending" ? try await store.waitingWikiChanges() : try await store.wikiChanges(state: asked).sorted { $0.at > $1.at }
-            guard mine == loads else { return }
+            guard visit == store.sessionVisit, mine == loads, asked == state, current() else { return }
             changes = list
             failed = nil
         } catch {
-            guard mine == loads else { return }
+            guard visit == store.sessionVisit, mine == loads, asked == state, current() else { return }
             failed = error.localizedDescription
         }
     }
@@ -117,40 +130,45 @@ struct WikiChangesScreen: View {
         if state != now?.state { changes?.removeAll { $0.id == c.id } }
     }
 
-    /// What comes of a swipe once the access ended is told to nobody.
-    private func say(_ words: String) {
-        if store.phase != .signedOut { store.problem = words }
+    private func readDecision(_ c: WikiChange, current: CurrentDecision) async throws -> WikiChange? {
+        return current() ? try await store.wikiChange(c.id) : nil
     }
 
-    private func apply(_ c: WikiChange) async {
+    private func apply(_ c: WikiChange, current: CurrentDecision) async {
         do {
-            let done = try await WikiDesk.decided(.apply, ask: { try await store.applyWikiChange(c.id) }, read: { try await store.wikiChange(c.id) })
-            if done?.state == "conflict" { say(String(localized: "A página mudou desde que o curador escreveu essa mudança. Abra pra ver.")) } else {
+            let done = try await WikiDesk.decided(.apply, ask: { try await store.applyWikiChange(c.id) }, read: { try await readDecision(c, current: current) })
+            guard current() else { return }
+            if done?.state == "conflict" { store.problem = String(localized: "A página mudou desde que o curador escreveu essa mudança. Abra pra ver.") } else {
                 if done?.state == "applied" { UINotificationFeedbackGenerator().notificationOccurred(.success) }
-                else { say(String(localized: "Essa mudança já foi decidida.")) }
+                else { store.problem = String(localized: "Essa mudança já foi decidida.") }
                 leaves(c, now: done)
             }
-        } catch { say(error.localizedDescription) }
+        } catch { if current() { store.problem = error.localizedDescription } }
     }
 
-    private func refuse(_ c: WikiChange) async {
+    private func refuse(_ c: WikiChange, current: CurrentDecision) async {
         do {
-            let done = try await WikiDesk.decided(.refuse, ask: { try await store.refuseWikiChange(c.id) }, read: { try await store.wikiChange(c.id) })
-            if done?.state != "refused" { say(String(localized: "Essa mudança já foi decidida.")) }
+            let done = try await WikiDesk.decided(.refuse, ask: { try await store.refuseWikiChange(c.id, current: current) }, read: { try await readDecision(c, current: current) })
+            guard current() else { return }
+            if done?.state != "refused" { store.problem = String(localized: "Essa mudança já foi decidida.") }
             leaves(c, now: done)
-        } catch { say(error.localizedDescription) }
+        } catch { if current() { store.problem = error.localizedDescription } }
     }
 
-    private func undo(_ c: WikiChange) async {
-        await store.perform(.wikiUndoChange(c.id), failed: String(localized: "Não consegui desfazer."))
-        await load()
+    private func undo(_ c: WikiChange, current: CurrentDecision) async {
+        await store.undoWikiChange(c.id, current: current)
+        await load(current: current)
     }
 
-    private func redo(_ c: WikiChange) async {
+    private func redo(_ c: WikiChange, current: CurrentDecision) async {
+        var problem: String?
         do {
-            _ = try await WikiDesk.decided(.redo, ask: { try await store.request(.wikiRedoChange(c.id)); return nil }, read: { try await store.wikiChange(c.id) })
-        } catch { say(error.localizedDescription) }
-        await load()
+            try await store.request(.wikiRedoChange(c.id))
+        } catch {
+            problem = refused(error) ? error.localizedDescription : String(localized: "Não deu para saber se deu certo. Confira a lista antes de tentar de novo.")
+        }
+        await load(current: current)
+        if current(), let problem { store.problem = problem }
     }
 }
 

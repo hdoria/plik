@@ -56,8 +56,8 @@ export class WikiDesk {
     try {
       return await ask()
     } catch (failed) {
-      // Suggested again, it ends as discarded, as when somebody else discards it: only the server's no tells one from the other.
-      if (what === 'redo' && refused(failed)) throw failed
+      // Redo creates a replacement. The old change alone cannot confirm that it did.
+      if (what === 'redo') throw failed
       let now: WikiChange | null
       try {
         now = await read()

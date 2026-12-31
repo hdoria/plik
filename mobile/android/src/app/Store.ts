@@ -1666,6 +1666,7 @@ export class Store {
 
   private readonly deciding = new Turns()
   private visit = 0 // goes up when this phone is signed out
+  get sessionVisit(): number { return this.visit }
   isDeciding(reply: AgentReply): boolean { return this.deciding.has(reply.proposal?.id ?? '') }
 
   /**
@@ -1963,9 +1964,9 @@ export class Store {
   }
   applyWikiChange(id: string): Promise<WikiChange> { return this.request('wikiApplyChange', { id }, WikiChange) }
   /** What it is then, since the server says nothing when somebody had decided it first. null: it is gone. */
-  async refuseWikiChange(id: string): Promise<WikiChange | null> {
+  async refuseWikiChange(id: string, current = (): boolean => true): Promise<WikiChange | null> {
     await this.request('wikiRefuseChange', { id })
-    return this.wikiChange(id)
+    return current() ? this.wikiChange(id) : null
   }
   saveWikiPage(title: string, body: string, kind: string | null, expectedHash: string | null): Promise<WikiPage> {
     const p: Record<string, JSON> = { title, body }
@@ -1973,7 +1974,9 @@ export class Store {
     if (expectedHash) p.expectedHash = expectedHash
     return this.request('wikiSave', p, WikiPage)
   }
-  undoWikiChange(id: string): Promise<void> { return this.act('wikiUndoChange', { id }, t('Não consegui desfazer.')) }
+  undoWikiChange(id: string, current?: () => boolean): Promise<void> {
+    return this.act('wikiUndoChange', { id }, t('Não consegui desfazer.'), undefined, current)
+  }
   async redoWikiChange(id: string): Promise<void> { await this.request('wikiRedoChange', { id }) }
 
   // the wiki's pages, what it is made from and its review
@@ -2530,15 +2533,16 @@ export class Store {
   }
 
   /** With no answer, `went` finds out whether it was done; when that can't be told, it says so, and nothing goes up again. */
-  private async act(method: string, params: Record<string, JSON>, failed: string, went?: () => Promise<boolean>): Promise<void> {
+  private async act(method: string, params: Record<string, JSON>, failed: string, went?: () => Promise<boolean>, current = (): boolean => true): Promise<void> {
     const { visit } = this
     try {
       await this.link.call(method, params)
     } catch (e) {
       const no = e instanceof Link.Failure.Refused && refused(e)
-      if (!no && visit === this.visit && (await went?.()) === true) return
+      if (visit !== this.visit || !current()) return
+      if (!no && (await went?.()) === true) return
       // Whoever signs in next asked for nothing.
-      if (visit !== this.visit) return
+      if (visit !== this.visit || !current()) return
       this.problem = no ? `${failed} ${e.why}` : t('Não deu para saber se deu certo. Confira antes de tentar de novo.')
     }
   }

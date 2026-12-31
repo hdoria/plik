@@ -67,8 +67,8 @@ public final class WikiDesk {
         read: @MainActor () async throws -> WikiChange?
     ) async throws -> WikiChange? {
         do { return try await ask() } catch let failed {
-            // Suggested again, it ends as discarded, as when somebody else discards it: only the server's no tells one from the other.
-            if what == .redo, refused(failed) { throw failed }
+            // Redo creates a replacement. The old change alone cannot confirm that it did.
+            if what == .redo { throw failed }
             let now: WikiChange?
             do { now = try await read() } catch { throw failed }
             if let now, what.before.contains(now.state) { throw failed }

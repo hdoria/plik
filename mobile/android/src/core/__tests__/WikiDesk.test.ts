@@ -162,13 +162,12 @@ describe('a decision on a change', () => {
     ['apply', 'applied'], ['apply', 'refused'], ['apply', 'conflict'],
     ['refuse', 'refused'], ['refuse', 'applied'],
     ['undo', 'undone'],
-    ['redo', 'refused'],
   ] as const)('whose answer was lost is what the change is by then: asked to %s, %s', async (what, state) => {
     expect((await WikiDesk.decided(what, lost, async () => change(state)))?.state).toBe(state)
     expect(await WikiDesk.decided(what, lost, async () => null)).toBeNull()
   })
 
-  test.each([['apply', 'pending'], ['refuse', 'pending'], ['refuse', 'conflict'], ['undo', 'applied'], ['redo', 'conflict']] as const)(
+  test.each([['apply', 'pending'], ['refuse', 'pending'], ['refuse', 'conflict'], ['undo', 'applied']] as const)(
     'that didn’t get there, or was refused, says why while the change waits for it: asked to %s, %s',
     async (what, state) => {
       await expect(WikiDesk.decided(what, lost, async () => change(state))).rejects.toThrow('offline')
@@ -176,8 +175,12 @@ describe('a decision on a change', () => {
     }
   )
 
-  test('that was to suggest it again and was refused says why, also when somebody discarded it meanwhile', async () => {
-    await expect(WikiDesk.decided('redo', async () => { throw no('it changed') }, async () => change('refused'))).rejects.toThrow('it changed')
+  test('a redo cannot be confirmed from the discarded change', async () => {
+    let reads = 0
+    const read = async () => { reads += 1; return change('refused') }
+    await expect(WikiDesk.decided('redo', lost, read)).rejects.toThrow('offline')
+    await expect(WikiDesk.decided('redo', async () => { throw no('it changed') }, read)).rejects.toThrow('it changed')
+    expect(reads).toBe(0)
   })
 
   test('that nobody can tell about says why it failed, and not why it couldn’t be read', async () => {

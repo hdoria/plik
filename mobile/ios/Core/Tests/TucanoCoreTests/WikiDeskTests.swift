@@ -161,7 +161,6 @@ struct WikiDeskTests {
         (WikiDecision.apply, "applied"), (.apply, "refused"), (.apply, "conflict"),
         (.refuse, "refused"), (.refuse, "applied"),
         (.undo, "undone"),
-        (.redo, "refused"),
     ])
     func aDecisionWhoseAnswerWasLostIsWhatTheChangeIsByThen(what: WikiDecision, state: String) async throws {
         let now = try change(state)
@@ -169,7 +168,7 @@ struct WikiDeskTests {
         #expect(try await WikiDesk.decided(what, ask: { throw Wiki.Failure(why: "offline") }, read: { nil }) == nil)
     }
 
-    @Test(arguments: [(WikiDecision.apply, "pending"), (.refuse, "pending"), (.refuse, "conflict"), (.undo, "applied"), (.redo, "conflict")])
+    @Test(arguments: [(WikiDecision.apply, "pending"), (.refuse, "pending"), (.refuse, "conflict"), (.undo, "applied")])
     func aDecisionThatDidNotGetThereOrWasRefusedSaysWhyWhileTheChangeWaitsForIt(what: WikiDecision, state: String) async throws {
         let now = try change(state)
         for why in ["offline", "not yours"] {
@@ -177,11 +176,16 @@ struct WikiDeskTests {
         }
     }
 
-    @Test func aChangeToBeSuggestedAgainAndRefusedSaysWhyAlsoWhenSomebodyDiscardedItMeanwhile() async throws {
+    @Test func aRedoCannotBeConfirmedFromTheDiscardedChange() async throws {
         let now = try change("refused")
-        await #expect(throws: Wiki.Failure(why: "it changed")) {
-            try await WikiDesk.decided(.redo, ask: { throw Wiki.Failure(why: "it changed") }, read: { now })
+        var reads = 0
+        for reason in ["it changed", "offline"] {
+            let failure = Wiki.Failure(why: reason)
+            await #expect(throws: failure) {
+                try await WikiDesk.decided(.redo, ask: { throw failure }, read: { reads += 1; return now })
+            }
         }
+        #expect(reads == 0)
     }
 
     @Test func aDecisionNobodyCanTellAboutSaysWhyItFailedAndNotWhyItCouldNotBeRead() async throws {
