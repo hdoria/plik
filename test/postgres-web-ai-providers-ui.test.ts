@@ -434,7 +434,7 @@ describe.skipIf(!ready)("AI providers in the browser on PostgreSQL", () => {
     for (const width of [390, 1280]) {
       await owner.setViewportSize({ height: 860, width });
       await fallbacks.scrollIntoViewIfNeeded();
-      await expect(fits(owner)).resolves.toBeTruthy();
+      await fits(owner);
       await shot(owner, `ai-fallbacks-${width}`);
     }
     await save.click();

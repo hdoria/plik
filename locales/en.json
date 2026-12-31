@@ -9317,6 +9317,7 @@
   "ui.aiFallbacks.duplicate": "This model and account are already in the list.",
   "ui.aiFallbacks.save": "Save fallback order",
   "ui.aiFallbacks.disable": "Disable fallback models",
+  "ui.aiFallbacks.verify": "Check order on the server",
   "ui.aiFallbacks.changed": "Changed the fallback model order",
   "ui.aiProviders.title": "AI accounts",
   "ui.aiProviders.lead": "Agents answer through a subscription (Claude, ChatGPT or Grok), which counts toward the plan's limits, or through an API key, which the provider charges by use. What an agent reads to answer goes to the account's provider.",

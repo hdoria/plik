@@ -5,7 +5,7 @@
 // A key is checked, replaced and removed here and never comes back: the server
 // says its last characters. The list is read again on every 'ai' event and when
 // an agent changes provider.
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { ReactNode } from "react";
 
 import type { AiAccount } from "../../../shared/ai-accounts";
@@ -289,7 +289,11 @@ function DefaultModel({ settings }: { settings: AiSettings }): ReactNode {
 
 // The settings as the server has them now, how many times they could not be read
 // since, and how to ask again.
-function useAiSettings(): [AiSettings | null, number, () => void] {
+function useAiSettings(): [
+  AiSettings | null,
+  number,
+  (found?: AiSettings | null) => void,
+] {
   const rev = useStore((s) => s.aiRev);
   // How many agents chose each provider is in the list too.
   const chosen = useStore((s) =>
@@ -303,9 +307,10 @@ function useAiSettings(): [AiSettings | null, number, () => void] {
   const [settings, setSettings] = useState<AiSettings | null>(null);
   const [lost, setLost] = useState(0);
   const [tries, setTries] = useState(0);
+  const reading = useRef<(() => void) | undefined>(undefined);
   useEffect(
-    () =>
-      readAgain(
+    () => {
+      const stop = readAgain(
         async () => await call("aiSettings"),
         (found) => {
           setSettings(found);
@@ -317,15 +322,24 @@ function useAiSettings(): [AiSettings | null, number, () => void] {
             setLost((n) => n + 1);
           }
         }
-      ),
+      );
+      reading.current = stop;
+      return stop;
+    },
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- each one says the list is old
     [rev, tries, chosen]
   );
   return [
     settings,
     lost,
-    () => {
-      setTries((n) => n + 1);
+    (found) => {
+      if (found === undefined) {
+        setTries((n) => n + 1);
+      } else {
+        reading.current?.();
+        setSettings(found);
+        setLost(found === null ? 1 : 0);
+      }
     },
   ];
 }
@@ -402,7 +416,7 @@ export function AiProvidersCard(): ReactNode {
         (connections.length > 0 || signedIn || settings.default !== null) && (
           <DefaultModel settings={settings} />
         )}
-      <AiFallbacks settings={settings} />
+      <AiFallbacks onSaved={retry} settings={settings} />
       {adding && (
         <AiAccountDialog
           keys={left}

@@ -9317,6 +9317,7 @@
   "ui.aiFallbacks.duplicate": "Este modelo já está na lista com essa conta.",
   "ui.aiFallbacks.save": "Salvar ordem das reservas",
   "ui.aiFallbacks.disable": "Desativar reservas",
+  "ui.aiFallbacks.verify": "Verificar ordem no servidor",
   "ui.aiFallbacks.changed": "Alterou a ordem dos modelos reserva",
   "ui.aiProviders.title": "Contas de IA",
   "ui.aiProviders.lead": "Os agentes respondem por uma assinatura (Claude, ChatGPT ou Grok), que conta nos limites do plano, ou por uma chave de API, que o provedor cobra por uso. O que um agente lê para responder vai para o provedor da conta.",
