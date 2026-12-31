@@ -114,6 +114,14 @@ describe.skipIf(!browser)("the team's history, read far down", () => {
           .evaluate((el) => {
             el.scrollIntoView({ behavior: "instant", block: "center" });
           });
+        // The entries rise as they come, and a browser can't hold on to what moves. Whoever is reading them saw that end.
+        await page.locator(".activity-list").evaluate(async (list) => {
+          await Promise.all(
+            list
+              .getAnimations({ subtree: true })
+              .map(async (rise) => await rise.finished)
+          );
+        });
         const before = await reading(page);
         expect(before.scrolled).toBeGreaterThan(3000);
 
