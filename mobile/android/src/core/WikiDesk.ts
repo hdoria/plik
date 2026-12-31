@@ -1,5 +1,5 @@
 import { refused } from './InviteDesk'
-import { type JSON, type WikiChange, type WikiDecision, WikiPage, WikiVersion, decodeWith, plain } from './Models'
+import { type JSON, type WikiChange, type WikiDecision, WikiPage, WikiVersion, decodeWith } from './Models'
 import { Turns } from './Turns'
 
 export interface WikiServer {
@@ -58,7 +58,8 @@ export class WikiDesk {
     } catch (failed) {
       if (refused(failed)) throw failed
       try {
-        return plain(await this.server.request('wikiSchema', {})) === text ? 'done' : 'unsure'
+        const now = await this.server.request('wikiSchema', {})
+        return now === text ? 'done' : 'unsure'
       } catch {
         return 'unsure'
       }

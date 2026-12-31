@@ -67,7 +67,7 @@ public final class WikiDesk {
         } catch let failed {
             if refused(failed) { throw failed }
             let now = try? await server.request(.wikiSchema)
-            return now?.plain == text ? .done : .unsure
+            return now?.text == text ? .done : .unsure
         }
     }
 

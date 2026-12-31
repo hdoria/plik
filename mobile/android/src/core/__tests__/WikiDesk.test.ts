@@ -7,7 +7,7 @@ const no = (why: string): Error => Object.assign(new Error(why), { offline: fals
 /** A wiki of one page, as the server keeps it: a change on another copy than the one it has is refused. */
 class Wiki {
   page: { body: string; hash: string } | null = { body: 'Open at 9', hash: 'h1' }
-  model = 'One thing a page'
+  model: Json = 'One thing a page'
   readonly calls: [string, Json][] = []
   /** What happens to the next change: its answer is lost before or after it lands, or the server says no. */
   next: 'lost before' | 'lost after' | 'refused' | null = null
@@ -60,6 +60,13 @@ describe('writing the model', () => {
     expect(await desk.saveModel('Three things')).toBe('unsure')
     // Asked for once each time: the doubt is the person's to settle.
     expect(wiki.calls.filter(([method]) => method === 'wikiSaveSchema')).toHaveLength(2)
+  })
+
+  test('whose answer was lost stays a doubt when the server returns a number', async () => {
+    wiki.next = 'lost before'
+    wiki.model = 123
+    expect(await desk.saveModel('123')).toBe('unsure')
+    expect(wiki.calls.map(([method]) => method)).toEqual(['wikiSaveSchema', 'wikiSchema'])
   })
 
   test('with no line to find out, nobody can tell, and it takes another try', async () => {

@@ -12,7 +12,7 @@ private final class Wiki: WikiServer {
     }
     enum Next { case lostBefore, lostAfter, refused, failed }
     var page: (body: String, hash: String)? = ("Open at 9", "h1")
-    var model = "One thing a page"
+    var model: JSON = .string("One thing a page")
     private(set) var calls: [ServerCall] = []
     /// What happens to the next change: its answer is lost before or after it lands, or the server says no.
     var next: Next?
@@ -36,14 +36,14 @@ private final class Wiki: WikiServer {
         if call.method == "wikiHistory" {
             return try JSONDecoder().decode(JSON.self, from: Data(#"[{"id":1,"at":1,"action":"create","after":"Open at 8"},{"id":2,"at":2,"action":"edit","after":"Open at 9"}]"#.utf8))
         }
-        if call.method == "wikiSchema" { return .string(model) }
+        if call.method == "wikiSchema" { return model }
         let next = next
         self.next = nil
         if next == .lostBefore { throw Failure(why: "offline") }
         if next == .refused { throw Failure(why: "not yours") }
         if next == .failed { throw Failure(why: "broken", code: "failed") }
         if call.method == "wikiSaveSchema", let text = call.params["text"]?.plain {
-            model = text
+            model = .string(text)
             if next == .lostAfter { throw Failure(why: "offline") }
             return nil
         }
@@ -73,7 +73,7 @@ struct WikiDeskTests {
 
     @Test func theModelIsWrittenAndNothingMoreIsAsked() async throws {
         #expect(try await desk.saveModel("Two things") == .done)
-        #expect(wiki.model == "Two things")
+        #expect(wiki.model == .string("Two things"))
         #expect(wiki.calls == [ServerCall("wikiSaveSchema", ["text": .string("Two things")])])
     }
 
@@ -84,6 +84,13 @@ struct WikiDeskTests {
         #expect(try await desk.saveModel("Three things") == .unsure)
         // Asked for once each time: the doubt is the person's to settle.
         #expect(wiki.calls.map(\.method) == ["wikiSaveSchema", "wikiSchema", "wikiSaveSchema", "wikiSchema"])
+    }
+
+    @Test func aModelWhoseAnswerWasLostStaysADoubtWhenTheServerReturnsANumber() async throws {
+        wiki.next = .lostBefore
+        wiki.model = .number(123)
+        #expect(try await desk.saveModel("123") == .unsure)
+        #expect(wiki.calls.map(\.method) == ["wikiSaveSchema", "wikiSchema"])
     }
 
     @Test func aModelWithNoLineToFindOutIsADoubtAndAnotherTryGoes() async throws {
