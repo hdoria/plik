@@ -482,7 +482,11 @@ describe("the process an embedded database runs in", () => {
 });
 
 // A database behind a port (helpers/embedded-postgres.ts) whose main thread runs `first` before anything else.
-const startWith = async (first: string, limitMs?: number): Promise<number> => {
+const startWith = async (
+  first: string,
+  at = folder(),
+  limitMs?: number
+): Promise<number> => {
   const program = `import { isMainThread, Worker } from "node:worker_threads";
     const { postMessage } = Worker.prototype;
     if (isMainThread) { ${first} }`;
@@ -491,11 +495,10 @@ const startWith = async (first: string, limitMs?: number): Promise<number> => {
     "NODE_OPTIONS",
     `${before} --import=data:text/javascript,${encodeURIComponent(program)}`
   );
-  try {
-    return await startEmbedded(folder(), 0, limitMs);
-  } finally {
-    vi.unstubAllEnvs();
-  }
+  const started = startEmbedded(at, 0, limitMs);
+  // The process has its environment by now.
+  vi.unstubAllEnvs();
+  return await started;
 };
 const NEVER = "new Promise(() => { setInterval(() => {}, 1000); })";
 // Its thread never hears this.
@@ -517,7 +520,7 @@ describe("the process of an embedded database behind a port", () => {
   const killed =
     process.platform === "win32" ? "ended with code 1" : "ended with SIGKILL";
 
-  it.each([
+  it.concurrent.each([
     [
       "waiting for whoever has the database",
       deafTo('asked.sql === "ROLLBACK"'),
@@ -533,7 +536,8 @@ describe("the process of an embedded database behind a port", () => {
   ])(
     "is ended when it doesn't end by itself, and stopped at: %s",
     async (step, first) => {
-      const port = await startWith(first);
+      const at = folder();
+      const port = await startWith(first, at);
       const pool = poolAt(port);
       const client = await pool.connect();
       client.on("error", () => {
@@ -545,9 +549,8 @@ describe("the process of an embedded database behind a port", () => {
       );
       client.release(true);
       await pool.end();
-      // The port is free, so the process is gone.
-      await expect(startEmbedded(folder(), port)).resolves.toBe(port);
-      await stopEmbedded(port);
+      // The folder is a process's until that process is gone, and a database that was cut short opens again.
+      await stopEmbedded(await startEmbedded(at, 0));
     },
     60_000
   );
@@ -559,7 +562,7 @@ describe("the process of an embedded database behind a port", () => {
     await expect(
       startWith('process.kill(process.pid, "SIGKILL");')
     ).rejects.toThrow(`did not start. Its process ${killed}.`);
-    await expect(startWith(`await ${NEVER};`, 1000)).rejects.toThrow(
+    await expect(startWith(`await ${NEVER};`, folder(), 1000)).rejects.toThrow(
       "did not start in 1000 ms, and its process was ended. The last it said: nothing yet."
     );
   }, 60_000);
@@ -577,7 +580,11 @@ describe("the process of an embedded database behind a port", () => {
     );
     await pool.end();
     const gone = `Its process ${killed}. The last it said: the database is open.`;
-    await expect(startEmbedded(folder(), port)).rejects.toThrow(gone);
+    const at = folder();
+    // Its connections may say so before the system does.
+    await vi.waitFor(async () => {
+      await expect(startEmbedded(at, port)).rejects.toThrow(gone);
+    }, 20_000);
     await expect(stopEmbedded(port)).rejects.toThrow(gone);
   }, 60_000);
 
