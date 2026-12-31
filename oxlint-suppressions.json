@@ -24244,7 +24244,7 @@
       "count": 5
     },
     "curly": {
-      "count": 147
+      "count": 145
     },
     "import/consistent-type-specifier-style": {
       "count": 15
@@ -24388,7 +24388,7 @@
       "count": 6
     },
     "typescript/strict-boolean-expressions": {
-      "count": 80
+      "count": 79
     },
     "typescript/strict-void-return": {
       "count": 6
