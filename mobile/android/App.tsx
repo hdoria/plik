@@ -12,6 +12,7 @@ import { Servers } from './src/app/Servers'
 import { Home } from './src/screens/Home'
 import { AvatarArtHost } from './src/ui/Avatars'
 import { installCoreTranslation } from './src/ui/L10n'
+import { watchSystemScreens } from './src/ui/Over'
 import { followsFinger } from './src/ui/Standing'
 import { ThemeProvider, useTheme, useTucanoFonts } from './src/ui/Theme'
 
@@ -39,12 +40,14 @@ export default function App() {
     })
     const stopNotifications = Notifications.start()
     const stopCopiedLinks = watchCopiedLinks()
+    const stopSystemScreens = watchSystemScreens()
     void Servers.load().then((s) => alive && setServers(s))
     return () => {
       alive = false
       stopLinks?.()
       stopNotifications()
       stopCopiedLinks()
+      stopSystemScreens()
     }
   }, [])
 

@@ -29,11 +29,22 @@ export class Standing {
 export class Cover {
   private gone = -Infinity
   private bottom = Infinity
+  /** Since when it is over the whole screen; null once it left. */
+  private over: number | null = null
 
   /** `bottom`: how far down the screen it went, when it covered only the top. */
   left(now: number, bottom = Infinity): void {
     this.gone = now
     this.bottom = bottom
+    this.over = null
+  }
+
+  /**
+   * It is over the whole screen from now until it says that it left. The first tap heard before that was not meant for this,
+   * but one from after it came says that nothing is over it any more, whether or not the word that it left ever comes.
+   */
+  came(now: number): void {
+    this.over = now
   }
 
   /**
@@ -41,6 +52,10 @@ export class Cover {
    * null with no finger, as with a screen reader, which says what it is on wherever that is.
    */
   takes(now: number, y: number | null = null): boolean {
+    if (this.over !== null) {
+      if (now > this.over) this.left(now)
+      return false
+    }
     return now - this.gone >= SETTLING || (y ?? Infinity) > this.bottom
   }
 }
