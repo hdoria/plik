@@ -637,10 +637,6 @@ export function GroupStart({ conversationId }: { conversationId: string }): Reac
   )
 }
 
-// A snapshot may hold hundreds of rows. Mount a screenful plus a buffer, then
-// prepend small batches as the reader approaches the top. A thread keeps its lead
-// contiguous with its replies, and a jump must be able to find its row immediately.
-const MESSAGE_BATCH = 16
 // This close to the top, in pixels, the page before is asked for.
 const NEAR_TOP = 800
 const rowKey = (row: Shown): string => (row.kind === 'message' ? row.message.id : row.key)
@@ -872,22 +868,10 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
   // into view by itself (NoNewsLine).
   const holder = focus && !focusGone ? shown.find((x) => idsOf(x).includes(focus)) : undefined
   const focusAt = holder && rowKey(holder)
-  // Anchor by id, not distance from the end: arrivals must never push a row being read off the list.
-  const [anchor, setAnchor] = useState(() => {
-    const row = shown.at(-MESSAGE_BATCH)
-    return row && !lead && !focus && !saved ? rowKey(row) : undefined
-  })
-  // Finishing a reply can reorder it. Never let a moving anchor hide the latest batch.
-  const position = anchor && !focus && !lead ? shown.findIndex((row) => rowKey(row) === anchor) : 0
-  const start = Math.max(0, Math.min(position, shown.length - MESSAGE_BATCH))
   const keys = useMemo(() => shown.map(rowKey), [shown])
   const spot = back === 'end' ? undefined : (back?.id ?? nearest)
-  const windowed = useVirtualRows(ref, keys, start, focusAt, focusKey, spot, stick)
+  const windowed = useVirtualRows(ref, keys, !lead && !focus && !saved, focusAt, focusKey, spot, stick)
   const visible = shown.slice(windowed.from, windowed.to)
-  const first = keys[start]
-  useEffect(() => {
-    if (focus) setAnchor(undefined)
-  }, [focus])
   useLayoutEffect(() => {
     const el = focusAt ? ref.current?.querySelector<HTMLElement>(`:scope > [data-id="${CSS.escape(focusAt)}"]`) : null
     if (!el) return
@@ -992,7 +976,7 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
     }
     const grown = el.scrollHeight - was.height
     if (grown > 0 && Math.abs(el.scrollTop - was.top) < 2) el.scrollTop = was.top + grown
-  }, [first, oldest])
+  }, [oldest])
 
   // At once, before `loading` is drawn: a hand says more than one thing meanwhile, and one answer counts once.
   const asking = useRef(false)
@@ -1006,15 +990,11 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
         was.y = downIn(el, was.row)
       }
     }
-    if (loading || asking.current || windowed.top || el.scrollTop > NEAR_TOP || (!start && !older)) return
+    if (loading || asking.current || windowed.top || el.scrollTop > NEAR_TOP || !older) return
     const top = el.querySelector<HTMLElement>(':scope > [data-id]') ?? undefined
     // An open line grows from inside, above its first run.
     const row = top?.querySelector<HTMLElement>('.no-news__run') ?? top
     before.current = asItIs(el, row)
-    if (start > 0) {
-      setAnchor(rowKey(shown[Math.max(0, start - MESSAGE_BATCH)]!))
-      return
-    }
     setLoading(true)
     asking.current = true
     lostPage.asked()
@@ -1030,6 +1010,8 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
   // it is time to ask again; with enough to scroll, the next scroll asks). Not while it looks for the place to go back
   // to, or for the message someone came for: that asks for its own, and when it is too far back nothing comes of it.
   const searching = (looking && !over) || seeking
+  // A jump across the top spacer can reach the first loaded row without another scroll event.
+  const first = keys[windowed.from]
   const tried = useRef<{ first?: string; oldest?: string; asks: number }>({ asks: 0 })
   useEffect(() => {
     const el = ref.current

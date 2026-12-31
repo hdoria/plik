@@ -749,6 +749,68 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
     await browser?.close();
   });
 
+  it("reaches the preceding page in one jump and keeps the reader through concurrent arrivals", async () => {
+    await visit("web", async (page) => {
+      const rows = page.locator(".messages > [data-id]");
+      await expect(rows.count()).resolves.toBe(16);
+      await page.evaluate(() => {
+        window.talk?.hold();
+      });
+      await expect(asked(page)).resolves.toStrictEqual([]);
+      await scrollTo(page, 0);
+      await expect
+        .poll(async () => await rows.first().getAttribute("data-id"))
+        .toBe("long-160");
+      await olderComing(page);
+      await expect(firstSeen(page)).resolves.toBe(160);
+      await scrollTo(page, 350);
+      await stopped(page);
+      const reading = await where(page);
+      const offset = await exactly(page);
+      await arrive(page, 260);
+      await found(page, "long-260");
+      await answer(page);
+      await found(page, "long-60");
+      await stopped(page);
+      await expect(asked(page)).resolves.toStrictEqual(["page"]);
+      await expect(where(page)).resolves.toMatchObject({ row: reading.row });
+      expect(Math.abs((await exactly(page)) - offset)).toBeLessThan(2);
+      const ids = await rows.evaluateAll((items) =>
+        items.map((item) =>
+          Number(
+            item instanceof HTMLElement ? item.dataset.id?.slice(5) : Number.NaN
+          )
+        )
+      );
+      expect(ids).toHaveLength(48);
+      expect(ids[0]).toBeLessThan(160);
+      expect(ids).toStrictEqual(ids.map((_, i) => (ids[0] ?? 0) + i));
+
+      await page.locator(".messages__jump-btn").click();
+      await expect
+        .poll(async () => await where(page))
+        .toMatchObject({ end: 0 });
+      await inView(page, "long-260");
+    });
+  });
+
+  it("keeps a short folded page anchored when a full page arrives above it", async () => {
+    await visit(`web&quiet=${mostlyRuns(15)}`, async (page) => {
+      await page.evaluate(() => {
+        window.talk?.hold();
+      });
+      await scrollTo(page, 150);
+      await olderComing(page);
+      const reading = await where(page);
+      const offset = await exactly(page);
+      await answer(page);
+      await found(page, "long-60");
+      await stopped(page);
+      await expect(where(page)).resolves.toMatchObject({ row: reading.row });
+      expect(Math.abs((await exactly(page)) - offset)).toBeLessThan(2);
+    });
+  });
+
   it.each(["", "leve"])(
     "opens on the message after the one that was deleted, and stays there (%s)",
     async (mode) => {

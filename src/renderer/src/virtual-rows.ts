@@ -1,7 +1,8 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react'
 
-// Keep the inexpensive progressive opening. Once the user has read several pages, replace
-// distant rows with their measured space. Keys survive prepends and reordering of finished runs.
+// The scrollbar covers all loaded rows, even while only the tail is mounted.
+// A thread, a saved place or a jump needs the regular window immediately.
+const OPENING = 16
 const SIZE = 48
 const BUFFER = 12
 const ESTIMATE = 112
@@ -15,7 +16,7 @@ export function rowRange(count: number, start: number, center: number) {
 export function useVirtualRows(
   ref: RefObject<HTMLDivElement | null>,
   keys: string[],
-  start: number,
+  progressive: boolean,
   focus: string | undefined,
   token: number | undefined,
   saved: string | undefined,
@@ -23,8 +24,14 @@ export function useVirtualRows(
 ) {
   const heights = useRef(new Map<string, number>())
   const pin = useRef<{ id: string; top: number } | null>(null)
-  const [place, move] = useState({ focus, token, saved, id: focus ?? saved })
-  const jump = focus && (focus !== place.focus || token !== place.token)
+  const [place, move] = useState(() => ({
+    focus, token, saved, id: focus ?? saved,
+    ...(progressive && keys.length > OPENING ? { opening: keys.at(-OPENING) } : {}),
+  }))
+  // Keep the opening stable through arrivals, but always include the latest rows after reordering.
+  const position = progressive && place.opening !== undefined ? keys.indexOf(place.opening) : 0
+  const start = Math.max(0, Math.min(position, keys.length - OPENING))
+  const jump = focus !== undefined && (focus !== place.focus || token !== place.token)
   // The place to go back to turned out to be another row (return-place.ts): there, unless a message is being shown.
   const other = saved !== place.saved
   const kept = other && focus === undefined ? saved : place.id
@@ -38,11 +45,16 @@ export function useVirtualRows(
     for (let i = a; i < b; i++) n += heights.current.get(keys[i]!) ?? ESTIMATE
     return n
   }
-  const top = space(start, from)
+  const top = start * ESTIMATE + space(start, from)
   const bottom = space(to, keys.length)
   useLayoutEffect(() => {
-    if (jump || other || focus !== place.focus) move({ focus, token, saved, id })
-  }, [jump, other, id, focus, token, saved, place.focus])
+    const el = ref.current
+    // Short rows can leave part of the initial spacer on screen. Fill it before paint.
+    const short = start > 0 && el !== null && el.scrollHeight - el.clientHeight <= top
+    if (jump || other || focus !== place.focus || short || (!progressive && place.opening !== undefined)) {
+      move({ focus, token, saved, id })
+    }
+  }, [jump, other, id, focus, token, saved, place.focus, place.opening, progressive, ref, start, top])
   useLayoutEffect(() => {
     const el = ref.current
     const was = pin.current
@@ -53,9 +65,14 @@ export function useVirtualRows(
   }, [first, last, ref, follow])
 
   const track = (el: HTMLDivElement): void => {
-    if (keys.length - start < 32) return
+    if (!start && keys.length < 32) return
     if (follow.current) {
       if (place.id) move({ focus, token, saved, id: undefined })
+      return
+    }
+    // A drag to the beginning crosses even rows whose measured heights differ from the estimate.
+    if (el.scrollTop === 0 && top > el.clientHeight) {
+      move({ focus, token, saved, id: keys[0] })
       return
     }
     const remaining = el.scrollHeight - el.scrollTop - el.clientHeight
@@ -69,15 +86,15 @@ export function useVirtualRows(
       const next =
         index < 0
           ? Math.min(keys.length - 1, to + Math.floor((bottom - remaining) / ESTIMATE))
-          : Math.max(start, from - Math.ceil((top - el.scrollTop) / ESTIMATE))
+          : Math.max(0, from - Math.ceil((top - el.scrollTop) / ESTIMATE))
       if (keys[next] !== place.id) move({ focus, token, saved, id: keys[next] })
       return
     }
     const row = rows[index]!
     const key = row.dataset.id!
     const at = keys.indexOf(key)
-    if (at < 0 || (at - from >= BUFFER && to - at >= BUFFER) || (from === start && at - from < BUFFER && place.id && center - start < BUFFER)) return
-    const target = rowRange(keys.length, start, at)
+    if (at < 0 || (at - from >= BUFFER && to - at >= BUFFER) || (from === 0 && at < BUFFER && place.id !== undefined && center < BUFFER)) return
+    const target = rowRange(keys.length, 0, at)
     if (target.from === from && target.to === to && key === place.id) return
     // Include sibling thread previews and margins in the row they belong to.
     rows.forEach((r, i) => {
