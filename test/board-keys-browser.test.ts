@@ -2031,6 +2031,18 @@ describe.skipIf(!browser)("the keys of the board", () => {
     );
 
     describe("asked with the mouse", () => {
+      it("closes when Tab moves from Start to another card", async () => {
+        await visit("pg", async (page) => {
+          await noOneOn(page);
+          await page.locator(`${WATER} .bd-go`).click();
+          await isAsked(page, "yes");
+          await isOnStart(page);
+          await press(page, "Tab");
+          await isAsked(page, "no");
+          await expect(told(page)).resolves.toStrictEqual([]);
+        });
+      });
+
       it("leaves the keyboard on Start, and is gone with Esc", async () => {
         await visit("pg", async (page) => {
           await noOneOn(page);

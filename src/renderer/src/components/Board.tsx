@@ -983,6 +983,16 @@ function Pop({ x, y, asks, onClose, children }: { x: number; y: number; asks: Qu
       removeEventListener('pointerdown', away)
     }
   }, [from, onClose])
+  useEffect(() => {
+    const moved = (event: FocusEvent): void => {
+      const menu = ref.current
+      if (isQuestion && event.target instanceof Node && menu !== null && !menu.contains(event.target)) {
+        onClose()
+      }
+    }
+    document.addEventListener('focusin', moved)
+    return () => { document.removeEventListener('focusin', moved) }
+  }, [isQuestion, onClose])
   return (
     <div className="bd-pop" ref={ref} style={at} {...(asks && {
       'aria-label': asks.label,
