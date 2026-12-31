@@ -58,7 +58,8 @@ extension EnvironmentValues {
 /// question, the photos or the files. None of those tells the screen anything, neither as it comes up nor once it is gone, and
 /// the phone's own ones take no word from the app. So none has to be told of here: this looks at what is up, each time the
 /// app is about to wait for the next thing to happen, which is also right after an animation ends, and at each tap that asks.
-/// A menu and a notice over the screen are not presented, and it does not see them.
+/// The menu of a message is one of them: the phone presents it too. The notice on top is not, and keeps its own place for a
+/// moment (Overlay.swift).
 @MainActor final class InSight {
     static let shared = InSight()
     private var sight = Sight()

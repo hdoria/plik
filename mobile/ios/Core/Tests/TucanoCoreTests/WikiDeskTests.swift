@@ -13,6 +13,7 @@ private final class Wiki: WikiServer {
     enum Next { case lostBefore, lostAfter, refused, failed }
     var page: (body: String, hash: String)? = ("Open at 9", "h1")
     var model: JSON = .string("One thing a page")
+    var historyAnswer: JSON?
     private(set) var calls: [ServerCall] = []
     /// What happens to the next change: its answer is lost before or after it lands, or the server says no.
     var next: Next?
@@ -34,6 +35,7 @@ private final class Wiki: WikiServer {
             return page.map { .object(["title": .string("Hours"), "kind": .string("fact"), "body": .string($0.body), "hash": .string($0.hash)]) } ?? .null
         }
         if call.method == "wikiHistory" {
+            if let historyAnswer { return historyAnswer }
             return try JSONDecoder().decode(JSON.self, from: Data(#"[{"id":1,"at":1,"action":"create","after":"Open at 8"},{"id":2,"at":2,"action":"edit","after":"Open at 9"}]"#.utf8))
         }
         if call.method == "wikiSchema" { return model }
@@ -248,5 +250,12 @@ struct WikiDeskTests {
         #expect(try await desk.history("Hours").page == nil)
         wiki.down = true
         await #expect(throws: Wiki.Failure(why: "offline")) { try await desk.history("Hours") }
+    }
+
+    @Test func anAbsentAnswerIsDifferentFromAnEmptyHistory() async throws {
+        wiki.historyAnswer = .null
+        await #expect(throws: DecodingError.self) { try await desk.history("Hours") }
+        wiki.historyAnswer = .array([])
+        #expect(try await desk.history("Hours").versions.isEmpty)
     }
 }

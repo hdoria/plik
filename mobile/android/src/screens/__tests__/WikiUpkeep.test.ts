@@ -17,7 +17,7 @@ vi.mock('react-native', () => names('ActivityIndicator', 'Pressable', 'RefreshCo
 vi.mock('expo-document-picker', () => ({}))
 vi.mock('expo-file-system', () => ({}))
 vi.mock('../../app/LineNotice', () => names('LineNotice'))
-vi.mock('../../app/Nav', async (original) => ({ ...(await original<object>()), useNav: () => phone.nav, useTabShown: () => true }))
+vi.mock('../../app/Nav', async (original) => ({ ...(await original<object>()), useNav: () => phone.nav, useTabShown: () => phone.store.tabShown }))
 vi.mock('../../app/Store', () => ({
   Refusal: class extends Error {
     constructor(readonly why: string, readonly offline = false, readonly code: string | null = null) { super(why) }
@@ -98,7 +98,7 @@ beforeEach(() => {
     wikiSchema: () => model,
   }
   phone.store = {
-    phase: 'live', isAdmin: true, wikiRevision: 0, sessionVisit: 0,
+    phase: 'live', isAdmin: true, wikiRevision: 0, sessionVisit: 0, problem: null, tabShown: true,
     launch: (work: () => Promise<unknown>) => void work(),
     request: async (method: string) => answers[method]!(),
     ingestAgain: (id: string) => ask(`read ${id}`),
@@ -360,6 +360,66 @@ describe('a source', () => {
     expect(all(gone, 'YouUnavailable')).toMatchObject([{ title: GONE }])
   })
 
+  const open = (pieces: Piece[], i = 0): void => all(pieces, 'YouRow')[i]!.onClick!()
+  const sheets = (pieces: Piece[]): unknown[] => all(pieces, 'Sheet').map((p) => p.title)
+  /** What the server answers for a source, in turn. The rest is as before. */
+  const answering = (...answers: (() => unknown)[]): void => {
+    const read = phone.store.request as (method: string) => Promise<unknown>
+    phone.store.request = async (method: string) => method === 'wikiSource' ? answers.shift()!() : read(method)
+  }
+
+  test.each<[string, () => unknown, string]>([
+    ['without an answer', () => { throw new Refusal('No connection', true) }, 'Não consegui abrir. No connection'],
+    ['refused by the server', () => { throw new Refusal('Not yours') }, 'Não consegui abrir. Not yours'],
+    ['that is not there any more', () => null, 'Não consegui abrir. Resposta vazia do servidor.'],
+  ])('%s says why over the list, and opens when it is tapped again', async (_, fails, why) => {
+    const second = Promise.withResolvers<unknown>()
+    answering(fails, () => second.promise)
+    open(await shown(place))
+    const still = await shown(place)
+    expect([phone.store.problem, all(still, 'YouRow').length, sheets(still)]).toEqual([why, 1, []])
+    open(still)
+    // What came of the first tap isn't taken for the answer to the second.
+    expect(phone.store.problem).toBeNull()
+    second.resolve({ text: 'What was said' })
+    expect([sheets(await shown(place)), phone.store.problem]).toEqual([['Minutes'], null])
+  })
+
+  test('that opens leaves what something else said', async () => {
+    phone.store.problem = 'Something else'
+    open(await shown(place))
+    expect([sheets(await shown(place)), phone.store.problem]).toEqual([['Minutes'], 'Something else'])
+  })
+
+  test.each(['opens', 'fails'])('tapped after another is the one that counts when the first %s later', async (how) => {
+    const read = phone.store.request as (method: string) => Promise<unknown>
+    phone.store.request = async (method: string) => method === 'wikiSources' ? WikiSource.list([{ id: 's1', title: 'Minutes', addedAt: 5 }, { id: 's2', title: 'Prices', addedAt: 4 }]) : read(method)
+    const first = Promise.withResolvers<unknown>()
+    answering(() => first.promise, () => ({ text: 'What it costs' }))
+    const list = await shown(place)
+    open(list, 0)
+    open(list, 1)
+    expect(sheets(await shown(place))).toEqual(['Prices'])
+    if (how === 'opens') first.resolve({ text: 'What was said' })
+    else first.reject(new Refusal('No connection', true))
+    expect([sheets(await shown(place)), phone.store.problem]).toEqual([['Prices'], null])
+  })
+
+  test.each<[string, () => void]>([
+    ['left the screen', () => { onScreen(null) }],
+    ['went to another tab', () => { phone.store.tabShown = false; onScreen(place) }],
+    ['lost the access', () => { signOut(); onScreen(place) }],
+    ['is in another session', () => { phone.store.sessionVisit = 1; onScreen(place) }],
+  ])('that fails after this person %s says nothing', async (_, leaves) => {
+    const late = Promise.withResolvers<unknown>()
+    answering(() => late.promise)
+    open(await shown(place))
+    leaves()
+    late.reject(new Refusal('No connection', true))
+    await settled()
+    expect(phone.store.problem).toBeNull()
+  })
+
   test('takes no swipe that was on its way when this person stopped being an administrator', async () => {
     const before = await shown(place)
     phone.store.isAdmin = false
@@ -598,6 +658,10 @@ test('the iPhone asks the same of its core', () => {
   expect(sources).toMatch(/if let failed \{\n +ContentUnavailableView \{\n +Label\("Não consegui abrir".+\n +\} description: \{ Text\(failed\) \} actions: \{\n +Button\("Tentar de novo"\) \{ attempt \+= 1 \}/u)
   expect(sources).toMatch(/\.task\(id: ".+\\\(store\.phase == \.live\)\\\(store\.phase == \.signedOut\)\\\(attempt\)"\) \{ await load\(\) \}/u)
   expect(sources).toContain('.announces(sources == nil ? failed.map { String(localized: "Não consegui abrir") + ". " + $0 } : nil)')
+  // A source that doesn't open says why. The last tap is the one that counts, and only who is still there hears of it.
+  expect(sources).toMatch(/func open\(_ s: WikiSource\) async \{\n +let visit = store\.sessionVisit\n +guard store\.keepsWikiVisit\(visit\) else \{ return \}\n +taps \+= 1\n +let mine = taps\n +if store\.problem == unopened \{ store\.problem = nil \}.*\n +do \{\n +let read = try await store\.request\(\.wikiSource\(s\.id\), as: \[String: JSON\]\.self\)\n +guard store\.keepsWikiVisit\(visit\), mine == taps else \{ return \}\n +reading = .+\n +\} catch \{\n +guard store\.keepsWikiVisit\(visit\), mine == taps, here else \{ return \}\n +unopened = String\(localized: "Não consegui abrir"\) \+ "\. " \+ error\.localizedDescription\n +store\.problem = unopened\n/u)
+  expect(sources).toContain('.modifier(InView(here: $here))')
+  expect(swift).toMatch(/struct InView: ViewModifier \{[^}]+\{\n +content\n +\.onAppear \{ shown = true \}\n +\.onDisappear \{ shown = false; here = false \}.*\n +\.onChange\(of: shown && tabShown, initial: true\) \{ here = shown && tabShown \}/u)
   const found = within('struct WikiReviewScreen', 'struct WikiSchemaScreen')
   expect(found).toMatch(/if store\.noWikiUpkeep == nil \{\n +Button\(review\?\.running == true/u)
   expect(found).toMatch(/if store\.noWikiUpkeep == nil \{\n +Button\("Ignorar"\)/u)
