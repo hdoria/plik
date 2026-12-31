@@ -44869,12 +44869,6 @@
     "typescript/no-confusing-void-expression": {
       "count": 3
     },
-    "typescript/no-unsafe-call": {
-      "count": 1
-    },
-    "typescript/no-unsafe-member-access": {
-      "count": 2
-    },
     "unicorn/prefer-dom-node-dataset": {
       "count": 2
     },

@@ -49,14 +49,17 @@ export function useVirtualRows(
   }
   const top = start * ESTIMATE + space(start, from)
   const bottom = space(to, keys.length)
+  const tailCenter = start === 0 && from > 0 && bottom === 0 ? keys[from + SIZE / 2] : undefined
   useLayoutEffect(() => {
     const el = ref.current
     // Short rows can leave part of the initial spacer on screen. Fill it before paint.
     const short = start > 0 && el !== null && el.scrollHeight - el.clientHeight <= top
-    if (jump || other || focus !== place.focus || short || (!progressive && place.opening !== undefined)) {
-      move({ focus, token, saved, id })
+    // After a prepend, an arrival can precede the scroll event for the restored position.
+    const hold = !follow.current && id === undefined && tailCenter !== undefined
+    if (jump || other || focus !== place.focus || short || hold || (!progressive && place.opening !== undefined)) {
+      move({ focus, token, saved, id: hold ? tailCenter : id })
     }
-  }, [jump, other, id, focus, token, saved, place.focus, place.opening, progressive, ref, start, top])
+  }, [jump, other, id, focus, token, saved, place.focus, place.opening, progressive, ref, start, top, follow, tailCenter])
   useLayoutEffect(() => {
     const el = ref.current
     const was = pin.current
@@ -87,9 +90,8 @@ export function useVirtualRows(
     if (!extended && el.scrollTop > top + 1100 && (remaining > bottom + 1100 || !bottom)) {
       // Reading near the tail, including just after a short page grew: keep the
       // window on these rows. A new arrival must not evict the first measured row.
-      const middle = from + SIZE / 2
-      if (start === 0 && bottom === 0 && from > 0 && center !== middle) {
-        move({ focus, token, saved, id: keys[middle] })
+      if (tailCenter !== undefined && id !== tailCenter) {
+        move({ focus, token, saved, id: tailCenter })
       }
       return
     }
