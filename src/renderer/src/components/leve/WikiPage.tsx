@@ -1,32 +1,42 @@
 // One page of what the team knows, as Leve reads it (prototype "O que o time sabe · Uma página"):
 // a tile and the title, who changed it last, and the page in sections whose "Label: value" lines
 // read as rows. "Editar" opens the wiki's own editor, where everything can be changed.
-import { useEffect, useState, type ReactNode } from 'react'
+import { useCallback, useState, type ReactNode } from 'react'
 import { L } from '../../../../shared/lang'
-import type { WikiPage as Page } from '../../../../shared/types'
 import { call } from '../../rpc'
 import { navigate, useStore } from '../../store'
+import { NoAnswerCame, useAnswer, WhatCame } from '../agent-answer'
 import { ReplyText } from '../Conversation'
-import { WikiView } from '../Wiki'
+import { isRefusal, WikiView } from '../Wiki'
 import { Icon } from '../ui'
 import { useNow } from './hooks'
 import { ago, sectionsOf } from './leve-data'
+
+interface NotRead {
+  couldnt: string
+  // The server answered, and there is nothing.
+  gone: boolean
+  name: string
+  reading: Omit<ReturnType<typeof useAnswer>, 'value'>
+}
+// A page or the list that didn't come: said where it would be, as in the folders, and over what is still there. That no answer
+// came is what the button is for.
+export function WikiNotRead({ couldnt, gone, name, reading: { lost, onRetry, why } }: NotRead): ReactNode {
+  const text = why === L('ui.rpc.notAnswered') ? couldnt : `${couldnt} ${why}`
+  return (
+    <WhatCame gone={gone} lost={lost} name={name}>
+      {lost > 0 && <NoAnswerCame buttonClassName="lv-link" className="lv-calm" lost={lost} onRetry={onRetry} text={text} tryAgain={L('ui.leve.folder.tryAgain')} />}
+    </WhatCame>
+  )
+}
 
 export function LeveWikiPage({ title }: { title: string }): ReactNode {
   const rev = useStore((s) => s.wikiRev)
   const agents = useStore((s) => s.agents)
   const now = useNow()
-  const [page, setPage] = useState<Page | null | undefined>(undefined)
+  const read = useCallback(async () => await call('wikiPage', { title }), [title])
+  const { value: page, ...reading } = useAnswer(read, rev, isRefusal)
   const [editing, setEditing] = useState(false)
-  useEffect(() => {
-    let on = true
-    void call('wikiPage', { title })
-      .then((p: unknown) => on && setPage(p as Page))
-      .catch(() => on && setPage(null))
-    return () => {
-      on = false
-    }
-  }, [title, rev])
   const back = (
     <button className="lv-back" onClick={() => (editing ? setEditing(false) : navigate({ kind: 'arquivos', tab: 'sabe' }))}>
       <Icon name="chevronBack" size={15} /> {editing ? title : L('ui.leve.wikiPage.whatTheTeamKnows')}
@@ -41,12 +51,14 @@ export function LeveWikiPage({ title }: { title: string }): ReactNode {
         </div>
       </div>
     )
-  if (page === undefined) return <div className="lv-page lv-wiki" />
+  if (page === undefined && reading.lost === 0) return <div className="lv-page lv-wiki" />
+  const notRead = <WikiNotRead couldnt={L('ui.leve.wikiPage.iCouldntOpenThisPage')} gone={page === null} name={title} reading={reading} />
   if (!page)
     return (
       <div className="lv-page lv-wiki">
         {back}
-        <p className="lv-calm">{L('ui.leve.wikiPage.thisPageNoLongerExists')}</p>
+        {notRead}
+        {reading.lost === 0 && <p className="lv-calm">{L('ui.leve.wikiPage.thisPageNoLongerExists')}</p>}
       </div>
     )
   const who = page.updatedBy === 'me' ? L('ui.leve.wikiPage.you') : page.updatedBy === 'outside' ? L('ui.leve.wikiPage.anotherApp') : (agents.find((a) => a.id === page.updatedBy)?.name ?? L('ui.leve.wikiPage.team'))
@@ -58,6 +70,7 @@ export function LeveWikiPage({ title }: { title: string }): ReactNode {
           {L('ui.leve.wikiPage.edit')}
         </button>
       </div>
+      {notRead}
       <header className="lv-wiki__head">
         <span className="lv-wiki__tile" aria-hidden>
           <Icon name="book" size={24} />
