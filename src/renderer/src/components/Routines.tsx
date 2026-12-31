@@ -243,6 +243,7 @@ export function RoutinesPage({ agent }: { agent?: string }): ReactNode {
   const access = useRoutineAccess()
   const { pg, agents, agentsOff, canCreate } = access
   const saved = useStore((s) => s.routines)
+  const unsure = useStore((s) => s.routinesUnsure === true)
   const routines = useMemo(() => {
     if (!pg) return saved
     return saved.filter((r) => !r.trigger).map((r) => r.nextAt == null ? r : { ...r, nextAt: calendarAt(r.nextAt) })
@@ -262,14 +263,15 @@ export function RoutinesPage({ agent }: { agent?: string }): ReactNode {
   const [showOff, setShowOff] = useState(false)
   const now = useNow()
 
-  // A refresh after access changes can withdraw a previously visible prompt, including a copy being edited.
+  // A refresh after access changes can withdraw a previously visible prompt, including a copy being edited. What someone
+  // writes over one waits for the server to say so: the page takes away first those that they still see.
   const source = draft?.input.id ?? draft?.input.copiedFrom
   const picked = open?.occ.routine?.id
   useLayoutEffect(() => {
     if (!pg) return
-    if (source && !routines.some((r) => r.id === source)) setDraft(null)
+    if (source && !unsure && !routines.some((r) => r.id === source)) setDraft(null)
     if (picked && !routines.some((r) => r.id === picked)) setOpen(null)
-  }, [pg, routines, source, picked, setDraft])
+  }, [pg, routines, unsure, source, picked, setDraft])
 
   const show = (v: View): void => {
     lastView = v

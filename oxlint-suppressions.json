@@ -29215,7 +29215,7 @@
       "count": 7
     },
     "curly": {
-      "count": 217
+      "count": 216
     },
     "default-case": {
       "count": 1
@@ -29275,7 +29275,7 @@
       "count": 3
     },
     "promise/prefer-catch": {
-      "count": 7
+      "count": 6
     },
     "react/exhaustive-effect-dependencies": {
       "count": 2
@@ -29293,7 +29293,7 @@
       "count": 3
     },
     "typescript/no-confusing-void-expression": {
-      "count": 43
+      "count": 42
     },
     "typescript/no-meaningless-void-operator": {
       "count": 4

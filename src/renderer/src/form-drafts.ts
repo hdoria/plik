@@ -31,6 +31,7 @@ import {
   useStore,
   watchRoutine,
 } from "./store";
+import type { State } from "./store";
 
 // The words of each save asked from the window, with the id that a new one went
 // with. The same one sent again, after an answer that got lost, has the same id,
@@ -484,6 +485,11 @@ const untilListed = async (
   });
 };
 
+// The routines on the page may miss some that are theirs (`routinesUnsure`): not
+// the time to compare one with what the server has.
+const isUnsureOf = (form: keyof FormDrafts, state: State): boolean =>
+  form === "routine" && state.routinesUnsure === true;
+
 // Opens what came back, unless another window is open: then, once it closes.
 // Not while another account has the page.
 function openLate(form: keyof FormDrafts, you: string): void {
@@ -492,6 +498,7 @@ function openLate(form: keyof FormDrafts, you: string): void {
   if (
     getState().you !== you ||
     held[form] !== null ||
+    isUnsureOf(form, getState()) ||
     next?.open === undefined
   ) {
     return;
@@ -567,12 +574,21 @@ function mine(): Held {
   return heldBy(getState().you);
 }
 
+// Whether both are of the same opening of a window. What is typed makes another
+// draft, and `sent` goes from each to the next.
+const isSameWindow = (
+  one: Draft<unknown> | null,
+  other: Draft<unknown> | null
+): boolean => one?.sent === other?.sent;
+
 // The draft of a page's window, kept while that window is open, and how to
-// change it: null closes it.
+// change it: null closes it, and never another one, as the answer to a save may
+// come once its window is closed and the next one open.
 export function useFormDraft<Form extends keyof FormDrafts>(
   form: Form
 ): [FormDrafts[Form], (draft: FormDrafts[Form]) => void] {
   const you = useStore((s) => s.you);
+  const isUnsure = useStore((s) => isUnsureOf(form, s));
   const [whose, setWhose] = useState(you);
   const kept = (): FormDrafts[Form] => mine()[form];
   const [draft, setDraft] = useState(kept);
@@ -598,17 +614,17 @@ export function useFormDraft<Form extends keyof FormDrafts>(
   }, [form]);
   useLayoutEffect(() => {
     const held: FormDrafts = mine();
-    if (draft === null) {
-      openLate(form, you);
-    } else {
+    if (draft !== null) {
       held[form] = draft;
+    } else if (!isUnsure) {
+      openLate(form, you);
     }
     return () => {
       if (held[form] === draft) {
         held[form] = null;
       }
     };
-  }, [draft, form, you]);
+  }, [draft, form, isUnsure, you]);
   return [
     draft,
     (next) => {
@@ -616,7 +632,9 @@ export function useFormDraft<Form extends keyof FormDrafts>(
       if (next === null && held[form] === draft) {
         held[form] = null;
       }
-      setDraft(next);
+      setDraft((now) =>
+        next === null && !isSameWindow(now, draft) ? now : next
+      );
     },
   ];
 }
