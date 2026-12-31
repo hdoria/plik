@@ -326,22 +326,26 @@ describe.skipIf(!browser)("a file of agents, from the keyboard", () => {
     const names = Array.from({ length: 11 }, (_, of) => `${of + 1} lines`);
     await visit(async (page) => {
       await comes(page, {
-        ...file({}),
+        ...file({ desk: LONG }),
         routines: names.map((name, of) => ({
           ...daily!,
           name,
           prompt: lines(of + 1),
         })),
       });
-      const boxes = await page.locator("pre").evaluateAll((all) =>
-        all.map((el) => ({
-          past: el.getBoundingClientRect().height > 239.5,
-          tab: el.getAttribute("tabindex"),
-        }))
-      );
-      expect(boxes).toHaveLength(names.length + 3);
+      // The page has said which ones scroll.
+      await expect.poll(async () => await asked(page, DESK)).toBeTruthy();
+      const boxes = await page
+        .locator(`pre[aria-label^="${ASKS}"]`)
+        .evaluateAll((all) =>
+          all.map((el) => ({
+            // As tall as it gets, 240 px, but for its border.
+            full: el.clientHeight >= 238,
+            tab: el.getAttribute("tabindex"),
+          }))
+        );
       expect(boxes).toStrictEqual(
-        boxes.map(() => ({ past: false, tab: null }))
+        names.map(() => ({ full: false, tab: null }))
       );
     });
   });
@@ -454,7 +458,7 @@ describe.skipIf(!browser)("a file of agents, from the keyboard", () => {
           };
         });
         expect(ring.line).toBe("2px solid");
-        // Less than a pixel is only the window still settling as it opens.
+        // Less than half a pixel is only the window still settling as it opens.
         expect(ring.cut).toBeLessThan(0.5);
         expect(contrast(ring.color, ring.behind)).toBeGreaterThanOrEqual(3);
       }, side);
