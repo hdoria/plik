@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Agent, Conversation, Message, Person } from '../src/shared/types'
 import type { State } from '../src/renderer/src/store'
 import { setServed } from '../src/renderer/src/served'
+import { splitMentions } from '../src/shared/mention-text'
 
 let fake: Partial<State> = {}
 vi.mock('../src/renderer/src/store', async (original) => {
@@ -14,15 +15,16 @@ vi.mock('../src/renderer/src/store', async (original) => {
   return { ...real, useStore: <T,>(select: (s: State) => T): T => select({ ...real.getState(), ...fake } as State) }
 })
 const { window, document } = parseHTML('<html><body><div id="root"></div></body></html>')
+Object.assign(document, { oninput: null })
 Object.assign(globalThis, {
   window, document, HTMLElement: window.HTMLElement, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true,
   matchMedia: () => ({ matches: false }),
   ResizeObserver: class { observe(): void {} disconnect(): void {} },
   CSS: { supports: () => false, escape: (value: string) => value }
 })
-Object.assign(window.HTMLElement.prototype, { scrollIntoView: vi.fn() })
+Object.assign(window.HTMLElement.prototype, { scrollIntoView: vi.fn(), setSelectionRange: vi.fn<() => void>() })
 const { createRoot } = await import('react-dom/client')
-const { Composer, MessageList, ReplyText } = await import('../src/renderer/src/components/Conversation')
+const { Composer, MessageList, ReplyText, peopleHandles } = await import('../src/renderer/src/components/Conversation')
 const { setComposerDraft } = await import('../src/renderer/src/composer-drafts')
 
 const lia = { id: 'a1', name: 'Lia', handle: 'lia', role: '', color: 'sky', instructions: '', modelId: '', effort: 'low', limit: 1, used: 0, grants: {}, memory: 'auto', computer: false, archived: false } as Agent
@@ -30,6 +32,54 @@ const ana: Person = { id: 'ana', name: 'Ana', role: 'owner', about: '' }
 const bruno: Person = { id: 'bruno', name: 'Bruno', role: 'member', about: '' }
 const geral: Conversation = { id: 'ch', kind: 'channel', name: 'geral', members: [] } as Conversation
 const pair: Conversation = { id: 'pair', kind: 'channel', name: 'Bruno', members: [], pair: true, people: [{ id: 'ana', since: 0 }, { id: 'bruno', since: 0 }] } as Conversation
+
+describe('mentioning everyone in the composer', () => {
+  afterEach(() => {
+    setServed({})
+    vi.unstubAllGlobals()
+  })
+
+  it('recognizes the entire handle the menu offers for a long name starting with Everyone', () => {
+    const last = 'a'.repeat(51)
+    const handle = peopleHandles([{ ...bruno, name: `Everyone ${last}` }])[0]?.handle
+    expect(handle).toBe(`everyone${last}`)
+    expect(splitMentions(`@${handle}`)).toStrictEqual([{ handle, text: `@${handle}` }])
+  })
+
+  it.each([
+    [geral, '@', '@everyone', '@bruno'],
+    [geral, 'Hi @Ev', '@everyone', '@everyone'],
+    [geral, '@al', '@all', '@alllima'],
+    [geral, '@ALL', '@all', '@all'],
+    [geral, '@alex', '', undefined],
+    [pair, '@', '', '@bruno'],
+    [{ ...geral, id: 'dm', kind: 'dm' as const }, '@', '', undefined]
+  ] as const)('suggests a single channel mention for %o and %s', async (conversation, typed, expected, active) => {
+    setServed({ postgres: { methods: ['snapshot', 'sendMessage'] } })
+    vi.stubGlobal('requestAnimationFrame', (paint: FrameRequestCallback) => { paint(0) })
+    const other = { ...bruno, id: 'other', name: 'All Lima' }
+    fake = { ready: true, agents: [], people: [ana, bruno, other], you: 'ana', conversations: [conversation] }
+    const root = createRoot(document.querySelector('#root')!)
+    try {
+      await act(async () => { root.render(<Composer conversationId={conversation.id} members={[]} placeholder="" />) })
+      const field = document.querySelector('textarea')!
+      await act(async () => {
+        const value = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')
+        value?.set?.call(field, typed)
+        Object.assign(field, { selectionStart: typed.length })
+        field.dispatchEvent(new window.Event('input', { bubbles: true }))
+      })
+      const rows = [...document.querySelectorAll('.mention-menu__item')].filter((row) => /@(?:everyone|all)\b/u.test(row.textContent))
+      expect(document.querySelector('.mention-menu__item.is-active .muted')?.textContent).toBe(active)
+      expect(rows.map((row) => row.querySelector('.muted')?.textContent)).toStrictEqual(expected ? [expected] : [])
+      await act(async () => { rows[0]?.dispatchEvent(new window.Event('mousedown', { bubbles: true })) })
+      expect(field.value).toBe(expected ? `${typed.slice(0, typed.indexOf('@'))}${expected} ` : typed)
+    } finally {
+      act(() => { root.unmount() })
+      setComposerDraft(conversation.id, '')
+    }
+  })
+})
 
 const shown = async (conversationId: string): Promise<string> => {
   fake = { ready: true, agents: [lia], people: [ana, bruno], you: 'ana', conversations: [geral, pair] }

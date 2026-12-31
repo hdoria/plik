@@ -44,6 +44,16 @@ describe('who may call an agent', () => {
     expect(mentionedHandles('no one here')).toEqual([])
   })
 
+  it('keeps channel mentions addressed to people even with old agents named after them', () => {
+    const agents = [{ handle: 'all' }, { handle: 'everyone' }, { handle: 'lia' }]
+    for (const text of ['@ALL', '@everyone']) {
+      const handles = mentionedHandles(text)
+      expect(handles).toHaveLength(1)
+      expect(agentsMentioned(handles, agents)).toStrictEqual([])
+      expect(agentsMentioned(mentionedHandles(`${text} @lia @lia`), agents)).toStrictEqual([{ handle: 'lia' }])
+    }
+  })
+
   it('makes a handle from a name', () => {
     expect(handleFrom('Ana Lúcia (Vendas)')).toBe('ana-lucia-vendas')
     expect(handleFrom('  --Bot__ ')).toBe('bot')
