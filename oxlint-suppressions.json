@@ -24244,7 +24244,7 @@
       "count": 5
     },
     "curly": {
-      "count": 138
+      "count": 137
     },
     "import/consistent-type-specifier-style": {
       "count": 15
@@ -24277,7 +24277,7 @@
       "count": 9
     },
     "no-sequences": {
-      "count": 24
+      "count": 23
     },
     "no-shadow": {
       "count": 3
@@ -24316,7 +24316,7 @@
       "count": 2
     },
     "promise/prefer-catch": {
-      "count": 22
+      "count": 21
     },
     "react-hooks/exhaustive-deps": {
       "count": 3
@@ -24343,7 +24343,7 @@
       "count": 13
     },
     "react/set-state-in-effect": {
-      "count": 3
+      "count": 2
     },
     "react/todo": {
       "count": 1
@@ -24355,7 +24355,7 @@
       "count": 1
     },
     "require-unicode-regexp": {
-      "count": 18
+      "count": 17
     },
     "typescript/consistent-return": {
       "count": 4
@@ -24367,7 +24367,7 @@
       "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 150
+      "count": 145
     },
     "typescript/no-meaningless-void-operator": {
       "count": 2
@@ -24394,10 +24394,10 @@
       "count": 6
     },
     "typescript/use-unknown-in-catch-callback-variable": {
-      "count": 17
+      "count": 15
     },
     "unicorn/catch-error-name": {
-      "count": 20
+      "count": 18
     },
     "unicorn/consistent-function-scoping": {
       "count": 6
