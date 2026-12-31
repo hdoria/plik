@@ -13,7 +13,7 @@ import * as DocumentPicker from 'expo-document-picker';
 import { File } from 'expo-file-system';
 import { LineNotice } from '../app/LineNotice';
 import { useNav, Route, useTabShown } from '../app/Nav';
-import { Refusal, useStore } from '../app/Store';
+import { Refusal, useStore, type Store } from '../app/Store';
 import { refused } from '../core/InviteDesk';
 import {
   obj,
@@ -691,6 +691,21 @@ export function WikiAddSheet({ kind, onDismiss }: { kind: string; onDismiss: () 
 /** Why the wiki's upkeep isn't this person's now. null: it is. */
 const keptFromUpkeep = (store: { phase: string; isAdmin: boolean }) => noWikiUpkeep(store.phase === 'signedOut', store.isAdmin);
 
+/** Whether an answer still belongs to this screen and server session. */
+function useWikiVisit(store: Store): () => boolean {
+  const visit = store.sessionVisit;
+  const open = useRef(true);
+  useEffect(() => {
+    open.current = true;
+    return () => { open.current = false; };
+  }, []);
+  return () => open.current && visit === store.sessionVisit && store.phase !== 'signedOut';
+}
+
+function WikiAccessGone() {
+  return <YouUnavailable title={t('O acesso a este servidor não vale mais')} icon={Icons.WifiOff} />;
+}
+
 /** What the curator read: conversations, notes, links, files, and how many changes each became. */
 export function WikiSourcesScreen() {
   const store = useStore();
@@ -699,19 +714,30 @@ export function WikiSourcesScreen() {
   const [sources, setSources] = useState<WikiSource[] | null>(null);
   const [reading, setReading] = useState<[string, string] | null>(null);
   const live = store.phase === 'live';
+  const current = useWikiVisit(store);
   /** A swipe that was on its way when the upkeep stopped being this person's asks nothing of the server. */
-  const readAgain = (s: WikiSource) => { if (keptFromUpkeep(store) === null) store.launch(() => store.ingestAgain(s.id)); };
+  const readAgain = (s: WikiSource) => {
+    store.launch(async () => { if (current() && keptFromUpkeep(store) === null) await store.ingestAgain(s.id); });
+  };
 
+  useEffect(() => { setSources(null); setReading(null); }, [store, store.sessionVisit]);
   useEffect(() => {
     if (!live) return;
     let alive = true;
     void (async () => {
-      let list: WikiSource[] = [];
-      try { list = await store.request('wikiSources', {}, WikiSource.list); } catch { list = []; }
-      if (alive) setSources([...list].sort((a, b) => (b.addedAt ?? 0) - (a.addedAt ?? 0)));
+      try {
+        const list = await store.request('wikiSources', {}, WikiSource.list);
+        if (alive && current()) setSources([...list].sort((a, b) => (b.addedAt ?? 0) - (a.addedAt ?? 0)));
+      } catch {
+        if (alive && current()) setSources((shown) => shown ?? []);
+      }
     })();
     return () => { alive = false; };
-  }, [store.wikiRevision, live]);
+  }, [store, store.sessionVisit, store.wikiRevision, live]);
+
+  if (store.phase === 'signedOut') {
+    return <Screen title={t('Fontes')} onBack={() => nav.back()}><WikiAccessGone /></Screen>;
+  }
 
   const status = (s: WikiSource): string => {
     switch (s.status) {
@@ -742,9 +768,10 @@ export function WikiSourcesScreen() {
                       <YouRow
                         onClick={() => {
                           store.launch(async () => {
+                            if (!current()) return;
                             let o: Record<string, JSON> | undefined;
                             try { o = obj(await store.request('wikiSource', { id: s.id })); } catch { o = undefined; }
-                            if (o == null) return;
+                            if (o == null || !current()) return;
                             setReading([s.title ?? '', plain(o['text']) ?? '']);
                           });
                         }}
@@ -802,15 +829,28 @@ export function WikiReviewScreen() {
   const T = useTheme();
   const [review, setReview] = useState<WikiReview | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
+  const current = useWikiVisit(store);
+  const loads = useRef(0);
   const load = async () => {
+    if (!current()) return;
+    const mine = ++loads.current;
+    const latest = () => mine === loads.current && current();
     setFailed(null);
-    try { setReview(await store.request('wikiReview', {}, WikiReview)); } catch (e) {
-      // What was read stays.
-      if (e instanceof Refusal) setFailed(e.why);
+    try {
+      const read = await store.request('wikiReview', {}, WikiReview);
+      if (latest()) setReview(read);
+    } catch (e) {
+      // What was read stays when a newer request fails.
+      if (latest() && e instanceof Refusal) setFailed(e.why);
     }
   };
-  // Without the server too, to say so, and again when it is back.
-  useEffect(() => { void load(); }, [store.wikiRevision, store.phase === 'live']);
+  useEffect(() => { setReview(null); setFailed(null); }, [store, store.sessionVisit]);
+  // Try when offline too, and read again when the connection returns.
+  useEffect(() => { void load(); }, [store, store.sessionVisit, store.wikiRevision, store.phase === 'live']);
+
+  if (store.phase === 'signedOut') {
+    return <Screen title={t('Revisão da wiki')} onBack={() => nav.back()}><WikiAccessGone /></Screen>;
+  }
 
   const word = (k: string | null): string => {
     switch (k) {
@@ -831,8 +871,8 @@ export function WikiReviewScreen() {
   const mine = keptFromUpkeep(store) === null;
   /** A tap that was on its way when the upkeep stopped being this person's asks nothing of the server. */
   const tend = (work: () => Promise<void>) => {
-    if (keptFromUpkeep(store) !== null) return;
     store.launch(async () => {
+      if (!current() || keptFromUpkeep(store) !== null) return;
       await work();
       await load();
     });
@@ -902,29 +942,40 @@ export function WikiSchemaScreen() {
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [copied, setCopied] = useState<string | null>(null);
+  const current = useWikiVisit(store);
 
   useEffect(() => {
+    setText('');
+    setOriginal(null);
+    setFailed(null);
+    setBusy(false);
+    setError(null);
+    setCopied(null);
+  }, [store, store.sessionVisit]);
+  useEffect(() => {
+    if (!current()) return;
     let alive = true;
     setFailed(null);
     void (async () => {
       try {
         const v = plain(await store.request('wikiSchema')) ?? '';
-        if (!alive) return;
+        if (!alive || !current()) return;
         setOriginal(v);
         setText(v);
       } catch (e) {
-        if (alive && e instanceof Refusal) setFailed(e.why);
+        if (alive && current() && e instanceof Refusal) setFailed(e.why);
       }
     })();
     return () => { alive = false; };
-  }, [attempt]);
+  }, [store, store.sessionVisit, store.phase === 'signedOut', attempt]);
 
   const o = original;
-  const no = keptFromUpkeep(store);
-  const how = wikiModelShown(no, text !== o);
+  const how = wikiModelShown(keptFromUpkeep(store), text !== o);
   let shown: ReactNode;
-  if (original != null && how !== 'write') {
-    shown = <WikiModelToRead text={text} error={error} why={no === 'signedOut' ? t('O acesso a este servidor não vale mais') : t('Só quem administra muda o modelo da wiki.')} unsaved={how === 'unsaved'} />;
+  if (how === 'unavailable') {
+    shown = <WikiAccessGone />;
+  } else if (original != null && how !== 'write') {
+    shown = <WikiModelToRead text={text} error={error} why={t('Só quem administra muda o modelo da wiki.')} unsaved={how === 'unsaved'} />;
   } else if (original != null) {
     shown = (
       <View style={{ flex: 1 }}>
@@ -963,8 +1014,8 @@ export function WikiSchemaScreen() {
       title={t('Modelo da wiki')}
       onBack={() => nav.back()}
       actions={
-        o == null || how === 'read' ? null : how === 'unsaved' ? (
-          <BarAction title={copied === text ? t('Copiado') : t('Copiar')} onClick={() => { youCopy(text); setCopied(text); }} />
+        o == null || how === 'read' || how === 'unavailable' ? null : how === 'unsaved' ? (
+          <BarAction title={copied === text ? t('Copiado') : t('Copiar')} onClick={() => { if (current()) { youCopy(text); setCopied(text); } }} />
         ) : (
           <BarAction
             title={t('Salvar')}
@@ -972,19 +1023,19 @@ export function WikiSchemaScreen() {
             busy={busy}
             onClick={() => {
               // A tap that was on its way when the upkeep stopped being this person's asks nothing of the server.
-              if (keptFromUpkeep(store) !== null) return;
-              // Back to the wiki once the server kept it; a refusal or no connection shows here, with the text still there.
-              setBusy(true);
-              setError(null);
               store.launch(async () => {
+                if (!current() || keptFromUpkeep(store) !== null) return;
+                setBusy(true);
+                setError(null);
                 try {
                   await store.saveWikiSchema(text);
+                  if (!current() || keptFromUpkeep(store) !== null) return;
                   setOriginal(text);
                   nav.back();
                 } catch (e) {
-                  setError(t('Não consegui salvar. %@', youWords(e)));
+                  if (current() && keptFromUpkeep(store) === null) setError(t('Não consegui salvar. %@', youWords(e)));
                 } finally {
-                  setBusy(false);
+                  if (current()) setBusy(false);
                 }
               });
             }}

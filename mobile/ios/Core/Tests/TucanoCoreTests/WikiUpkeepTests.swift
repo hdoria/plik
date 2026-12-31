@@ -18,9 +18,12 @@ struct WikiUpkeepTests {
     @Test("the model is a field to who writes it, and text to read to the others, who are told when some of it is only theirs")
     func model() {
         for changed in [true, false] { #expect(WikiModelShown(nil, changed: changed) == .write) }
-        for why in [NoWikiUpkeep.member, .signedOut] {
-            #expect(WikiModelShown(why, changed: false) == .read)
-            #expect(WikiModelShown(why, changed: true) == .unsaved)
-        }
+        #expect(WikiModelShown(.member, changed: false) == .read)
+        #expect(WikiModelShown(.member, changed: true) == .unsaved)
+    }
+
+    @Test("the model has no content once server access ends", arguments: [true, false])
+    func unavailable(_ changed: Bool) {
+        #expect(WikiModelShown(.signedOut, changed: changed) == .unavailable)
     }
 }

@@ -14,12 +14,16 @@ public enum NoWikiUpkeep: Sendable {
     }
 }
 
-/// How the wiki's model is on the screen: a field, text to read, or text that this person wrote and can no longer save.
+/// How the wiki's model is on the screen: a field, read-only text, a draft to copy, or no content after access ends.
 public enum WikiModelShown: Sendable {
-    case write, read, unsaved
+    case write, read, unsaved, unavailable
 
     /// `changed`: the text isn't the one the server has.
     public init(_ no: NoWikiUpkeep?, changed: Bool) {
-        self = no == nil ? .write : changed ? .unsaved : .read
+        switch no {
+        case nil: self = .write
+        case .member: self = changed ? .unsaved : .read
+        case .signedOut: self = .unavailable
+        }
     }
 }

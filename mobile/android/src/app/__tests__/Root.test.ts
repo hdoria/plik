@@ -1,4 +1,4 @@
-import { type ReactElement, createElement } from 'react'
+import { createElement } from 'react'
 import { beforeEach, expect, test, vi } from 'vitest'
 import type { SignInEnd, SignInReturn } from '../../core/Connections'
 import { clearScreen, onScreen } from '../../screens/__tests__/onScreen'
@@ -10,16 +10,13 @@ const phone = vi.hoisted(() => ({
   asked: [] as unknown[],
   told: [] as unknown[],
   bring: [] as ((end: unknown) => void)[],
-  agreed: null as string | null,
-  language: null as string | null,
-  phase: 'live',
 }))
 const named = vi.hoisted(() => (...names: string[]) => Object.fromEntries(names.map((name) => [name, name])))
 vi.mock('react', async (original) => ({ ...(await original<object>()), ...(await import('../../screens/__tests__/onScreen')).hooks }))
 vi.mock('react-native', () => ({ ...named('Pressable', 'Text', 'View'), Animated: {}, AppState: {}, BackHandler: {}, Easing: {}, Keyboard: {}, Linking: {} }))
 vi.mock('react-native-safe-area-context', () => ({}))
-vi.mock('@react-native-async-storage/async-storage', () => ({ default: { getItem: async () => phone.agreed, setItem: async () => {} } }))
-vi.mock('../Account', () => ({ useAccountLook: () => phone.language }))
+vi.mock('@react-native-async-storage/async-storage', () => ({ default: { getItem: async () => null, setItem: async () => {} } }))
+vi.mock('../Account', () => ({ useAccountLook: () => null }))
 vi.mock('../Brand', () => ({ useServerBrand: () => {} }))
 vi.mock('../Links', () => ({ Links: { signInAnswered: (...told: unknown[]) => phone.told.push(told) } }))
 vi.mock('../Nav', () => ({ Nav: class {} }))
@@ -28,7 +25,6 @@ vi.mock('../TabBar', () => ({}))
 vi.mock('../Store', () => ({
   LocalStore: { Provider: 'Store' },
   Store: class {
-    get phase(): string { return phone.phase }
     start(): void {}
     close(): void {}
     launch(work: () => Promise<unknown>): void { void work() }
@@ -71,7 +67,7 @@ const show = (): void => {
 
 beforeEach(() => {
   clearScreen()
-  Object.assign(phone, { asked: [], told: [], bring: [], agreed: null, language: null, phase: 'live' })
+  Object.assign(phone, { asked: [], told: [], bring: [] })
   returned = back
 })
 
@@ -90,28 +86,4 @@ test("another server's is left for that one to finish", () => {
   returned = { ...back, origin: 'https://other.example.com' }
   show()
   expect([returned, phone.asked]).toEqual([{ ...back, origin: 'https://other.example.com' }, []])
-})
-
-test('what is open stays when the access ends, with what someone was writing there, and is drawn again in another language', async () => {
-  phone.agreed = 'true'
-  phone.language = 'pt-BR'
-  let tabs: unknown
-  // Only what Root says of the tabs: with another key they are other ones, and what they kept is gone.
-  const Root = (): null => {
-    const root = RootView({ server: { id: 'one' } as Server, token: 'k', switchServer: () => {} }) as ReactElement<{ children: ReactElement }> | null
-    tabs = root?.props.children.key
-    return null
-  }
-  const now = (is: object): unknown => {
-    Object.assign(phone, is)
-    onScreen(createElement(Root))
-    return tabs
-  }
-  now({})
-  await settled()
-  const open = now({})
-  expect(open).toBe('pt-BR')
-  // The language ends with the access: from here on the app speaks the phone's.
-  expect(now({ phase: 'signedOut', language: null })).toBe(open)
-  expect(now({ phase: 'live', language: 'en' })).not.toBe(open)
 })

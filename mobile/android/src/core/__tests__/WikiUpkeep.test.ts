@@ -16,8 +16,10 @@ describe('the upkeep of the wiki', () => {
 
 test('the model is a field to who writes it, and text to read to the others, who are told when some of it is only theirs', () => {
   for (const changed of [true, false]) expect(wikiModelShown(null, changed)).toBe('write')
-  for (const why of ['member', 'signedOut'] as const) {
-    expect(wikiModelShown(why, false)).toBe('read')
-    expect(wikiModelShown(why, true)).toBe('unsaved')
-  }
+  expect(wikiModelShown('member', false)).toBe('read')
+  expect(wikiModelShown('member', true)).toBe('unsaved')
+})
+
+test.each([true, false])('the model has no content once server access ends, with a draft: %s', (changed) => {
+  expect(wikiModelShown('signedOut', changed)).toBe('unavailable')
 })

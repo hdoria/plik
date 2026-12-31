@@ -13,11 +13,12 @@ export function noWikiUpkeep(signedOut: boolean, admin: boolean): NoWikiUpkeep |
   return admin ? null : 'member'
 }
 
-/** How the wiki's model is on the screen: a field, text to read, or text that this person wrote and can no longer save. */
-export type WikiModelShown = 'write' | 'read' | 'unsaved'
+/** How the wiki's model is on the screen: a field, read-only text, a draft to copy, or no content after access ends. */
+export type WikiModelShown = 'write' | 'read' | 'unsaved' | 'unavailable'
 
 /** `changed`: the text isn't the one the server has. */
 export function wikiModelShown(no: NoWikiUpkeep | null, changed: boolean): WikiModelShown {
   if (no === null) return 'write'
+  if (no === 'signedOut') return 'unavailable'
   return changed ? 'unsaved' : 'read'
 }

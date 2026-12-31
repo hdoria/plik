@@ -91,15 +91,12 @@ export function RootView({
     }
   }, [consentKey])
   const language = useAccountLook(store)
-  // The account's language ends with the access. The tabs aren't drawn again for it: someone may be writing in one.
-  const drawn = useRef(language)
-  if (store.phase !== 'signedOut') drawn.current = language
   useServerBrand(store)
   if (aiConsent === null || language === undefined) return null
   return (
     <LocalStore.Provider value={store}>
       {aiConsent ? (
-        <Tabs key={drawn.current ?? 'phone'} nav={nav} switchServer={switchServer} />
+        <Tabs key={language ?? 'phone'} nav={nav} switchServer={switchServer} />
       ) : (
         // The first minutes (Onboarding.kt): ends with the agreement given, then the tabs.
         <OnboardingFlow

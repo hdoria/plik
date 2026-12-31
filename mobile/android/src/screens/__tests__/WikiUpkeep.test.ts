@@ -93,7 +93,7 @@ beforeEach(() => {
     wikiSchema: () => model,
   }
   phone.store = {
-    phase: 'live', isAdmin: true, wikiRevision: 0,
+    phase: 'live', isAdmin: true, wikiRevision: 0, sessionVisit: 0,
     launch: (work: () => Promise<unknown>) => void work(),
     request: async (method: string) => answers[method]!(),
     ingestAgain: (id: string) => ask(`read ${id}`),
@@ -109,12 +109,7 @@ const shown = async (place: ReactElement): Promise<Piece[]> => {
   }
   return onScreen(place)
 }
-/** Whoever has none of the upkeep, and what the model's screen tells them. */
-const OTHERS = [
-  ['doesn’t administer', { isAdmin: false }, MEMBER],
-  ['lost the access', { isAdmin: false, phase: 'signedOut' }, GONE],
-  ['lost the access, alone on the server', { phase: 'signedOut' }, GONE],
-] as const
+const signOut = () => Object.assign(phone.store, { phase: 'signedOut', sessionVisit: 1 })
 
 describe('what the review found', () => {
   const place = h(WikiReviewScreen)
@@ -128,9 +123,9 @@ describe('what the review found', () => {
     expect(sent).toEqual(['review', 'ignore f1'])
   })
 
-  test.each(OTHERS)('is read whole by who %s, with nothing to tap but what opens a fix', async (_who, now) => {
+  test('is read whole after demotion, with nothing to tap but what opens a fix', async () => {
     await shown(place)
-    Object.assign(phone.store, now)
+    phone.store.isAdmin = false
     // Drawn again and nothing else: no answer of the server is waited for.
     const theirs = onScreen(place)
     expect([offered(theirs), texts(theirs), all(theirs, 'MarkdownView').map((p) => p.text)]).toEqual([['Ver o conserto'], ['Última revisão: às 7'], ['Prices links to nothing', 'Hours has no page']])
@@ -173,13 +168,50 @@ describe('what the review found', () => {
     expect([texts(still), all(still, 'YouUnavailable', 'YouLoading')]).toEqual([['Última revisão: às 7'], []])
   })
 
-  test.each(['offline', 'signedOut'])('opened with the server away (%s), says so, and is read when it is back', async (phase) => {
+  test('opened offline, says so, and is read when the connection returns', async () => {
     const read = phone.store.request
-    Object.assign(phone.store, { phase, request: async () => { throw new Refusal('No connection') } })
+    Object.assign(phone.store, { phase: 'offline', request: async () => { throw new Refusal('No connection') } })
     expect(all(await shown(place), 'YouUnavailable', 'YouLoading').map((p) => p.detail)).toEqual(['No connection'])
     Object.assign(phone.store, { phase: 'live', request: read })
     const open = await shown(place)
     expect([texts(open), all(open, 'YouUnavailable', 'YouLoading')]).toEqual([['Última revisão: às 7'], []])
+  })
+
+  test('ignores an older read that comes after a newer one', async () => {
+    const late = Promise.withResolvers<unknown>()
+    const read = vi.fn()
+      .mockReturnValueOnce(late.promise)
+      .mockResolvedValue(WikiReview.decode({ at: 9, findings: [] }))
+    phone.store.request = read
+    onScreen(place)
+    phone.store.wikiRevision = 1
+    expect(texts(await shown(place))).toContain('Última revisão: às 9')
+    late.resolve(WikiReview.decode(review))
+    await settled()
+    expect(texts(onScreen(place))).toContain('Última revisão: às 9')
+    expect(all(onScreen(place), 'MarkdownView')).toHaveLength(0)
+  })
+
+  test('clears review data on sign-out and discards the late read, even after reconnecting', async () => {
+    const read = vi.fn(phone.store.request as (method: string) => Promise<unknown>)
+    const late = Promise.withResolvers<unknown>()
+    phone.store.request = read
+    await shown(place)
+    read.mockReturnValueOnce(late.promise)
+    phone.store.wikiRevision = 1
+    onScreen(place)
+    signOut()
+    const gone = onScreen(place)
+    expect([offered(gone), texts(gone), all(gone, 'MarkdownView')]).toEqual([[], [], []])
+    expect(all(gone, 'YouUnavailable')).toMatchObject([{ title: GONE }])
+    expect(read).toHaveBeenCalledTimes(2)
+    review = { at: 9, findings: [] }
+    phone.store.phase = 'live'
+    expect(texts(await shown(place))).toContain('Última revisão: às 9')
+    late.resolve(WikiReview.decode({ at: 10, findings: [{ id: 'old', kind: 'broken', text: 'Old review' }] }))
+    await settled()
+    expect(texts(onScreen(place))).toContain('Última revisão: às 9')
+    expect(all(onScreen(place), 'MarkdownView')).toHaveLength(0)
   })
 
   test.each(['Revisar agora', 'Ignorar'])('takes no tap that was on its way when this person stopped being an administrator: %s', async (what) => {
@@ -202,15 +234,42 @@ describe('a source', () => {
     expect(sent).toEqual(['read s1'])
   })
 
-  test.each(OTHERS)('has nothing to swipe for who %s, and still opens', async (_who, now) => {
+  test('has nothing to swipe after demotion, and still opens', async () => {
     await shown(place)
-    Object.assign(phone.store, now)
+    phone.store.isAdmin = false
     const theirs = onScreen(place)
     // Without either side the row neither moves nor offers a screen reader anything (WikiWaiting.test.ts).
     expect([row(theirs).start ?? null, row(theirs).end ?? null]).toEqual([null, null])
     all(theirs, 'YouRow')[0]!.onClick!()
     await settled()
     expect(all(await shown(place), 'Sheet').map((p) => p.title)).toEqual(['Minutes'])
+  })
+
+  test('keeps the sources if rereading them fails after reconnecting', async () => {
+    const read = vi.fn(phone.store.request as (method: string) => Promise<unknown>)
+    phone.store.request = read
+    await shown(place)
+    phone.store.phase = 'offline'
+    expect(all(await shown(place), 'YouRow')).toHaveLength(1)
+    expect(read).toHaveBeenCalledTimes(1)
+    read.mockRejectedValueOnce(new Refusal('No connection'))
+    phone.store.phase = 'live'
+    expect(all(await shown(place), 'YouRow')).toHaveLength(1)
+    expect(read).toHaveBeenCalledTimes(2)
+  })
+
+  test('clears the source list on sign-out without opening a late source', async () => {
+    const read = vi.fn(phone.store.request as (method: string) => Promise<unknown>)
+    const late = Promise.withResolvers<unknown>()
+    phone.store.request = read
+    const before = await shown(place)
+    read.mockReturnValueOnce(late.promise)
+    all(before, 'YouRow')[0]!.onClick!()
+    signOut()
+    late.resolve({ text: 'Old source content' })
+    const gone = await shown(place)
+    expect(all(gone, 'YouRow', 'Sheet', 'MarkdownView')).toHaveLength(0)
+    expect(all(gone, 'YouUnavailable')).toMatchObject([{ title: GONE }])
   })
 
   test('takes no swipe that was on its way when this person stopped being an administrator', async () => {
@@ -239,23 +298,39 @@ describe('the wiki’s model', () => {
     expect([sent, left.mock.calls.length]).toEqual([['save Two things.'], 1])
   })
 
-  test.each(OTHERS)('is only to read for who %s, and says why', async (_who, now, why) => {
-    Object.assign(phone.store, now)
+  test('is only to read for a member, and says why', async () => {
+    phone.store.isAdmin = false
     const theirs = await shown(place)
-    expect([field(theirs), offered(theirs), texts(theirs), toCopy(theirs)]).toEqual([undefined, [], [why, model], [model]])
-    expect(spoken(theirs)).toEqual([why, model])
+    expect([field(theirs), offered(theirs), texts(theirs), toCopy(theirs)]).toEqual([undefined, [], [MEMBER, model], [model]])
+    expect(spoken(theirs)).toEqual([MEMBER, model])
   })
 
-  test.each(OTHERS)('being written when this person %s, keeps what they wrote to copy, and says that it can’t be saved', async (_who, now, why) => {
+  test('after demotion, keeps what they wrote to copy, and says that it can’t be saved', async () => {
     await write('What I wrote')
-    Object.assign(phone.store, now)
+    phone.store.isAdmin = false
     const theirs = onScreen(place)
-    expect([field(theirs), offered(theirs), texts(theirs), toCopy(theirs)]).toEqual([undefined, ['Copiar'], [why, UNSAVED, 'What I wrote'], ['What I wrote']])
+    expect([field(theirs), offered(theirs), texts(theirs), toCopy(theirs)]).toEqual([undefined, ['Copiar'], [MEMBER, UNSAVED, 'What I wrote'], ['What I wrote']])
     // Heard by who doesn't see the field turn into text.
     const aloud = theirs.filter((p) => p.within.some((outer) => outer.props.accessibilityLiveRegion === 'polite'))
-    expect(spoken(aloud)).toEqual([why, UNSAVED])
+    expect(spoken(aloud)).toEqual([MEMBER, UNSAVED])
     tap(theirs, 'Copiar')
     expect([phone.copied, offered(onScreen(place)), sent, left.mock.calls]).toEqual([['What I wrote'], ['Copiado'], [], []])
+  })
+
+  test('discards a model draft and ignores a late save after server access ends', async () => {
+    const late = Promise.withResolvers<void>()
+    phone.store.saveWikiSchema = () => late.promise
+    tap(await write('Old draft'), 'Salvar')
+    signOut()
+    const gone = onScreen(place)
+    expect([field(gone), offered(gone), toCopy(gone)]).toEqual([undefined, [], []])
+    expect(all(gone, 'YouUnavailable')).toMatchObject([{ title: GONE }])
+    late.resolve()
+    await settled()
+    expect(left).not.toHaveBeenCalled()
+    model = 'The new model.'
+    phone.store.phase = 'live'
+    expect(field(await shown(place))?.value).toBe(model)
   })
 
   test('not touched when this person stopped being an administrator, has nothing of theirs to copy', async () => {
@@ -308,23 +383,25 @@ test('the iPhone asks the same of its core', () => {
   const found = within('struct WikiReviewScreen', 'struct WikiSchemaScreen')
   expect(found).toMatch(/if store\.noWikiUpkeep == nil \{\n +Button\(review\?\.running == true/u)
   expect(found).toMatch(/if store\.noWikiUpkeep == nil \{\n +Button\("Ignorar"\)/u)
-  expect(found).toMatch(/func tend\(.*\n +guard store\.noWikiUpkeep == nil else \{ return \}/u)
+  expect(found).toMatch(/func tend\(.*\n +let visit = store\.sessionVisit\n +Task \{\n +guard store\.keepsWikiVisit\(visit\), store\.noWikiUpkeep == nil else \{ return \}/u)
   expect(found.match(/tend \{ await store\.perform\(\.wiki(?:RunReview|DismissFinding\(f\.id\)), failed: /gu)).toHaveLength(2)
-  expect(found).toMatch(/\.overlay \{ if review == nil \{ unread \} \}/u)
+  expect(found).toMatch(/\.overlay \{\n +if store\.phase == \.signedOut \{ WikiAccessGone\(\) \}\n +else if review == nil \{ unread \}/u)
   // Read whether or not the server is there: without it, that is what the screen says.
   expect(found).toMatch(/\.task\(id: .+\) \{ await load\(\) \}\n/u)
-  expect(found).toMatch(/failed = nil\n +do \{ review = try await store\.request\(\.wikiReview, as: WikiReview\.self\) \} catch \{\n +if !Task\.isCancelled \{ failed = error\.localizedDescription \}/u)
+  expect(found).toMatch(/let read = try await store\.request\(\.wikiReview, as: WikiReview\.self\)\n +guard store\.keepsWikiVisit\(visit\), mine == loads, !Task\.isCancelled else \{ return \}\n +review = read/u)
+  expect(found).toMatch(/catch \{\n +guard store\.keepsWikiVisit\(visit\), mine == loads, !Task\.isCancelled else \{ return \}\n +failed = error\.localizedDescription/u)
   expect(found).toMatch(/if let failed \{\n +ContentUnavailableView \{\n +Label\("Não consegui abrir".+\n +\} description: \{ Text\(failed\) \} actions: \{\n +Button\("Tentar de novo"\) \{ Task \{ await load\(\) \} \}/u)
   const schema = within('struct WikiSchemaScreen', 'struct WikiHistoryScreen')
   expect(schema).toContain('WikiModelShown(store.noWikiUpkeep, changed: text != original)')
-  expect(schema).toMatch(/func save\(\) async \{\n +guard store\.noWikiUpkeep == nil else \{ return \}/u)
-  expect(schema).toMatch(/if original != nil, shown != \.write \{\n +toRead\n +\} else if original != nil \{\n +TextEditor/u)
-  expect(schema).toMatch(/if let original, shown != \.read \{\n.+\n +if shown == \.unsaved \{\n +Button\(.+"Copiar"\) \{ UIPasteboard\.general\.string = text; copied = text \}\n +\} else \{\n +SavingButton\("Salvar"/u)
+  expect(schema).toMatch(/func save\(\) async \{\n +let visit = store\.sessionVisit\n +guard store\.keepsWikiVisit\(visit\), store\.noWikiUpkeep == nil else \{ return \}/u)
+  expect(schema).toMatch(/if shown == \.unavailable \{\n +WikiAccessGone\(\)\n +\} else if original != nil, shown != \.write \{\n +toRead\n +\} else if original != nil \{\n +TextEditor/u)
+  expect(schema).toMatch(/if let original, shown != \.read, shown != \.unavailable \{\n.+\n +if shown == \.unsaved \{\n +Button\(.+"Copiar"\) \{\n +guard store\.noWikiUpkeep == \.member else \{ return \}\n +UIPasteboard\.general\.string = text/u)
   expect(schema).toMatch(/Text\(why\).+\n +if shown == \.unsaved \{ Text\(unsaved\).+\n +Text\(verbatim: text\).+\.textSelection\(\.enabled\)/u)
   // Each of the four is asked of the server in one place, which looks first.
   for (const call of ['.wikiIngestAgain(', '.wikiRunReview', '.wikiDismissFinding(', '.wikiSaveSchema(']) expect(swift.split(call)).toHaveLength(2)
-  for (const words of [MEMBER, GONE, UNSAVED]) expect(schema).toContain(`"${words}"`)
-  expect(schema).toContain('.announces(original == nil || shown == .write ? nil : shown == .unsaved ? why + " " + unsaved : why, first: true)')
+  for (const words of [MEMBER, UNSAVED]) expect(schema).toContain(words)
+  expect(swift).toContain(GONE)
+  expect(schema).toContain('.announces(original == nil || shown == .write || shown == .unavailable ? nil : shown == .unsaved ? why + " " + unsaved : why, first: true)')
 })
 
 test('one change that waits is said as one in Portuguese too, on both phones', () => {

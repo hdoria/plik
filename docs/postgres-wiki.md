@@ -112,7 +112,7 @@ On Android and the iPhone, the wiki's menu opens the sources, the review and the
 - **Review.** Only they have **Review now** and, on each finding, **Ignore**. Everyone else reads the findings.
 - **Wiki model.** For everyone else it is text to read and select, without **Save**, and the screen says that only admins change it.
 
-Someone who stops being an administrator with one of these screens open, or whose access ends, loses the buttons at once, and a tap that was on its way asks nothing of the server. If they were writing the model, what they wrote takes the field's place, with **Copy** and a note that it can no longer be saved. It goes when they leave the screen.
+Someone who stops being an administrator with one of these screens open loses the buttons at once, and a tap that was on its way asks nothing of the server. If they were writing the model and still have server access, they can copy their draft until they leave the screen. When server access ends, those screens clear the server content and the draft. While temporarily offline, the review keeps the last findings. If it has never loaded, it offers **Try again**. The review also reloads when the connection returns.
 
 The rule is in the core of each app: `WikiUpkeep.ts` in `mobile/android` and `WikiUpkeep.swift` in `mobile/ios`, each with its tests. The [proposed changes](postgres-wiki-changes.md#who-only-reads-them) have their own.
 
