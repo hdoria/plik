@@ -1,6 +1,7 @@
 // People and roles, whole, over a server that answers from lists: for a browser to lay it out and use it by mouse,
 // keyboard and touch (test/people-row-actions-ui.test.ts). Made-up people. `?marks`: the rows that say the most too.
-// `?history`: the team's history too, with five pages of activity (test/team-history-scroll-browser.test.ts).
+// `?history`: the team's history too, with five pages of activity and forty people who left
+// (test/team-history-scroll-browser.test.ts).
 import { createRoot } from "react-dom/client";
 
 import { Dialogs } from "../../src/renderer/src/components/Dialogs";
@@ -270,15 +271,14 @@ const teamHistory = {
     const from = log.findIndex((e) => e.id === named(params, "beforeId")) + 1;
     return log.slice(from, from + ACTIVITY_PAGE_SIZE);
   },
-  removedPeople: () => [
-    {
+  removedPeople: () =>
+    Array.from({ length: 40 }, (_, i) => ({
       about: "",
-      id: "noa",
-      name: "Noa Fictícia",
-      removedAt: Date.UTC(2026, 0, 1),
-      role: "member",
-    },
-  ],
+      id: `left-${i}`,
+      name: `Noa Fictícia ${i + 1}`,
+      removedAt: Date.UTC(2026, 0, 1) - i * HOUR,
+      role: "member" as const,
+    })),
 } satisfies { [M in Method]?: (params: unknown) => Result<M> };
 const served = {
   ...answers,
