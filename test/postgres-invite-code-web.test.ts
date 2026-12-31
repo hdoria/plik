@@ -32,8 +32,8 @@ const STOPPED = "Este convite não vale mais";
 const NOT_YOURS =
   "Se esse endereço não for o seu, peça outro convite a quem te chamou.";
 const WAITS = "Este convite não pode ser aceito agora";
-// What the page says of each wrong code, to the one that ends its tries.
-const WRONG = [
+// What the page says of each wrong code, down to the one that ends its tries.
+const ANSWERS = [
   "Restam 4 tentativas.",
   "Restam 3 tentativas.",
   "Restam 2 tentativas.",
@@ -323,7 +323,7 @@ describe.skipIf(!builtServerReady)("one person's invite", () => {
         await askOn(page);
         const code = await codeTo(made.email);
         const wrong = code === "111111" ? "222222" : "111111";
-        for (const said of WRONG) {
+        for (const said of ANSWERS) {
           // oxlint-disable-next-line eslint/no-await-in-loop -- one try at a time
           await page.locator("#code").fill(wrong);
           // oxlint-disable-next-line eslint/no-await-in-loop -- one try at a time
