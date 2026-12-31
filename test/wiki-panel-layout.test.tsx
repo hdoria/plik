@@ -10,7 +10,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import type { State } from "../src/renderer/src/store";
 import { MAX_SERVER_DOC_BYTES } from "../src/shared/docs";
-import { LANGS, setLang } from "../src/shared/lang";
+import { L, LANGS, setLang } from "../src/shared/lang";
 import type { Lang } from "../src/shared/lang";
 import type { Method, Params, Result } from "../src/shared/rpc";
 import type { WikiChange, WikiFinding, WikiSource } from "../src/shared/types";
@@ -47,6 +47,10 @@ let findings: WikiFinding[] = [];
 let sources: WikiSource[] = [];
 let failed = false;
 let unread = false;
+// What the server doesn't answer, said as the app says it, and then a word that fills the line it is in.
+const unanswered = (): never => {
+  throw new Error(`${L("ui.rpc.notAnswered")} ${FILE}`);
+};
 type Answers = { [M in Method]?: (params: Params<M>) => Result<M> };
 const answers: Answers = {
   wiki: () => ({
@@ -64,12 +68,15 @@ const answers: Answers = {
   wikiApplyChange: refuse,
   wikiApplyWaiting: refuse,
   wikiChanges: (asked) =>
-    changes.filter(({ state: at }) => at === (asked?.state ?? at)),
+    unread
+      ? unanswered()
+      : changes.filter(({ state: at }) => at === (asked?.state ?? at)),
   wikiReview: () =>
     unread
-      ? refuse()
+      ? unanswered()
       : { at: 1, findings, running: false, ...(failed && { error: FILE }) },
   wikiRunReview: refuse,
+  wikiSource: unanswered,
   wikiSources: () => sources,
 };
 const fakeCall = async <M extends Method>(
@@ -216,8 +223,12 @@ interface Shown {
   many?: number;
   /** After all it was asked to do with a file was refused. */
   refused?: boolean;
+  /** To someone who decides nothing in it. */
+  member?: boolean;
+  /** With one source open, that isn't answered. */
+  source?: boolean;
   tab?: Tab;
-  /** With no answer but an error to what its care found. */
+  /** With no answer but an error to what waits, and to what its care found. */
   unread?: boolean;
   /** With the panel over the whole map. */
   wide?: boolean;
@@ -273,10 +284,20 @@ const draw = async (lang: Lang, shown: Shown): Promise<string> => {
   }));
   state = {
     ...opening,
-    people: [{ about: "", id: "ana", name: "Ana", role: "owner" }],
+    people: [
+      {
+        about: "",
+        id: "ana",
+        name: "Ana",
+        role: (shown.member ?? false) ? "member" : "owner",
+      },
+    ],
     ready: true,
     settings: { ...opening.settings, language: lang },
-    view: { kind: "wiki", tab },
+    view:
+      (shown.source ?? false)
+        ? { kind: "wiki", source: "fontes/manual" }
+        : { kind: "wiki", tab },
     you: "ana",
   };
   const at = dom.document.querySelector("#root")!;
@@ -323,6 +344,8 @@ interface Source {
   kind: Box[];
   row: Box;
   status: Box | undefined;
+  /** The words of its status, line by line, and what turns beside them. */
+  state: Box[];
   title: Box;
   /** How wide the longest word of its kind and date is. */
   word: number;
@@ -332,8 +355,8 @@ interface Panel {
   broken: string[];
   /** The two in the corner. */
   buttons: Box[];
-  /** What the head does: "Approve all", or a new review. */
-  action: Box | undefined;
+  /** What the head does: "Approve all", or a new review. And whether it holds its own words. */
+  action: (Box & { holds: boolean }) | undefined;
   /** The buttons of its cards, and whether each holds its own words. */
   choices: { holds: boolean; words: string }[];
   corner: Box;
@@ -387,21 +410,26 @@ const measured = (panel: Element): Panel => {
     }
   }
   const cards = ".wiki-change, .wk-finding, .wk-source, .wk-add__tile";
+  // The buttons that hold their own words.
+  const whole = new Set(
+    [...panel.querySelectorAll(".btn")].filter(
+      ({ clientHeight, clientWidth, scrollHeight, scrollWidth }) =>
+        scrollHeight <= clientHeight + 1 && scrollWidth <= clientWidth + 1
+    )
+  );
   const written = (words: Element): Box[] => {
     const range = document.createRange();
     range.selectNodeContents(words);
     return [...range.getClientRects()].map(placed);
   };
   return {
-    action: action ? box(action) : undefined,
+    action: action ? { ...box(action), holds: whole.has(action) } : undefined,
     broken,
     buttons: [...panel.querySelectorAll(".wk-panel__btn")].map(box),
     choices: [
       ...pane.querySelectorAll(".wk-finding .btn, .wiki-change .btn"),
     ].map((button) => ({
-      holds:
-        button.scrollHeight <= button.clientHeight + 1 &&
-        button.scrollWidth <= button.clientWidth + 1,
+      holds: whole.has(button),
       words: button.textContent ?? "",
     })),
     corner: box(one(".wk-panel__tools")),
@@ -431,6 +459,9 @@ const measured = (panel: Element): Panel => {
         badge: box(badge!),
         kind: written(kind!),
         row: box(row),
+        state: status
+          ? [...written(status), ...[...status.children].map(box)]
+          : [],
         status: status ? box(status) : undefined,
         title: box(title!),
         word,
@@ -473,6 +504,38 @@ const panelOf = async (
     .evaluate(measured, undefined, { timeout: 5000 });
 };
 
+interface Alone {
+  corner: Box;
+  /** From where it is said, line by line. */
+  lines: Box[];
+  role: string | null;
+  width: number;
+}
+// All that a panel says when there is nothing to show in it. The browser runs it.
+const saidAlone = (panel: Element): Alone => {
+  const from = panel.getBoundingClientRect();
+  const placed = ({ bottom, left, right, top }: DOMRect): Box => ({
+    bottom: bottom - from.top,
+    left: left - from.left,
+    right: right - from.left,
+    top: top - from.top,
+  });
+  const [said, ...more] = panel.querySelectorAll("p");
+  if (!said || more.length > 0) {
+    throw new Error(`${more.length} more things said`);
+  }
+  const words = document.createRange();
+  words.selectNodeContents(said);
+  return {
+    corner: placed(
+      panel.querySelector(".wk-panel__tools")!.getBoundingClientRect()
+    ),
+    lines: [...words.getClientRects()].map(placed),
+    role: said.getAttribute("role"),
+    width: from.width,
+  };
+};
+
 const apart = (a: Box, b: Box, by = 0): boolean =>
   a.right + by <= b.left ||
   b.right + by <= a.left ||
@@ -507,6 +570,8 @@ describe.skipIf(!browser)("the changes that wait, in the wiki's panel", () => {
     async (width, lang, many, wide) => {
       const at = await panelOf(width, lang, { many, wide });
       expect(at.action).toBeDefined();
+      // On one line.
+      expect(heightOf(at.action!)).toBeCloseTo(28, 0);
       expect(apart(at.action!, at.corner, ROOM)).toBeTruthy();
       expect(at.lines.filter((line) => !apart(line, at.corner))).toStrictEqual(
         []
@@ -601,6 +666,37 @@ describe.skipIf(!browser)("the panes of the wiki", () => {
     }
   );
 
+  // With nothing else to show, that is all there is in the panel.
+  const nothing: [string, Shown][] = [
+    ["what waits couldn't be read", { unread: true }],
+    ["the care of it couldn't be read", { tab: "review", unread: true }],
+    ["a source couldn't be read", { source: true }],
+    ["only an admin decides", { member: true }],
+  ];
+  const alone = across([320, 390, 1280]).flatMap(([width, lang]) =>
+    nothing.map(([why, shown]) => [width, lang, why, shown] as const)
+  );
+
+  it.each(alone)(
+    "at %i, in %s, say that %s off the corner's buttons, and off the edges",
+    async (width, lang, _why, shown) => {
+      await show(width, lang, shown);
+      const at = await view
+        .locator(".wk-panel")
+        .evaluate(saidAlone, undefined, { timeout: 5000 });
+      expect(at.lines.length).toBeGreaterThan(0);
+      expect(at.lines.filter((line) => !apart(line, at.corner))).toStrictEqual(
+        []
+      );
+      // What the other panes have at their sides, and over them.
+      const past = at.lines.filter(
+        ({ left, right, top }) => left < 32 || right > at.width - 32 || top < 30
+      );
+      expect(past).toStrictEqual([]);
+      expect(at.role).toBe((shown.member ?? false) ? null : "alert");
+    }
+  );
+
   it.each(panes)(
     "at %i, in %s, keep each word that has room on one line, in %s",
     async (width, lang, tab) => {
@@ -645,6 +741,29 @@ describe.skipIf(!browser)("the panes of the wiki", () => {
         (thing) => !apart(thing, at.corner)
       );
       expect(under).toStrictEqual([]);
+    }
+  );
+
+  const pressed = across([320, 360, 390]).flatMap(([width, lang]) =>
+    (["pending", "review"] as const).flatMap((tab) =>
+      [false, true].map((leve) => [width, lang, tab, leve] as const)
+    )
+  );
+
+  it.each(pressed)(
+    "at %i, in %s, with letters twice as large, hold the button of their head, in %s (in Leve: %s)",
+    async (width, lang, tab, leve) => {
+      const at = await panelOf(width, lang, {
+        large: true,
+        leve,
+        many: MOST,
+        tab,
+      });
+      expect(at.action?.holds).toBeTruthy();
+      expect(at.action!.left).toBeGreaterThanOrEqual(at.icon.left);
+      expect(
+        at.lost.filter((thing) => /btn--primary/u.test(thing))
+      ).toStrictEqual([]);
     }
   );
 
@@ -695,6 +814,8 @@ const GAP = 12;
 // What a status has beside its words.
 const EDGE = 9;
 const near = (a: number, b: number): boolean => Math.abs(a - b) < 0.5;
+const within = (a: Box, b: Box, by = 0): boolean =>
+  a.left >= b.left + by - 0.5 && a.right <= b.right - by + 0.5;
 const goesUnder = ({ row, status, title, word }: Source): boolean =>
   status !== undefined &&
   row.right - SIDE - widthOf(status) - GAP - title.left < Math.max(TITLE, word);
@@ -739,6 +860,26 @@ describe.skipIf(!browser)("the wiki's list of sources", () => {
         );
       });
       expect(astray).toStrictEqual([]);
+    }
+  );
+
+  it.each(across([320, 360, 390]))(
+    "at %i, in %s, with letters twice as large, have every status whole inside its row",
+    async (width, lang) => {
+      const at = await panelOf(width, lang, { large: true, tab: "sources" });
+      expect(at.sources).toHaveLength(SOURCES.length);
+      const cut = at.sources.filter(
+        ({ row, state: words, status }) =>
+          status !== undefined &&
+          !(
+            within(status, row, SIDE) &&
+            words.every((line) => within(line, status))
+          )
+      );
+      expect(cut).toStrictEqual([]);
+      // What turns while it is read keeps its shape beside words that take a second line.
+      const turning = at.sources[0]!.state.at(-1)!;
+      expect(widthOf(turning)).toBe(heightOf(turning));
     }
   );
 

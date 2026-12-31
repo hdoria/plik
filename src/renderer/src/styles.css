@@ -12017,6 +12017,8 @@ button.wk-pill.is-on { box-shadow: 0 0 0 1.5px var(--k); background: color-mix(i
 .wk-pane { padding: 30px 32px 40px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-content: start; }
 /* The name of a file can be one word that no line holds. */
 .wk-panel .field__error { overflow-wrap: anywhere; }
+/* With nothing else to show, a pane says it where its title would be: beside the corner's buttons. */
+.wk-pane > p:only-child { margin-right: calc(var(--corner) - 32px); }
 .wk-pane-head { padding-right: 36px; }
 .wk-pane-head { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start; margin-bottom: 6px; }
 .wk-pane-head__icon { flex: none; width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; background: var(--accent-soft); color: var(--icon-ink, var(--accent)); }
@@ -12025,7 +12027,7 @@ button.wk-pill.is-on { box-shadow: 0 0 0 1.5px var(--k); background: color-mix(i
 /* The pane and its head already leave 68 at the right edge. A button there keeps 8 more from the corner's. */
 .wk-pane-head h2 { margin: 0 0 3px; padding-right: calc(var(--corner) - 68px); font-size: 20px; letter-spacing: -0.015em; }
 .wk-pane-head p { margin: 0; color: var(--text-2); font-size: 13.5px; line-height: 1.5; max-width: 560px; }
-.wk-pane-head__actions { margin-right: calc(var(--corner) - 60px); }
+.wk-pane-head__actions { max-width: 100%; margin-right: calc(var(--corner) - 60px); }
 .wk-calm { display: flex; gap: 10px; align-items: center; padding: 18px; border-radius: 14px; background: var(--ok-soft); color: var(--ok); font-weight: 600; font-size: 14px; }
 .wk-changes { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
 .wk-more { justify-self: start; margin-top: 8px; color: var(--text-2); }
@@ -12078,8 +12080,8 @@ button.wk-pill.is-on { box-shadow: 0 0 0 1.5px var(--k); background: color-mix(i
 .wk-finding--calm .wk-finding__kind { color: var(--text-3); }
 .wk-finding__text { font-size: 14px; line-height: 1.55; }
 .wk-finding__actions { display: flex; flex-wrap: wrap; gap: 8px; }
-/* With large letters, the words of a button that no line of its card holds go on in a second one. A finding's card cuts what passes it. */
-:is(.wk-finding, .wiki-change) .btn--sm { height: auto; min-height: 28px; padding-block: 3px; white-space: normal; }
+/* With large letters, the words of a button that no line of its card or of a pane's head holds go on in a second one. A finding's card cuts what passes it. */
+:is(.wk-finding, .wiki-change, .wk-pane-head__actions) .btn--sm { height: auto; min-height: 28px; padding-block: 3px; white-space: normal; }
 .wk-finding .wiki-change { padding: 0; border: 0; box-shadow: none; background: transparent; }
 
 .wk-add { display: grid; gap: 10px; }
@@ -12104,6 +12106,9 @@ button.wk-pill.is-on { box-shadow: 0 0 0 1.5px var(--k); background: color-mix(i
 .wk-source__main b { font-size: 13.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .wk-source__main small { color: var(--text-3); font-size: 12px; }
 .wk-status { flex: none; font-size: 12px; font-weight: 600; padding: 3px 9px; border-radius: 10px; display: inline-flex; align-items: center; gap: 6px; }
+/* With large letters, its words take a second line where a row has no more room: the list cuts what passes it. */
+.wk-source > .wk-status { max-width: 100%; }
+.wk-status > .wk-spin { flex: none; }
 .wk-status--reading { color: var(--warn); background: var(--warn-soft); }
 .wk-status--failed { color: var(--danger); background: var(--danger-soft); }
 .wk-status--done { color: var(--ok); background: var(--ok-soft); }

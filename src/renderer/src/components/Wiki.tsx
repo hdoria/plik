@@ -1032,10 +1032,10 @@ function WikiShell({ view }: { view: WikiViewState }): ReactNode {
   let curating: ReactNode = null
   if (view.tab === 'review' && reviewable) curating = <WikiReviewPane />
   if (view.tab === 'pending' && curated) {
-    if (!admin) curating = <AdminOnly>{L('ui.wiki.onlyAnAdminDecidesTheCurators')}</AdminOnly>
+    if (!admin) curating = <div className="wk-pane"><AdminOnly>{L('ui.wiki.onlyAnAdminDecidesTheCurators')}</AdminOnly></div>
     else if (decisionScope !== null && pendingRows !== undefined) {
       if (pending.loaded) { curating = <WikiPending key={decisionScope} scope={decisionScope} list={pendingRows} change={view.change} lost={pending.error} /> }
-      else if (pending.error) { curating = <p className="field__error" role="alert">{pending.error}</p> }
+      else if (pending.error) { curating = <div className="wk-pane"><p className="field__error" role="alert">{pending.error}</p></div> }
     }
   }
   const content = view.source && sourced ? <WikiSourceView key={view.source} id={view.source} /> : view.title ? <WikiPageView key={view.title} title={view.title} data={data} /> : view.tab === 'sources' && sourced ? <WikiSources errors={dropError} requests={requests} /> : curating
@@ -2072,7 +2072,7 @@ function WikiReviewPane(): ReactNode {
     )
     return () => { current = false }
   }, [rev])
-  if (!r) return error ? <p className="field__error" role="alert">{error}</p> : null
+  if (!r) return error ? <div className="wk-pane"><p className="field__error" role="alert">{error}</p></div> : null
   const running = busy || r.running
   const run = (): void => {
     setBusy(true)
@@ -2422,7 +2422,7 @@ function WikiSourceView({ id }: { id: string }): ReactNode {
     )
     return () => { active = false }
   }, [id, rev])
-  if (src === undefined) return said ? <p className="field__error" role="alert">{said}</p> : null
+  if (src === undefined) return said ? <div className="wk-read"><p className="field__error" role="alert">{said}</p></div> : null
   if (!src)
     return (
       <div className="wk-read">
