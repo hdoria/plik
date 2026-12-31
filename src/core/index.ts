@@ -5210,6 +5210,8 @@ const api: Handlers = {
   connections: postgresOnly,
   connectService: postgresOnly,
   reconnectService: postgresOnly,
+  editConnection: postgresOnly,
+  connectionEditDone: postgresOnly,
   checkConnection: postgresOnly,
   renameConnection: postgresOnly,
   removeConnection: postgresOnly,

@@ -62,8 +62,15 @@ export interface ServiceUse {
   grantedAt: number;
   sent: boolean;
   progress?: PageProgress;
-  signedInAt?: number;
+  signedInAt: number;
 }
+
+const serviceUse = ({ row, grantedAt }: Service): ServiceUse => ({
+  connectorId: row.id,
+  grantedAt,
+  sent: false,
+  signedInAt: row.signedInAt,
+});
 
 // Whoever asked, where and the agent, or undefined once the answer or the
 // approval may no longer go on. Takes the administration lock.
@@ -386,11 +393,7 @@ function propose(
   routine?: string
 ): Served {
   const { arguments: args = {} } = call;
-  const use = {
-    connectorId: service.row.id,
-    grantedAt: service.grantedAt,
-    sent: false,
-  };
+  const use = serviceUse(service);
   const down = (
     why: ProposalRefusal["why"],
     error: string,
@@ -446,7 +449,7 @@ export async function stillGranted(
       (s) =>
         s.row.id === u.connectorId &&
         s.grantedAt === u.grantedAt &&
-        (u.signedInAt === undefined || u.signedInAt === s.row.signedInAt)
+        u.signedInAt === s.row.signedInAt
     )
   );
 }
@@ -605,13 +608,15 @@ export class ConnectorUse {
       permit: Permit;
       signal: AbortSignal;
       thread: string | null;
+      revisions: ReadonlyMap<string, number>;
+      used: readonly ServiceUse[];
       only?: string;
       reads?: boolean;
     }
   ): Promise<Served | null> {
     const found = await transaction(this.pool, async (c) => {
       const a = await o.permit(c);
-      if (a === undefined) {
+      if (a === undefined || !(await stillGranted(c, a, o.used))) {
         return null;
       }
       const services = await availableServices(c, a);
@@ -622,6 +627,9 @@ export class ConnectorUse {
         const names = services.map((s) => s.name);
         const output = failure("unknown_service", { services: names });
         return turnedDown(call, "unavailable", { output });
+      }
+      if (o.revisions.get(service.row.id) !== service.row.signedInAt) {
+        return null;
       }
       const by = {
         actor: a.person.id,
@@ -652,11 +660,7 @@ export class ConnectorUse {
       return found;
     }
     const { by, routine, service, tools } = found;
-    const use = {
-      connectorId: service.row.id,
-      grantedAt: service.grantedAt,
-      sent: false,
-    };
+    const use = serviceUse(service);
     if (call.name === "service_tools") {
       return { output: listed(tools, service.level, call.query), use };
     }
@@ -699,19 +703,19 @@ export class ConnectorUse {
       service: Service;
       tool: string;
     },
-    o: { permit: Permit; signal: AbortSignal }
+    o: { permit: Permit; signal: AbortSignal; used: readonly ServiceUse[] }
   ): Promise<Served | null> {
     const { args, by, service } = wanted;
-    const use: ServiceUse = {
-      connectorId: service.row.id,
-      grantedAt: service.grantedAt,
-      sent: false,
-    };
+    const use = serviceUse(service);
+    const sources = [...o.used, use];
     let may = true;
     try {
       return await this.connectors.withService(
         service.row,
         async (session, used, clean) => {
+          if (used.signedInAt !== use.signedInAt) {
+            return null;
+          }
           const found = await session.tools();
           await this.connectors.learn(used, found);
           const tool = found.tools.find((t) => t.name === wanted.tool);
@@ -736,17 +740,11 @@ export class ConnectorUse {
               use,
             };
           }
-          if (page.progress) {
-            if (used.signedInAt !== service.row.signedInAt) {
-              return null;
-            }
-            use.signedInAt = used.signedInAt;
-          }
           const end = await settled(
             session.call(tool.name, page.args, async (go) => {
               may = await transaction(this.pool, async (c) => {
                 const a = await o.permit(c);
-                if (a === undefined || !(await stillGranted(c, a, [use]))) {
+                if (a === undefined || !(await stillGranted(c, a, sources))) {
                   return false;
                 }
                 const place = await blockedPlace(c, service.row.origin);
@@ -835,6 +833,9 @@ export class ConnectorUse {
       });
       if (row === undefined) {
         return { outcome: "revoked" };
+      }
+      if (row.signedInAt !== action.signedInAt) {
+        return { outcome: "reconnected" };
       }
       await this.connectors.withService(
         row,
