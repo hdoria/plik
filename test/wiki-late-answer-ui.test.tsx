@@ -109,33 +109,32 @@ const settled = async (change: () => void): Promise<void> => {
     });
   });
 };
+const snapshotFor = (viewer: string) =>
+  postgresSnapshot(
+    {
+      agents: [],
+      boardReplies: [],
+      conversations: [],
+      former: [],
+      managesAgents: true,
+      messages: [],
+      pendingDms: [],
+      people: [{ about: "", id: viewer, name: "Alex", role: "owner" }],
+      you: viewer,
+    },
+    {
+      installation: "Team",
+      methods: [...WIKI_METHODS, ...WIKI_SOURCE_METHODS],
+      name: "Alex",
+      prefs: { language: "en" },
+    }
+  );
 let root: Root;
 beforeEach(async () => {
   asked.mockReset();
   ask.mockReset().mockResolvedValue(true);
   answers = {
-    snapshot: async () =>
-      await Promise.resolve(
-        postgresSnapshot(
-          {
-            agents: [],
-            boardReplies: [],
-            conversations: [],
-            former: [],
-            managesAgents: true,
-            messages: [],
-            pendingDms: [],
-            people: [{ about: "", id: "me", name: "Alex", role: "owner" }],
-            you: "me",
-          },
-          {
-            installation: "Team",
-            methods: [...WIKI_METHODS, ...WIKI_SOURCE_METHODS],
-            name: "Alex",
-            prefs: { language: "en" },
-          }
-        )
-      ),
+    snapshot: async () => await Promise.resolve(snapshotFor("me")),
     wiki: async () =>
       await Promise.resolve({
         dir: "",
@@ -425,6 +424,20 @@ describe("a page being deleted", () => {
     expect(place()).toStrictEqual(before);
   });
 
+  it("does not send the deletion if another account opens during the question", async () => {
+    const { open, opened } = latch();
+    ask.mockImplementation(async () => {
+      await opened;
+      return true;
+    });
+    await go(PAGE);
+    await trash();
+    answers.snapshot = async () => await Promise.resolve(snapshotFor("other"));
+    await act(store.start);
+    await settled(open);
+    expect(asked).not.toHaveBeenCalledWith("wikiRemove");
+  });
+
   it("goes to the map also when the page was read as gone before the answer", async () => {
     const answered = await start({
       act: trash,
@@ -487,5 +500,69 @@ describe("a dropped file that wasn't saved", () => {
     await answered();
     expect(store.getState().view).toStrictEqual(CONVERSATION);
     expect(toasts()).toContain("conversation.txt: No room.");
+  });
+});
+
+describe("an answer from a closed opening", () => {
+  it("does not navigate when the same person has opened the workspace again", async () => {
+    const [, saving] = ASKING[0]!;
+    const answered = await start(saving);
+    await act(store.start);
+    await go(WRITING);
+    const before = place();
+    await answered();
+    expect(place()).toStrictEqual(before);
+  });
+
+  it("does not navigate while the server is reopening", async () => {
+    const [, saving] = ASKING[0]!;
+    const answered = await start(saving);
+    await settled(() => {
+      window.dispatchEvent(new window.Event("tucano:reloading"));
+    });
+    const before = place();
+    await answered();
+    expect(place()).toStrictEqual(before);
+  });
+
+  it("does not show a file name after the person signs out", async () => {
+    let signedOut = false;
+    const signedIn = window.tucano;
+    Object.assign(window, {
+      tucano: { ...signedIn, isSignedOut: () => signedOut },
+    });
+    try {
+      const name = "signed-out.txt";
+      const answered = await refuse(name, MAP);
+      await go(OTHER_PAGE);
+      await settled(() => {
+        signedOut = true;
+        window.dispatchEvent(new window.Event("tucano:signed-out"));
+      });
+      await answered();
+      expect(toasts()).not.toContain(`${name}: No room.`);
+      await go(SOURCES);
+      expect(shown()).not.toContain(name);
+    } finally {
+      Object.assign(window, { tucano: signedIn });
+    }
+  });
+
+  it("does not take a schema save from before administration was lost", async () => {
+    const [, saving] = ASKING[1]!;
+    const answered = await start(saving);
+    await settled(() => {
+      emit({
+        people: [{ about: "", id: "me", name: "Alex", role: "member" }],
+        type: "people",
+      });
+      emit({
+        people: [{ about: "", id: "me", name: "Alex", role: "owner" }],
+        type: "people",
+      });
+    });
+    const before = place();
+    await answered();
+    expect(place()).toStrictEqual(before);
   });
 });

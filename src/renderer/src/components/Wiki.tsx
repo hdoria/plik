@@ -1011,10 +1011,20 @@ function WikiShell({ view }: { view: WikiViewState }): ReactNode {
 
   // The sources say what wasn't saved. Whoever left the screen meanwhile is told wherever they are.
   const bringIn = async (files: File[]): Promise<void> => {
-    const goOn = goOnFromHere()
-    const errs = await addWikiFiles(files, requests.current)
+    const goOn = goOnFromHere(takesSources)
+    if (!goOn.current()) {
+      return
+    }
+    const errs = await addWikiFiles(files, requests.current).catch((error: unknown) => {
+      goOn.finish()
+      throw error
+    })
+    const where = goOn.finish({ kind: 'wiki', tab: 'sources' })
+    if (where === 'expired') {
+      return
+    }
     setDropError(errs)
-    if (!goOn({ kind: 'wiki', tab: 'sources' }) && errs.length > 0) {
+    if (where === 'away' && errs.length > 0) {
       toast(errs.join(' '))
     }
   }
@@ -2418,12 +2428,13 @@ function SuggestEdit({ request, failed, redo = false }: { request: () => Promise
   return <button className="btn btn--primary btn--sm" disabled={working} onClick={() => void suggest()}>{working ? L('ui.wiki.sendingSource') : label}</button>
 }
 
+const canRemoveSource = (s: State): boolean => reportAdmin(s) && (onPostgres() || s.people.length > 1) && serves('wikiRemoveSource')
+
 function WikiSourceView({ id }: { id: string }): ReactNode {
   const rev = useStore((s) => s.wikiRev)
   const [src, setSrc] = useState<(WikiSource & { text: string }) | null | undefined>(undefined)
-  const canRemove = useStore((s) => amAdmin(s) && (onPostgres() || s.people.length > 1)) && serves('wikiRemoveSource')
+  const canRemove = useStore(canRemoveSource)
   const [error, setError] = useState('')
-  const failed = (e: Error): void => setError(e.message)
   const [unread, setUnread] = useState('')
   const lost = (e: Error): void => { setUnread(e.message) }
   // Reading never takes the place of what a change said.
@@ -2447,8 +2458,18 @@ function WikiSourceView({ id }: { id: string }): ReactNode {
   const publicLink = onPostgres() && src.kind === 'link'
   const text = src.text.trimStart().replace(/^# .*\n+/, '')
   const remove = (): void => {
-    const goOn = goOnFromHere()
-    void call('wikiRemoveSource', { id: src.id }).then(() => goOn({ kind: 'wiki', tab: 'sources' }), failed)
+    const goOn = goOnFromHere(canRemoveSource)
+    if (!goOn.current()) {
+      return
+    }
+    void call('wikiRemoveSource', { id: src.id }).then(
+      () => goOn.finish({ kind: 'wiki', tab: 'sources' }),
+      (e: Error) => {
+        if (goOn.finish() === 'here') {
+          setError(e.message)
+        }
+      }
+    )
   }
   return (
     <div className="wk-read">
@@ -2664,14 +2685,26 @@ function WikiPageRead({ page, data }: { page: WikiPage; data: WikiData | null })
   const missing = new Set(page.missing.map((t) => t.toLowerCase()))
   const cited = takesSources() ? sourcesIn(page.body) : []
   const remove = (): void => {
-    const goOn = goOnFromHere()
+    const goOn = goOnFromHere(() => serves('wikiRemove'))
+    if (!goOn.current()) {
+      return
+    }
+    const failed = (e: Error): void => {
+      if (goOn.finish() === 'here') {
+        setError(e.message)
+      }
+    }
     void confirmDialog({
       title: L('ui.wiki.deleteTitle', { title: page.title }),
       body: L('ui.wiki.itCanBeRestoredFromTheHistory'),
       confirm: L('ui.wiki.deleteTitle2', { title: page.title })
     }).then((ok) => {
-      if (ok) void call('wikiRemove', { title: page.title, expectedHash: page.hash }).then(() => goOn({ kind: 'wiki' }), (e: Error) => setError(e.message))
-    })
+      if (!ok) {
+        goOn.finish()
+        return
+      }
+      if (goOn.current()) void call('wikiRemove', { title: page.title, expectedHash: page.hash }).then(() => goOn.finish({ kind: 'wiki' }), failed)
+    }).catch(failed)
   }
   const kindOf = (t: string): string => data?.pages.find((p) => p.title === t)?.kind ?? ''
   return (
@@ -2801,12 +2834,20 @@ function WikiEditor({ title }: { title?: string }): ReactNode {
     askKinds()
   }
   const save = (): void => {
+    const goOn = goOnFromHere((s) => schemaMode ? reportAdmin(s) && configures() : serves('wikiSave'))
+    if (!goOn.current()) {
+      return
+    }
     setError('')
-    const goOn = goOnFromHere()
-    if (schemaMode) return void call('wikiSaveSchema', { text: body }).then(() => goOn({ kind: 'wiki' }), (e: Error) => setError(e.message))
+    const failed = (e: Error): void => {
+      if (goOn.finish() === 'here') {
+        setError(e.message)
+      }
+    }
+    if (schemaMode) return void call('wikiSaveSchema', { text: body }).then(() => goOn.finish({ kind: 'wiki' }), failed)
     void call('wikiSave', { title: name, body, kind: kind || DEFAULT_KINDS()[2]!, expectedHash: page?.hash ?? '', ...(page ? { rename: page.title } : {}) }).then(
-      (p) => goOn({ kind: 'wiki', title: p.title }),
-      (e: Error) => setError(e.message)
+      (p) => goOn.finish({ kind: 'wiki', title: p.title }),
+      failed
     )
   }
   const back = (): void => navigate(schemaMode || page === null ? { kind: 'wiki' } : { kind: 'wiki', title: page?.title ?? title })

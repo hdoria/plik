@@ -24367,7 +24367,7 @@
       "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 154
+      "count": 150
     },
     "typescript/no-meaningless-void-operator": {
       "count": 2
@@ -24394,10 +24394,10 @@
       "count": 6
     },
     "typescript/use-unknown-in-catch-callback-variable": {
-      "count": 19
+      "count": 17
     },
     "unicorn/catch-error-name": {
-      "count": 22
+      "count": 20
     },
     "unicorn/consistent-function-scoping": {
       "count": 6
