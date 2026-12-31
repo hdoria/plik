@@ -620,7 +620,7 @@ The owner or an administrator can stop every agent at once from the menu at the 
 While agents are paused:
 
 - Replies that were waiting or with the service end as `cancelled`, as if each person had [stopped theirs](#stopping-a-reply). The server aborts their requests, and nothing that comes back later is written. The provider may already have received, and billed, a request.
-- People keep talking. A message to an agent is saved and gets no reply, then or later.
+- People keep talking. An ordinary message to an agent is saved and gets no reply, then or later. A [file change request](postgres-file-changes.md#pausing-the-agents) stays in the editor until the person can review and send it again.
 - A [question an agent asked](#questions-in-a-dm) keeps waiting, within its time. Sending the card is refused, and a message in that DM does not answer it.
 - Trying again, continuing an answer, starting a to-do and running a routine are refused.
 - The routine clock runs nothing and leaves each deadline in place.

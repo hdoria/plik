@@ -8,6 +8,7 @@ export const COUNTED: Record<Method, boolean> = {
   markRead: false,
   snapshot: false,
   artifactText: false,
+  fileChange: false,
   sendMessage: false,
   typing: false,
   olderMessages: false,

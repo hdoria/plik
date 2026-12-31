@@ -18,6 +18,16 @@ import { Refusal } from './refusal'
 
 export type AttachmentKind = 'image' | 'pdf' | 'text' | 'csv' | 'file'
 
+// After decoding a single picture upload, only its explicit mark can link
+// a renamed answer to the selected original. Never keep a client-supplied id.
+export function marksChosen(attachments: readonly NewAttachment[], request: { images?: readonly unknown[] | null; chosenFiles?: readonly string[] | null; shareFiles?: boolean | null }): boolean {
+  if (request.shareFiles !== true || request.chosenFiles?.length !== 1 || attachments.length !== 1 || attachments[0]?.kind !== 'image') {
+    return false
+  }
+  const image = request.images?.[0]
+  return typeof image === 'object' && image !== null && 'marks' in image && typeof image.marks === 'string' && image.marks === request.chosenFiles[0]
+}
+
 // An upload a message keeps, decoded and named.
 export interface NewAttachment {
   id: string

@@ -10779,7 +10779,7 @@
       "count": 4
     },
     "curly": {
-      "count": 68
+      "count": 67
     },
     "import/consistent-type-specifier-style": {
       "count": 21
@@ -12219,7 +12219,7 @@
       "count": 5
     },
     "typescript/strict-boolean-expressions": {
-      "count": 2
+      "count": 1
     },
     "unicorn/no-negated-condition": {
       "count": 2
@@ -20995,9 +20995,6 @@
       "count": 2
     },
     "typescript/no-meaningless-void-operator": {
-      "count": 1
-    },
-    "typescript/strict-boolean-expressions": {
       "count": 1
     },
     "unicorn/no-negated-condition": {

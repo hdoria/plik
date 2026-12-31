@@ -10400,6 +10400,8 @@
   "core.postgresAgentFiles.tooMany": "Mesaj başına en fazla {max} dosya ajana gider.",
   "core.postgresAgentFiles.tooBig": "Ajana gönderilen her dosya en fazla {mb} MB olabilir.",
   "core.postgresAgentFiles.tooMuch": "Ajana gönderilen dosyaların toplamı en fazla {total} MB olabilir.",
+  "shared.fileChange.resumed": "Ajanlar duraklatıldı ve yeniden başlatıldı. Göndermeden önce tekrar onaylayın.",
+  "shared.fileChange.computerChanged": "Ajanın bilgisayarına erişim değişti. Hedefi kontrol edip tekrar seçin.",
   "core.postgresAgentFiles.chosenGone": "Seçtiğin dosyalardan biri artık burada değil. Yeniden seç.",
   "core.postgresAgentFiles.chosenUnread": "Seçtiğin dosyalardan biri, birinin bu konuşmaya katılmasından önce gönderilmiş, bu yüzden ajana gitmez ve hiçbir şey gönderilmedi. Göndermek için o dosyayı bu mesaja ekle.",
   "core.postgresAgentFiles.chosenZip": "Yalnızca kişilerin gönderdiği ZIP dosyalarını seçebilirsiniz. Ajanın ZIP dosyasının seçimini kaldırıp yeniden gönderin.",
@@ -10667,5 +10669,12 @@
   "ui.skills.batch.name": "Beceriye bir ad ver.",
   "ui.skills.batch.description": "Ne zaman kullanılacağını yaz.",
   "ui.skills.batch.body": "Tarifi yaz.",
-  "ui.skills.batch.duplicate": "{name} adlı bir beceri zaten var."
+  "ui.skills.batch.duplicate": "{name} adlı bir beceri zaten var.",
+  "ui.fileChange.computer": "Özgün dosya ayrıca ajanın bilgisayarına gider.",
+  "ui.fileChange.point": "Bir noktayı işaretlemek için ok tuşlarını ve Enter tuşunu kullanın veya resme tıklayın.",
+  "ui.fileChange.picture": "“{file}” dosyasını ve işaretli kopyasını yalnızca bu mesajla {name} adlı ajana gönder. Yapay zekâ hizmeti her iki resmi de alır.",
+  "ui.fileChange.source": "“{file}” dosyasını yalnızca bu mesajla {name} adlı ajana gönder. Yapay zekâ hizmeti tüm kodu okuyabilir.",
+  "ui.fileChange.refreshLost": "Bu dosyaya erişim doğrulanamadı. Göndermeden önce tekrar kontrol edin.",
+  "ui.fileChange.unavailable": "Dosya bu ajan için hazırlanamadı. Sürümü ve boyutu kontrol edip yeniden deneyin.",
+  "ui.fileChange.unknown": "Gönderim doğrulanamadı. Kontrol etmek için tekrar deneyin."
 }

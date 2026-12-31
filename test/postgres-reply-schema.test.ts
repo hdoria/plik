@@ -39,8 +39,8 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('PostgreSQL reply attempt
       INSERT INTO agent_replies (id, agent_id, conversation_id, request_id, requested_by, created_at, status, shares_files, shares_personal_docs)
         VALUES ('first', 'a', 'c', 'm', 'p', 1, 'done', true, true)`)
     await migrate(pool, all)
-    expect((await pool.query('SELECT parent_reply_id, truncated, retry_note, shares_files, shares_personal_docs FROM agent_replies')).rows)
-      .toEqual([{ parent_reply_id: null, truncated: false, retry_note: null, shares_files: true, shares_personal_docs: true }])
+    expect((await pool.query('SELECT parent_reply_id, truncated, retry_note, shares_files, shares_personal_docs, marked_picture FROM agent_replies')).rows)
+      .toEqual([{ parent_reply_id: null, truncated: false, retry_note: null, shares_files: true, shares_personal_docs: true, marked_picture: false }])
 
     const insert = (id: string, parent: string | null, note: string | null = null) => pool.query(
       `INSERT INTO agent_replies (id, agent_id, conversation_id, request_id, requested_by, created_at, parent_reply_id, retry_note)

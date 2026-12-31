@@ -18,6 +18,14 @@ import { PostgresPeople } from "../src/core/postgres/people";
 import { serve } from "../src/runner/serve.ts";
 import { builtServer, builtServerReady } from "./helpers/built-server";
 import type { BuiltServer } from "./helpers/built-server";
+import {
+  allowStreamLoss,
+  changeInBrowser,
+  nextVersion,
+  noteOnLongFile,
+  releaseComparedPicture,
+  salesChart,
+} from "./helpers/change-in-browser";
 import { FakeBox } from "./helpers/fake-box";
 import { firstNavigation } from "./helpers/first-navigation";
 import { withoutFirstSetup } from "./helpers/first-setup";
@@ -102,6 +110,29 @@ async function shootConsent(page: Page): Promise<void> {
   }
   await page.setViewportSize({ height: 860, width: 1280 });
 }
+
+const asOwner = async (check: (page: Page) => Promise<void>) => {
+  const context = await browser.newContext({
+    locale: "pt-BR",
+    serviceWorkers: "block",
+    viewport: { height: 860, width: 1280 },
+  });
+  try {
+    const page = await context.newPage();
+    page.setDefaultTimeout(20_000);
+    const errors = pageErrors(page);
+    await firstNavigation(
+      page,
+      /^http\S+$/mu.exec(server.command("pair"))?.[0] ?? ""
+    );
+    await page.locator("form button").first().click();
+    await page.locator(FIELD).waitFor();
+    await check(page);
+    return errors();
+  } finally {
+    await context.close();
+  }
+};
 
 async function checkPhone(chart: Buffer): Promise<void> {
   const { rows } = await server.admin.query<{ id: string }>(
@@ -265,18 +296,13 @@ describe.skipIf(!ready)("the agents' computer, in the browser", () => {
       await shootConsent(page);
 
       // What it makes there comes with its answer.
-      const sample = await context.newPage();
-      await sample.setContent(`
-        <figure style="width:360px;padding:24px;background:#f5f8fc;color:#183248;font:17px sans-serif">
-          <strong>Vendas por cidade · Março</strong>
-          <p>Curitiba · 7</p><div style="background:#047769;height:12px;width:100%"></div>
-          <p>Pelotas · 5</p><div style="background:#047769;height:12px;width:71.43%"></div>
-        </figure>
-      `);
-      const chart = await sample.locator("figure").screenshot();
-      await sample.close();
+      const chart = await salesChart(page);
       for (const box of boxes) {
         box.makes.set("/work/Vendas por cidade.png", chart);
+        box.makes.set(
+          "/work/somar.py.txt",
+          Buffer.from("def somar(valores):\n    return sum(valores)\n")
+        );
         box.makes.set(
           "/work/Vendas por cidade.csv",
           Buffer.from("cidade,total\nCuritiba,7\nPelotas,5\n")
@@ -345,6 +371,7 @@ describe.skipIf(!ready)("the agents' computer, in the browser", () => {
       const work = page.locator(".reply-work");
       await work.locator("button[aria-expanded]").click();
       await work.getByText("Vendas por cidade.csv", { exact: true }).waitFor();
+      await work.getByText("somar.py.txt", { exact: true }).waitFor();
       await expect
         .poll(
           async () =>
@@ -356,12 +383,29 @@ describe.skipIf(!ready)("the agents' computer, in the browser", () => {
         )
         .toBeTruthy();
       await expect(work.textContent()).resolves.not.toMatch(
-        /vendas de março|somar.py|python3/u
+        /vendas de março|python3/u
       );
       await shoot(page, "work", work);
       expect(boxes.map((box) => box.ran.length)).toStrictEqual(runs);
       await page.getByRole("button", { name: "Pessoas e papéis" }).click();
 
+      await page.locator(".sidebar").getByText("Lia").first().click();
+      const next = await salesChart(page, true);
+      for (const box of boxes) {
+        box.makes.set("/work/Vendas por cidade.png", next);
+      }
+      await nextVersion(page);
+      await sheet.nth(1).waitFor();
+      await page.getByRole("button", { name: "Pessoas e papéis" }).click();
+      await allow.click();
+      await expect
+        .poll(async () => await allow.getAttribute("aria-checked"))
+        .toBe("false");
+      await page.locator(".sidebar").getByText("Lia").first().click();
+      await allowStreamLoss(page);
+      await page.reload();
+      await changeInBrowser(page, server.admin, chart, SHOTS);
+      await page.getByRole("button", { name: "Pessoas e papéis" }).click();
       await row.getByRole("button", { name: "Remover" }).click();
       await dialog.getByRole("button", { name: "Remover" }).click();
       await card.getByText("Nenhum computador está conectado").waitFor();
@@ -373,6 +417,28 @@ describe.skipIf(!ready)("the agents' computer, in the browser", () => {
       expect(answer.status).toBe(401);
       expect(server.log()).not.toContain(key);
       expect(problems.flatMap((ofPage) => ofPage())).toStrictEqual([]);
+    },
+    LATE
+  );
+
+  it.each([0, 150])(
+    "returns to the annotated picture after releasing another version with %i messages between them",
+    async (gap) => {
+      const errors = await asOwner(async (page) => {
+        await releaseComparedPicture(page, server.admin, gap);
+      });
+      expect(errors).toStrictEqual([]);
+    },
+    LATE
+  );
+
+  it(
+    "keeps a keyboard note visible in a long file",
+    async () => {
+      const errors = await asOwner(async (page) => {
+        await noteOnLongFile(page, server.admin);
+      });
+      expect(errors).toStrictEqual([]);
     },
     LATE
   );
