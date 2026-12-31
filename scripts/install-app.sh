@@ -34,4 +34,6 @@ if [ -d "$APP" ]; then
 fi
 mv "$STAGED" "$APP"
 rm -rf "$PREVIOUS"
+# What an install stopped halfway left under the names used before.
+rm -rf "$APP.installing" "$APP.previous"
 echo "Installed in $APP"

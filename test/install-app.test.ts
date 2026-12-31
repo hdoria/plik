@@ -96,6 +96,14 @@ describe.skipIf(process.platform === "win32")(
       );
     });
 
+    it("takes away what a stopped install left under the names of before", () => {
+      put(path.join(apps, "PopOS.app.installing/Contents/version"), "half");
+      put(path.join(apps, "PopOS.app.previous/Contents/version"), "older");
+      expect(install()).toStrictEqual({ status: 0, stderr: "" });
+      expect(version()).toBe("new");
+      expect(readdirSync(apps)).toStrictEqual(["PopOS.app"]);
+    });
+
     it("replaces the app only once it has closed", () => {
       // Open until asked to quit, and with the old version in place all that time.
       command(
