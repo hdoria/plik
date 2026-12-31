@@ -22,6 +22,7 @@ on:
       - "package-lock.json"
       - "package.json"
       - "scripts/check-runtime.mjs"
+      - "scripts/lib/usage-controls.mjs"
       - "src/core/postgres/database-state.ts"
       - "src/core/postgres/drizzle.ts"
       - "src/core/postgres/installation.ts"

@@ -67,6 +67,7 @@ on:
       - "test/helpers/xai-itself.ts"
       - "test/plan-confined-docker.test.ts"
       - "test/shard-weights.json"
+      - "scripts/lib/usage-controls.mjs"
       - "vitest.config.ts"
   push:
     branches: [main]

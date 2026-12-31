@@ -7,7 +7,8 @@
 // who doesn't run it. What comes up over any page by itself, a call and the word that the program stopped, comes when the
 // test says (test/window-strips-browser.test.ts), and so does what opens beside a conversation. A thread can be archived
 // with `archive`, an agent waits for an answer with `question`, and with `former` there is a conversation with one that
-// is archived, which is only read.
+// is archived, which is only read. A new channel is
+// #harvest, which the page knows of with `harvest` (test/late-channel-browser.test.ts).
 import { openedWithCalls } from "../../src/renderer/src/calls";
 import { getState, openPanel } from "../../src/renderer/src/store";
 import { toAgent } from "../../src/shared/agents";
@@ -63,6 +64,7 @@ const sales: Conversation = {
   members: [],
   name: "sales",
 };
+const harvest: Conversation = { ...sales, id: "harvest", name: "harvest" };
 const former: Conversation = {
   id: "former",
   kind: "dm",
@@ -151,7 +153,11 @@ const snapshot = (): Snapshot => ({
   browsers: [],
   computers: [],
   connectors: [],
-  conversations: asked.has("former") ? [sales, former] : [sales],
+  conversations: [
+    sales,
+    ...(asked.has("former") ? [former] : []),
+    ...(asked.has("harvest") ? [harvest] : []),
+  ],
   delegations: [],
   inbox: { approvals: [], questions: [] },
   isolatedComputers: false,
@@ -220,6 +226,7 @@ const wiki = (): Result<"wiki"> => ({
   sources: 0,
 });
 const answers: Partial<Record<Method, (params: never) => unknown>> = {
+  createChannel: () => harvest.id,
   docHistory: () => ({ events: [], versions: [] }),
   docText: () => ({ text: "Signed." }),
   docs: () => docs,
