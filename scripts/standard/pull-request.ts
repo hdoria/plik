@@ -48,7 +48,7 @@ function written(body: string): string {
 function sectionsOf(text: string): Section[] {
   // A comment in a block of code looks like a heading: the same length, with nothing to find.
   const outline = text.replaceAll(FENCE, (block) =>
-    block.replaceAll(/[^\n]/gu, "x")
+    block.replaceAll(/[^\n]+/gu, (line) => "x".repeat(line.length))
   );
   const headings = [...outline.matchAll(/^(?<marks>#{1,6}) +(?<name>.+)$/gmu)];
   return headings.map((match, index) => {
@@ -77,9 +77,11 @@ function prose(text: string): string {
 
 function isPortuguese(text: string, least = MIN_WORDS): boolean {
   // A word with a hyphen is one word: "de-duplicate" is English.
+  // These Latin phrases are used in English too; their "de" says nothing about the language.
   const words =
     prose(text)
       .toLowerCase()
+      .replaceAll(/(?<![\p{L}-])de[ \t]+(?:facto|jure)(?![\p{L}-])/gu, " ")
       .match(/(?<![\p{L}-])\p{L}+(?:-\p{L}+)*/gu) ?? [];
   const portuguese = words.filter((word) => PORTUGUESE.has(word)).length;
   const english = words.filter((word) => ENGLISH.has(word)).length;

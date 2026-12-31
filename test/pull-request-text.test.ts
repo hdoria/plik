@@ -68,6 +68,7 @@ test("a description in Portuguese is refused, even under English headings", () =
 test.each([
   "fix(web): corrige o rascunho perdido",
   "fix(web): mostra quando a página abriu",
+  "fix(web): corrige de novo",
 ])("the title %s is refused by itself", (title) => {
   expect(pullRequestProblems(title, ENGLISH)).toStrictEqual([
     expect.stringContaining("the title"),
@@ -78,6 +79,8 @@ test.each([
   "refactor(api): de-duplicate requests",
   "fix(ui): size the icon in em units",
   "fix(cli): take -o as the output",
+  "docs(api): document de facto behavior",
+  "docs(api): document de jure requirements",
 ])("the title %s is English", (title) => {
   expect(pullRequestProblems(title, ENGLISH)).toStrictEqual([]);
 });
@@ -106,6 +109,17 @@ test("headings inside a block of code are not sections", () => {
   const body = `\`\`\`md\n${ENGLISH.replaceAll("`", "")}\n\`\`\``;
 
   expect(pullRequestProblems(TITLE, body)).toHaveLength(3);
+});
+
+test("an emoji in fenced code does not fill an empty section that follows", () => {
+  const body = ENGLISH.replace(
+    "## How to verify\n\n`npm run verify` passed. Write a message, reload the page and read it again.\n",
+    "```text\n🧪\n```\n\n## How to verify\n"
+  );
+
+  expect(pullRequestProblems(TITLE, body)).toStrictEqual([
+    'the section "## How to verify" is missing or empty',
+  ]);
 });
 
 test("the lines that GitHub ends its own way read the same", () => {
