@@ -888,9 +888,12 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
   useEffect(() => {
     if (focus) setAnchor(undefined)
   }, [focus])
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = focusAt ? ref.current?.querySelector<HTMLElement>(`:scope > [data-id="${CSS.escape(focusAt)}"]`) : null
     if (!el) return
+    const wasSticking = stick.current
+    const wasRestored = restored.current
+    const wasBeside = getState().panel
     stick.current = false
     letGo.current?.()
     goes(null)
@@ -909,14 +912,23 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
     show()
     // Before its styles, that took the page to it. The list goes, and it flashes, once they come: there, and no longer to
     // where they stopped.
-    if (whenDressed(show)) {
+    const cancel = whenDressed(show)
+    if (cancel !== null) {
       restored.current = true
     }
     return () => {
+      const { view, panel } = getState()
+      // Following a reply opens its thread beside this list. Its own jump leaves the conversation on this message.
+      const followsReply = rootId === undefined && view?.kind === 'conversation' && view.id === conversationId &&
+        view.message === undefined && panel !== wasBeside && panel?.kind === 'thread' && panel.focus !== undefined
+      if (!followsReply && cancel?.() === true) {
+        stick.current = wasSticking
+        restored.current = wasRestored
+      }
       clearTimeout(t)
+      el.classList.remove('is-flash')
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [focus, conversationId, focusAt, focusKey])
+  }, [focus, conversationId, focusAt, focusKey, goes, rootId, whenDressed])
 
   useLayoutEffect(() => {
     const el = ref.current
@@ -937,7 +949,7 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
         before.current = asItIs(el, before.current.row)
       }
     }
-    if (!whenDressed(goBack)) {
+    if (whenDressed(goBack) === null) {
       goBack()
     }
   }, [back, unreached, shown, focus, whenDressed])

@@ -257,9 +257,14 @@ export const onPageScroll = (
 ): (() => void) => {
   const page = document.documentElement;
   let hand = false;
+  const letGo = (): void => {
+    hand = false;
+  };
   onHand(page, signal, () => {
     hand = true;
   });
+  // This follows the last scroll of a gesture, including key repeats and a finger's glide after it lifts.
+  document.addEventListener("scrollend", letGo, { signal });
   // A press on something of the page scrolls nothing by itself. One on the page alone is on its scrollbar.
   document.addEventListener(
     "pointerdown",
@@ -278,9 +283,7 @@ export const onPageScroll = (
     },
     { signal }
   );
-  return () => {
-    hand = false;
-  };
+  return letGo;
 };
 
 // For what is asked for and gets no answer: asked for again when the network comes back.

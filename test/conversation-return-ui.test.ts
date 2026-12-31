@@ -2860,6 +2860,24 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
         180_000
       );
 
+      it("forgets a search result when they reopen the same conversation before its styles come", async () => {
+        await visit("web", async (page) => {
+          await openBare(page);
+          await page.evaluate(() => {
+            window.talk?.open("long", "long-225");
+          });
+          await comesTo(page, "long-225");
+          await open(page, "long");
+          await page.waitForFunction(
+            () => !window.location.hash.includes("long-225")
+          );
+          await dress(page, false);
+          await expect
+            .poll(async () => await where(page))
+            .toMatchObject({ end: 0 });
+        });
+      }, 180_000);
+
       it("comes to a message near the end, and to a reply of a thread", async () => {
         await visit("web&replies=90", async (page) => {
           await openBare(page, "long-257");
@@ -2911,6 +2929,33 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
             await stays();
             await comesLater(page);
             await stays();
+          });
+        },
+        180_000
+      );
+
+      it.each([
+        ["wheel", PAGE_HANDS.wheel],
+        ["key", PAGE_HANDS.key],
+        ["finger", PAGE_HANDS.finger],
+      ])(
+        "keeps where a %s left off even when the bare page scrolls by itself afterward",
+        async (_, move) => {
+          await visit("web", async (page) => {
+            await readUpTo(page, "long-235");
+            await openBare(page);
+            await pageTo(page, "long-250");
+            await move(page, true);
+            await pageStopped(page);
+            const row = await firstOfPage(page);
+            const offset = await downTo(page, row);
+            expect(row).not.toBe("long-250");
+            await pageTo(page, "long-230");
+            await expect(firstOfPage(page)).resolves.not.toBe(row);
+            await dress(page, false);
+            await expect
+              .poll(async () => Math.abs((await downTo(page, row)) - offset))
+              .toBeLessThan(3);
           });
         },
         180_000
