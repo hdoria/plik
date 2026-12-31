@@ -177,7 +177,7 @@ const hold = async (page: Page, key: string): Promise<void> => {
 };
 const sent = async (page: Page): Promise<string[] | undefined> =>
   await page.evaluate(() => window.closingCards?.sent);
-// Whose message is deleted: a card or a line goes, and nobody here asked for it.
+// A card or a line goes, and nobody here asked for it.
 const remove = async (page: Page, id: string): Promise<void> => {
   await page.evaluate((gone) => {
     window.closingCards?.remove(gone);
@@ -538,6 +538,22 @@ describe.skipIf(!browser)("the card of a proposal, as it goes", () => {
         });
       }
     );
+
+    it("gives it to the page as its button goes, and not to the X that is left", async () => {
+      await visit(CONVERSATION, ["failed"], async (page) => {
+        await page.keyboard.press("Tab");
+        const again = lineAt(page).getByRole("button", {
+          name: L("ui.conversation.tryAgain"),
+        });
+        await again.focus();
+        await page.evaluate(() => {
+          window.closingCards?.settle("line-1");
+        });
+        await again.waitFor({ state: "detached" });
+        await expect(afterLines(page, 1)).resolves.toBe(PAGE);
+        await goesOnFromThePage(page);
+      });
+    });
 
     // Neither the X of the other one nor its button: the next Enter would press it.
     it.each(["Enter", "Space"])(

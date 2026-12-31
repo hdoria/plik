@@ -207,8 +207,8 @@ port2.start();
 const ignore = (): void => {
   // Nothing of this happens here.
 };
-// `remove`: the message that asked for one is deleted, and its card, or its line, goes by itself. `answer`: the core
-// takes the reply that was asked for again.
+// `remove`: the message that asked for one is deleted, and its card goes by itself, or another device asked for a reply
+// again, and its line does. `settle`: a reply can't be asked for again any more. `answer`: the core takes the one that was.
 const closingCards = {
   answer: (): void => {
     again.answer?.();
@@ -216,6 +216,12 @@ const closingCards = {
   remove: (id: string): void => {
     lines = lines.filter((one) => one.id !== id);
     change(proposals.filter((one) => one.id !== id));
+  },
+  settle: (id: string): void => {
+    lines = lines.map((one) =>
+      one.id === id ? { ...one, attemptUnavailable: true } : one
+    );
+    change(proposals);
   },
   sent,
 };
