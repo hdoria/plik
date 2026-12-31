@@ -811,6 +811,28 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
     });
   });
 
+  it("skips a full window of hidden routing notes on a jump to the beginning", async () => {
+    const notes = Array.from({ length: 48 }, (_, index) => index).join(",");
+    await visit(`web&count=100&note=${notes}`, async (page) => {
+      await scrollTo(page, 0);
+      await expect
+        .poll(async () => await where(page))
+        .toMatchObject({ row: "long-48" });
+      await inView(page, "long-48");
+    });
+  });
+
+  it("fills a taller viewport while following the last message", async () => {
+    await visit("web", async (page) => {
+      await page.setViewportSize({ height: 2800, width: 1400 });
+      await expect.poll(async () => await firstSeen(page)).toBeLessThan(244);
+      await expect
+        .poll(async () => await where(page))
+        .toMatchObject({ end: 0 });
+      await inView(page, "long-259");
+    });
+  });
+
   it.each(["", "leve"])(
     "opens on the message after the one that was deleted, and stays there (%s)",
     async (mode) => {

@@ -831,8 +831,21 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
       document.removeEventListener('visibilitychange', hidden)
     }
   }, [place, saved, conversationId, over, filled, waits])
-  // A row that draws nothing is no place to go back to.
-  const drawn = useMemo(() => (saved ? shown.filter((row) => !(row.kind === 'message' && (obvious.has(row.message.id) || chain.hidden.has(row.message.id)))) : shown), [saved, shown, obvious, chain])
+  // Hidden messages take no space in the window. Keep their positions for author grouping.
+  const { drawn, positions } = useMemo(() => {
+    if (obvious.size === 0 && chain.hidden.size === 0) {
+      return { drawn: shown }
+    }
+    const indices: number[] = []
+    const rows = shown.filter((row, index) => {
+      if (row.kind === 'message' && (obvious.has(row.message.id) || chain.hidden.has(row.message.id))) {
+        return false
+      }
+      indices.push(index)
+      return true
+    })
+    return { drawn: rows, positions: indices }
+  }, [shown, obvious, chain])
   const lostPlace = useLost(ref, filled)
   const lostPage = useAskAgain()
   const [pageAsks, setPageAsks] = useState(0)
@@ -868,10 +881,10 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
   // into view by itself (NoNewsLine).
   const holder = focus && !focusGone ? shown.find((x) => idsOf(x).includes(focus)) : undefined
   const focusAt = holder && rowKey(holder)
-  const keys = useMemo(() => shown.map(rowKey), [shown])
+  const keys = useMemo(() => drawn.map(rowKey), [drawn])
   const spot = back === 'end' ? undefined : (back?.id ?? nearest)
   const windowed = useVirtualRows(ref, keys, !lead && !focus && !saved, focusAt, focusKey, spot, stick)
-  const visible = shown.slice(windowed.from, windowed.to)
+  const visible = drawn.slice(windowed.from, windowed.to)
   useLayoutEffect(() => {
     const el = focusAt ? ref.current?.querySelector<HTMLElement>(`:scope > [data-id="${CSS.escape(focusAt)}"]`) : null
     if (!el) return
@@ -1123,12 +1136,12 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
         if (item.kind === 'no-news') return <NoNewsLine key={item.key} line={item} focus={holder === item ? focus : undefined} replies={replies} />
         if (item.kind === 'backstage') return <BackstageLine key={item.key} line={item} focus={holder === item ? focus : undefined} row={backstageRow} />
         const m = item.message
-        if (obvious.has(m.id) || chain.hidden.has(m.id)) return null
         const request = item.ask ?? m
         const candidate = m.threadArchivedAt === undefined ? item.ask : m
         const shelved = rootId === undefined && (replies !== undefined || onPostgres()) && candidate?.threadArchivedAt !== undefined && candidate
         if (shelved) return <ArchivedThread key={m.id} root={shelved} rowId={m.id} />
-        const above = shown[windowed.from + i - 1]
+        const at = windowed.from + i
+        const above = shown[(positions?.[at] ?? at) - 1]
         const prev = above?.kind === 'message' ? above.message : undefined
         const grouped =
           !!prev &&

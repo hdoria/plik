@@ -67,7 +67,10 @@ export function useVirtualRows(
   const track = (el: HTMLDivElement): void => {
     if (!start && keys.length < 32) return
     if (follow.current) {
-      if (place.id) move({ focus, token, saved, id: undefined })
+      // A resize can expose the spacer while the reader is still at the end.
+      if (place.id !== undefined || (start > 0 && el.scrollTop <= top)) {
+        move({ focus, token, saved, id: undefined })
+      }
       return
     }
     // A drag to the beginning crosses even rows whose measured heights differ from the estimate.

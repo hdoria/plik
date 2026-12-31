@@ -18940,7 +18940,7 @@
       "count": 18
     },
     "curly": {
-      "count": 163
+      "count": 162
     },
     "eqeqeq": {
       "count": 18
@@ -29510,7 +29510,7 @@
       "count": 1
     },
     "curly": {
-      "count": 12
+      "count": 11
     },
     "import/consistent-type-specifier-style": {
       "count": 1
@@ -29531,7 +29531,7 @@
       "count": 7
     },
     "typescript/strict-boolean-expressions": {
-      "count": 2
+      "count": 1
     },
     "unicorn/consistent-existence-index-check": {
       "count": 3
