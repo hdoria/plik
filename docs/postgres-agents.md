@@ -155,6 +155,7 @@ The app reloads by itself when its line to the server comes back: the server res
 - **All of it is there:** nothing is said, and it no longer shows as not saved. The server's own way of writing a value counts as the same, such as a name without the spaces around it.
 - **Some of it is missing**, or all of it: only that shows as not saved, and the page says that the server didn't confirm the change, or why it refused that part. It says so in the bar when it opens on the agent, and in the note when it opens anywhere else. What the agent may do in a connector doesn't come with the opening, so the page asks for that first.
 - **It was refused before the reload:** the reason is still in the bar, in the words and the language it came in.
+- **A field was put back as it was**, before the answer or once it was lost: while the server says the same, nothing shows as not saved. If it writes that save after all, what the person had put back shows as not saved, and the save isn't shown as someone else's. The page waits for that for two minutes after it is back, through another reload too, and no longer once the field is saved, discarded or changed by someone else. Channels, skills and connectors that were put back are not followed this way.
 
 The note waits until the page is on screen, and isn't repeated by the next reload once it was there its few seconds or was closed. All of this is in the same place as what is not saved, for the same account, and goes away with it.
 
