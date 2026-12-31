@@ -277,6 +277,29 @@ describe.each(SCREENS)(
       }
     );
 
+    it.each([
+      { answer: comes, came: `Loaded: ${name}.`, when: "it comes" },
+      {
+        answer: comesEmpty,
+        came: `${name}. Nothing here yet.`,
+        when: "there is nothing",
+      },
+    ])(
+      "keeps the keyboard there too when there was nothing before it failed, and $when",
+      async ({ answer, came }) => {
+        comesEmpty();
+        await go(view);
+        answers[method] = lost;
+        await changed();
+        answer();
+        await tryAgain();
+        const said = document.querySelector('[role="status"]');
+
+        expect(said?.textContent).toBe(came);
+        expect(active).toBe(said);
+      }
+    );
+
     it.each<{ fails: () => Promise<never>; says: string; when: string }>([
       {
         fails: failing(new FailedError("The disk is full.")),

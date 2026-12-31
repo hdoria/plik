@@ -14,7 +14,7 @@ import { ago, sectionsOf } from './leve-data'
 
 interface NotRead {
   couldnt: string
-  // The server answered, and there is nothing.
+  // The last answer that came had nothing. A failure after it is still one to say.
   gone: boolean
   name: string
   reading: Omit<ReturnType<typeof useAnswer>, 'value'>
@@ -24,7 +24,7 @@ interface NotRead {
 export function WikiNotRead({ couldnt, gone, name, reading: { lost, onRetry, why } }: NotRead): ReactNode {
   const text = why === L('ui.rpc.notAnswered') ? couldnt : `${couldnt} ${why}`
   return (
-    <WhatCame gone={gone} lost={lost} name={name}>
+    <WhatCame gone={gone && lost === 0} lost={lost} name={name}>
       {lost > 0 && <NoAnswerCame buttonClassName="lv-link" className="lv-calm" lost={lost} onRetry={onRetry} text={text} tryAgain={L('ui.leve.folder.tryAgain')} />}
     </WhatCame>
   )
