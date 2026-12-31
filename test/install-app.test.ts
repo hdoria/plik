@@ -84,6 +84,18 @@ describe.skipIf(process.platform === "win32")(
       expect(readdirSync(apps)).toStrictEqual(["PopOS.app"]);
     });
 
+    it("shows a search of the Mac no other name for the app", () => {
+      // What Finder and Spotlight see at each step: `ls` leaves out hidden names, as they do.
+      const look = `ls "${apps}" >> "${dir}/names"`;
+      command("ditto", `mkdir -p "$2" && cp -R "$1/." "$2/"; ${look}`);
+      command("mv", `/bin/mv "$@"; ${look}`);
+      expect(install().status).toBe(0);
+      const names = readFileSync(path.join(dir, "names"), "utf-8");
+      expect(new Set(names.split("\n").filter(Boolean))).toStrictEqual(
+        new Set(["PopOS.app"])
+      );
+    });
+
     it("replaces the app only once it has closed", () => {
       // Open until asked to quit, and with the old version in place all that time.
       command(
@@ -106,7 +118,7 @@ describe.skipIf(process.platform === "win32")(
         tool: "ditto",
       },
       {
-        body: 'case "$1" in *.installing) exit 1 ;; *) exec /bin/mv "$@" ;; esac',
+        body: 'case "$1" in *.installing.app) exit 1 ;; *) exec /bin/mv "$@" ;; esac',
         name: "the new app cannot take its place",
         tool: "mv",
       },
