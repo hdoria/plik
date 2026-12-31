@@ -83,7 +83,7 @@ On the page, what was typed stays in the field until the server confirms the to-
 
 ### Changes that the page didn't get to save
 
-A page saves the changes of a to-do one at a time, for the last one made to be the one that stays. Each save has only what the person changed, so a title or details that another device changed meanwhile stay, also before this page hears of them. A server that takes a change without the title says so in the opening, with `postgres.keepsTaskTitle`. An older one refuses it, so there the page sends the title that the to-do has by then along with every save.
+A page saves the changes of a to-do one at a time, for the last one made to be the one that stays. Each save has only what the person changed, so a title or details that another device changed meanwhile stay, also before this page hears of them. With a new agent that isn't in the to-do's channel, it also asks for the agent's DM. A server that takes a change without the title says so in the opening, with `postgres.keepsTaskTitle`. An older one refuses it, so there the page sends the title that the to-do has by then along with every save.
 
 What waits its turn, and what is being written in the open to-do, is also in the tab's `sessionStorage` until the server answers ([to-do-saves.ts](../src/renderer/src/to-do-saves.ts)). The page may start over before that, also by itself, to reconnect. Each field goes there with what the person knew of it: what it said when they changed it, and what they sent.
 

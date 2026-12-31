@@ -369,7 +369,7 @@ describe('the board on PostgreSQL', () => {
     expect(panel()).toBeNull()
     await click(pick!)
     await flush()
-    expect(of('saveTask')).toEqual([{ task: { id: 't1', title: 'Tarefa t1', agentId: 'a1' } }])
+    expect(of('saveTask')).toEqual([{ task: { id: 't1', agentId: 'a1' } }])
     expect(of('startTask')).toEqual([{ id: 't1' }])
   })
 

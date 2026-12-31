@@ -406,6 +406,7 @@ describe.skipIf(!browser)("a to-do not saved yet, as the page goes", () => {
       await startOver(page);
       await isSaved({ ...due.to, notes: "Both sides." });
       expect(water()?.title).toBe("From the phone");
+      expect(asked.some(({ title }) => title !== undefined)).toBeFalsy();
     });
   });
 

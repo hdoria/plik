@@ -1175,9 +1175,9 @@ describe("a to-do not saved yet, as the page goes", () => {
     asked = [];
     await startOver();
     expect(asked).toStrictEqual([
-      { id: "water", notes: "Both sides.", title: WAS },
-      { agentId: "rowan", conversationId: "", id: "water", title: WAS },
-      { conversationId: "", id: "water", title: WAS },
+      { id: "water", notes: "Both sides." },
+      { agentId: "rowan", conversationId: "", id: "water" },
+      { conversationId: "", id: "water" },
     ]);
   });
 

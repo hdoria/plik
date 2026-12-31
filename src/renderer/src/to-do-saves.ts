@@ -148,8 +148,8 @@ const inputOf = (now: Task, wants: Wants): TaskInput => {
 
 // ---------- the to-dos, as they are by now ----------
 
-// One saved from here is as the server answered it at once: the list on screen doesn't say so until it comes back. What
-// is saved next to an older server, which takes the title along, would put the old one over the new.
+// One saved from here is as the server answered it at once: the list on screen doesn't say so until it comes back. On an
+// older server, which gets the title along (inputOf), the next save would put the old one over the new.
 interface Answers {
   list: Task[] | null;
   tasks: Map<string, Task>;

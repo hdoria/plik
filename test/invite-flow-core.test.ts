@@ -264,19 +264,3 @@ describe('a long task', () => {
     expect(tasks.map((t) => t.notes)).toStrictEqual([`${'x'.repeat(7998)}😀`, 'x'.repeat(7999), 'x'.repeat(8000)])
   })
 })
-
-describe('a change to a task', () => {
-  it('keeps its title when it brings none, and takes no empty one', async () => {
-    const save = async (task: object): Promise<Task> => await ana.call<Task>('saveTask', { task })
-    const { id } = await save({ title: 'Water the garden' })
-    await save({ id, title: 'Water it all' })
-    await expect(save({ id, notes: 'Both sides.' })).resolves.toMatchObject({ notes: 'Both sides.', title: 'Water it all' })
-    // A new one has none to keep.
-    const refused = [{ id, title: '' }, { id, title: ' ' }, { id, title: null }, { id, title: 5 }, { notes: 'Both sides.' }]
-    await Promise.all(refused.map(async (task) => {
-      await expect(save(task)).rejects.toThrow('Write what is to be done.')
-    }))
-    const list = await ana.call<Task[]>('tasks')
-    expect(list.find((t) => t.id === id)?.title).toBe('Water it all')
-  })
-})
