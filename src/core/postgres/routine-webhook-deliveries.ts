@@ -63,8 +63,11 @@ export async function receiveGithubDelivery(
   // Ordinary GitHub issue activity has its own storage budget. It cannot
   // spend the allowance reserved for deliveries that start a routine.
   const { rows: limits } = await c.query<{ recent: boolean; full: boolean }>(
-    `SELECT count(*) FILTER (WHERE at >= $2) >= $3 AS recent, count(*) FILTER (WHERE at >= $5) >= $4 AS full
-     FROM routine_github_deliveries WHERE routine_id = $1 AND status = $6`,
+    `SELECT count(*) FILTER (WHERE d.at >= $2) >= $3 AS recent,
+            count(*) FILTER (WHERE d.at >= $5 OR EXISTS (
+              SELECT 1 FROM agent_replies r WHERE r.request_id = d.request_id AND r.status IN ('pending','running')
+            )) >= $4 AS full
+     FROM routine_github_deliveries d WHERE d.routine_id = $1 AND d.status = $6`,
     [
       delivery.routineId,
       now - MINUTE,

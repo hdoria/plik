@@ -108,7 +108,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     const requests: ReplyRequest[] = [];
     const { general, member, owner } = FIXTURE;
 
-    function worker(): PostgresChatPages {
+    function worker(pendingPerPerson?: number): PostgresChatPages {
       const stable = aiServices({
         model: "fake",
         reply: async (request) => {
@@ -150,6 +150,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
       return new PostgresChatPages(pool, revocationsOf(installation), {
         agents: {
+          ...(pendingPerPerson === undefined
+            ? {}
+            : { limits: { pendingPerPerson } }),
           service: {
             ...stable,
             resolve: async (...args) => {
@@ -507,11 +510,28 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(send(hook, secret, event(365))).resolves.toBe(202);
       await pages.replies.idle();
       expect(requests).toHaveLength(1);
-      await pool.query(
-        "UPDATE routine_github_deliveries SET status = 'accepted' WHERE routine_id = $1 AND at = $2",
-        [id, past]
-      );
-      await expect(send(hook, secret, event(366))).resolves.toBe(429);
+      const waiting = randomUUID();
+      serviceOffline = true;
+      try {
+        await expect(send(hook, secret, event(366), waiting)).resolves.toBe(
+          202
+        );
+        await pool.query(
+          "UPDATE routine_github_deliveries SET at = $2 WHERE delivery_id = $1",
+          [waiting, Date.now() - 8 * 86_400_000]
+        );
+        await pool.query(
+          `UPDATE routine_github_deliveries SET status = 'accepted'
+           WHERE routine_id = $1 AND at = $2 AND delivery_id NOT IN ('prior-3999', 'prior-4000')`,
+          [id, past]
+        );
+        await expect(send(hook, secret, event(367))).resolves.toBe(429);
+      } finally {
+        serviceOffline = false;
+        pages.aiChanged();
+        await pages.replies.idle();
+      }
+      expect(requests).toHaveLength(2);
     });
 
     it.each([
@@ -562,6 +582,64 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         });
       }
     );
+
+    it("preserves lost-source notices until a deferred webhook finishes", async () => {
+      const { hook, id, secret } = await setup();
+      await pool.query(
+        "INSERT INTO routine_used_sources (routine_id, kind, source_id) VALUES ($1, 'wiki', '')",
+        [id]
+      );
+      const sources = async () =>
+        await pool.query(
+          "SELECT 1 FROM routine_used_sources WHERE routine_id = $1",
+          [id]
+        );
+      disconnectOnResolve = true;
+      try {
+        await expect(send(hook, secret, event(388))).resolves.toBe(202);
+        await pages.replies.idle();
+        await expect(sources()).resolves.toMatchObject({ rowCount: 1 });
+        expect(requests).toHaveLength(0);
+      } finally {
+        disconnectOnResolve = false;
+        serviceOffline = false;
+      }
+      pages.aiChanged();
+      await pages.replies.idle();
+      expect(requests).toHaveLength(1);
+      await expect(sources()).resolves.toMatchObject({ rowCount: 0 });
+    });
+
+    it("keeps signed openings beyond the owner's usual pending allowance", async () => {
+      const { hook, id, secret } = await setup();
+      const manual = await setup();
+      await pages.stop();
+      pages = worker(1);
+      serviceOffline = true;
+      try {
+        await pages.replies.start();
+        await expect(send(hook, secret, event(382))).resolves.toBe(202);
+        await expect(send(hook, secret, event(383))).resolves.toBe(202);
+        await pages.replies.idle();
+        const queued = await hooks.view(owner, id);
+        expect(
+          queued.deliveries.map(({ execution }) => execution)
+        ).toStrictEqual(["pending", "pending"]);
+      } finally {
+        serviceOffline = false;
+      }
+      await pages.replies.stop();
+      await expect(
+        pages.chat.runRoutine({ id: owner }, manual.id)
+      ).resolves.toMatchObject({ author: { id: manual.id } });
+      await pages.replies.start();
+      await pages.replies.idle();
+      expect(requests).toHaveLength(3);
+      const finished = await hooks.view(owner, id);
+      expect(
+        finished.deliveries.map(({ execution }) => execution)
+      ).toStrictEqual(["done", "done"]);
+    });
 
     it("resumes a known-unsent issue if AI returns before the refusal arrives", async () => {
       const { hook, id, secret } = await setup();

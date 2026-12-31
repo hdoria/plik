@@ -714,14 +714,15 @@ async function githubIssueTurn(c: PoolClient, requestId: string): Promise<ReplyT
 ${source.event}` }
 }
 
+const WEBHOOK_REQUEST = '(EXISTS (SELECT 1 FROM messages asked WHERE asked.id = request_id AND asked.routine_webhook))'
+
 async function requeueWebhook(c: Pool | PoolClient, row: ReplyRow): Promise<void> {
   await c.query(
     `UPDATE agent_replies SET status = 'pending', started_at = NULL
      WHERE id = $1 AND status = 'running'
-       AND EXISTS (SELECT 1 FROM messages WHERE id = request_id AND routine_webhook)`, [row.id]
+       AND ${WEBHOOK_REQUEST}`, [row.id]
   )
 }
-
 
 const REQUEUED = Symbol('routine webhook requeued')
 
@@ -874,7 +875,8 @@ export class AgentReplies implements ChatAgents {
     const offline = this.services.state() === 'unavailable'
     if (!s.message.text || (offline && s.routineWebhook !== true) || (await agentsPaused(c))) return
     const asked = s.routineAgentId === undefined ? 'asked' : 'routine'
-    if (!(await this.hasRoom(c, s.person.id, agents.length, now, own ? 'unasked' : asked))) {
+    // Signed openings already reserved a place in the routine's bounded delivery queue.
+    if (s.routineWebhook !== true && !(await this.hasRoom(c, s.person.id, agents.length, now, own ? 'unasked' : asked))) {
       // Nobody asked for it by name: the message stands without it.
       if (own) {
         return
@@ -897,7 +899,7 @@ export class AgentReplies implements ChatAgents {
     await c.query('SELECT id FROM people WHERE id = $1 FOR NO KEY UPDATE', [person])
     // If the last status update failed during an outage, even a person at the limit can try again.
     if (this.interrupted.size) await this.releaseInterrupted(c, now)
-    const counted = { asked: `NOT ${UNASKED} AND NOT ${BY_ROUTINE}`, routine: BY_ROUTINE, unasked: `NOT ${BY_ROUTINE}` }[kind]
+    const counted = { asked: `NOT ${UNASKED} AND NOT ${BY_ROUTINE}`, routine: `${BY_ROUTINE} AND NOT ${WEBHOOK_REQUEST}`, unasked: `NOT ${BY_ROUTINE}` }[kind]
     const open = Number((await c.query<{ n: string }>(`SELECT count(*) AS n FROM agent_replies WHERE requested_by = $1 AND status IN ('pending', 'running') AND ${counted}`, [person])).rows[0]!.n)
     return open + count <= this.limits.pendingPerPerson
   }
@@ -1397,7 +1399,7 @@ export class AgentReplies implements ChatAgents {
     const { rows } = await this.pool.query<ReplyRow>(
       `UPDATE agent_replies SET status = 'running', started_at = $1
         WHERE id = (SELECT id FROM agent_replies WHERE status = 'pending'
-          AND ($2 OR NOT EXISTS (SELECT 1 FROM messages asked WHERE asked.id = request_id AND asked.routine_webhook))
+          AND ($2 OR NOT ${WEBHOOK_REQUEST})
           AND NOT (id = ANY($3::text[]))${full.map((kind) => ` AND NOT ${kind}`).join('')}
           ORDER BY ${UNASKED}, created_at, id FOR UPDATE SKIP LOCKED LIMIT 1)
         RETURNING ${COLUMNS}`,
@@ -2155,7 +2157,7 @@ export class AgentReplies implements ChatAgents {
     }
     const state = routineState ?? this.freshRead(call)
     try {
-      await this.rounds(row, call, state)
+      if (await this.rounds(row, call, state) === REQUEUED) { return }
     } finally {
       state.computer?.close()
     }
@@ -2193,10 +2195,10 @@ export class AgentReplies implements ChatAgents {
     })
   }
 
-  private async rounds(row: ReplyRow, call: AbortController, state: Reading): Promise<void> {
+  private async rounds(row: ReplyRow, call: AbortController, state: Reading) {
     for (;;) {
       const dispatched = await this.dispatch(row, call, state)
-      if (dispatched === REQUEUED) { return }
+      if (dispatched === REQUEUED) { return REQUEUED }
       if (dispatched === 'unread') {
         if (this.options.extract) {
           // oxlint-disable-next-line eslint/no-await-in-loop -- once, before the first round
@@ -2220,7 +2222,7 @@ export class AgentReplies implements ChatAgents {
       const unsentWebhook = dispatched.webhook && !outcome.ok && outcome.unsent === true && state.rounds === 0
         && outcome.reason !== 'spending-limit' && (this.stopped || !call.signal.aborted)
       // oxlint-disable-next-line eslint/no-await-in-loop -- returns immediately if the known-unsent first round was deferred
-      if (unsentWebhook && await this.requeueUnsentWebhook(row, state.webhookOutage === true)) { return }
+      if (unsentWebhook && await this.requeueUnsentWebhook(row, state.webhookOutage === true)) { return REQUEUED }
       if (dispatched.draft?.close() === true && (!outcome.ok || (outcome.calls ?? outcome.dropped ?? []).length > 0)) {
         // What it wrote isn't the answer: it leaves the page before what comes in its place.
         this.showDraft(row, '')
