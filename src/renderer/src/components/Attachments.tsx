@@ -145,18 +145,29 @@ export class MessageDraft {
   // else, or anything after a send that went, is a new send with a new id, even with the same words. Nothing here
   // sends again by itself.
   private attempt: Attempt | undefined
-  // How many times it was forgotten, for a send still on its way out to know that it was meanwhile.
-  private forgotten = 0
+  // The send on its way out, and whether it carries the person's leave to read their personal Documents: its files are
+  // read before it is the attempt. Gone when it was forgotten meanwhile.
+  private going: { personalDocs: boolean } | undefined
   // Files being read, or on their way to the server's disk: in no list yet, and a reload takes them too.
   private readonly arriving = new Set<File>()
   // The choices for this message alone that are ticked in the field now (message-choices.ts): a reload takes them.
   private ticked = NO_CHOICES
   read = (): DraftState => this.state
-  // The person took back a leave that travels with the send (their personal Documents): whatever follows is a new
-  // request, with an id of its own, even if they give it again. Giving it needs none of this: `send` compares choices.
+  // Whatever follows is a new request, with an id of its own.
   forgetAttempt = (): void => {
     this.attempt = undefined
-    this.forgotten += 1
+    this.going = undefined
+  }
+  // The person took back the leave to read their personal Documents: a send that carried it is forgotten, so that the
+  // same request with the leave given again is a new one. A send without it had nothing to take back, and asked again it
+  // is still the same. Giving the leave needs none of this: `send` compares choices.
+  takeBackPersonalDocs = (): void => {
+    if (this.going?.personalDocs === true) {
+      this.forgetAttempt()
+    }
+    if (this.attempt?.personalDocs === true) {
+      this.attempt = undefined
+    }
   }
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener)
@@ -196,14 +207,16 @@ export class MessageDraft {
     const { text, items, pending, sending } = this.state
     if (pending || sending || (!text.trim() && !items.length)) return false
     this.update({ sending: true })
-    const { attempt: previous, forgotten, ticked } = this
+    const { attempt: previous, ticked } = this
+    const going = { personalDocs }
+    this.going = going
     try {
       const uploads = uploadsOf(items)
       const hash = items.length ? await uploadHash(uploads, leave) : undefined
       const request = requestOf(text, hash, { chosen, personalDocs, searchWeb })
       const attempt = previous && sameRequest(previous, request) ? previous : { ...request, clientId: crypto.randomUUID() }
-      // Taken back as the files were read for the hash: this one goes as it was asked, and the next one is another.
-      if (this.forgotten === forgotten) {
+      // Its leave taken back as the files were read for the hash: it goes as it was asked, and the next one is another.
+      if (this.going === going) {
         this.attempt = attempt
       }
       if (!(await deliver(text, uploads, attempt.clientId))) return false
@@ -222,6 +235,7 @@ export class MessageDraft {
       })
       return true
     } finally {
+      this.going = undefined
       this.update({ sending: false })
     }
   }

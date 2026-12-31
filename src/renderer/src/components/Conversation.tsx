@@ -5038,7 +5038,7 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   useEffect(() => setDocsFor(undefined), [draft, text, images, docsOffered, dmAgent?.id])
   const chooseDocs = (on: boolean): void => {
     if (!on) {
-      draft.forgetAttempt()
+      draft.takeBackPersonalDocs()
     }
     setDocsFor(on ? { text, items: images } : undefined)
   }
