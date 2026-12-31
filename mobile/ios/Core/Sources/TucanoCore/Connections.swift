@@ -24,6 +24,7 @@ public struct Connection: Decodable, Identifiable, Equatable, Sendable {
     public let auth: ConnectionAuth
     public let state: State
     public let checkedAt: Double
+    public let revision: Double?
     public let reads: Int // tools that only read
     public let writes: Int // and those that change things
     public let leftOut: Int
@@ -31,7 +32,7 @@ public struct Connection: Decodable, Identifiable, Equatable, Sendable {
     private let access: [String: ConnectionLevel] // by agent
 
     private struct Access: Decodable { let agentId: String; let level: String }
-    private enum Key: CodingKey { case id, name, origin, catalog, auth, state, checkedAt, reads, writes, leftOut, blocked, access }
+    private enum Key: CodingKey { case id, name, origin, catalog, auth, state, checkedAt, revision, reads, writes, leftOut, blocked, access }
 
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: Key.self)
@@ -42,6 +43,7 @@ public struct Connection: Decodable, Identifiable, Equatable, Sendable {
         state = State(rawValue: try c.decode(String.self, forKey: .state)) ?? .unknown
         catalog = c.maybe(.catalog)
         checkedAt = c.value(.checkedAt, 0)
+        revision = c.maybe(.revision)
         reads = Int(c.value(.reads, 0.0))
         writes = Int(c.value(.writes, 0.0))
         leftOut = Int(c.value(.leftOut, 0.0))
@@ -51,6 +53,22 @@ public struct Connection: Decodable, Identifiable, Equatable, Sendable {
 
     /// One that the list doesn't name has no access.
     public func level(of agent: String) -> ConnectionLevel { access[agent] ?? .none }
+
+    public var edits: Bool { catalog == nil && revision != nil && auth != .unknown }
+
+    public func changedOrigin(_ typed: [String: String]) -> String? {
+        let address = (typed["url"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let parts = URLComponents(string: address),
+              let scheme = parts.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              let host = parts.host?.lowercased(), !host.isEmpty,
+              parts.user == nil, parts.password == nil else { return nil }
+        var base = URLComponents()
+        base.scheme = scheme
+        base.host = host
+        if let port = parts.port, port != (scheme == "https" ? 443 : 80) { base.port = port }
+        guard let place = base.url?.absoluteString, place != origin else { return nil }
+        return place
+    }
 
     /// Where it is: its name and its port, without the rest of its address.
     public var place: String { origin.components(separatedBy: "://").last?.components(separatedBy: "/").first ?? origin }
@@ -159,6 +177,7 @@ public enum AskedOfConnections: Equatable, Sendable {
     case again(String, since: Double)
     case rename(String, String)
     case remove(String)
+    case edit
     case access(String, agent: String, ConnectionLevel)
     case connect(catalog: String?, origin: String?, had: [String]?)
 
@@ -177,6 +196,7 @@ public enum AskedOfConnections: Equatable, Sendable {
             guard let c = has.find(id) else { return .undone }
             return c.name == name.asServerKeeps ? .done : .unknown
         case .remove(let id): return has.find(id) == nil ? .done : .unknown
+        case .edit: return .unknown
         case .access(let id, let agent, let level):
             guard let c = has.find(id) else { return .undone }
             return c.level(of: agent) == level ? .done : .unknown
@@ -230,11 +250,13 @@ public enum ServiceTarget: Equatable, Sendable {
     case service(CatalogService)
     case address
     case again(Connection, CatalogService?)
+    case edit(Connection)
 
     /// The fields of a service: by its address, a token when that is how it signs in; connecting again asks only for the token.
     public func fields(_ typed: [String: String] = [:]) -> [ServiceField] {
         switch self {
         case .address: return typed["auth"] == ConnectionAuth.token.rawValue ? [ServiceField(id: "token", secret: true)] : []
+        case .edit(let c): return (typed["auth"] ?? c.auth.rawValue) == ConnectionAuth.token.rawValue ? [ServiceField(id: "token", secret: true)] : []
         case .service(let s): return s.fields
         case .again(let c, let s):
             guard c.auth == .token else { return [] }
@@ -249,6 +271,7 @@ public enum ServiceTarget: Equatable, Sendable {
         case .address: (typed["auth"] ?? ConnectionAuth.oauth.rawValue) == ConnectionAuth.oauth.rawValue
         case .service(let s): s.auth == .oauth
         case .again(let c, _): c.auth == .oauth
+        case .edit(let c): (typed["auth"] ?? c.auth.rawValue) == ConnectionAuth.oauth.rawValue
         }
     }
 
@@ -282,7 +305,17 @@ public enum ServiceTarget: Equatable, Sendable {
             if auth == .token { p["token"] = value("token") }
         case .again(let c, _):
             p["id"] = .string(c.id)
+            p["revision"] = c.revision.map(JSON.number)
             if c.auth == .token { p["token"] = value("token") }
+        case .edit(let c):
+            let auth = typed["auth"].flatMap(ConnectionAuth.init(rawValue:)) ?? c.auth
+            p["id"] = .string(c.id)
+            p["revision"] = c.revision.map(JSON.number)
+            p["auth"] = .string(auth.rawValue)
+            for field in ["url", "confirmedOrigin", "token"] where field != "token" || auth == .token {
+                let text = (typed[field] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                if !text.isEmpty { p[field] = .string(text) }
+            }
         }
         return p
     }
@@ -292,6 +325,7 @@ public enum ServiceTarget: Equatable, Sendable {
         let had = has?.list.map(\.id)
         switch self {
         case .again(let c, _): return .again(c.id, since: has?.find(c.id)?.checkedAt ?? c.checkedAt)
+        case .edit: return .edit
         case .service(let s): return .connect(catalog: s.id, origin: nil, had: had)
         case .address:
             let address = URLComponents(string: (typed["url"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines))
@@ -430,12 +464,20 @@ public struct ServiceForm: Equatable, Sendable {
 
     public init(_ target: ServiceTarget?) {
         self.target = target
+        if case .edit(let c)? = target { typed["auth"] = c.auth.rawValue }
         if case .service(let s)? = target { pageNeedsApp = s.app != nil } else { pageNeedsApp = false }
     }
 
     /// With another way to sign in, the company's own app waits in the form as it was typed: whoever comes back to the page has it again.
     public var asksApp: Bool { pageNeedsApp && target?.atItsPage(typed) == true }
     public var missingApp: Bool { wentWithout && asksApp }
+
+    public var missingRecoveryFields: Bool {
+        guard case .edit(let connection)? = target, connection.state == .unreadable else { return false }
+        let address = (typed["url"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let token = (typed["token"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return address.isEmpty || (typed["auth"] == ConnectionAuth.token.rawValue && token.isEmpty)
+    }
 
     public mutating func answered(_ out: ConnectOutcome, now: Date) {
         if out == .needsApp { wentWithout = pageNeedsApp; pageNeedsApp = true; return }

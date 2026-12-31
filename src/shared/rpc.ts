@@ -674,7 +674,9 @@ export interface Api {
   // connects nothing more and answers with the one it connected, as it is now. Not used with the service's page.
   connectService: (p: { catalog?: string; values?: Record<string, string>; url?: string; name?: string; auth?: ConnectionAuth; token?: string; app?: ConnectionApp; clientId?: string }) => ConnectOutcome
   // The same service, signed in to again. Which agents use it stays.
-  reconnectService: (p: { id: string; token?: string; app?: ConnectionApp }) => ConnectOutcome
+  reconnectService: (p: { id: string; revision?: number; token?: string; app?: ConnectionApp }) => ConnectOutcome
+  editConnection: (p: { id: string; revision: number; clientId: string; auth: ConnectionAuth; url?: string; confirmedOrigin?: string; token?: string; app?: ConnectionApp }) => ConnectOutcome
+  connectionEditDone: (p: { clientId: string }) => boolean
   // Asked for its tools again. What a restored copy waits for.
   checkConnection: (p: { id: string }) => void
   renameConnection: (p: { id: string; name: string }) => void

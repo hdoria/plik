@@ -37,7 +37,7 @@ export function endingWords(ending: Ending): string {
     serviceChanged: t('Nada foi enviado: o serviço mudou esta ferramenta depois da proposta. Peça de novo ao agente.'),
     serviceRunning: t('Executando no serviço agora.'),
     serviceUnknown: t('O resultado é desconhecido: foi enviado, mas o serviço não confirmou. Confira lá antes de pedir de novo. Não será enviado outra vez.'),
-    serviceReconnected: t('Nada foi enviado: alguém entrou de novo neste serviço depois da proposta, talvez com outra conta. Peça de novo ao agente.'),
+    serviceReconnected: t('Nada foi enviado. A conexão com o serviço mudou depois da proposta. Peça de novo ao agente.'),
     serviceBlocked: t('Nada foi enviado: este serviço, ou o endereço que renova a entrada dele, não está entre os destinos que a sua equipe permite. O dono ou um administrador pode incluir, e aí é só pedir de novo ao agente.'),
     routineExpiredSent: t('Nada foi enviado: o prazo acabou ou um pedido mais novo da rotina tomou o lugar deste.'),
     routineRevokedSent: t('Nada foi enviado: a rotina foi mudada, desligada ou apagada, ou mudou um acesso de que ela precisa.'),
