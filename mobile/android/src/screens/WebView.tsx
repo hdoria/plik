@@ -431,9 +431,9 @@ async function download(server: Server, token: string, url: string, disposition:
       return file;
     }
     if (parseURI(url) == null) return null;
-    // Only the server's own files get its sign-in (the system's networking holds a computer at home to its pin).
-    const mine = Navigation.decide(url, server.origin) === 'stay';
-    const r = await Http.default.request({ method: 'GET', url, headers: mine ? { Cookie: `tucano=${token}` } : {}, as: 'bytes', timeout: 3_600_000 });
+    // Only the server's own files get its sign-in, which follows no redirect (the system's networking holds a computer at home to its pin).
+    const signed = Navigation.decide(url, server.origin) === 'stay' ? { headers: { Cookie: `tucano=${token}` }, redirect: 'manual' as const } : {};
+    const r = await Http.default.request({ method: 'GET', url, ...signed, as: 'bytes', timeout: 3_600_000 });
     if (r.status < 200 || r.status > 299) return null;
     file.writeSync(r.bytes);
     return file;

@@ -1,11 +1,21 @@
 import { createServer } from "node:http";
-import type { Server } from "node:http";
+import type { Server, ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+} from "vitest";
 
 import { fetchHttp, Http } from "../Http";
 import { serverJoinDoor } from "../JoinDoor";
+import { Link } from "../Link";
+import { NotSaved } from "../OpenFile";
 import { Pairing } from "../Pairing";
 
 const FLOW = "s".repeat(43);
@@ -88,5 +98,108 @@ describe("the way in, at an address that sends the app somewhere else", () => {
   it("leaves every other request as it was", async () => {
     const answer = await fetchHttp.request({ url: `${link}/files` });
     expect([answer.status, reached]).toStrictEqual([200, ["GET /files"]]);
+  });
+});
+
+describe("someone signed in, at a server that sends the app somewhere else", () => {
+  let status: number;
+  let lineMoves: boolean;
+  let reached: string[];
+  let [server, other] = ["", ""];
+  let link: Link;
+  const hello = (response: ServerResponse): void => {
+    response.writeHead(200, { "content-type": "text/event-stream" });
+    response.write("event: hello\ndata: c1\n\n");
+  };
+  // It takes anything: whatever gets here was followed.
+  const elsewhere = createServer((request, response) => {
+    reached.push(`${request.method} ${request.url}`);
+    if (request.url === "/events") hello(response);
+    else response.end(JSON.stringify({ name: "Linear", path: "x" }));
+  });
+  const moved = createServer((request, response) => {
+    if (request.url === "/events" && !lineMoves) hello(response);
+    else
+      response.writeHead(status, { location: `${other}${request.url}` }).end();
+  });
+  /** What the line says first. */
+  const opens = (): Promise<string> =>
+    new Promise((says) => {
+      link.incoming(({ kind }) => says(kind));
+    });
+
+  beforeAll(async () => {
+    other = await listen(elsewhere);
+    server = await listen(moved);
+  });
+  beforeEach(() => {
+    [lineMoves, reached] = [false, []];
+    link = new Link(
+      server,
+      "secret-token",
+      null,
+      undefined,
+      fetchHttp,
+      1000
+    );
+  });
+  afterEach(() => {
+    link.stop();
+  });
+  afterAll(() => {
+    for (const one of [moved, elsewhere]) {
+      one.close();
+      one.closeAllConnections();
+    }
+  });
+
+  describe.each([301, 302, 303, 307, 308])("by a %i", (code) => {
+    beforeEach(() => {
+      status = code;
+    });
+
+    it("opens no line there", async () => {
+      lineMoves = true;
+      await expect(opens()).resolves.toBe("down");
+      expect(reached).toStrictEqual([]);
+    });
+
+    it.each<[string, () => Promise<unknown>, unknown]>([
+      ["a call", () => link.call("agents"), new Link.Failure.Offline()],
+      [
+        "a picture",
+        () => link.fetch("artifact/a1/plan.png"),
+        // The server's no: it isn't asked for again by itself.
+        new Link.Failure.Refused(`HTTP ${code}`, String(code)),
+      ],
+      [
+        "a file to save",
+        () => link.bring({ name: "plan.csv", path: "artifact/a1/plan.csv" }),
+        new NotSaved("failed"),
+      ],
+      [
+        "a file sent",
+        () => link.upload(Uint8Array.of(1), "a.txt", true),
+        new Link.Failure.Refused("Não consegui enviar o arquivo."),
+      ],
+    ])("doesn't take %s there", async (_, asks, no) => {
+      await expect(opens()).resolves.toBe("hello");
+      await expect(asks()).rejects.toStrictEqual(no);
+      expect(reached).toStrictEqual([]);
+    });
+
+    it("doesn't say there what the person has open", async () => {
+      await expect(opens()).resolves.toBe("hello");
+      await expect(link.viewing("a")).resolves.toBe(false);
+      expect(reached).toStrictEqual([]);
+    });
+
+    it("doesn't finish a service's sign-in there", async () => {
+      const back = { origin: server, code: "c", state: "s" };
+      await expect(link.finishSignIn(back, "en")).resolves.toStrictEqual({
+        kind: "inDoubt",
+      });
+      expect(reached).toStrictEqual([]);
+    });
   });
 });

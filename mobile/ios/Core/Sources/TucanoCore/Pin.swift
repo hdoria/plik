@@ -25,7 +25,8 @@ public enum Pin {
 }
 
 /// A URLSession's delegate that holds to a pin: asked per session and per task (a stream's task
-/// asks its own delegate first).
+/// asks its own delegate first). And to the address asked: what goes there carries the person's key,
+/// which is for that server alone, so a redirect is the answer, and is followed nowhere.
 final class Pinned: NSObject, URLSessionTaskDelegate, Sendable {
     let pin: String?
     init(_ pin: String?) { self.pin = pin }
@@ -37,4 +38,6 @@ final class Pinned: NSObject, URLSessionTaskDelegate, Sendable {
     func urlSession(_ session: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
         Pin.answer(challenge, pin: pin)
     }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest) async -> URLRequest? { nil }
 }

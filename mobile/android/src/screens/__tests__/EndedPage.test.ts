@@ -45,7 +45,7 @@ vi.mock('expo-file-system', () => import('../../app/__tests__/phone'))
 vi.mock('expo-sharing', () => ({}))
 vi.mock('../../app/Secrets', () => ({ Secrets: { get: () => phone.key } }))
 vi.mock('../../app/Servers', () => ({ Servers: {} }))
-vi.mock('../../core/Http', () => ({ Http: { default: { request: async (what: { headers: unknown }) => { phone.fetched.push(what.headers); return { status: 200, bytes: new Uint8Array() } } } } }))
+vi.mock('../../core/Http', () => ({ Http: { default: { request: async ({ headers, redirect }: { headers?: unknown; redirect?: unknown }) => { phone.fetched.push({ headers, redirect }); return { status: 200, bytes: new Uint8Array() } } } } }))
 vi.mock('../../ui/Design', () => ({ Icons: {} }))
 vi.mock('../../ui/L10n', () => ({ t: (x: string) => x }))
 vi.mock('../YouForms', () => ({ YouUnavailable: 'YouUnavailable' }))
@@ -297,7 +297,13 @@ test('it comes back with the key there is now, and so do its files', async () =>
   expect(phone.did.at(-1)).toBe(`tucano=second-key for ${SERVER}/`)
   phone.take!(`${SERVER}/artifact/a1/plan.pdf`, null, null)
   await settled()
-  expect(phone.fetched).toStrictEqual([{ Cookie: 'tucano=second-key' }])
+  expect(phone.fetched).toStrictEqual([{ headers: { Cookie: 'tucano=second-key' }, redirect: 'manual' }])
+})
+
+test('a file of somewhere else comes without the key', async () => {
+  phone.take!('https://elsewhere.example.com/plan.pdf', null, null)
+  await settled()
+  expect(phone.fetched).toStrictEqual([{ headers: undefined, redirect: undefined }])
 })
 
 test('a file that came in place of the page is not asked for again by itself', async () => {
