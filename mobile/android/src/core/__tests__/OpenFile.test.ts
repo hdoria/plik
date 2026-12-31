@@ -1,7 +1,7 @@
 import { type IncomingMessage, type ServerResponse, createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { afterEach, describe, expect, test } from 'vitest'
-import { fetchHttp } from '../Http'
+import { afterEach, describe, expect, test, vi } from 'vitest'
+import { fetchHttp, phoneHttp } from '../Http'
 import { Link } from '../Link'
 import { whyNot } from '../LostPictures'
 import { Artifact } from '../Models'
@@ -154,6 +154,47 @@ describe('a file of a conversation, open on its page', () => {
     [' ', 'chart.png'],
   ])('with the title %j it goes by %s', (title, called) => {
     expect(new Artifact({ id: 'a', name: 'chart.png', title }).called).toBe(called)
+  })
+
+  test('one that goes on coming is waited for, and one that stops, or never starts, ends in a minute', async () => {
+    vi.useFakeTimers()
+    try {
+      let more: (piece: string | null) => void = () => {}
+      let answers = true
+      const http = phoneHttp((_, { signal }) => new Promise((resolve, reject) => {
+        signal.addEventListener('abort', () => reject(new Error('aborted')))
+        if (!answers) return
+        resolve(new Response(new ReadableStream<Uint8Array>({
+          start(controller) {
+            more = (piece) => (piece === null ? controller.close() : controller.enqueue(Buffer.from(piece)))
+            signal.addEventListener('abort', () => controller.error(new Error('aborted')))
+          },
+        })))
+      }))
+      const link = new Link(SERVER, 'secret-token', null, Link.OPENING, http)
+      const file = openFile(`${SERVER}/artifact/a1/plan.csv`, SERVER)!
+      const slow = link.bring(file)
+      for (const piece of 'abcde') {
+        await vi.advanceTimersByTimeAsync(59_000)
+        more(piece)
+      }
+      more(null)
+      expect(Buffer.from(await slow).toString()).toBe('abcde')
+
+      for (answers of [true, false]) {
+        let end = 'on its way'
+        void why(link, file).then((kind) => (end = String(kind)))
+        await vi.advanceTimersByTimeAsync(0)
+        if (answers) more('half')
+        await vi.advanceTimersByTimeAsync(59_000)
+        expect(end).toBe('on its way')
+        await vi.advanceTimersByTimeAsync(1_000)
+        expect(end).toBe('offline')
+      }
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   test('one no longer wanted ends', async () => {
