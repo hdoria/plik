@@ -195,6 +195,19 @@ describe('Stop, on each reply on its way', () => {
     }
   })
 
+  test.each([false, true])('shows work on the thread root even if it originally ran in the channel (same thread active: %s)', (sameThread) => {
+    const work = { showAt: 1, stages: [], batch: 'both' }
+    const finished = reply('Ana', { createdAt: 1, finishedAt: 2, requestId: 'root', status: 'done', work })
+    const active = reply('Ana', {
+      id: 'active', createdAt: 1, requestId: 'follow-up', threadId: sameThread ? 'root' : 'other', work,
+    })
+    phone.store.replyWork = (_: string, requestId: string, batch?: string, threadId: string | null = null) =>
+      [finished, active].filter((r) => (batch === undefined ? r.requestId === requestId : r.work?.batch === batch) && (threadId === null || r.threadId === threadId))
+    const message = Message.decode({ id: 'root', conversationId: 'c' })
+
+    expect(text(h(FinishedWork, { message, threadRootId: 'root' }))).toContain('Trabalho')
+  })
+
   test('shows finished work in its thread while another thread in the batch is active', () => {
     const work = { showAt: 1, stages: [], batch: 'both' }
     const finished = reply('Ana', { createdAt: 1, finishedAt: 2, requestId: 'first', status: 'done', threadId: 'first', work })

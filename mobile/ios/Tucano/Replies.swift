@@ -49,9 +49,10 @@ struct FinishedWork: View {
     @Environment(Store.self) private var store
 
     var body: some View {
-        let crew = store.replyWork(message.conversationId, requestId: message.id, thread: thread)
+        let crew = store.replyWork(message.conversationId, requestId: message.id)
         let batch = crew.first?.work?.batch
-        let active = batch.map { store.replyWork(message.conversationId, requestId: message.id, batch: $0, thread: thread).contains(where: \.going) } ?? false
+        let covered = thread == nil || crew.allSatisfy { $0.threadId == thread }
+        let active = covered && (batch.map { store.replyWork(message.conversationId, requestId: message.id, batch: $0, thread: thread).contains(where: \.going) } ?? false)
         if !active && !message.deleted && !crew.isEmpty && crew.allSatisfy({ !$0.going && $0.work?.end != nil }) {
             WorkCard(crew: crew, now: 0)
         }

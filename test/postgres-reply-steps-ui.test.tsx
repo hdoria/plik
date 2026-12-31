@@ -279,6 +279,32 @@ describe("an agent at work, where its answer will be", () => {
     expect(card?.textContent).toContain("Desk · Reading the wiki");
   });
 
+  it.each([false, true])(
+    "shows work on the thread root even if it originally ran in the channel (same thread active: %s)",
+    async (sameThread) => {
+      const work = { batch: "both", showAt: 1, stages: [] };
+      await hears(
+        reply({ finishedAt: 2, status: "done", work }),
+        reply({
+          id: "r2",
+          requestId: "m2",
+          threadId: sameThread ? "m1" : "other",
+          work,
+        })
+      );
+      act(() => {
+        root.render(
+          <FinishedWork
+            File={() => null}
+            message={{ conversationId: "dm", id: "m1" }}
+            rootId="m1"
+          />
+        );
+      });
+      expect(document.querySelector(".reply-work")).not.toBeNull();
+    }
+  );
+
   it("shows finished work when the active batch sibling is in another view", async () => {
     const work = { batch: "both", showAt: 1, stages: [] };
     await hears(

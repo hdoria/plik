@@ -434,23 +434,29 @@ export function FinishedWork({
   rootId?: string | undefined;
   threadOpen?: string | undefined;
 }): ReactNode {
-  const replies = useAgentReplies(message.conversationId).filter((r) =>
-    replyHere(r, rootId, threadOpen)
-  );
+  const replies = useAgentReplies(message.conversationId);
   const crew = replies.filter(
     (r) => r.requestId === message.id && r.work !== undefined
   );
   if (
     message.deletedAt !== undefined ||
     !crew.length ||
-    crew.some(going) ||
+    crew.some((r) => going(r) || r.finishedAt === undefined)
+  ) {
+    return null;
+  }
+  const covered = crew.every((r) => replyHere(r, rootId, threadOpen));
+  if (
+    covered &&
     crew.some(
       (r) =>
-        r.finishedAt === undefined ||
-        (r.work?.batch !== undefined &&
-          replies.some(
-            (other) => workKey(other) === workKey(r) && going(other)
-          ))
+        r.work?.batch !== undefined &&
+        replies.some(
+          (other) =>
+            workKey(other) === workKey(r) &&
+            going(other) &&
+            replyHere(other, rootId, threadOpen)
+        )
     )
   ) {
     return null;
