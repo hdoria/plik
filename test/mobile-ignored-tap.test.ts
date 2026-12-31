@@ -114,8 +114,8 @@ test("the screens and the windows of the iPhone say when they come up and when t
   );
   expect(says).toStrictEqual([
     // A request read whole, which closes when what it says is no longer that, and other words for it.
-    "ProposalView: } .tint(Theme.accent).countsAsScreen()",
-    "WordsEditor: } .tint(Theme.accent).countsAsScreen()",
+    "ProposalView: } .tint(Theme.tint).countsAsScreen()",
+    "WordsEditor: } .tint(Theme.tint).countsAsScreen()",
     // The screen a tab opens on, and each one that opens over it.
     "RootView: .safeAreaInset(edge: .bottom, spacing: 0) { bar(shown: !keyboard) } .countsAsScreen()",
     "RootView: .safeAreaInset(edge: .bottom, spacing: 0) { bar(shown: !keyboard && !route.isConversation) } .countsAsScreen()",
