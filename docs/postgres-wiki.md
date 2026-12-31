@@ -104,6 +104,18 @@ After a conflict, `wikiRedoChange` asks for a new suggestion from the same sourc
 
 The wiki screen checks the methods in the opening before showing the sources, schema, review and approval controls. Members can see findings. Only owners and administrators run a review, dismiss a finding, generate suggestions and decide proposals.
 
+## The phone apps
+
+On Android and the iPhone, the wiki's menu opens the sources, the review and the model to everyone, because the server lets every present person read them. Looking after them is for the owner and the administrators:
+
+- **Sources.** Only they swipe a source to have it read again. The apps ask the same on SQLite, where the server would take it from anyone.
+- **Review.** Only they have **Review now** and, on each finding, **Ignore**. Everyone else reads the findings.
+- **Wiki model.** For everyone else it is text to read and select, without **Save**, and the screen says that only admins change it.
+
+Someone who stops being an administrator with one of these screens open loses the buttons at once, and a tap that was on its way asks nothing of the server. If they were writing the model and still have server access, they can copy their draft until they leave the screen. When server access ends, those screens clear the server content and the draft. While temporarily offline, the review keeps the last findings. If it has never loaded, it offers **Try again**. The review also reloads when the connection returns.
+
+The rule is in the core of each app: `WikiUpkeep.ts` in `mobile/android` and `WikiUpkeep.swift` in `mobile/ios`, each with its tests. The [proposed changes](postgres-wiki-changes.md#who-only-reads-them) have their own.
+
 ## Differences from SQLite
 
 - Pages are rows in PostgreSQL, not Markdown files in a folder. Nothing outside the app changes them, and there is no `esquema.md`, `índice.md` or `registro.md`. The log comes from the history.
