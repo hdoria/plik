@@ -199,7 +199,7 @@ vi.mock("../../screens/Replies", () =>
 vi.mock("../../screens/Skills", () => ({}));
 vi.mock("../../screens/TalkComposer", () => named("Composer"));
 vi.mock("../../screens/TalkText", () => named("TalkText"));
-vi.mock("../../screens/Wiki", () => ({}));
+vi.mock("../../screens/Wiki", () => named("WikiChangeScreen"));
 
 interface ListProps {
   CellRendererComponent: (props: object) => {
@@ -390,6 +390,17 @@ describe("a phone put away and taken out again", () => {
     expect([[...store().messages.keys()], app.asked]).toEqual([["last"], []]);
     expect(store().wholeHistory.has("c")).toBe(false);
   });
+});
+
+test("a change of the wiki opens as one that waits only from what needs this person", async () => {
+  for (const waiting of [true, false]) {
+    nav().open(Route.WikiChange("w", waiting));
+    // oxlint-disable-next-line no-await-in-loop -- one after the other
+    const pieces = await show();
+    expect(
+      pieces.findLast(({ type }) => type === "WikiChangeScreen")?.props
+    ).toMatchObject({ id: "w", waiting });
+  }
 });
 
 test("that an agent is in test stands over the field with what else moves there, right in the conversation", async () => {

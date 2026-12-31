@@ -19,6 +19,18 @@ public struct WikiHistory: Sendable {
     public let versions: [WikiVersion]
 }
 
+extension WikiDecision {
+    /// The states a change is decided from: while it is in one of them, what was asked of it hasn't happened.
+    fileprivate var before: [String] {
+        switch self {
+        case .apply: ["pending"]
+        case .refuse: ["pending", "conflict"]
+        case .undo: ["applied"]
+        case .redo: ["conflict"]
+        }
+    }
+}
+
 /// Deleting a page and going back to one of its versions, over the copy this person saw: the server refuses either on a
 /// page that moved on since. It says so in a sentence, and an answer that was lost says nothing, so after any failure the
 /// page itself tells what became of it. (WikiDesk.ts)
@@ -44,6 +56,24 @@ public final class WikiDesk {
     /// The same for putting a version's text back. `seen`: nil when the page was gone, and it is made again.
     public func restore(_ title: String, _ version: WikiVersion, over seen: WikiPage?) async throws -> WikiEnd {
         try await change(title, seen, .wikiRestore(version, over: seen)) { $0 != nil && $0?.body == version.after }
+    }
+
+    /// What a change is once `what` was asked of it: nil when it is gone. A lost answer doesn't say whether it was decided,
+    /// and a refusal may be because somebody decided it first, so after any failure it is read before anything is said.
+    /// Throws that failure while the change still waits for the decision, or when it can't be read either.
+    public static func decided(
+        _ what: WikiDecision,
+        ask: @MainActor () async throws -> WikiChange?,
+        read: @MainActor () async throws -> WikiChange?
+    ) async throws -> WikiChange? {
+        do { return try await ask() } catch let failed {
+            // Suggested again, it ends as discarded, as when somebody else discards it: only the server's no tells one from the other.
+            if what == .redo, refused(failed) { throw failed }
+            let now: WikiChange?
+            do { now = try await read() } catch { throw failed }
+            if let now, what.before.contains(now.state) { throw failed }
+            return now
+        }
     }
 
     private func change(_ title: String, _ seen: WikiPage?, _ call: ServerCall, isDone: (WikiPage?) -> Bool) async throws -> WikiEnd {
