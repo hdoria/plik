@@ -1048,7 +1048,7 @@ export function WikiSchemaScreen() {
                   setUnsure(end === 'unsure');
                   if (end === 'unsure') return;
                   setOriginal(text);
-                  nav.back();
+                  nav.close(Route.WikiSchema);
                 } catch (e) {
                   if (current() && keptFromUpkeep(store) === null) setError(t('Não consegui salvar. %@', youWords(e)));
                 } finally {

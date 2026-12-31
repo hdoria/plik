@@ -73,15 +73,21 @@ const APP = wrapMiniApp(`
   <button onclick="tucano.call('send', {}).catch(() => {}).finally(() => this.focus())">Cobrar</button>
   <button onclick="tucano.open('https://a.example/').finally(() => this.focus())">Ver</button>`);
 
+// What each page hears of the keyboard, the window and the app apart: what, where and when, from the moment it opened.
+const EARS = `window.heard = ["open " + Date.now()];
+  for (const kind of ["blur", "click", "focus", "keydown"]) {
+    addEventListener(kind, ({ key = "", repeat, target }) => {
+      heard.push([kind + key + (repeat ? " held" : ""), target.tagName ?? "PAGE", Date.now()].join(" "));
+    }, true);
+  }`;
+
 describe.skipIf(!browser)("a question of a mini app", () => {
   let code: string;
   let page: Page;
-  beforeAll(async () => {
-    code = await bundled();
-  });
-  beforeEach(async () => {
+  const openWindow = async (timeout: number): Promise<void> => {
     page = await browser!.newPage();
-    page.setDefaultTimeout(5000);
+    page.setDefaultTimeout(timeout);
+    await page.addInitScript(EARS);
     await page.route(`${HOME}**`, async (route) => {
       await route.fulfill({
         body: route.request().url() === HOME ? WINDOW : APP,
@@ -90,6 +96,19 @@ describe.skipIf(!browser)("a question of a mini app", () => {
     });
     await page.goto(HOME);
     await page.addScriptTag({ content: code, type: "module" });
+  };
+  beforeAll(async () => {
+    code = await bundled();
+    // The first question in a browser waits for what is read from the disk only once, like the fonts of its words. On a
+    // busy Windows one opened over 5 seconds after an Enter that got everywhere it should. In Tucano the window has had
+    // words long before a question; here it has none. So one opens before the cases, which count the presses.
+    await openWindow(30_000);
+    await inApp("text=Cobrar").press("Enter");
+    await opens(page.getByRole("dialog"));
+    await page.close();
+  });
+  beforeEach(async () => {
+    await openWindow(5000);
     return async () => {
       await page.close();
     };
@@ -108,6 +127,19 @@ describe.skipIf(!browser)("a question of a mini app", () => {
     // The page asks the window, and the window the core, before it opens.
     await wait(100);
   };
+  // When none opens, says how far the Enter got: the window, the app, or a request from the app to the window.
+  const opens = async (question: Locator): Promise<void> => {
+    try {
+      await question.waitFor();
+    } catch (error) {
+      const got = JSON.stringify({
+        app: await inApp("body").evaluate("window.heard").catch(String),
+        requests: await asked(),
+        window: await page.evaluate("window.heard"),
+      });
+      throw new Error(`no question opened: ${got}`, { cause: error });
+    }
+  };
 
   it.each([
     { answer: "Cancelar", from: "Cobrar" },
@@ -119,7 +151,7 @@ describe.skipIf(!browser)("a question of a mini app", () => {
       const question = page.getByRole("dialog");
       await inApp(`text=${from}`).focus();
       await pressDown();
-      await question.waitFor();
+      await opens(question);
       await page.keyboard.up("Enter");
       // The yes waits a little before it can be pressed.
       await question
@@ -134,7 +166,7 @@ describe.skipIf(!browser)("a question of a mini app", () => {
       await page.keyboard.up("Enter");
       await expect(inApp(":focus").textContent()).resolves.toBe(from);
       await pressDown();
-      await question.waitFor();
+      await opens(question);
       await expect(asked()).resolves.toBe(2);
     }
   );
