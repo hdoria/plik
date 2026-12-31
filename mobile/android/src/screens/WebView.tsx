@@ -431,9 +431,10 @@ async function download(server: Server, token: string, url: string, disposition:
       return file;
     }
     if (parseURI(url) == null) return null;
-    // Only the server's own files get its sign-in (the system's networking holds a computer at home to its pin).
-    const mine = Navigation.decide(url, server.origin) === 'stay';
-    const r = await Http.default.request({ method: 'GET', url, headers: mine ? { Cookie: `tucano=${token}` } : {}, as: 'bytes', timeout: 3_600_000 });
+    // Only what is at the server's own address gets the key, which follows no redirect (the system's networking holds a computer at home to its pin).
+    const signed = Navigation.sameOrigin(url, server.origin) ? { headers: { Cookie: `tucano=${token}` }, redirect: 'manual' as const } : {};
+    // The cookie jar follows host and path across ports. Use only the credential selected above.
+    const r = await Http.default.request({ method: 'GET', url, ...signed, credentials: 'omit', as: 'bytes', timeout: 3_600_000 });
     if (r.status < 200 || r.status > 299) return null;
     file.writeSync(r.bytes);
     return file;

@@ -76,3 +76,54 @@ struct RedirectTests {
         if case .said(let why) = error as? Pairing.RedeemError { why.contains("leva a outro lugar") } else { false }
     }
 }
+
+@Suite("Someone signed in, at a server that sends the app somewhere else")
+struct RedirectedKeyTests {
+    /// Everything the app asks for with the person's key.
+    enum Asks: String, CaseIterable { case line, call, viewing, fetch, bring, upload, uploadFile, finishSignIn }
+
+    /// By the app's own sessions, over a socket.
+    @Test("the key goes nowhere a redirect points to", arguments: Asks.allCases, [301, 302, 303, 307, 308])
+    func stays(_ asks: Asks, _ status: Int) async throws {
+        let hello = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\nevent: hello\ndata: c1\n\n"
+        // It takes anything: whatever gets here was followed.
+        let other = try await Site(holds: true) { $0 == "/events" ? hello : "HTTP/1.1 200 OK\r\nContent-Length: 12\r\nConnection: close\r\n\r\n{\"path\":\"x\"}" }
+        let there = other.origin.absoluteString
+        let server = try await Site(holds: true) { path in
+            if path == "/events", asks != .line { return hello }
+            return "HTTP/1.1 \(status) Moved\r\nLocation: \(there)\(path)\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        }
+        defer { server.stop(); other.stop() }
+        let link = Link(origin: server.origin, token: "secret-token", answer: 5)
+        var line = await link.incoming().makeAsyncIterator()
+        switch await line.next() {
+        case .hello: #expect(asks != .line)
+        case .down: #expect(asks == .line)
+        default: Issue.record("neither a line nor the lack of one")
+        }
+
+        switch asks {
+        case .line: break
+        case .call: await #expect(throws: Link.Failure.offline) { try await link.call("agents") }
+        case .viewing: #expect(await link.viewing("a") == false)
+        case .fetch:
+            // The server's no: it isn't asked for again by itself, and it is said as of any picture that failed.
+            let no = try #require(await #expect(throws: Link.Failure.self) { try await link.fetch("artifact/a1/plan.png") })
+            #expect(no == .refused("HTTP \(status)", code: "\(status)") && NotSaved(no) == .failed)
+        case .bring:
+            let file = try #require(OpenFile(server.origin.appending(path: "artifact/a1/plan.csv"), server: server.origin))
+            await #expect(throws: NotSaved.failed) { try await link.bring(file) }
+        case .upload: await #expect(throws: Link.Failure.self) { try await link.upload(Data("a".utf8), name: "a.txt", forMessage: true) }
+        case .uploadFile:
+            let file = URL.temporaryDirectory.appending(path: UUID().uuidString)
+            try Data("a".utf8).write(to: file)
+            defer { try? FileManager.default.removeItem(at: file) }
+            await #expect(throws: Link.Failure.self) { try await link.upload(file: file, forMessage: true) }
+        case .finishSignIn:
+            let back = try #require(SignInReturn("popos://sign-in-return?url=\(server.origin.absoluteString)&code=c&state=s"))
+            #expect(await link.finishSignIn(back, language: "en") == .inDoubt)
+        }
+        await link.stop()
+        #expect(await other.requests == [])
+    }
+}

@@ -5,7 +5,8 @@
  * - `xhrHttp`: React Native. XMLHttpRequest for both: RN's fetch can't read a body as it comes,
  *   but its XHR grows `responseText` as the bytes arrive (onprogress / readyState 3), which is how
  *   a stream is read there. Certificate pinning is below it, in the native OkHttp (Pin).
- * - `phoneHttp`: the app's: xhrHttp for ordinary requests, Expo's fetch for streams and requests with limits.
+ * - `phoneHttp`: the app's: xhrHttp for ordinary requests, Expo's fetch for streams, for requests with limits and for the
+ *   ones that must stay at their address, as all that carry the person's key do (Link).
  * - `fetchHttp`: node (the tests): fetch, and the body's ReadableStream for the stream.
  *
  * `Http.default` is the one a Link or a Pairing uses when it isn't given one: the app sets it at
@@ -15,7 +16,7 @@
  * whatever error the platform gave; any status is an answer.
  */
 
-/** What can go up: text, bytes, or a Blob (a file too big to hold in memory, read by the platform). */
+/** What can go up: text, bytes, or a Blob (read whole into memory before it goes). */
 export type HttpBody = string | Uint8Array | Blob
 
 export interface HttpRequest {
@@ -51,6 +52,8 @@ export interface HttpResponse {
 export interface HttpStreamRequest {
   url: string
   headers?: Record<string, string>
+  /** As a request's. */
+  redirect?: 'manual'
   /** Aborting it closes the stream: a `read` waiting on it rejects. */
   signal?: AbortSignal
 }
@@ -201,17 +204,24 @@ function silence(quiet: number | undefined, giveUp: () => void): { heard: () => 
 /** The whole body, counted as it comes: a server can say one size and send another. One longer than `most` is an error. */
 async function wholeUpTo(most: number, body: ReadableStream<Uint8Array> | null, heard: () => void): Promise<Uint8Array> {
   const reader = body?.getReader()
-  let whole = new Uint8Array(0)
+  const pieces: Uint8Array[] = []
+  let length = 0
   for (;;) {
     const next = await reader?.read()
     heard()
-    if (next === undefined || next.done) return whole
-    if (whole.length + next.value.length > most) throw new HttpError('too long')
-    const longer = new Uint8Array(whole.length + next.value.length)
-    longer.set(whole)
-    longer.set(next.value, whole.length)
-    whole = longer
+    if (next === undefined || next.done) break
+    length += next.value.length
+    if (length > most) throw new HttpError('too long')
+    pieces.push(next.value)
   }
+  // Put together once: a picture comes in hundreds of pieces.
+  const whole = new Uint8Array(length)
+  let at = 0
+  for (const piece of pieces) {
+    whole.set(piece, at)
+    at += piece.length
+  }
+  return whole
 }
 
 const requestBy =
@@ -259,7 +269,7 @@ const streamBy =
     if (req.signal?.aborted) controller.abort()
     let r: Awaited<ReturnType<Fetch>>
     try {
-      r = await fetch(req.url, { method: 'GET', headers: req.headers, signal: controller.signal, redirect: 'follow' })
+      r = await fetch(req.url, { method: 'GET', headers: req.headers, signal: controller.signal, redirect: req.redirect ?? 'follow' })
     } catch (e) {
       req.signal?.removeEventListener('abort', onAbort)
       throw e
@@ -355,6 +365,7 @@ export const xhrHttp: Http = {
   },
 
   stream(req) {
+    if (req.redirect !== undefined) return Promise.reject(new HttpError('only a fetch does this'))
     return new Promise<HttpStream>((resolve, reject) => {
       const x = new XMLHttpRequest()
       let pieces: Pieces | null = null
