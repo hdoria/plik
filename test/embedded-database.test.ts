@@ -1,7 +1,8 @@
 // The database inside the server's own process (src/core/postgres/embedded/, docs/adr/0028): whose folder it is, what
 // is left after a crash, and what PGlite doesn't do by itself. What the rest of the server asks of it is held by the
 // PostgreSQL proof, which runs on it with POSTGRES_EMBEDDED=1 (docs/postgres-proof.md).
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import type { SpawnSyncReturns } from "node:child_process";
 import { once } from "node:events";
 import {
   chmodSync,
@@ -423,6 +424,44 @@ describe("the folder of an embedded database", () => {
       await thread.terminate();
     }
   });
+});
+
+// What a new process says while it opens a database, told to free compiled code at once and to say so. Told after its
+// imports: Node reads TypeScript with WebAssembly of its own, and that isn't what is asked.
+const opening = (how: string): SpawnSyncReturns<string> => {
+  const program = `
+    import { once } from "node:events";
+    import { registerHooks } from "node:module";
+    import { setFlagsFromString } from "node:v8";
+    import { Worker } from "node:worker_threads";
+    registerHooks({
+      resolve: (name, context, next) => next(/^\\.\\/[^.]+$/u.test(name) ? name + ".ts" : name, context),
+    });
+    const { Engine } = await import(${url("engine.ts")});
+    const data = { folder: process.argv[1], sync: false };
+    for (const flag of ["--stress-wasm-code-gc", "--trace-wasm-code-gc"]) setFlagsFromString(flag);
+    ${how}
+    console.log("open");
+    process.exit();`;
+  return spawnSync(process.execPath, ["--eval", program, folder()], {
+    encoding: "utf-8",
+    maxBuffer: 64 * 1024 * 1024,
+    timeout: 40_000,
+  });
+};
+
+// Node 24 can end the whole process when one thread takes the place of another (engine.ts). That is too seldom for a
+// test, so this one asks whether V8 still does what goes wrong there.
+describe("the process an embedded database runs in", () => {
+  it("frees no compiled code that another of its threads may use", () => {
+    expect(opening("await new Engine(data).start();")).toMatchObject({
+      status: 0,
+      stdout: "open\n",
+    });
+    // The same thread, without what the engine asks of V8 first.
+    const alone = `await once(new Worker(new URL(${url("thread.ts")}), { workerData: data }), "message");`;
+    expect(opening(alone).stdout).toContain("[wasm-gc] Triggering GC");
+  }, 90_000);
 });
 
 describe("a database that breaks under a query", () => {
