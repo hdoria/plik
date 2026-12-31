@@ -23,7 +23,7 @@ import { Sheet, Toggle } from './Pages'
 import { AdminOnly } from './People'
 import { confirmDialog } from './Dialogs'
 import { takeKeyboard } from './Modal'
-import { AgentAvatar, Icon, type IconName } from './ui'
+import { AgentAvatar, daysSince, Icon, type IconName } from './ui'
 import { LoadFailed, NoAnswerCame, useAnswer, WhatCame } from './agent-answer'
 import { screenOf } from '../../../shared/screens'
 import type { Message } from '../../../shared/types'
@@ -81,13 +81,16 @@ function KindPill({ kind, small }: { kind: string; small?: boolean }): ReactNode
   )
 }
 
-function rel(t: number): string {
-  const s = (Date.now() - t) / 1000
+export function rel(t: number, now = Date.now()): string {
+  const s = (now - t) / 1000
   const f = new Intl.RelativeTimeFormat(locale(), { numeric: 'auto' })
   if (s < 50) return L('ui.wiki.justNow')
   if (s < 3600) return f.format(-Math.round(s / 60), 'minute')
-  if (s < 86400) return f.format(-Math.round(s / 3600), 'hour')
-  if (s < 86400 * 7) return f.format(-Math.round(s / 86400), 'day')
+  const h = Math.round(s / 3600)
+  const days = daysSince(t, now)
+  // From 00:01 to 23:59 rounds up to 24 hours, and it is still today.
+  if (h < 24 || days < 1) return f.format(-h, 'hour')
+  if (days < 7) return f.format(-days, 'day')
   return new Date(t).toLocaleDateString(locale(), { day: 'numeric', month: 'short' })
 }
 const when = (t: number): string => new Date(t).toLocaleString(locale(), { dateStyle: 'short', timeStyle: 'short' })

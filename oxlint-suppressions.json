@@ -24411,9 +24411,6 @@
     "unicorn/no-useless-spread": {
       "count": 1
     },
-    "unicorn/numeric-separators-style": {
-      "count": 3
-    },
     "unicorn/prefer-add-event-listener": {
       "count": 3
     },
