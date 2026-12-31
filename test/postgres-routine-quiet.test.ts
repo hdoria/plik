@@ -112,8 +112,12 @@ const during =
     return outcome;
   };
 
-const publicationFault = (
-  statement = "SET LOCAL statement_timeout = '20ms'; SELECT pg_sleep(0.12)"
+const QUERY_CANCELLED =
+  "DO $$ BEGIN RAISE EXCEPTION 'consulta cancelada' USING ERRCODE = '57014'; END $$";
+
+const historyQueryFault = (
+  statement = "SET LOCAL statement_timeout = '20ms'; SELECT pg_sleep(0.12)",
+  prefix = "SELECT m.id, m.seq, m.text, ask.id AS root"
 ) => {
   // The spy forwards each overload with the original client and arguments.
   const client: {
@@ -132,7 +136,7 @@ const publicationFault = (
       config !== null &&
       "text" in config &&
       typeof config.text === "string" &&
-      config.text.startsWith("SELECT m.id, m.seq, m.text, ask.id AS root")
+      config.text.startsWith(prefix)
     ) {
       hits += 1;
       return Reflect.apply(query, this, [statement]);
@@ -783,27 +787,34 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect.soft(d.sent[2]?.input.at(-1)?.text).toBe(prompt);
     }, 60_000);
 
-    it("runs without the publication when its initial lookup times out", async () => {
-      const d = await setup(say("Earlier report"), say("New report"));
-      const { person, routine } = await d.personal();
-      await d.run(person, routine);
-      const fault = publicationFault();
-      try {
-        fault.arm();
-        await expect(d.run(person, routine)).resolves.toMatchObject({
-          end: { status: "done", text: "New report" },
-        });
-        expect(fault.hits()).toBe(1);
-        expect(d.sent).toHaveLength(2);
-        expect.soft(previous(d.sent[1])).toBeUndefined();
-        expect(d.sent[1]?.instructions).toContain("published a response.");
-      } finally {
-        fault.restore();
-      }
-    }, 60_000);
+    it.each([
+      { cause: "times out", sql: undefined },
+      { cause: "is cancelled", sql: QUERY_CANCELLED },
+    ])(
+      "runs without the publication when its initial lookup $cause",
+      async ({ sql }) => {
+        const d = await setup(say("Earlier report"), say("New report"));
+        const { person, routine } = await d.personal();
+        await d.run(person, routine);
+        const fault = historyQueryFault(sql);
+        try {
+          fault.arm();
+          await expect(d.run(person, routine)).resolves.toMatchObject({
+            end: { status: "done", text: "New report" },
+          });
+          expect(fault.hits()).toBe(1);
+          expect(d.sent).toHaveLength(2);
+          expect.soft(previous(d.sent[1])).toBeUndefined();
+          expect(d.sent[1]?.instructions).toContain("published a response.");
+        } finally {
+          fault.restore();
+        }
+      },
+      60_000
+    );
 
     it("rebuilds without the publication when the first provider recheck times out", async () => {
-      const fault = publicationFault();
+      const fault = historyQueryFault();
       try {
         const sentStale: (boolean | undefined)[] = [];
         const d = await setup(
@@ -837,7 +848,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     ])(
       "stops when the publication recheck times out $when",
       async ({ response }) => {
-        const fault = publicationFault();
+        const fault = historyQueryFault();
         try {
           const d = await setup(say("Earlier report"), async (request) => {
             fault.arm();
@@ -859,18 +870,23 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     );
 
     it.each([
-      { error: "division by zero", sql: "SELECT 1 / 0" },
       {
-        error: "query cancellation",
-        sql: "DO $$ BEGIN RAISE EXCEPTION 'canceling statement due to user request' USING ERRCODE = '57014'; END $$",
+        error: "a different error from the publication lookup",
+        prefix: undefined,
+        sql: "SELECT 1 / 0",
+      },
+      {
+        error: "cancellation of the separate connector check",
+        prefix: "SELECT 1 FROM connector_access WHERE agent_id =",
+        sql: QUERY_CANCELLED,
       },
     ])(
-      "does not ignore $error in the publication lookup",
-      async ({ sql }) => {
+      "does not ignore $error",
+      async ({ prefix, sql }) => {
         const d = await setup(say("Earlier report"), say("New report"));
         const { person, routine } = await d.personal();
         await d.run(person, routine);
-        const fault = publicationFault(sql);
+        const fault = historyQueryFault(sql, prefix);
         try {
           fault.arm();
           await expect(d.run(person, routine)).resolves.toMatchObject({
@@ -909,7 +925,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           deadline
         );
 
-        const fault = publicationFault();
+        const fault = historyQueryFault();
         try {
           fault.arm();
           await expect(

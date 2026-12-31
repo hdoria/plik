@@ -3,10 +3,12 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import type { JSON as Json } from '../../core/Models'
 import { cardOf, type OwnTexts } from '../../core/Proposals'
 import { AgentReply } from '../../core/Replies'
+import { ApprovalsScreen } from '../Approvals'
 import { ChatProposal, Proposal } from '../Proposals'
 import { clearScreen, onScreen, type Piece } from './onScreen'
 
-const { phone, Refusal } = vi.hoisted(() => ({
+const { announced, phone, Refusal } = vi.hoisted(() => ({
+  announced: [] as string[],
   phone: { store: {} as Record<string, unknown> },
   Refusal: class {
     constructor(readonly why: string) {}
@@ -14,13 +16,16 @@ const { phone, Refusal } = vi.hoisted(() => ({
 }))
 vi.mock('react', async (original) => ({ ...(await original<object>()), ...(await import('./onScreen')).hooks }))
 vi.mock('react-native', () => ({
+  AccessibilityInfo: { announceForAccessibility: (words: string) => void announced.push(words) },
   Platform: { OS: 'android' }, ScrollView: 'ScrollView', Text: 'Text', View: 'View', useWindowDimensions: () => ({ height: 800 }),
 }))
+const shown = vi.hoisted(() => ({ now: true }))
+vi.mock('../../app/Nav', () => ({ useNav: () => ({ back: () => {} }), useTabShown: () => shown.now }))
 vi.mock('../../app/Store', () => ({ Refusal, useStore: () => phone.store, useStoreRef: () => phone.store }))
 vi.mock('../../ui/Components', () => ({ AgentFace: 'AgentFace' }))
-vi.mock('../../ui/Design', () => ({ QuietButton: 'QuietButton', SoftButton: 'SoftButton' }))
+vi.mock('../../ui/Design', () => ({ QuietButton: 'QuietButton', SoftButton: 'SoftButton', card: () => ({}) }))
 vi.mock('../../ui/L10n', () => ({ L10n: { locale: 'en' }, t: (x: string) => x }))
-vi.mock('../../ui/Scaffolds', () => ({ Sheet: 'Sheet' }))
+vi.mock('../../ui/Scaffolds', () => ({ Screen: 'Screen', Sheet: 'Sheet' }))
 vi.mock('../../ui/Theme', () => ({ body: () => ({}), useTheme: () => ({}) }))
 vi.mock('../TeamKit', () => ({
   FormColumn: 'FormColumn', FormError: 'FormError', FormField: 'FormField', FormSection: 'FormSection', FormSheet: 'FormSheet',
@@ -56,6 +61,8 @@ let working: Promise<void>[]
 const decided = vi.fn<(r: AgentReply, approve: boolean, texts: OwnTexts | null) => Promise<unknown>>()
 beforeEach(() => {
   clearScreen()
+  announced.length = 0
+  shown.now = true
   waiting = []
   used = new Map()
   typed = new Map()
@@ -66,7 +73,7 @@ beforeEach(() => {
   const keep = (all: Map<string, OwnTexts>) => (id: string, texts: OwnTexts | null) => void (texts === null ? all.delete(id) : all.set(id, texts))
   phone.store = {
     agent: () => null, isDeciding: () => false, serverZone: 'UTC',
-    proposals: () => waiting, endedProposal: () => null, showsEnds: () => () => {}, sawProposal: () => {},
+    proposals: () => waiting, endedProposal: () => null, endedProposals: () => [], showsEnds: () => () => {}, sawProposal: () => {},
     wordsOver: (id: string) => used.get(id) ?? null, writeOver: keep(used),
     wordsTyped: (id: string) => typed.get(id) ?? null, typeOver: keep(typed),
     decideProposal: decided,
@@ -261,4 +268,159 @@ test.each([
   const said = texts(onScreen(list()))
   expect(said.at(-1)).toMatch(words)
   expect(said.filter((x) => typeof x === 'string' && x.startsWith('Um agente pode ter'))).toHaveLength(1)
+})
+
+describe('one that can only be refused for now', () => {
+  const CHANGED = 'Por enquanto não dá para aprovar. Mudou algo de que isto depende, como o seu acesso ou o do agente. Se continuar assim, peça de novo ao agente.'
+  const PAUSED = 'Os agentes estão pausados. Dá para aprovar quando eles voltarem, se ainda houver prazo.'
+  const YES = ['Aprovar', 'Ver e aprovar', 'Editar o texto']
+  let since = 0
+  beforeEach(() => {
+    // What was said in the test before is no echo here.
+    since += 100_000
+    now = since
+  })
+  const asks = (id: string, notes: string, more: Record<string, Json>): AgentReply => AgentReply.decode({
+    id: `r-${id}`, agentId: 'a', conversationId: 'c', requestId: 'm', status: 'done', createdAt: 1, ...more,
+    proposal: { id, tool: 'create_task', status: 'pending', createdAt: 1, expiresAt: 9, title: 'Call the printer', notes, editable: { tool: 'create_task', args: { title: 'Call the printer', notes } } },
+  })
+  const free = (notes = SHORT, id = 'p') => asks(id, notes, {})
+  /** As the server says it: beside the proposal. */
+  const held = (notes = SHORT, id = 'p') => asks(id, notes, { approvalUnavailable: true })
+  const offers = (all: Piece[]): string[] => YES.filter((title) => buttons(all, title).length > 0)
+  const said = (all: Piece[], words: string): Piece[] => all.filter((p) => p.type === 'Text' && p.props.children === words)
+  const inThe = (all: Piece[], sheet: string): Piece[] => all.filter((p) => p.within.some((outer) => outer.type === sheet))
+
+  test.each(places)('in %s, offers only the refusal, says why, and gives the rest back by itself', async (_, place) => {
+    waiting = [held()]
+    let all = onScreen(place())
+    expect(offers(all)).toEqual([])
+    expect(said(all, CHANGED)).toHaveLength(1)
+    laid(place)
+    await tap(place, 'Recusar')
+    expect(decided).toHaveBeenCalledWith(waiting[0], false, null)
+
+    waiting = [free()]
+    all = onScreen(place())
+    expect(offers(all)).toEqual(['Aprovar', 'Editar o texto'])
+    expect(said(all, CHANGED)).toHaveLength(0)
+    await tap(place, 'Aprovar')
+    expect(decided).toHaveBeenLastCalledWith(waiting[0], true, null)
+  })
+
+  test.each(places)('in %s, the same while agents are paused, and what changed is said before it', (_, place) => {
+    const why = () => {
+      const all = onScreen(place())
+      return [offers(all), said(all, PAUSED).length, said(all, CHANGED).length]
+    }
+    phone.store.paused = true
+    waiting = [free()]
+    expect(why()).toEqual([[], 1, 0])
+    waiting = [held()]
+    expect(why()).toEqual([[], 0, 1])
+    phone.store.paused = false
+    waiting = [free()]
+    expect(why()).toEqual([['Aprovar', 'Editar o texto'], 0, 0])
+  })
+
+  test.each(places)('in %s, a long one can still be read whole, and not approved there', async (_, place) => {
+    waiting = [held(LONG)]
+    expect(offers(onScreen(place()))).toEqual([])
+    await tap(place, 'Ver tudo')
+    const inside = inThe(onScreen(place()), 'Sheet')
+    expect(said(inside, LONG)[0]!.props.numberOfLines).toBeUndefined()
+    expect(said(inside, CHANGED)).toHaveLength(1)
+    expect(offers(inside)).toEqual([])
+    expect(buttons(inside, 'Recusar')).toHaveLength(1)
+  })
+
+  test('in the sheet that was open to approve it, the yes goes and comes back', async () => {
+    waiting = [free(LONG)]
+    await tap(list, 'Ver e aprovar')
+    const inside = () => inThe(onScreen(list()), 'Sheet')
+    expect(offers(inside())).toContain('Aprovar')
+    waiting = [held(LONG)]
+    expect(offers(inside())).toEqual([])
+    expect(said(inside(), CHANGED)).toHaveLength(1)
+    waiting = [free(LONG)]
+    expect(offers(inside())).toContain('Aprovar')
+  })
+
+  test('with other words being written, keeps them, says why there, and does not approve with them', async () => {
+    waiting = [free()]
+    await tap(list, 'Editar o texto')
+    const field = () => onScreen(list()).find((p) => p.type === 'FormField')!.props
+    field().onValueChange!('Call them')
+    waiting = [held()]
+    expect(field().value).toBe('Call them')
+    expect(said(inThe(onScreen(list()), 'FormSheet'), CHANGED)).toHaveLength(1)
+    onScreen(list()).find((p) => p.type === 'FormSheet')!.props.onConfirm!()
+    expect(offers(onScreen(list()))).toEqual([])
+    expect(texts(onScreen(list()))).toContain('Call them')
+
+    waiting = [free()]
+    await tap(list, 'Aprovar')
+    expect(decided).toHaveBeenCalledWith(waiting[0], true, { title: 'Call them' })
+  })
+
+  test.each([
+    ['refuse it, with the yes gone as the finger came down', free, held, 'Recusar'],
+    ['approve it, with the yes back as the finger came down', held, free, 'Aprovar'],
+  ])('a tap doesn’t %s', async (_, before, after, title) => {
+    waiting = [before()]
+    onScreen(list())
+    now += 600
+    onScreen(list())
+    waiting = [after()]
+    await tap(list, title, 599)
+    expect(decided).not.toHaveBeenCalled()
+    await tap(list, title, 1)
+    expect(decided).toHaveBeenCalledTimes(1)
+  })
+
+  test('a tap decides nothing of the one below, which went up or down with it', async () => {
+    const approvals: Place = () => h(ApprovalsScreen)
+    const below = free(SHORT, 'below')
+    waiting = [free(SHORT, 'over'), below]
+    onScreen(approvals())
+    now += 600
+    for (const over of [held(SHORT, 'over'), free(SHORT, 'over')]) {
+      decided.mockClear()
+      onScreen(approvals())
+      waiting = [over, below]
+      await tap(approvals, 'Aprovar', 599)
+      expect(decided).not.toHaveBeenCalled()
+      await tap(approvals, 'Aprovar', 1)
+      expect(decided).toHaveBeenCalledWith(below, true, null)
+    }
+  })
+
+  test('says why to who hears the screen as it takes the place of the buttons: once, however many cards', () => {
+    waiting = [free(SHORT, 'p1'), free(SHORT, 'p2')]
+    onScreen(list())
+    expect(announced).toEqual([])
+    phone.store.paused = true
+    onScreen(list())
+    onScreen(list())
+    expect(announced).toEqual([PAUSED])
+    waiting = [held(SHORT, 'p1'), free(SHORT, 'p2')]
+    onScreen(list())
+    expect(announced).toEqual([PAUSED, CHANGED])
+    // The buttons are back, and nothing is said over what they are doing.
+    phone.store.paused = false
+    waiting = [free(SHORT, 'p1'), free(SHORT, 'p2')]
+    onScreen(list())
+    expect(announced).toHaveLength(2)
+  })
+
+  test('says nothing by itself on a card that comes with it, nor behind another tab', () => {
+    waiting = [held()]
+    onScreen(list())
+    waiting = [free()]
+    onScreen(list())
+    shown.now = false
+    waiting = [held()]
+    onScreen(list())
+    expect(announced).toEqual([])
+  })
 })

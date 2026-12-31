@@ -14,6 +14,7 @@
 // answers. Nothing here logs, and a question's words go only to whoever asked, in the DM they already read.
 import { randomUUID } from 'node:crypto'
 import { and, eq } from 'drizzle-orm'
+import { keepable } from '../../shared/keepable'
 import { cleanAnswer, firstUnanswered, formatAnswers, type Answer, type Decision } from '../../shared/questions'
 import { AGENT_LIMITS } from '../../shared/agents'
 import { agentsPaused, refuseWhilePaused } from './agent-pause'
@@ -113,7 +114,7 @@ export async function cardSend(c: PoolClient, person: string, conversation: stri
     .where(and(eq(agentQuestions.messageId, message), eq(agentQuestions.requestedBy, person), eq(agentQuestions.conversationId, conversation)))
   if (!q) return closed()
   const clientId = questionClientId(q.id, 'answer')
-  if (typeof submitted === 'string') return submitted.trim() ? { text: submitted, clientId } : invalid()
+  if (typeof submitted === 'string') return keepable(submitted).trim() ? { text: submitted, clientId } : invalid()
   if (!q.decisions) return invalid()
   // Older pages submit only the id. After the draft was cleared a retry can
   // reconstruct that send only from this caller's receipt and its own message.
