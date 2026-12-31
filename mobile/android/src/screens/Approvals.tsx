@@ -13,7 +13,7 @@ export function ApprovalsScreen() {
   const nav = useNav();
   const T = useTheme();
   const proposals = [...store.proposals(), ...store.endedProposals()];
-  const among = proposals.map((r) => r.id).join();
+  const among = proposals.map((r) => r.standsAs(store.paused)).join();
   return (
     <Screen title={t('Aprovações')} onBack={() => nav.back()}>
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 16, paddingVertical: 12, gap: 14 }}>

@@ -4,7 +4,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ReactNode, RefObject } from "react";
 
-import type { CallPerson } from "../../../shared/calls";
+import { CALLS } from "../../../shared/calls";
+import type { Call, CallPerson } from "../../../shared/calls";
 import { L } from "../../../shared/lang";
 import { cameraOffered, screenOffered } from "../call-devices";
 import type { SharedKind } from "../call-devices";
@@ -197,6 +198,24 @@ const YourShare = ({ own }: { own: Seat | undefined }): ReactNode =>
       >
         {L("ui.calls.stop")}
       </button>
+    </p>
+  );
+
+// Nobody has said a thing to the agent for long, and the call is about to end.
+const Quiet = ({
+  call,
+  line,
+}: {
+  call: Call | undefined;
+  line: Mine["line"];
+}): ReactNode =>
+  call?.endsAt === undefined ||
+  line === "lost" ||
+  line === "elsewhere" ? null : (
+    <p className="call-quiet small" role="status">
+      {L("ui.calls.quiet", {
+        minutes: (CALLS.quietMs - CALLS.quietWarnMs) / 60_000,
+      })}
     </p>
   );
 
@@ -502,6 +521,7 @@ const Stage = ({ mine }: { mine: Mine }): ReactNode => {
       <CallTrouble kind="camera" trouble={trouble.camera} />
       <CallTrouble kind="screen" trouble={trouble.screen} />
       <YourShare own={seats.get(you)} />
+      <Quiet call={call} line={line} />
       {screen && <Screen key={screen.id} {...screen} />}
       {!out && (
         <ul

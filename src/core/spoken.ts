@@ -4,7 +4,8 @@
 
 import { cut } from "../shared/cut";
 
-const SENTENCE = /[^.!?…]+(?:[.!?…]+|$)/gu;
+// Up to a mark with a space after it: the dot in 12.500 ends nothing.
+const SENTENCE = /.+?(?:[.!?…]+(?=\s|$)|$)/gsu;
 
 // A line as it is heard: a list's items and a title end like sentences.
 function heard(line: string): string {
@@ -35,6 +36,15 @@ export function aloud(text: string): string {
   return lines.filter(Boolean).join(" ");
 }
 
+// The whole words that fit, or part of the only one.
+function firstWords(text: string, limit: number): string {
+  const { text: part } = cut(text, limit);
+  const end = /^\s/u.test(text.slice(part.length))
+    ? part.length
+    : part.search(/\s\S*$/u);
+  return end > 0 ? part.slice(0, end) : part;
+}
+
 // The whole sentences that fit, at least part of the first one, and whether
 // something was left out.
 export function firstSentences(
@@ -51,7 +61,7 @@ export function firstSentences(
     }
     kept += sentence;
   }
-  return { cut: true, text: kept.trim() || cut(text, limit).text.trim() };
+  return { cut: true, text: kept.trim() || firstWords(text, limit).trim() };
 }
 
 // An answer that begins with the person's name and a colon, as lines do in a call

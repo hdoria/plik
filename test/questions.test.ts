@@ -24,6 +24,20 @@ const deadline: Decision = { question: 'Pra quando?', kind: 'text' }
 
 const refused = (args: Record<string, unknown>): boolean => 'error' in parseQuestions(args)
 
+describe('null characters in an answer', () => {
+  it('are left out on the card as on the server, so both have the same answer', () => {
+    const typed = { chosen: [], other: '', text: ' Type\0Script\0 ' }
+    const written = { chosen: [1], other: '\0Desktop', text: '' }
+    const words: Decision = { kind: 'text', question: 'Language?' }
+    const steps: Decision = { kind: 'multiple', options: [{ label: 'Web' }, { label: 'Mobile' }], question: 'Platforms?' }
+    expect(draftAnswer(words, typed)).toStrictEqual({ text: 'TypeScript' })
+    expect(cleanAnswer(words, typed)).toStrictEqual({ text: 'TypeScript' })
+    expect(draftAnswer(steps, written)).toStrictEqual({ chosen: [1], other: 'Desktop' })
+    expect(cleanAnswer(steps, written)).toStrictEqual({ chosen: [1], other: 'Desktop' })
+    expect(draftAnswer(words, { ...typed, text: ' \0 ' })).toBeNull()
+  })
+})
+
 describe('draftAnswer', () => {
   const single: Decision = { question: 'Qual?', kind: 'single', options: [{ label: 'A' }, { label: 'B' }] }
   const multiple: Decision = { ...single, kind: 'multiple' }

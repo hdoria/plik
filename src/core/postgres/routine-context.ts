@@ -195,12 +195,11 @@ async function publication(
   try {
     result = await scanPublication(c, a, id);
   } catch (error) {
-    // The same SQLSTATE also covers an external cancellation.
+    // Either a statement timeout or an explicit cancellation makes this optional read unavailable.
     if (
       !(error instanceof Error) ||
       !("code" in error) ||
-      error.code !== "57014" ||
-      error.message !== "canceling statement due to statement timeout"
+      error.code !== "57014"
     ) {
       throw error;
     }
