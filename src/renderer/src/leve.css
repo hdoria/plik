@@ -3749,6 +3749,12 @@ button.lv-grow-row:hover {
   padding: 0 14px;
   border-radius: 16px;
 }
+/* In a card of the wiki its words can take a second line (styles.css). */
+.lv :is(.lv-inside, .lv-frame__body) :is(.wk-finding, .wiki-change) .btn--sm {
+  height: auto;
+  min-height: 32px;
+  padding-block: 3px;
+}
 .lv :is(.lv-inside, .lv-frame__body) :is(.card, .catalog__card) {
   border-color: transparent;
   border-radius: 16px;

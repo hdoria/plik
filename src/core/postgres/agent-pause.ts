@@ -22,7 +22,7 @@ export interface Paused {
   ended: { id: string; requestedBy: string; conversationId: string }[];
 }
 
-async function pauseNow(
+export async function pauseNow(
   c: PoolClient
 ): Promise<{ paused: boolean; revision: number }> {
   const [row] = await drizzleOn(c)
@@ -37,10 +37,13 @@ export async function agentsPaused(c: PoolClient): Promise<boolean> {
 }
 
 // Returns the revision agents work under, for what is allowed now and leaves later (neverPausedSince).
-export async function refuseWhilePaused(c: PoolClient): Promise<number> {
+export async function refuseWhilePaused(
+  c: PoolClient,
+  code?: string
+): Promise<number> {
   const { paused, revision } = await pauseNow(c);
   if (paused) {
-    throw new Refusal(L("core.agentPause.paused"));
+    throw new Refusal(L("core.agentPause.paused"), code);
   }
   return revision;
 }

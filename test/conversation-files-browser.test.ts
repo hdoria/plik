@@ -1,7 +1,6 @@
-// The files already in a channel that a person chooses for an agent, by the message field, laid out in a real browser and
-// in the app itself (test/fixtures/conversation-files.ts): the list and what goes with it stay inside the field, one file
-// to a line, each with its whole name and who sent it. Playwright's Chromium when this machine has it, otherwise the
-// Chrome installed; with neither, skipped.
+// The mention menu and the files a person chooses for an agent, laid out in the app itself
+// (test/fixtures/conversation-files.ts). Playwright's Chromium when this machine has it,
+// otherwise the Chrome installed. With neither, skipped.
 import { existsSync } from "node:fs";
 
 import { chromium } from "playwright";
@@ -25,7 +24,7 @@ vi.setConfig({ hookTimeout: 120_000, testTimeout: 120_000 });
 
 let serve: Awaited<ReturnType<typeof fixturePage>>;
 
-// The channel in a window this wide, with a message that calls an agent.
+// The channel in a window this wide.
 const visit = async (
   width: number,
   lang: string,
@@ -37,10 +36,9 @@ const visit = async (
   page.on("pageerror", (error) => errors.push(error.message));
   try {
     await serve(page.context());
-    await untilReady(page, "files to choose by the message field", async () => {
+    await untilReady(page, "the message field", async () => {
       await page.goto(`${FIXTURE_PAGE}?lang=${lang}#/c/planejamento`);
-      await page.locator(".composer textarea").fill("@lia compare the two");
-      await page.locator(".composer__files > button").waitFor();
+      await page.locator(".composer textarea").waitFor();
     });
     await page.evaluate(async () => {
       await document.fonts.ready;
@@ -87,7 +85,7 @@ const outside = async (page: Page): Promise<string[]> =>
     ];
   });
 
-describe.skipIf(!browser)("choosing files of a channel for an agent", () => {
+describe.skipIf(!browser)("the message field in a channel", () => {
   beforeAll(async () => {
     serve = await fixturePage(
       FIXTURE,
@@ -100,12 +98,64 @@ describe.skipIf(!browser)("choosing files of a channel for an agent", () => {
     await browser?.close();
   });
 
+  it.each([1280, 320])(
+    "keeps long names, handles and roles on one line in the @ menu at %i",
+    async (width) => {
+      await visit(width, "pt", async (page) => {
+        const field = page.locator(".composer textarea");
+        await field.fill("@");
+        const menu = page.locator(".mention-menu");
+        await menu.waitFor();
+        const rows = menu.locator(".mention-menu__item");
+        const sizes = await rows.evaluateAll((items) =>
+          items.map((item) => ({
+            height: item.clientHeight,
+            spills: item.scrollWidth > item.clientWidth,
+          }))
+        );
+        expect(new Set(sizes.map((row) => row.height)).size).toBe(1);
+        expect(sizes.some((row) => row.spills)).toBeFalsy();
+        await expect(
+          menu.evaluate((el) => el.getBoundingClientRect().right)
+        ).resolves.toBeLessThanOrEqual(width);
+
+        const clipped = await rows
+          .locator("strong, .muted, .mention-menu__role")
+          .evaluateAll((parts) =>
+            parts
+              .filter((part) => part.scrollWidth > part.clientWidth)
+              .map((part) => ({
+                ellipsis: getComputedStyle(part).textOverflow === "ellipsis",
+                full: part.getAttribute("title") === part.textContent,
+              }))
+          );
+        expect(clipped.length).toBeGreaterThan(0);
+        expect(
+          clipped.every((part) => part.ellipsis && part.full)
+        ).toBeTruthy();
+
+        const bia = rows.filter({ hasText: "Bia Inventada" });
+        await expect(
+          bia
+            .locator("strong, .muted")
+            .evaluateAll((parts) =>
+              parts.map((part) => part.clientWidth >= part.scrollWidth)
+            )
+        ).resolves.toStrictEqual([true, true]);
+        await rows.filter({ hasText: "Rui" }).click();
+        await expect(field.inputValue()).resolves.toBe(`@${"rui".repeat(16)} `);
+      });
+    }
+  );
+
   it.each([1280, 390, 320])(
-    "stays inside the message field, a file to a line, at %i",
+    "keeps the file picker inside the message field, a file to a line, at %i",
     async (width) => {
       for (const lang of ["en", "pt", "tr"]) {
         // oxlint-disable-next-line no-await-in-loop -- one page at a time
         await visit(width, lang, async (page) => {
+          await page.locator(".composer textarea").fill("@lia compare the two");
+          await page.locator(".composer__files > button").waitFor();
           await expect(outside(page)).resolves.toStrictEqual([]);
           await page.locator(".composer__files > button").click();
           const lines = page.locator(".composer fieldset label");

@@ -16,7 +16,7 @@ export function useNotesLeft(written: number): void {
   useEffect(() => () => void (left.current > 0 && used('notes_left')), [])
 }
 
-export function NoteBox({ id, text, count, className = '', style, sending, onChange, onRemove, onClose, onSend }: { id: string; text: string; count: number; className?: string; style?: CSSProperties; sending?: boolean; onChange: (text: string) => void; onRemove: () => void; onClose: () => void; onSend: () => void }): ReactNode {
+export function NoteBox({ id, text, count, className = '', style, sending = false, keep = false, onChange, onRemove, onClose, onSend }: { id: string; text: string; count: number; className?: string; style?: CSSProperties; sending?: boolean; keep?: boolean; onChange: (text: string) => void; onRemove: () => void; onClose: () => void; onSend: () => void }): ReactNode {
   const field = useRef<HTMLTextAreaElement>(null)
   const said = useRef(text)
   said.current = text
@@ -40,6 +40,7 @@ export function NoteBox({ id, text, count, className = '', style, sending, onCha
     <div className={`note-box ${className}`} style={style}>
       <textarea
         ref={field}
+        disabled={sending}
         rows={2}
         value={text}
         placeholder={L('ui.work.whatToChangeHere')}
@@ -61,12 +62,12 @@ export function NoteBox({ id, text, count, className = '', style, sending, onCha
       />
       <div className="note-box__row">
         <VoiceButton controls={controls} state={voice} clock={false} />
-        <button type="button" className="icon-btn icon-btn--sm" data-use="note_remove" title={L('ui.work.removeThisRequest')} aria-label={L('ui.work.removeThisRequest')} onClick={onRemove}>
+        <button type="button" className="icon-btn icon-btn--sm" data-use="note_remove" title={L('ui.work.removeThisRequest')} aria-label={L('ui.work.removeThisRequest')} disabled={sending} onClick={onRemove}>
           <Icon name="trash" size={14} />
         </button>
         <span className="grow" />
         <button type="button" className="btn btn--primary btn--sm" disabled={!ready} onClick={onSend}>
-          {sendLabel(count)}
+          {keep ? L('ui.conversation.keep') : sendLabel(count)}
         </button>
       </div>
     </div>

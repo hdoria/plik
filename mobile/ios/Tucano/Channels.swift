@@ -36,7 +36,7 @@ struct NewChannelSheet: View {
             }
             .interactiveDismissDisabled(busy)
         }
-        .tint(Theme.accent)
+        .tint(Theme.tint)
     }
 
     private func create() async {
@@ -135,7 +135,7 @@ struct ChannelSettings: View {
                 MemberPicker(turned: $turned, members: c?.members ?? [])
                 if let error { Section { Text(error).foregroundStyle(Theme.danger) } }
                 Section {
-                    Button("Apagar canal", role: .destructive) { deleting = true }
+                    DangerButton("Apagar canal") { deleting = true }
                 } footer: { Text("Apaga as mensagens e as rotinas que postam nele. Não dá pra desfazer.") }
             }
             .scrollContentBackground(.hidden).background(Theme.bg)
@@ -156,7 +156,7 @@ struct ChannelSettings: View {
                 }
             }
         }
-        .tint(Theme.accent)
+        .tint(Theme.tint)
     }
 
     private func field(_ edit: Binding<TextEdit>, _ now: String) -> Binding<String> {
@@ -214,7 +214,7 @@ struct NewConversationSheet: View {
             .sheetTitle(String(localized: "Conversar com"))
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancelar") { dismiss() } } }
         }
-        .tint(Theme.accent)
+        .tint(Theme.tint)
         .presentationDetents([.medium, .large])
     }
 

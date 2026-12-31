@@ -479,10 +479,11 @@
 .menu,
 .modal > *,
 .notices,
+.panel-card,
+.panel-shade,
 .pill-pick__menu,
 .select__menu,
 .toasts,
-.usage-invite,
 /* It covers the sidebar too, whose head moves the window out of focus. */
 .app.is-focused .bd-scrim,
 /* These two fill a narrow window: only what is pressed in them, for the rest of their top to go on moving it. */

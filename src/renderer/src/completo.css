@@ -534,6 +534,7 @@ button.in-room__row:is(:hover, [aria-expanded='true']) {
 }
 /* What a switch between a few choices looks like: a groove, and the chosen one on the page's paper. */
 :root[data-skin] .segmented {
+  --segmented-lift: 0 1px 3px rgb(0 0 0 / 0.1);
   padding: 3px;
   border: 0;
   border-radius: 12px;
@@ -544,7 +545,6 @@ button.in-room__row:is(:hover, [aria-expanded='true']) {
 }
 :root[data-skin] .segmented button.is-active {
   background: var(--field);
-  box-shadow: 0 1px 3px rgb(0 0 0 / 0.1);
   font-weight: 600;
 }
 /* Folded rows: one line that says what is in it. */

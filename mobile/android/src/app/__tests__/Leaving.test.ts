@@ -494,7 +494,10 @@ describe('history sent in parts', () => {
     await store.reload()
   })
 
-  test('keeps the original request and shows nothing until the final boundary comes', async () => {
+  test.each([
+    ['with messages', second, ['m1', 'm2', 'c1']],
+    ['without messages', { messages: [], since: 2 }, ['m1', 'c1']],
+  ])('keeps the original request until the final part arrives %s', async (_, last, expected) => {
     const replies = held('olderMessages')
     const read = store.loadOlder('c', 'm1')
     replies[0]!(first)
@@ -502,9 +505,9 @@ describe('history sent in parts', () => {
     const page = { conversationId: 'c', before: 10, through: 'm1' }
     expect(asked('olderMessages')).toEqual([{ ...page, cursor: '' }, { ...page, cursor: 'm1' }])
     expect(texts()).toEqual(['c1', 'c2', 'd1'])
-    replies[1]!(second)
+    replies[1]!(last)
     expect(await read).toBe(true)
-    expect(store.timeline('c').map((m) => m.id)).toEqual(['m1', 'm2', 'c1'])
+    expect(store.timeline('c').map((m) => m.id)).toEqual(expected)
     const more = store.loadOlder('c')
     expect(asked('olderMessages').at(-1)).toEqual({ conversationId: 'c', before: 2, cursor: '' })
     replies[2]!({ messages: [], since: 0 })
@@ -519,7 +522,7 @@ describe('history sent in parts', () => {
     ['an oversized cursor', { ...second, next: 'x'.repeat(1001) }],
     ['a broken message', { messages: [{ id: 'm2', conversationId: 'c' }], since: 0 }],
     ['a missing boundary', { messages: second.messages }],
-    ['an empty continuation', { messages: [], since: 0 }],
+    ['an empty part with a next cursor', { messages: [], since: 0, next: 'm2' }],
     ['a different conversation', { messages: [message('x', 'd', 4)], since: 0 }],
     ['a refusal', null],
   ] as const)('discards the first part on %s and starts again at the same place', async (_, last) => {

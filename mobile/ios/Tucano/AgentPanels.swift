@@ -42,7 +42,7 @@ struct SummarySheet: View {
                 }
             }
         }
-        .tint(Theme.accent)
+        .tint(Theme.tint)
         // As it is now: a channel's isn't in the conversation, and a change goes with the one it was made on.
         .task {
             guard open == nil else { return }

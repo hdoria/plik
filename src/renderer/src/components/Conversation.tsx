@@ -8,9 +8,9 @@ import { overMonthlyLimit } from '../../../shared/limits'
 import { namedAfterHead, sectorName } from '../../../shared/org'
 import { seesChannel } from '../../../shared/access'
 import { actionLabel, innerActions, isRunner } from '../../../shared/composio'
-import { alwaysRules, whatsappAlways } from '../../../shared/always'
+import { alwaysRules, captchaAsked, whatsappAlways } from '../../../shared/always'
 import { ruleTool, runnerRules } from '../../../shared/classify'
-import { kindLabel, actionVerb, COMPUTADOR, shellActions, takenAway } from '../../../shared/actions'
+import { kindLabel, actionVerb, COMPUTADOR, shellActions, takenAway, toolActions } from '../../../shared/actions'
 import { Fragment, isValidElement, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type DragEvent, type ReactNode, type RefObject } from 'react'
 import { StreamingMarkdown } from './StreamingMarkdown'
 import Markdown, { type ExtraProps } from 'react-markdown'
@@ -24,7 +24,7 @@ import { safeUrl } from '../links'
 import { youtubeIds } from '../../../shared/video-preview'
 import { YouTubePreviewCard } from './VideoPreview'
 import { remarkLocalPaths } from '../../../shared/path-text'
-import { remarkMentions, splitMentions } from '../../../shared/mention-text'
+import { CHANNEL_MENTIONS, isChannelMention, remarkMentions, splitMentions } from '../../../shared/mention-text'
 import { agentsMentioned, mentionedHandles } from '../../../shared/agents'
 import { WEB_LIMITS } from '../../../shared/agent-web-tools'
 import { SEARCH_SERVICE } from '../../../shared/web-search'
@@ -1101,7 +1101,7 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
         return <Fragment key={m.id}>
           <MessageRow message={m} grouped={grouped} replies={replies && (replies.get(m.id) ?? NO_REPLIES)} ask={item.ask} askReplies={item.ask && replies?.get(item.ask.id)} fold={m.id !== latestReply} earlier={chain.earlier.get(m.id)} />
           {request.id !== threadOpen && (request.author.kind === 'person' || request.author.kind === 'routine') && (
-            <FinishedWork File={ArtifactCard} message={request} />
+            <FinishedWork File={ArtifactCard} message={request} rootId={rootId} threadOpen={threadOpen} />
           )}
         </Fragment>
       })}
@@ -2699,7 +2699,7 @@ function ThreadPanel({ rootId, conv, title, members, focusId, focusKey, onJump }
   const lead = root && (
     <div className="thread__lead">
       <MessageRow message={root} grouped={false} plain />
-      <FinishedWork File={ArtifactCard} message={root} />
+      <FinishedWork File={ArtifactCard} message={root} rootId={rootId} />
       <div className="thread__divider">
         {replying.length > 0 ? (
           <span key="replying" className="shimmer">
@@ -3654,7 +3654,7 @@ function MentionSpan({ node: _, ...props }: ComponentProps<'span'> & ExtraProps)
 }
 function Mention({ handle }: { handle: string }): ReactNode {
   const agent = useStore((s) => s.agents.find((a) => a.handle.toLowerCase() === handle.toLowerCase()))
-  if (!agent) return <strong>@{handle}</strong>
+  if (!agent || isChannelMention(handle)) return <strong>@{handle}</strong>
   if (onPostgres() && !isTeam(agent)) return `@${handle}`
   return (
     <AgentCardButton agentId={agent.id} className={`mention c-${agent.color}`} style={ownColor(agent)} title={agent.role ? `${agent.name} · ${agent.role}` : agent.name}>
@@ -4200,6 +4200,7 @@ function approvalFace(approval: Approval): { action: string; target?: string } {
     const target = s('target')
     return { action: L('ui.conversation.click'), target: `${target ? `“${target}”` : L('ui.conversation.spotOnTheScreen')}${app ? ` ${L('ui.conversation.in')} ${app}` : ''}` }
   }
+  if (captchaAsked(approval)) return { action: L('ui.conversation.solveTheCaptchasOf'), target: captchaAsked(approval)! }
   if (approval.connectorId === 'navegador') {
     // The page it lands on is part of what's being approved: the card has no other line that says it.
     const target = s('target')
@@ -4247,9 +4248,10 @@ function UseRequestCard({ approval, compact }: { approval: Approval; compact?: b
   const asksFirst = !!agent?.askFirst?.includes(approval.connectorId)
   const mayDecide = useStore((s) => canDecide(s, approval))
   const team = useStore(teamMode)
+  const own = useStore((s) => !!messageById(s, approval.messageId, approval.conversationId)?.run?.own) // nothing is allowed for good from work nobody asked for
   const [asking, setAsking] = useState(false)
   const [unconfirmed, setUnconfirmed] = useState(false)
-  if (!asksFirst || !mayDecide || team) return <CallApprovalCard approval={approval} {...(compact ? { compact } : {})} />
+  if (!asksFirst || !mayDecide || team || own) return <CallApprovalCard approval={approval} {...(compact ? { compact } : {})} />
   const name = agent?.name ?? L('ui.conversation.agent')
   const decide = (how: 'approved' | 'refused', always?: boolean): void => {
     if (asking) return
@@ -4433,13 +4435,18 @@ function CallApprovalCard({ approval, compact }: { approval: Approval; compact?:
   const whatsapp = approval.connectorId === 'whatsapp'
   // It changes who answers alone on the number, which is the admins' to set (Configurações › Celular).
   const admin = useStore(amAdmin)
-  const canAlways = whatsapp ? admin && whatsappAlways(approval) : !runner && alwaysRules(approval).length > 0
+  // Work nobody asked for (Run.own): each thing it does asks, so nothing is allowed for good from here.
+  const own = useStore((s) => !!messageById(s, approval.messageId, approval.conversationId)?.run?.own)
+  const sends = whatsapp || (!command && toolActions(approval.tool).includes('send'))
+  const canAlways = own ? false : whatsapp ? admin && whatsappAlways(approval) : !runner && alwaysRules(approval).length > 0
   // The agent answers every conversation of the number: "always" lets it answer all of them alone, and says so.
   const everyChat = whatsapp && approval.args['every_chat'] === true
   const alwaysTitle = everyChat
     ? L('ui.conversation.fromNowOnTheAgentSendsOnEvery', { name: agent?.name, hasName: agent?.name != null })
     : whatsapp
     ? L('ui.conversation.fromNowOnTheAgentSendsOn', { name: agent?.name, hasName: agent?.name != null })
+    : captchaAsked(approval)
+    ? L('ui.conversation.fromNowOnItSolvesTheCaptchasOf', { name: agent?.name, hasName: agent?.name != null, site: captchaAsked(approval) })
     : command
     ? L('ui.conversation.fromNowOnTheAgentDoesItAlone', { name: agent?.name, hasName: agent?.name != null, kinds: kinds.map((k) => kindLabel(k).toLocaleLowerCase(locale())).join(', ') })
     : L('ui.conversation.allowTheAgentToUseToolwords', { name: agent?.name, hasName: agent?.name != null, toolWords: toolWords(approval.tool), connectorName: approval.connectorName })
@@ -4462,14 +4469,15 @@ function CallApprovalCard({ approval, compact }: { approval: Approval; compact?:
   const reason1st = plain && !!why && why.length <= 140 && !why.includes('\n')
   const showArgs = approval.tool !== ACCESS_REQUEST && approval.connectorId !== 'apps' && approval.connectorId !== 'navegador' && !whatsapp && !runner && !command && summary.shown.length > 0
   // The rest waits behind "Ver detalhes", except when nothing on the card says what it is done to.
-  const [open, setOpen] = useState(!decided && !command && (approval.highRisk || (showArgs && !targetMeta)))
+  const [open, setOpen] = useState(!decided && !command && (approval.highRisk || (showArgs && (own || !targetMeta))))
   const route = (team || !!approval.account) && <ApprovalRoute approval={approval} agent={agent} requester={requester} decider={decider} you={you} {...(approval.account ? { account: accountOf?.name ?? L('ui.conversation.someoneElse') } : {})} />
   // Mine to decide and asked by me: who it goes to is no news. Anything else is said on the card.
   const routeFolded = mine && !approval.account && !approval.behalf && approval.requestedBy === you
 
   return (
     <div className={`approval approval--${approval.state} ${mine ? 'ticket' : ''} ${status.tone === 'error' ? 'approval--error' : ''} ${approval.result === 'not_run' ? 'approval--not-run' : ''} ${compact ? 'approval--compact' : ''}`} data-approval={approval.id}>
-      <div className="approval__head">
+      {/* Under a message the agent came with by itself, the message right above already says whose this is. */}
+      {!(own && mine && !approval.highRisk) && <div className="approval__head">
         <span className="approval__badge">
           <Icon name="shield" size={mine ? 17 : 13} />
           {mine && agent ? L('ui.conversation.nameWaitsForYourApproval', { name: agent.name }) : status.text}
@@ -4477,10 +4485,12 @@ function CallApprovalCard({ approval, compact }: { approval: Approval; compact?:
         {agent && !mine && <span className="approval__who">{agent.name}</span>}
         <span className="approval__grow" />
         {approval.highRisk && <span className="tag tag--danger">{L('ui.conversation.highRisk')}</span>}
-      </div>
+      </div>}
       {/* The heading is what Review focuses: it's where the decision starts. */}
       <h3 className="approval__title" tabIndex={-1}>
-        {whatsapp ? (
+        {own && approval.tool === 'whatsapp_send' && typeof approval.args['chat'] === 'string' ? (
+          L('ui.conversation.messageReadyFor', { who: approval.args['chat'] })
+        ) : whatsapp ? (
           <WhatsAppTitle approval={approval} agent={agent?.name ?? L('ui.conversation.agent')} />
         ) : reason1st ? (
           why.replace(/\.$/, '')
@@ -4622,15 +4632,15 @@ function CallApprovalCard({ approval, compact }: { approval: Approval; compact?:
             autoFocus
             rows={2}
             value={reason}
-            placeholder={L('ui.conversation.whyNotTheAgentReadsItAnd', { name: agent?.name, hasName: agent?.name != null })}
+            placeholder={own ? L('ui.conversation.whatShouldChange') : L('ui.conversation.whyNotTheAgentReadsItAnd', { name: agent?.name, hasName: agent?.name != null })}
             onChange={(e) => setReason(e.target.value)}
           />
           <div className="row">
             <button type="button" className="btn btn--ghost" disabled={asking} onClick={() => setRefusing(false)}>
               {L('ui.conversation.cancel')}
             </button>
-            <button type="submit" className="btn btn--danger" disabled={asking}>
-              {asking ? L('ui.conversation.submitting') : L('ui.conversation.refuse')}
+            <button type="submit" className={`btn ${own ? 'btn--primary' : 'btn--danger'}`} disabled={asking || (own && !reason.trim())}>
+              {asking ? L('ui.conversation.submitting') : own ? L('ui.conversation.askForTheChange') : L('ui.conversation.refuse')}
             </button>
           </div>
           {unconfirmed && <span className="approval__unconfirmed">{L('ui.conversation.couldntConfirmTheDecision')}</span>}
@@ -4661,18 +4671,23 @@ function CallApprovalCard({ approval, compact }: { approval: Approval; compact?:
           ) : (
             <>
               <button className="btn btn--primary approval__approve" disabled={asking} onClick={ownClick(() => decide('approved'))}>
-                {asking ? L('ui.conversation.submitting') : L('ui.conversation.approve')}
+                {asking ? L('ui.conversation.submitting') : own && sends ? L('ui.conversation.send') : L('ui.conversation.approve')}
               </button>
               <button className="btn approval__refuse-btn" disabled={asking} onClick={() => setRefusing(true)}>
-                {L('ui.conversation.refuse')}
+                {own ? L('ui.conversation.changeTheText') : L('ui.conversation.refuse')}
               </button>
-              {(canAlways || forGood) && <span className="approval__grow" />}
+              {own && (
+                <button className="btn btn--ghost" disabled={asking} onClick={() => decide('refused')}>
+                  {L('ui.conversation.notNow')}
+                </button>
+              )}
+              {(canAlways || (forGood && !own)) && <span className="approval__grow" />}
               {canAlways && (
                 <button className="btn approval__allow" disabled={asking} title={alwaysTitle} onClick={ownClick(() => decide('approved', undefined, true))}>
                   <span className="approval__allow-label">{everyChat ? L('ui.conversation.approveAndAlwaysSendAlone') : whatsapp ? L('ui.conversation.approveAndAlwaysSendInThis') : L('ui.conversation.approveAndAlwaysAllow')}</span>
                 </button>
               )}
-              {forGood && (
+              {forGood && !own && (
                 <button
                   className="btn approval__allow"
                   disabled={asking}
@@ -4702,7 +4717,7 @@ export function peopleHandles(people: Person[]): { person: Person; handle: strin
   const words = people.map((p) => fold(p.name).split(/\s+/).map((w) => w.replace(/[^a-z0-9_-]/g, '')).filter(Boolean))
   return people.map((person, i) => {
     const first = words[i]![0] ?? ''
-    const shared = words.filter((w) => w[0] === first).length > 1
+    const shared = isChannelMention(first) || words.filter((w) => w[0] === first).length > 1
     return { person, handle: shared ? words[i]!.join('') : first }
   })
 }
@@ -4837,7 +4852,8 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   const platform = useStore((s) => s.platform)
   const agents = useStore((s) => s.agents)
   const allAgents = useStore((s) => s.agents.filter(isReleased))
-  const isDm = useStore((s) => s.conversations.find((c) => c.id === conversationId)?.kind === 'dm')
+  const kind = useStore((s) => s.conversations.find((c) => c.id === conversationId)?.kind)
+  const isDm = kind === 'dm'
   // A closed channel or a conversation between two people: only its people can be called there.
   const readers = useStore((s) => s.conversations.find((c) => c.id === conversationId)?.people?.map((p) => p.id).join(' '))
   const team = useStore(teamMode)
@@ -4966,7 +4982,7 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   }
   const paintedAgents = onPostgres() ? allAgents : agents
   const painted = splitMentions(text).map((p, i) => {
-    const a = 'handle' in p && !plainPair ? paintedAgents.find((x) => x.handle.toLowerCase() === p.handle.toLowerCase()) : undefined
+    const a = 'handle' in p && !plainPair && !isChannelMention(p.handle) ? paintedAgents.find((x) => x.handle.toLowerCase() === p.handle.toLowerCase()) : undefined
     return a ? (
       <mark key={i} className={`c-${a.color}`} style={ownColor(a)}>
         {p.text}
@@ -4978,14 +4994,30 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
 
   // On PostgreSQL a channel has no members of its own: any agent its person sees is called by @handle, never in a
   // conversation between two people (src/core/postgres/agent-replies.ts).
-  const pgChannel = onPostgres() && !isDm
+  const pgChannel = onPostgres() && kind === 'channel'
   const mentionable = pgChannel ? (pair ? [] : allAgents) : members
   const agentOptions = mention
-    ? mentionable.filter((a) => a.handle.startsWith(mention.query.toLowerCase()) || a.name.toLowerCase().startsWith(mention.query.toLowerCase()))
+    ? mentionable.filter((a) => !isChannelMention(a.handle) && (a.handle.startsWith(mention.query.toLowerCase()) || a.name.toLowerCase().startsWith(mention.query.toLowerCase())))
     : []
   // With a team, the people too (not in a DM: no one else reads it), by the handle the core knows them by.
-  const personOptions = mention && !isDm && team ? peopleHandles(people).filter((x) => x.person.id !== you && (readers === undefined || readers.split(' ').includes(x.person.id)) && x.handle.startsWith(fold(mention.query))) : []
-  const options: { key: string; handle: string; agent?: Agent; person?: Person }[] = [...agentOptions.map((a) => ({ key: a.id, handle: a.handle, agent: a })), ...personOptions.map((x) => ({ key: x.person.id, handle: x.handle, person: x.person }))]
+  const personOptions = mention && !isDm && team ? peopleHandles(people).filter((x) => x.person.id !== you && !isChannelMention(x.handle) && (readers === undefined || readers.split(' ').includes(x.person.id)) && x.handle.startsWith(fold(mention.query))) : []
+  const options: { key: string; handle: string; name: string; role: string; agent?: Agent; person?: Person }[] = [
+    ...agentOptions.map((agent) => ({ key: agent.id, handle: agent.handle, name: agent.name, role: agent.role, agent })),
+    ...personOptions.map(({ person, handle }) => ({ key: person.id, handle, name: person.name, role: person.about || L('ui.conversation.person'), person }))
+  ]
+  // Enter still picks an individual first, unless the whole channel mention was typed.
+  if (mention && pgChannel && !pair && people.length > 1) {
+    const query = mention.query.toLowerCase()
+    const handle = CHANNEL_MENTIONS.find((name) => name.startsWith(query))
+    if (handle !== undefined) {
+      const channel = { key: '@everyone', handle, name: L('ui.conversation.channelPeople'), role: '' }
+      if (query === handle) {
+        options.unshift(channel)
+      } else {
+        options.push(channel)
+      }
+    }
+  }
   const outsiders = mention && !pgChannel ? allAgents.filter((a) => !members.includes(a) && a.handle.startsWith(mention.query.toLowerCase())) : []
   const isListed = options.length > 0 || outsiders.length > 0
   const agentsOff = useAgentsOff()
@@ -5038,7 +5070,7 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   useEffect(() => setDocsFor(undefined), [draft, text, images, docsOffered, dmAgent?.id])
   const chooseDocs = (on: boolean): void => {
     if (!on) {
-      draft.forgetAttempt()
+      draft.takeBackPersonalDocs()
     }
     setDocsFor(on ? { text, items: images } : undefined)
   }
@@ -5144,6 +5176,7 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
           {agentsOff !== undefined && agentOptions.length > 0 && <div className="mention-menu__hint">{agentsOff}</div>}
           {options.map((o, i) => (
             <button
+              type="button"
               key={o.key}
               className={`mention-menu__item ${i === active ? 'is-active' : ''}`}
               onMouseDown={(e) => {
@@ -5151,10 +5184,12 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
                 pick(o)
               }}
             >
-              {o.agent ? <AgentAvatar agent={o.agent} size={20} /> : <MeAvatar initials={initials(o.person!.name)} picture={o.person!.picture} size={20} />}
-              <strong>{o.agent?.name ?? o.person!.name}</strong>
-              <span className="muted">@{o.handle}</span>
-              <span className="mention-menu__role">{o.agent ? o.agent.role : o.person!.about || L('ui.conversation.person')}</span>
+              {o.agent && <AgentAvatar agent={o.agent} size={20} />}
+              {o.person && <MeAvatar initials={initials(o.name)} picture={o.person.picture} size={20} />}
+              {!o.agent && !o.person && <Icon name="users" size={20} />}
+              <strong className="truncate" title={o.name}>{o.name}</strong>
+              <span className="mention-menu__handle muted truncate" title={`@${o.handle}`}>@{o.handle}</span>
+              {o.role !== '' && <span className="mention-menu__role truncate" title={o.role}>{o.role}</span>}
             </button>
           ))}
           {outsiders.length > 0 && (

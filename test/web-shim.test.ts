@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -229,7 +229,7 @@ describe('the bridge script the server sends', () => {
     const server = readFileSync(join(import.meta.dirname, '..', 'src', 'server', 'index.ts'), 'utf8')
     const start = server.indexOf('    es.onerror =')
     const handler = server.slice(start, server.indexOf('    es.onmessage =', start))
-    const connect = new Function('es', 'access', 'loaded', 'restart', 'startOver', 'const opened = true, restarting = false, stream = es, appAsk = 1; let down = false, kept = [];' + handler)
+    const connect = new Function('es', 'access', 'loaded', 'restart', 'startOver', 'const opened = true, restarting = false, stream = es, appAsk = 1, given = true, awaitHello = () => {}; let awaitingHello = null, down = false, kept = [];' + handler)
     for (const loaded of [true, false]) {
       for (const gone of [true, false]) {
         const es = { readyState: 0, close: vi.fn(), onerror: () => {} }
@@ -258,7 +258,8 @@ describe('the bridge script the server sends', () => {
     const delays: number[] = []
     const reload = vi.fn()
     const schedule = (_fn: () => void, delay: number) => delays.push(delay)
-    new Function('es', 'access', 'restart', 'startOver', 'setTimeout', 'Math', 'const loaded = false, opened = false, restarting = false, stream = es, appAsk = null, retry = () => {}; let refusals = 0, waitingRetry = null, down = false, kept = [];' + handler)(
+    const pause = server.indexOf('  const pause = ')
+    new Function('es', 'access', 'restart', 'startOver', 'setTimeout', 'Math', 'const loaded = false, opened = false, restarting = false, stream = es, appAsk = null, retry = () => {}; let refusals = 0, waitingRetry = null, awaitingHello = null, down = false, kept = [];' + server.slice(pause, server.indexOf('\n', pause) + 1) + handler)(
       es, { check: async () => false }, reload, reload, schedule, { min: Math.min, random: () => 1 }
     )
     for (let attempt = 0; attempt < 8; attempt++) {
@@ -380,6 +381,11 @@ describe('the bridge script the server sends', () => {
     const sessionStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v), removeItem: (k: string) => void store.delete(k) }
     const delays: number[] = []
     const setTimeout = (_fn: () => void, ms: number) => void delays.push(ms)
+    // The longest of each wait.
+    const random = vi.spyOn(Math, 'random').mockReturnValue(1)
+    onTestFinished(() => {
+      random.mockRestore()
+    })
     // Each reload is a new page: the count lives in the session, not in the script.
     const page = () => new Function('sessionStorage', 'setTimeout', 'restart', 'let loaded = false;' + def + '; return startOver')(sessionStorage, setTimeout, () => {}) as () => void
     for (let i = 0; i < 7; i++) page()()
@@ -461,7 +467,14 @@ describe('the bridge script the server sends', () => {
 // After the line dropped (the computer slept), the page starts again only once the server answers:
 // reloaded while the network is still coming back, it would fail to load and leave a blank window.
 describe('starting the page again after a drop', () => {
-  afterEach(() => vi.useRealTimers())
+  // The longest of each wait.
+  beforeEach(() => {
+    vi.spyOn(Math, 'random').mockReturnValue(1)
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+  })
   const browser = (answers: ((init?: { redirect?: string }) => Promise<{ ok: boolean; status: number; type?: string }>)[]): { reloader: { start: () => void; nudge: () => void }; asked: { url: string; method?: string }[]; reloads: () => number; heard: string[] } => {
     const asked: { url: string; method?: string }[] = []
     const heard: string[] = []
@@ -508,6 +521,20 @@ describe('starting the page again after a drop', () => {
     await vi.advanceTimersByTimeAsync(4000)
     expect(b.asked).toHaveLength(4) // then 4 s
     expect(b.reloads()).toBe(1)
+  })
+
+  it.each([['earliest', 0, [0, 500, 1500, 3500, 7500, 15_000, 22_500]], ['latest', 1, [0, 1000, 3000, 7000, 15_000, 30_000, 45_000]]])('asks at a moment of its own within each wait, up to 15 s: the %s', async (_what, random, at) => {
+    vi.useFakeTimers()
+    vi.spyOn(Math, 'random').mockReturnValue(random)
+    const from = Date.now()
+    const asks: number[] = []
+    const away = async (): Promise<never> => {
+      asks.push(Date.now() - from)
+      return await down()
+    }
+    browser(at.map(() => away)).reloader.start()
+    await vi.advanceTimersByTimeAsync(45_000)
+    expect(asks).toStrictEqual(at)
   })
 
   it('the network coming back asks at once; starting twice asks once; a refusal still reloads (the page shows it)', async () => {

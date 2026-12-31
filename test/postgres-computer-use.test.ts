@@ -27,6 +27,7 @@ import { serviceFor } from "../src/core/ai/providers";
 import type { AgentService, Transport } from "../src/core/ai/service";
 import { PostgresAdministration } from "../src/core/postgres/administration";
 import { agentChat } from "../src/core/postgres/agent-chat";
+import { PostgresAttachmentRoom } from "../src/core/postgres/attachment-release";
 import type { AttachmentRoom } from "../src/core/postgres/attachment-room";
 import { PostgresChannels } from "../src/core/postgres/channels";
 import { ComputerUse } from "../src/core/postgres/computer-use";
@@ -1970,6 +1971,229 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       };
     };
 
+    it.each(["before", "after"])(
+      "revokes a chosen computer %s the last provider check",
+      async (when) => {
+        await connected();
+        let id = "";
+        let called = false;
+        const revoke = async (): Promise<void> => {
+          await computers.setAccess(owner, { agentId: id, allowed: false });
+        };
+        const service: AgentService = {
+          model: "fake",
+          reply: async (request) => {
+            if (when === "before") {
+              await revoke();
+            }
+            if ((await request.still?.()) !== true) {
+              return { ok: false, reason: "unavailable" };
+            }
+            called = true;
+            if (when === "after") {
+              await revoke();
+            }
+            return { ok: true, cut: false, text: "Must stay private" };
+          },
+        };
+        const s = await server({ service });
+        const d = await desk(s);
+        ({ id } = d.agent);
+        const chosen = await sentBefore(d);
+        const reply = await d.ask([], {
+          ...chosen,
+          chosenComputer: true,
+          pauseRevision: 0,
+        });
+        expect(called).toBe(when === "after");
+        expect(reply).toMatchObject({ reason: "revoked", status: "refused" });
+        const answer = await sql.query(
+          "SELECT id FROM messages WHERE conversation_id = $1 AND author_kind = 'agent'",
+          [d.dm.id]
+        );
+        expect(answer.rows).toHaveLength(0);
+      },
+      60_000
+    );
+
+    it("keeps matching pictures together after releasing the marked original", async () => {
+      const [box] = await connected();
+      const s = await server();
+      const d = await desk(s);
+      const room = new PostgresAttachmentRoom(pool, s.chat);
+      const personId = d.person.id;
+      const name = "map.png";
+      const attachPicture = async (request: Record<string, unknown> = {}) => {
+        box?.makes.set(`/work/${name}`, PNG);
+        await d.ask([runs("make", name), say("Attached")], request);
+        const { rows } = await sql.query<{ id: string }>(
+          `SELECT f.id FROM message_attachments f JOIN messages m ON m.id = f.message_id
+           WHERE m.conversation_id = $1 AND m.author_kind = 'agent' AND f.name = $2
+           ORDER BY m.seq DESC LIMIT 1`,
+          [d.dm.id, name]
+        );
+        return rows[0]?.id ?? "";
+      };
+      const original = await attachPicture();
+      const { people, until } = await room.report(owner);
+      const mark = people.find((p) => p.id === personId)?.part?.mark;
+      const middle = await attachPicture();
+      const latest = await attachPicture({
+        chosenComputer: true,
+        pauseRevision: 0,
+        chosenFiles: [original],
+        shareFiles: true,
+        shareFilesWith: [d.agent.id],
+        images: [{ ...plan, marks: original }],
+        clientId: "revised-map",
+      });
+      const offer = async (id: string) =>
+        await answerRpc(s.chat, { id: personId }, "fileChange", {
+          id,
+          open: true,
+        });
+      const ids = [original, middle, latest];
+      expect(new Set(ids).size).toBe(3);
+      const versions = ids.map((id) => ({ id, name }));
+      await expect(offer(original)).resolves.toMatchObject({ versions });
+      await expect(
+        room.release(owner, { mark, personId, until })
+      ).resolves.toMatchObject({ files: 1 });
+      await expect(offer(original)).resolves.toBeNull();
+      const remaining = { versions: versions.slice(1) };
+      await expect(offer(middle)).resolves.toMatchObject(remaining);
+      await expect(offer(latest)).resolves.toMatchObject(remaining);
+    }, 60_000);
+
+    it("links a renamed picture only to an explicit marked request", async () => {
+      const [box] = await connected();
+      const s = await server();
+      const d = await desk(s);
+      const attachPicture = async (
+        name: string,
+        request: Record<string, unknown> = {}
+      ) => {
+        box?.makes.set(`/work/${name}`, PNG);
+        await d.ask([runs("make", name), say("Attached")], request);
+        const { rows } = await sql.query<{ id: string }>(
+          `SELECT f.id FROM message_attachments f JOIN messages m ON m.id = f.message_id
+           WHERE m.conversation_id = $1 AND m.author_kind = 'agent' AND f.name = $2`,
+          [d.dm.id, name]
+        );
+        expect(rows).toHaveLength(1);
+        return rows[0]?.id ?? "";
+      };
+      const original = await attachPicture("map.png");
+      const share = {
+        chosenFiles: [original],
+        shareFiles: true,
+        shareFilesWith: [d.agent.id],
+      };
+      const chart = await attachPicture("revenue.png", {
+        ...share,
+        files: [bill],
+      });
+      await attachPicture("other.png", { ...share, images: [plan] });
+      await attachPicture("wrong.png", {
+        ...share,
+        images: [{ ...plan, marks: chart }],
+      });
+      const request = {
+        ...share,
+        chosenComputer: true,
+        pauseRevision: 0,
+        clientId: "marked-map",
+        images: [{ ...plan, marks: original }],
+      };
+      const revision = await attachPicture("map-v2.png", request);
+      const offer = async (id: string) =>
+        await answerRpc(s.chat, { id: d.person.id }, "fileChange", {
+          id,
+          open: true,
+        });
+      const versions = [
+        { id: original, name: "map.png" },
+        { id: revision, name: "map-v2.png" },
+      ];
+      await expect(offer(original)).resolves.toMatchObject({ versions });
+      await expect(offer(revision)).resolves.toMatchObject({ versions });
+      await expect(offer(chart)).resolves.toMatchObject({
+        versions: [{ id: chart, name: "revenue.png" }],
+      });
+      await d.send(request);
+      await expect(d.send({ ...request, images: [plan] })).rejects.toThrow(
+        L("core.postgresChat.sendConflict")
+      );
+    }, 60_000);
+
+    it("binds the selected source to the computer permission at send time", async () => {
+      const [box] = await connected();
+      box?.makes.set(
+        "/work/calc.py.txt",
+        Buffer.from("def count(): return 37")
+      );
+      const s = await server();
+      const d = await desk(s);
+      await d.ask([runs("make", "calc.py.txt"), say("Attached")]);
+      const { rows } = await sql.query<{ id: string }>(
+        `SELECT f.id FROM message_attachments f JOIN messages m ON m.id = f.message_id
+        WHERE m.conversation_id = $1 AND f.name = 'calc.py.txt'`,
+        [d.dm.id]
+      );
+      const id = rows[0]?.id ?? "";
+      const access = async (allowed: boolean): Promise<void> => {
+        await computers.setAccess(owner, { agentId: d.agent.id, allowed });
+      };
+      await access(false);
+      await expect(
+        answerRpc(s.chat, { id: d.person.id }, "fileChange", { id })
+      ).resolves.toMatchObject({ computer: false, supported: true });
+      const request = {
+        text: "calc.py.txt line 1: change the result",
+        chosenFiles: [id],
+        shareFilesWith: [d.agent.id],
+        chosenComputer: false,
+        pauseRevision: 0,
+        clientId: "one-source-request",
+      };
+      await s.replies.stop();
+      await d.send(request);
+      await access(true);
+      s.sent.length = 0;
+      await s.replies.start();
+      await s.settle();
+      expect(s.sent[0]).toContain("def count(): return 37");
+      expect(s.sent[0]).not.toContain("/work/calc.py.txt");
+      expect(offers(s.sent[0], RUN_SPEC)).toBeFalsy();
+      await d.send(request);
+      await expect(
+        d.send({ ...request, chosenComputer: true })
+      ).rejects.toThrow(L("core.postgresChat.sendConflict"));
+      await expect(
+        d.send({ ...request, clientId: "changed-before-write" })
+      ).rejects.toMatchObject({ code: FILES_CHOSEN });
+      s.sent.length = 0;
+      await d.ask([runs("cat /work/calc.py.txt"), say("Done")], {
+        ...request,
+        chosenComputer: true,
+        clientId: "with-computer",
+      });
+      expect(s.sent[0]).toContain("/work/calc.py.txt");
+      expect(s.sent[1]).toContain("def count(): return 37");
+
+      await s.replies.stop();
+      await d.send({ ...request, chosenComputer: true, clientId: "revoked" });
+      await access(false);
+      s.sent.length = 0;
+      await s.replies.start();
+      await s.settle();
+      expect(s.sent).toHaveLength(0);
+      await expect(d.reply()).resolves.toMatchObject({
+        reason: "revoked",
+        status: "refused",
+      });
+    }, 60_000);
+
     it("puts a file of an earlier message on it once the person chose it", async () => {
       const [box] = await connected();
       const s = await server();
@@ -2301,6 +2525,44 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     const WHY = "Install the package that reads the old format";
     const asksNetwork = calling("use_network", { reason: WHY });
     const network = TOOL_SPECS.use_network;
+
+    it("keeps the marked original when the person approves a network retry", async () => {
+      await withNetwork();
+      const [box] = await connected();
+      const s = await server();
+      const d = await desk(s);
+      box?.makes.set("/work/first.png", PNG);
+      await d.ask([runs("make", "first.png"), say("Ready")]);
+      const { rows } = await sql.query<{ id: string }>(
+        `SELECT f.id FROM message_attachments f JOIN messages m ON m.id = f.message_id
+         WHERE m.conversation_id = $1 AND f.name = 'first.png'`,
+        [d.dm.id]
+      );
+      const original = rows[0]?.id ?? "";
+      const asked = await d.ask([asksNetwork], {
+        chosenComputer: true,
+        pauseRevision: 0,
+        chosenFiles: [original],
+        images: [{ ...plan, marks: original }],
+        shareFiles: true,
+        shareFilesWith: [d.agent.id],
+      });
+      await ended(box);
+      box?.makes.set("/work/revised.png", PNG);
+      s.steps.push(runs("make", "revised.png"), say("Done"));
+      await s.tools.decide(d.person.id, cardOf(asked).id, "approved");
+      await s.settle();
+      const offer = await answerRpc(s.chat, { id: d.person.id }, "fileChange", {
+        id: original,
+        open: true,
+      });
+      expect(offer).toMatchObject({
+        versions: [
+          { id: original, name: "first.png" },
+          { name: "revised.png" },
+        ],
+      });
+    }, 60_000);
 
     it("reopens a thread when internet approval waits behind its archive", async () => {
       await withNetwork();

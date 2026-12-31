@@ -216,6 +216,19 @@ describe.skipIf(!ready)("a service connected from the desktop app", () => {
     await expect(kept("asks")).resolves.toBe("2");
     const { rows } = await server.admin.query("SELECT id FROM connectors");
     expect(rows).toHaveLength(1);
+
+    service.auth = "none";
+    await press("Gerenciar");
+    await press("Editar endereço e entrada");
+    await inServer(`(() => {
+      const auth = document.querySelector('[role=dialog] select');
+      auth.value = 'none';
+      auth.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    await press("Testar e salvar");
+    await seen("edit completed", "!document.querySelector('[role=dialog]')");
+    const edited = await server.admin.query("SELECT id, auth FROM connectors");
+    expect(edited.rows).toStrictEqual([{ ...rows[0], auth: "none" }]);
     const secret = new URL(link).searchParams.get("code") ?? "none";
     expect(printed + server.log()).not.toContain(secret);
   }, 120_000);

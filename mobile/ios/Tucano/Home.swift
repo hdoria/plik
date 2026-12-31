@@ -544,7 +544,7 @@ struct AccessGoneBanner: View {
                 .font(.footnote.weight(.semibold)).foregroundStyle(Theme.danger)
             HStack(spacing: 8) {
                 Button("Conectar de novo", action: reconnect).tint(Theme.actionText)
-                Button("Esquecer", role: .destructive) { asking = true }
+                DangerButton("Esquecer") { asking = true }
             }
             .font(.footnote.weight(.semibold))
             .buttonStyle(.bordered).controlSize(.small)

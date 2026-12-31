@@ -66,6 +66,20 @@ struct RepliesTests {
         #expect(b.work("c", requestId: "m1").isEmpty)
     }
 
+    @Test("parallel work stays grouped without sharing directions across requests")
+    func parallel() throws {
+        let coffee = try reply("a", "running", #""work":{"showAt":1,"stages":[],"batch":"m1","requestText":"Coffee"},"threadId":"m1","steer":{"available":true,"receipts":["direction-a"]}"#)
+        let ice = try reply("b", "done", #""work":{"showAt":1,"stages":[],"batch":"m1","requestText":"Ice"},"threadId":"m2","finishedAt":10"#, request: "m2")
+        var b = book(coffee, ice)
+        #expect(b.work("c", requestId: "m1").map(\.id) == ["a"])
+        #expect(b.work("c", requestId: "m1", batch: "m1").compactMap { $0.work?.requestText } == ["Coffee", "Ice"])
+        #expect(b.work("c", requestId: "m1", batch: "m1", thread: "m2").map(\.id) == ["b"])
+        #expect(coffee.steer?.receipts == ["direction-a"])
+        #expect(ice.steer == nil)
+        b.forget("c")
+        #expect(b.work("c", requestId: "m1", batch: "m1").isEmpty)
+    }
+
     @Test("one waiting or being written can be stopped, the latest last; one that ended cannot")
     func going() throws {
         let b = book(try reply("r4", "pending"), try reply("r3", "running"), try reply("r2", "done"), try reply("r1", "cancelled"))

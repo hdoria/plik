@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef } from 'react';
-import { Modal, type ModalProps } from 'react-native';
+import { AppState, Modal, type ModalProps } from 'react-native';
 import { useTabShown } from '../app/Nav';
 import { Cover, Finger, Standing } from '../core/Standing';
 
@@ -8,6 +8,7 @@ export const finger = new Finger();
 
 const cover = new Cover();
 const bar = new Cover();
+const system = new Cover();
 
 /** Something that was over the screen is gone, and what was under it is in sight again. */
 const uncovered = (): void => cover.left(performance.now());
@@ -27,6 +28,24 @@ const DOUBLE_TAP = 100;
  */
 export const barGone = (bottom: number): void => bar.left(performance.now(), bottom + DOUBLE_TAP);
 
+/**
+ * Follows what the phone puts over the app, from the app's start: the gallery, the files, a page in the browser, what asks
+ * for a permission, or another app. They go at the first tap on them, and say nothing here: only that the app is away and
+ * back. A tap may be heard before it is told that it is back, and with the app in two windows that word may not come at all:
+ * one that closes says that the app is away. The notifications pulled over the app are no change of state: their only word
+ * is `focus`, which also comes and goes with what leaves the screen in sight. Returns what stops it.
+ */
+export function watchSystemScreens(): () => void {
+  const is = (state: typeof AppState.currentState): void => {
+    if (state === 'background') system.came(performance.now());
+    else system.left(performance.now());
+  };
+  // The app may be opened again with this still running, and be back before anyone here listens.
+  is(AppState.currentState);
+  const states = AppState.addEventListener('change', is);
+  return () => states.remove();
+}
+
 /** A window of its own over the app: all that opens over the screen is one, or says so with `useCovers`. */
 export function Over(props: ModalProps) {
   useCovers(props.visible !== false);
@@ -39,13 +58,14 @@ export function Over(props: ModalProps) {
  */
 export function useSettled(among: string, place?: Standing): () => boolean {
   const standing = useRef(new Standing()).current;
-  standing.seen(among, performance.now());
+  // From when it is drawn, not from when that began: on a slow phone part of the wait would go by with nothing to see.
+  useLayoutEffect(() => standing.seen(among, performance.now()), [among, standing]);
   // The screen it is in is kept, unseen, under another one and in a tab not shown. The other may go by itself.
   const above = useRef(new Cover()).current;
   const shown = useTabShown();
   useLayoutEffect(() => (shown ? undefined : () => above.left(performance.now())), [shown, above]);
   return () => {
     const tap = finger.tapped(performance.now());
-    return standing.takes(tap, place) && above.takes(tap) && cover.takes(tap) && bar.takes(tap, finger.y);
+    return standing.takes(tap, place) && above.takes(tap) && cover.takes(tap) && system.takes(tap) && bar.takes(tap, finger.y);
   };
 }

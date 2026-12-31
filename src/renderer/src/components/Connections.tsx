@@ -81,7 +81,7 @@ function Row({
 }
 
 // "new": the catalog. manage, again: the connector it is about.
-type Open = "new" | { manage: string } | { again: string };
+type Open = "new" | { id: string; mode: "manage" | "again" | "edit" };
 
 function Dialogs({
   open,
@@ -104,12 +104,12 @@ function Dialogs({
       />
     );
   }
-  const id = "manage" in open ? open.manage : open.again;
+  const { id } = open;
   const connection = view.connections.find((c) => c.id === id);
   if (connection === undefined) {
     return null;
   }
-  if ("again" in open) {
+  if (open.mode === "again") {
     return (
       <ConnectServiceDialog
         again={connection}
@@ -119,12 +119,34 @@ function Dialogs({
       />
     );
   }
+  const { revision } = connection;
+  const canEdit =
+    connection.catalog === undefined &&
+    revision !== undefined &&
+    serves("editConnection", "connectionEditDone");
+  if (open.mode === "edit") {
+    return canEdit && revision !== undefined ? (
+      <ConnectServiceDialog
+        callback={view.callback}
+        edit={{ ...connection, revision }}
+        onClose={close}
+        signedIn={view.signedIn}
+      />
+    ) : null;
+  }
   return (
     <ConnectionDialog
       connection={connection}
       onClose={close}
+      {...(canEdit
+        ? {
+            onEdit: () => {
+              setOpen({ id, mode: "edit" });
+            },
+          }
+        : {})}
       onReconnect={() => {
-        setOpen({ again: id });
+        setOpen({ id, mode: "again" });
       }}
     />
   );
@@ -210,7 +232,7 @@ export function ConnectionsCard(): ReactNode {
                 connection={c}
                 key={c.id}
                 onOpen={() => {
-                  setOpen({ manage: c.id });
+                  setOpen({ id: c.id, mode: "manage" });
                 }}
               />
             ))}

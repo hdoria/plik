@@ -17,7 +17,8 @@ import type { AgentReplyView } from '../../../shared/agents'
 import { describeSchedule } from '../../../shared/types'
 import type { Inbox } from '../../../shared/types'
 import { agentRepliesIn, loadAgentReplies, useProposalsSaid } from '../postgres-agents'
-import { ownClick } from '../repeat-click'
+import { closeProposal } from '../keep-keyboard'
+import { isRepeat, ownClick } from '../repeat-click'
 import { cardsIn, keepCards } from '../proposal-cards'
 import type { Newest } from '../proposal-cards'
 import { dropProposalDraft, keepProposalDraft, proposalDraft } from '../proposal-drafts'
@@ -652,7 +653,18 @@ function ClosableCard({ agentId, onClose, onDecide, proposal, unavailable }: { a
     <>
       <ToolProposalCard agentId={agentId} proposal={proposal} unavailable={unavailable} onDecide={onDecide} />
       {hasEnded({ proposal }) && (
-        <button type="button" className="icon-btn icon-btn--sm tool-proposals__close" aria-label={L('ui.postgresAgents.dismiss')} title={L('ui.postgresAgents.dismiss')} onClick={ownClick(onClose)}>
+        <button
+          type="button"
+          className="icon-btn icon-btn--sm tool-proposals__close"
+          aria-label={L('ui.postgresAgents.dismiss')}
+          title={L('ui.postgresAgents.dismiss')}
+          onClick={(click) => {
+            // Not the second one of a double click, as in ownClick: the next card came up under it.
+            if (!isRepeat(click)) {
+              closeProposal(proposal.id, onClose, click)
+            }
+          }}
+        >
           <Icon name="x" size={12} />
         </button>
       )}

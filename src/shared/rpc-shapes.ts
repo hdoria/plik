@@ -26,8 +26,9 @@ const KEY_PROVIDER = `[${KEY_PROVIDERS.join(',')}]`
 export const SHAPES: Record<Method, Record<string, string>> = {
   markRead: { conversationId: 's' },
   snapshot: {},
+  fileChange: { id: 's', open: 'b?', clientId: 's?' },
   artifactText: { id: 's' },
-  sendMessage: { conversationId: 's', text: 's', images: 'a?', files: 'a?', threadId: 's?', mode: 's?', steerTo: 's?', clientId: 's?', shareFiles: 'b?', shareFilesWith: 'S?', shareAnyFile: 'b?', shareZip: 'b?', chosenFiles: 'S?', sharePersonalDocs: 'b?', searchWeb: 'b?' },
+  sendMessage: { conversationId: 's', text: 's', images: 'a?', files: 'a?', threadId: 's?', mode: 's?', steerTo: 's?', clientId: 's?', shareFiles: 'b?', shareFilesWith: 'S?', shareAnyFile: 'b?', shareZip: 'b?', chosenFiles: 'S?', chosenComputer: 'b?', pauseRevision: 'n?', sharePersonalDocs: 'b?', searchWeb: 'b?' },
   react: { messageId: 's', emoji: 's', on: 'b' },
   startCall: { conversationId: 's' },
   joinCall: { callId: 's' },
@@ -40,8 +41,8 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   stepOutput: { messageId: 's', stepId: 's' },
   stopRun: { messageId: 's' },
   stopBackground: { messageId: 's', id: 's' },
-  editMessage: { messageId: 's', text: 's' },
-  showVersion: { messageId: 's', n: 'n' },
+  editMessage: { messageId: 's', text: 's', answerAgain: 'b?', expectedAt: 'n?' },
+  showVersion: { messageId: 's', n: 'n', expectedAt: 'n?' },
   deleteMessage: { messageId: 's' },
   archiveThread: { rootId: 's', archived: 'b' },
   cancelRequest: { id: 's' },
@@ -192,10 +193,13 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   folderAction: { agentId: 's', name: 's', action: '[read_only,read_write,return]' },
   openExternal: { url: 's' },
   listRoutines: {},
+  routineMade: { clientId: 's' },
   routineSources: { id: 's' },
   routineRuns: { from: 'n', before: 'n?' },
   listSkills: {},
+  skillMade: { clientId: 's' },
   saveRoutine: { routine: 'o', clientId: 's?' },
+  setBrowserProxy: { address: 's?', when: '[blocked,always]?' },
   setJevKey: { key: 's|null' },
   probeEndpoint: { baseUrl: 's', key: 's?' },
   setEndpoint: { baseUrl: 's', models: 'S', key: 's|null?' },
@@ -420,7 +424,9 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   removeAiAccount: { id: 's' },
   connections: {},
   connectService: { catalog: 's?', values: 'o?', url: 's?', name: 's?', auth: `[${CONNECTION_AUTH.join(',')}]?`, token: 's?', app: 'o?', clientId: 's?' },
-  reconnectService: { id: 's', token: 's?', app: 'o?' },
+  reconnectService: { id: 's', revision: 'n?', token: 's?', app: 'o?' },
+  editConnection: { id: 's', revision: 'n', clientId: 's', auth: `[${CONNECTION_AUTH.join(',')}]`, url: 's?', confirmedOrigin: 's?', token: 's?', app: 'o?' },
+  connectionEditDone: { clientId: 's' },
   checkConnection: { id: 's' },
   renameConnection: { id: 's', name: 's' },
   removeConnection: { id: 's' },
@@ -475,6 +481,9 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   sendFeedback: { kind: '[bug,idea,other]', message: 's', image: 's?', lang: '[pt,en]?' },
   survey: { lang: '[pt,en]?' },
   answerSurvey: { survey: 's', choice: 's?', comment: 's?', dismiss: 'b?', lang: '[pt,en]?' },
+  panel: { lang: 's?' },
+  panelWent: { id: 's', what: '[shown,finished,closed]' },
+  answerPanel: { id: 's', step: 's', value: 'S', lang: 's?' },
   trackUsage: { events: 'a' }
 }
 
@@ -512,7 +521,11 @@ const NEVER_NULL: Partial<Record<Method, string[]>> = {
   docAsk: ['folderId', 'docId'],
   docFolderSave: ['id', 'needsApproval'],
   docRestoreVersion: ['expectedVersion', 'folderId', 'audience'],
+  editConnection: ['url', 'confirmedOrigin', 'token', 'app'],
+  editMessage: ['answerAgain', 'expectedAt'],
+  showVersion: ['expectedAt'],
   invitePerson: ['email', 'access'],
+  reconnectService: ['revision'],
   renewInvite: ['email'],
   reviewFromStore: ['version'],
   undoProposal: ['index'],
@@ -621,6 +634,8 @@ export const LIMITS: Partial<Record<Method, Record<string, number>>> = {
   removeAiAccount: { id: 100 },
   connectService: { catalog: 100, url: CONNECTION_LIMITS.url, name: 200, token: CONNECTION_LIMITS.secret, clientId: 100 },
   reconnectService: { id: 100, token: CONNECTION_LIMITS.secret },
+  editConnection: { id: 100, clientId: 100, url: CONNECTION_LIMITS.url, confirmedOrigin: CONNECTION_LIMITS.url, token: CONNECTION_LIMITS.secret },
+  connectionEditDone: { clientId: 100 },
   checkConnection: { id: 100 },
   renameConnection: { id: 100, name: 200 },
   removeConnection: { id: 100 },
@@ -658,7 +673,9 @@ export const LIMITS: Partial<Record<Method, Record<string, number>>> = {
   importSkill: { name: 300, data: MAX_WIKI_FILE_B64 },
   importSkills: { clientId: 100 },
   saveSkill: { clientId: 100 },
+  skillMade: { clientId: 100 },
   saveRoutine: { clientId: 100 },
+  routineMade: { clientId: 100 },
   saveTask: { clientId: 100 },
   saveTeamCard: { clientId: 100 },
   saveTeamCardComment: { clientId: 100 },
@@ -689,7 +706,8 @@ export const LIMITS: Partial<Record<Method, Record<string, number>>> = {
   storeReport: { slug: 60, reason: 1000 },
   // The text, and a picture of up to 3 MB as base64 (core/feedback.ts checks the bytes).
   sendFeedback: { message: 5_000, image: 4_200_000 },
-  answerSurvey: { survey: 100, choice: 100, comment: 2_000 }
+  answerSurvey: { survey: 100, choice: 100, comment: 2_000 },
+  answerPanel: { id: 40, step: 30 }
 }
 
 export function limitError(method: Method, params: unknown): string | undefined {

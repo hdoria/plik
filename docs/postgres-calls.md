@@ -31,9 +31,9 @@ Ninguém é chamado. Quem lê o canal entra quando quiser, e a reunião dura enq
 
 Num servidor com `TUCANO_VOICE_BRIDGE_TOKEN`, a pessoa liga para o agente na conversa privada com ele. O [ADR 0019](adr/0019-voz-dos-agentes.md) explica o desenho, o que cada empresa recebe e o custo.
 
-- **Quem pode.** A dona da conversa, enquanto uma mensagem dela ali chamaria o agente. Pausar os agentes, arquivar ou apagar aquele, ou perder o acesso a ele encerra a chamada, pelas mesmas regras de [quem perde o acesso](#quem-perde-o-acesso). Ela acaba também quando a pessoa sai ou pede ao agente para encerrar.
+- **Quem pode.** A dona da conversa, enquanto uma mensagem dela ali chamaria o agente. Pausar os agentes, arquivar ou apagar aquele, ou perder o acesso a ele encerra a chamada, pelas mesmas regras de [quem perde o acesso](#quem-perde-o-acesso). Ela acaba também quando a pessoa sai, pede ao agente para encerrar ou [esquece a chamada aberta](#chamada-esquecida).
 - **O que o agente responde na hora.** Uma fala curta, com o modelo e as instruções dele e o texto recente daquela conversa. Sem ferramenta, memória, documento nem serviço conectado.
-- **O que dá trabalho.** Vira uma mensagem da pessoa, respondida como qualquer outra, com os mesmos limites e aprovações. O agente diz na chamada como terminou. A aprovação é só no cartão da conversa: dizer "aprovo" não aprova nada.
+- **O que dá trabalho.** Vira uma mensagem da pessoa, respondida como qualquer outra, com os mesmos limites e aprovações. O agente diz na chamada como terminou: as primeiras frases do resultado, até 160 caracteres, para a próxima pergunta não esperar. O resto está na conversa. Uma pergunta dele é lida até 600 caracteres. A aprovação é só no cartão da conversa: dizer "aprovo" não aprova nada.
 - **O que fica.** Cada fala, da pessoa e do agente, é uma mensagem da conversa, marcada com `spoken`. Ela não conta como não lida nem avisa ninguém. O áudio não é gravado.
 
 Quem pede em nome da chamada é o serviço de voz, em `/voice-bridge`, com a credencial da instalação. Cada pedido traz a reunião e o agente, e o servidor confere no banco, na hora, se a reunião está aberta, se a pessoa está nela e se ainda pode falar com aquele agente. As regras ficam em `src/core/postgres/agent-voice.ts`, e a entrada, em `src/server/voice-bridge.ts`.
@@ -45,6 +45,16 @@ Quem pede em nome da chamada é o serviço de voz, em `/voice-bridge`, com a cre
 | `POST /voice-bridge/reply` | Devolve a resposta falada, aos pedaços. Fechar a conexão encerra a chamada ao modelo |
 | `POST /voice-bridge/handoff` | Transforma o que a pessoa disse num pedido de trabalho |
 | `POST /voice-bridge/end` | Encerra a chamada, depois de a pessoa pedir isso ao agente e ele se despedir |
+
+### Chamada esquecida
+
+A chamada com um agente acaba sozinha depois de 10 minutos sem ninguém falar nem escrever naquela conversa. No último minuto, a tela da chamada avisa. Basta falar ou escrever para ela continuar. Sem isso, uma aba esquecida manteria a chamada aberta e o serviço de transcrição ligado por horas.
+
+- **Trabalho pedido ali, por voz ou por escrito.** O tempo só conta depois que ele termina, com ou sem resposta. Uma aprovação que espera pela pessoa não segura a chamada.
+- **Rotinas.** O que uma rotina pergunta ou recebe ali não conta como conversa.
+- **Reuniões entre pessoas.** Não têm esse limite.
+
+O servidor confere a cada 5 segundos, pelo banco, então reiniciá-lo não recomeça a contagem. Os tempos ficam em `src/shared/calls.ts`. Enquanto o fim está próximo, `call` traz `endsAt`, a hora dele no relógio do servidor.
 
 ## Na tela
 
@@ -97,7 +107,7 @@ Quem fica 20 segundos sem conexão, porque fechou a página ou perdeu a rede, sa
 
 ## O que cada página recebe
 
-A abertura traz em `calls` as reuniões em andamento nas conversas que a pessoa lê. Quem é posto num canal com uma reunião em andamento recebe o `call` dela junto com o canal. Depois, cada mudança chega como `call`, com a reunião inteira como está agora, e o fim chega como `call_ended`, com o motivo: `over`, `declined` ou `missed`. Nenhum dos dois diz com que aparelho cada um está. `ringsUntil` é uma hora do relógio do servidor. A página não deve compará-la com o próprio relógio para decidir que a chamada acabou: quem decide é o servidor, e o fim chega como `call_ended`.
+A abertura traz em `calls` as reuniões em andamento nas conversas que a pessoa lê. Quem é posto num canal com uma reunião em andamento recebe o `call` dela junto com o canal. Depois, cada mudança chega como `call`, com a reunião inteira como está agora, e o fim chega como `call_ended`, com o motivo: `over`, `declined`, `missed` ou `quiet`. Nenhum dos dois diz com que aparelho cada um está. `ringsUntil` é uma hora do relógio do servidor. A página não deve compará-la com o próprio relógio para decidir que a chamada acabou: quem decide é o servidor, e o fim chega como `call_ended`.
 
 As páginas usam `startCall`, `joinCall`, `leaveCall` e `declineCall`. `joinCall` só entra na reunião pedida: se ela acabou, não começa outra.
 

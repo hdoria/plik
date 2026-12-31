@@ -16,7 +16,7 @@ import pg from 'pg'
 import { chromium, type Browser, type Page } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PostgresPeople } from '../src/core/postgres/people'
-import { firstNavigation, reloadToPrepare } from './helpers/first-navigation'
+import { firstNavigation, joinByInvite, reloadToPrepare } from './helpers/first-navigation'
 import { makeAgent } from './helpers/make-agent'
 import { pageErrors } from './helpers/page-errors'
 import { pastTheEdge } from './helpers/past-the-edge'
@@ -172,9 +172,7 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     const invite = await people.createInvite(ownerPerson, { role: 'member' })
     const member = await context(390, 844)
     const memberWatch = watch(member)
-    await firstNavigation(member, `${url()}/?invite=${invite.code}`)
-    await member.locator('#name').fill('Bruno Ficticio')
-    await Promise.all([member.waitForURL(`${url()}/`), member.locator('form[action="./join"] button').click()])
+    await joinByInvite(member, `${url()}/?invite=${invite.code}`, 'Bruno Ficticio')
     await member.locator(FIELD).waitFor()
 
     // The owner makes the agent in its dialog.

@@ -1,5 +1,6 @@
 // The contract between the renderer and the core, carried over a MessagePort.
 import type { SkillUpload, SkillOutcome } from './skill-import'
+import type { ChangeOffer } from './file-change'
 import type { RoutineRuns } from './routine-runs'
 import type { TeamBoard, TeamCard, TeamCardComment, TeamCardInput, TeamCardWords, TeamColumn, TeamColumnInput } from './team-board'
 import type { AiAccount, AiAudience, AiSignIn, PlanProvider } from './ai-accounts'
@@ -37,6 +38,8 @@ import type { Lang } from './lang'
 import type { AgentLook, AgentReplyView, AgentServiceState, AgentWas, BoardReplyProgress } from './agents'
 import type { ThreadSummary, HookCheck, HookService, RoutineCalls, RoutineSources, ExecutionFilter, ExecutionPage, ExecutionStep, TracesTest, TracesView, MessageHit, Specialty } from './types'
 import type { WikiChange, WikiGitSetup, WikiGitStatus, WikiGitTest, WikiHit, WikiPage, WikiImport, WikiPageInfo, WikiReview, WikiSource, WikiVersion, NodeInfo, NodeLogEntry } from './types'
+import type { PanelView } from './panels'
+import type { ProxyWhen } from './exit'
 import type { Doc, DocAnswer, DocEvent, DocFolder, DocHit, DocsTree, DocVersion, FolderAccess } from './docs'
 import type { AppProvider, CatalogCategory, CatalogView, OwnAppGuide } from './connector-catalog'
 import type { WhatsAppAccess, WhatsAppChat, WhatsAppNumber, WhatsAppNumberInput, WhatsAppSettings, WhatsAppState, WhatsAppTemplate } from './whatsapp'
@@ -125,6 +128,7 @@ export interface Api {
   threadMessages(p: { rootId: string; cursor?: string }): Message[] | { messages: Message[]; next?: string }
   stepOutput(p: { messageId: string; stepId: string }): { text: string } // the whole of what a step got back (Step.outputMore), for whoever the reply was for and for admins
   runSteps(p: { ids: string[] }): Record<string, Step[]> // finished replies' steps whole, by message id, for those that came in brief (src/shared/run-brief.ts)
+  fileChange: (p: { id: string; open?: boolean; clientId?: string }) => ChangeOffer | null
   artifactText(p: { id: string }): string | null // a text file an agent showed (Markdown, CSV, code), for the side panel
   // clientId: the page's own id for this send, up to 100 visible ASCII characters; asked again after a lost answer, the
   // same id writes nothing twice (src/core/postgres/message-receipts.ts). shareFiles: on PostgreSQL, send this
@@ -139,7 +143,9 @@ export interface Api {
   // shareFiles, which is only for the files of the message itself (src/core/postgres/chosen-files.ts)
   // searchWeb: those of them that may search the web may do it for this answer (docs/adr/0018-paginas-da-web.md); off
   // unless asked, each message, since what is on the conversation may then be in the words that go out.
-  sendMessage(p: { conversationId: string; text: string; images?: ImageUpload[]; files?: FileUpload[]; threadId?: string; mode?: 'steer'; steerTo?: string; clientId?: string; shareFiles?: boolean; shareFilesWith?: string[]; shareAnyFile?: boolean; shareZip?: boolean; chosenFiles?: string[]; sharePersonalDocs?: boolean; searchWeb?: boolean }): void // threadId: a reply in the thread that message started; mode 'steer': from a running reply's own pill, for that reply (steerTo), not a prompt
+  // chosenComputer: bind a change request to the presence or absence of a computer shown in its consent.
+  // pauseRevision: a pause and resume invalidate that permission, even if the request is in transit.
+  sendMessage(p: { conversationId: string; text: string; images?: ImageUpload[]; files?: FileUpload[]; threadId?: string; mode?: 'steer'; steerTo?: string; clientId?: string; shareFiles?: boolean; shareFilesWith?: string[]; shareAnyFile?: boolean; shareZip?: boolean; chosenFiles?: string[]; chosenComputer?: boolean; pauseRevision?: number; sharePersonalDocs?: boolean; searchWeb?: boolean }): void // threadId: a reply in the thread that message started; mode 'steer': from a running reply's own pill, for that reply (steerTo), not a prompt
   // PostgreSQL: a reaction of mine on a message, there or not from now on (src/shared/reactions.ts).
   react: (p: { messageId: string; emoji: string; on: boolean }) => void
   // PostgreSQL, with calls set up: starts a call in a conversation, or enters the one there is.
@@ -153,8 +159,8 @@ export interface Api {
   stopRun(p: { messageId: string }): void
   // On PostgreSQL both change my message where it is, for everyone: new words, or none and no files (src/server/postgres-message-edits.ts).
   stopBackground(p: { messageId: string; id: string }): Promise<void> // a command a reply left running, from its line
-  editMessage(p: { messageId: string; text: string }): void // my own message, sent again with other words: whoever it calls answers them, and what followed the old ones stays in the version they were
-  showVersion(p: { messageId: string; n: number }): void // which version of my edited message the conversation goes on from, with what followed it there
+  editMessage(p: { messageId: string; text: string; answerAgain?: boolean; expectedAt?: number }): number | undefined // PostgreSQL returns the revision it wrote when answerAgain was explicit
+  showVersion(p: { messageId: string; n: number; expectedAt?: number }): void // which version of my edited message the conversation goes on from, with what followed it there
   deleteMessage(p: { messageId: string }): void // a message for good, with its whole thread and its files (src/shared/message-rights.ts says who may)
   archiveThread(p: { rootId: string; archived: boolean }): void // a thread set aside, for everyone who reads the conversation; something new said in it brings it back
   cancelRequest(p: { id: string }): void // whoever asked for a request (or an admin) stops it, and what it set off
@@ -353,16 +359,24 @@ export interface Api {
   folderAction(p: { agentId: string; name: string; action: 'read_only' | 'read_write' | 'return' }): void
   openExternal(p: { url: string }): void
   listRoutines(): Routine[]
+  // The id of the one that this person's saveRoutine with that clientId made, for a page that lost the answer: null when
+  // it made none, or when they can't see it any more. Nothing is made.
+  routineMade: (p: { clientId: string }) => string | null
   // What one can look up by itself, asked when it opens.
   routineSources: (p: { id: string }) => RoutineSources
   // Runs from `from` until `before`, newest first when they don't all fit. `since`: from when they are whole. Without
   // `before`, each routine's last ones come too, however old.
   routineRuns: (p: { from: number; before?: number }) => RoutineRuns
   listSkills(): Skill[]
+  // The same, of saveSkill.
+  skillMade: (p: { clientId: string }) => string | null
   // clientId: on PostgreSQL, the page's own id for a new routine, as in sendMessage. Asked again with the same id and the
   // same routine, it answers with the one the first made, as it is now, and makes nothing (src/core/postgres/made-once.ts).
   // Deleted since, it is refused with the code 'not-found'. A change to a routine takes none.
   saveRoutine(p: { routine: RoutineInput; clientId?: string }): Routine // throws a message for the form
+  // The agents' browsers' own proxy: tried before it is saved (throws why it can't be used), and null removes it.
+  // With only `when`, the one saved stays and is used at another time. The answer: the address a site sees.
+  setBrowserProxy(p: { address?: string | null; when?: ProxyWhen }): Promise<{ ip?: string; country?: string }>
   setJevKey(p: { key: string | null }): Promise<void> // checks the key with TypeSafe; throws why it's refused
   probeEndpoint(p: { baseUrl: string; key?: string }): Promise<{ models: string[]; error?: string }> // an OpenAI-format address tried: what it lists, or why not
   setEndpoint(p: { baseUrl: string; models: string[]; key?: string | null }): Promise<void> // saved; key undefined keeps the saved one, null removes it
@@ -664,7 +678,9 @@ export interface Api {
   // connects nothing more and answers with the one it connected, as it is now. Not used with the service's page.
   connectService: (p: { catalog?: string; values?: Record<string, string>; url?: string; name?: string; auth?: ConnectionAuth; token?: string; app?: ConnectionApp; clientId?: string }) => ConnectOutcome
   // The same service, signed in to again. Which agents use it stays.
-  reconnectService: (p: { id: string; token?: string; app?: ConnectionApp }) => ConnectOutcome
+  reconnectService: (p: { id: string; revision?: number; token?: string; app?: ConnectionApp }) => ConnectOutcome
+  editConnection: (p: { id: string; revision: number; clientId: string; auth: ConnectionAuth; url?: string; confirmedOrigin?: string; token?: string; app?: ConnectionApp }) => ConnectOutcome
+  connectionEditDone: (p: { clientId: string }) => boolean
   // Asked for its tools again. What a restored copy waits for.
   checkConnection: (p: { id: string }) => void
   renameConnection: (p: { id: string; name: string }) => void
@@ -752,6 +768,11 @@ export interface Api {
   survey(p: { lang?: Lang }): Promise<SurveyView | null>
   // A choice (kept the moment it's clicked), the same choice with its comment, or dismiss: "Não quero responder".
   answerSurvey(p: { survey: string; choice?: string; comment?: string; dismiss?: boolean; lang?: Lang }): Promise<void>
+  // The owner's: the panel to show now (core/panels.ts), or none. Shown, gone through or closed, it is told so; an answer
+  // goes to tucano.sh with the install's id, and an email goes alone.
+  panel(p: { lang?: Lang }): Promise<PanelView | null>
+  panelWent(p: { id: string; what: 'shown' | 'finished' | 'closed' }): void
+  answerPanel(p: { id: string; step: string; value: string[]; lang?: Lang }): Promise<void>
   // What the window saw that only it sees (the introduction's screens), for the usage data: checked against
   // the events a window may send (shared/usage-telemetry.ts) and dropped unless it's on.
   trackUsage(p: { events: UsageEventInput[] }): void
@@ -761,6 +782,7 @@ export interface Api {
 export interface UsageEventInput {
   name: string
   props?: Record<string, unknown>
+  ago?: number // how long before this call it happened, in milliseconds: a window hands over what it saw every few seconds
 }
 
 // A survey as the app shows it, already in the person's language (core/feedback.ts).

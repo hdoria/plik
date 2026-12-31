@@ -178,7 +178,7 @@ private struct NoThread: View {
                 .frame(maxWidth: .infinity, minHeight: space.size.height)
             }
         }
-        .tint(Theme.accent)
+        .tint(Theme.tint)
         .announces(standing == .gone ? String(localized: "Essa mensagem não está mais aqui.") : nil)
     }
 }
@@ -271,7 +271,7 @@ private struct MessageList: View {
                                 Label("Mostrar anteriores", systemImage: "arrow.up.circle").font(.footnote.weight(.semibold))
                             }
                         }
-                        .buttonStyle(.bordered).buttonBorderShape(.capsule).tint(Theme.accent)
+                        .buttonStyle(.bordered).buttonBorderShape(.capsule).tint(Theme.actionText)
                         .disabled(loadingOlder)
                         .frame(maxWidth: .infinity).padding(.vertical, 12)
                     } else if threadRootId == nil, let c = store.conversation(conversationId), let topic = c.topic, !topic.isEmpty {
@@ -293,7 +293,7 @@ private struct MessageList: View {
                             }
                             .id(m.id)
                         if threadRootId != nil || m.threadArchivedAt == nil {
-                            FinishedWork(message: m)
+                            FinishedWork(message: m, thread: threadRootId)
                         }
                         if threadRootId != nil && i == 0 && all.count > 1 {
                             HStack {
@@ -821,12 +821,20 @@ struct Composer: View {
         VStack(spacing: 10) {
             OutboxRows(conversation: conversationId, thread: thread, draft: draft, standing: standing)
             if open, let q = mentionQuery {
-                let options = store.team.filter { q.isEmpty || $0.name.lowercased().hasPrefix(q) || $0.handle.lowercased().hasPrefix(q) }.prefix(6)
+                let options = store.team.filter { !Mentions.isChannelMention($0.handle) && (q.isEmpty || $0.name.lowercased().hasPrefix(q) || $0.handle.lowercased().hasPrefix(q)) }.prefix(6)
                 // Someone of the team too, with a server shared by several people: @ana asks Ana.
                 let people = store.people.filter { $0.id != store.you && !$0.handle.isEmpty && (q.isEmpty || $0.handle.hasPrefix(q) || $0.name.lowercased().hasPrefix(q)) }.prefix(4)
                 if !options.isEmpty { PausedMention(conversationId: conversationId, thread: thread) }
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
+                        if store.people.count > 1, let handle = Mentions.channel(q, in: store.conversation(conversationId)) {
+                            Button { mention(handle) } label: {
+                                Label("@\(handle) · Pessoas do canal", systemImage: "person.3")
+                                    .textStyle(.detail, .semibold).foregroundStyle(Theme.text)
+                                    .padding(.horizontal, 12).frame(minHeight: 36).background(Theme.panel, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
                         ForEach(Array(options)) { a in
                             Button { mention(a.handle) } label: {
                                 HStack(spacing: 6) { AgentFace(agent: a, size: 24); Text(a.name).textStyle(.detail, .semibold).foregroundStyle(Theme.text) }
@@ -907,7 +915,7 @@ struct Composer: View {
         }
         .padding(.top, 10)
         .background(Theme.bg)
-        .tint(Theme.accent)
+        .tint(Theme.tint)
         .disabled(draft.posting)
         .onChange(of: offer?.leave) { draft.offered(offer?.leave) }
         .onChange(of: draft.text) { draft.offered(offer?.leave) }
@@ -1004,7 +1012,7 @@ struct Composer: View {
     @ViewBuilder private func unsentActions(_ written: String) -> some View {
         Text("Não enviado").foregroundStyle(Theme.text2)
         if !written.isEmpty { Button("Copiar") { UIPasteboard.general.string = written }.frame(minHeight: 44) }
-        Button("Descartar", role: .destructive) { discarding = true }.frame(minHeight: 44)
+        DangerButton("Descartar") { discarding = true }.frame(minHeight: 44)
     }
 
     private var canSend: Bool { draft.hasContent }

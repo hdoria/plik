@@ -41,6 +41,7 @@ final class Store: PreferenceKeeper {
                 Offline.erase(server.id)
                 offline.reset()
                 places.left()
+                lostPictures.pause()
                 chatPins = []
                 favorites = []
                 muted = []
@@ -80,6 +81,7 @@ final class Store: PreferenceKeeper {
                 for shelf in sources.allObjects { shelf.forget() }
                 ownWords = [:]
                 typedWords = [:]
+                directionSends.removeAll()
                 asking = Turns()
                 todaySends.clear()
                 suggestedSends.clear()
@@ -258,6 +260,7 @@ final class Store: PreferenceKeeper {
         let away = pausedAt.map { Date().timeIntervalSince($0) }
         pausedAt = nil
         watchNetwork()
+        if away != nil, phase != .signedOut { lostPictures.back() }
         if phase != .live || Link.stale(away: away ?? 0, quiet: 0) { return comeBack(away) }
         Task {
             if Link.stale(away: away ?? 0, quiet: await link.quiet()) { return comeBack(away) }
@@ -281,6 +284,7 @@ final class Store: PreferenceKeeper {
         pausedAt = Date()
         copying.now()
         leaveNetwork()
+        lostPictures.pause()
         Task { await link.viewing(nil) }
     }
     @ObservationIgnored private var pausedAt: Date?
@@ -314,6 +318,7 @@ final class Store: PreferenceKeeper {
     func stop() {
         stopped = true
         copying.now()
+        lostPictures.pause()
         pushTask?.cancel()
         pushTask = nil
         if PushCenter.shared.liveServer == server.id.uuidString { PushCenter.shared.liveServer = nil }
@@ -424,8 +429,10 @@ final class Store: PreferenceKeeper {
             replyNews += 1
             revision += 1
             invitesRevision += 1
+            let back = phase != .live
             loaded = true
             phase = .live
+            if back, pausedAt == nil { lostPictures.back() }
             loadOpenReplies(snap.proposedIn)
             if managesConnections { Task { await readConnections() } } else { forgetConnections() }
             followAi(again: true)
@@ -455,6 +462,9 @@ final class Store: PreferenceKeeper {
         if case .agent(let a) = e, onPostgres, Access.revives(agent(a.id), a) { return }
         skillBook.heard(e, before: agents)
         for shelf in sources.allObjects { if case .conversation(let c) = e { shelf.heard(e, before: conversation(c.id)) } else { shelf.heard(e, before: nil) } }
+        // Whether what waits can be approved is asked again, wherever it waits.
+        let moved = e.movesApprovals(agents, conversations) ? replyBook.waitingIn : []
+        for id in moved { Task { await refreshReplies(id) } }
         switch e {
         case .message(let m):
             take(m)
@@ -498,7 +508,7 @@ final class Store: PreferenceKeeper {
                 Task { await loadOlder(c.id) } // its messages went with it, and only the conversation comes back
             }
             // This comes with every message and every read: only a change in who answers is worth another read.
-            if before?.answersLike(c) != true, onScreen.contains(c.id) { Task { await refreshReplies(c.id) } }
+            if before?.answersLike(c) != true, onScreen.contains(c.id), !moved.contains(c.id) { Task { await refreshReplies(c.id) } }
             if before?.audienceLike(c) != true { withdrawRoutines { $0.conversationId == c.id } }
         case .conversationRemoved(let id):
             lose(id)
@@ -601,6 +611,7 @@ final class Store: PreferenceKeeper {
 
     /// …nor anything else of it: its replies and proposals, what a screen read of its memories, what was being written there and what waited to go.
     private func clearPhone(_ id: String, _ messages: Set<String>) {
+        directionSends[id] = nil
         archiving = archiving.filter { $0.value != id }
         for proposal in replyBook.forget(id) {
             ownWords[proposal] = nil
@@ -797,6 +808,57 @@ final class Store: PreferenceKeeper {
     func isWorking(_ agentId: String) -> Bool { working.contains { $0.agentId == agentId } }
 
     // MARK: actions
+
+    @ObservationIgnored private var directionSends: [String: SameSend] = [:]
+
+    func directReply(_ reply: AgentReply, text: String) async -> Bool {
+        let place = reply.conversationId
+        guard phase == .live, !lost(place) else { return false }
+        let sends = directionSends[place] ?? SameSend()
+        directionSends[place] = sends
+        let previous = sends.pending(reply.id, text)
+        let id = sends.id(reply.id, text)
+        func live() -> Bool { directionSends[place] === sends && phase == .live }
+        func received() async -> Bool? {
+            let list = try? await link.call("agentReplies", ["conversationId": .string(place)], as: [AgentReply].self)
+            return list?.contains { $0.id == reply.id && $0.steer?.receipts.contains(id) == true }
+        }
+        func unknown() { problem = String(localized: "Envio sem confirmação. Confira a conversa antes de repetir.") }
+        if previous {
+            let known = await received()
+            guard live() else { return false }
+            if known == true {
+                sends.went(reply.id, text)
+                return true
+            }
+            if known == nil {
+                unknown()
+                return false
+            }
+        }
+        guard live() else { return false }
+        do {
+            try await link.call("sendMessage", [
+                "conversationId": .string(place), "mode": .string("steer"), "steerTo": .string(reply.id),
+                "text": .string(text), "clientId": .string(id)
+            ])
+        } catch {
+            guard live() else { return false }
+            if case Link.Failure.refused(let why, let code) = error, refused(error) {
+                sends.went(reply.id, text)
+                problem = PendingSend.notSent(why, code: code)
+                return false
+            }
+            let known = await received()
+            guard live() else { return false }
+            if known != true {
+                unknown()
+                return false
+            }
+        }
+        sends.went(reply.id, text)
+        return live()
+    }
 
     /// Sends one that isn't in the queue. True once the server has it, and false when this phone was signed out meanwhile.
     @discardableResult
@@ -1005,9 +1067,9 @@ final class Store: PreferenceKeeper {
         }
     }
 
-    func replyWork(_ conversationId: String, requestId: String) -> [AgentReply] {
+    func replyWork(_ conversationId: String, requestId: String, batch: String? = nil, thread: String? = nil) -> [AgentReply] {
         _ = replyNews
-        return phase == .live ? replyBook.work(conversationId, requestId: requestId) : []
+        return phase == .live ? replyBook.work(conversationId, requestId: requestId, batch: batch, thread: thread) : []
     }
 
     /// Waiting or being written.
@@ -1297,9 +1359,11 @@ final class Store: PreferenceKeeper {
     /// Approves or refuses what an agent proposed; `texts` are the words approved in place of the agent's, as the card
     /// showed them. Returns the proposal as it ended, unconfirmed when the server took it, or may have, but this phone
     /// couldn't read how it ended (it is told once it is read: tellCleared), or nil when there is nothing to say: it was
-    /// already deciding it, or was signed out or lost the conversation meanwhile. Throws what the server refused.
+    /// already deciding it, or it can't be approved any more, as its card says by now, or was signed out or lost the
+    /// conversation meanwhile. Throws what the server refused.
     func decide(_ reply: AgentReply, approve: Bool, texts: [String: String] = [:]) async throws -> Decided? {
         guard let p = reply.proposal, let decision = p.decision(approve: approve, texts: texts) else { return nil }
+        if approve, replyBook.held(reply, paused: paused) != nil { return nil }
         let visit = visit
         let ended = try await deciding.run(p.id) { () async throws -> Decided? in
             let doubted = replyBook.trust(p.id)
@@ -1471,6 +1535,10 @@ final class Store: PreferenceKeeper {
         if d.count < 8_000_000 { files.put(path, d) }
         return d
     }
+    /// What came of it is no picture: asked for again, it comes from the server.
+    func spoiled(_ path: String) { files.drop(path) }
+    /// The pictures on screen, asked for again when the network loses them.
+    let lostPictures = LostPictures<UIImage>()
 
     /// A file that is open, to be saved: from the server each time, never from `files` (Link.bring).
     func bring(_ file: OpenFile) async throws -> URL { try await link.bring(file) }
@@ -1746,13 +1814,18 @@ final class Store: PreferenceKeeper {
     /// Once at a time for each thing changed. Nil: it is on its way already, or whoever asked has since lost the right or
     /// left. When the answer is lost, what the server has now says whether it went through (`went`), and `doubt` is said
     /// when that can't be told either.
-    private func changeConnection<T>(_ key: String, _ what: AskedOfConnections, went: T, doubt: String, _ change: () async throws -> T) async throws -> T? {
+    private func changeConnection<T>(_ key: String, _ what: AskedOfConnections, went: T, doubt: String, receipt: String? = nil, _ change: () async throws -> T) async throws -> T? {
         guard connectionWork.change(key) else { return nil }
         let session = connectionWork.session
         do {
             let done = try await change()
             return connectionWork.changed(key, in: session) ? done : nil
         } catch let lost as Refusal where !refused(lost) && session == connectionWork.session {
+            if let receipt {
+                let done = try? await request("connectionEditDone", ["clientId": .string(receipt)], as: Bool.self)
+                if done == true { return connectionWork.changed(key, in: session) ? went : nil }
+                guard session == connectionWork.session else { return nil }
+            }
             let has = await askConnections()
             guard connectionWork.changed(key, in: session), !has.refused else { return nil }
             switch what.went(by: has.list) {
@@ -1781,6 +1854,13 @@ final class Store: PreferenceKeeper {
     func connect(_ target: ServiceTarget, _ typed: [String: String]) async throws -> ConnectOutcome? {
         let doubt = String(localized: "Não sei se o serviço foi conectado. Confira a lista antes de tentar de novo.")
         let p = target.params(typed), what = target.asked(typed, has: connections)
+        if case .edit(let c) = target {
+            let clientId = UUID().uuidString
+            let unconfirmed = String(localized: "Não deu para confirmar a mudança. Confira o conector antes de tentar de novo.")
+            return try await changeConnection(c.id, what, went: .connected, doubt: unconfirmed, receipt: clientId) {
+                try await request("editConnection", p.merging(["clientId": .string(clientId)]) { _, new in new }, as: ConnectOutcome.self)
+            }
+        }
         if case .again(let c, _) = target {
             return try await changeConnection(c.id, what, went: .connected, doubt: doubt) { try await request("reconnectService", p, as: ConnectOutcome.self) }
         }

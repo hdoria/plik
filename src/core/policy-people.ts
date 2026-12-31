@@ -84,6 +84,7 @@ export const NEEDS: Record<Method, Need> = {
   markRead: 'anyone',
   snapshot: 'anyone',
   artifactText: 'anyone',
+  fileChange: 'anyone',
   sendMessage: 'anyone',
   react: 'anyone',
   startCall: 'anyone',
@@ -179,6 +180,9 @@ export const NEEDS: Record<Method, Need> = {
   sendFeedback: 'anyone', // to the people who make Tucano: what anyone here saw go wrong
   survey: 'owner', // one answer per install: the owner's
   answerSurvey: 'owner',
+  panel: 'owner',
+  panelWent: 'owner',
+  answerPanel: 'owner',
   trackUsage: 'anyone', // checked event by event; counted as the one who sent it
   updateSettings: 'target', // personal preferences, anyone; the rest, admins
   // The Cofre: each person has their own keys; the team's are checked inside (src/core/vault.ts: only an admin changes them).
@@ -376,6 +380,7 @@ export const NEEDS: Record<Method, Need> = {
   cancelEngineSetup: 'admin',
   engineModels: 'anyone', // the models a harness lists: an agent's page names its model with them
   testEngine: 'admin',
+  setBrowserProxy: 'admin',
   setJevKey: 'admin',
   probeEndpoint: 'admin',
   setEndpoint: 'admin',
@@ -427,10 +432,12 @@ export const NEEDS: Record<Method, Need> = {
   purgePerson: 'owner',
   // PostgreSQL's own (src/server/postgres-people.ts): the core refuses them.
   listRoutines: 'anyone',
+  routineMade: 'anyone',
   routineSources: 'anyone',
   routineRuns: 'anyone',
   channelSummary: 'anyone',
   listSkills: 'anyone',
+  skillMade: 'admin',
   myAccess: 'anyone',
   peopleAndRoles: 'anyone',
   openInvites: 'anyone',
@@ -495,6 +502,8 @@ export const NEEDS: Record<Method, Need> = {
   connections: 'anyone',
   connectService: 'anyone',
   reconnectService: 'anyone',
+  editConnection: 'anyone',
+  connectionEditDone: 'anyone',
   checkConnection: 'anyone',
   renameConnection: 'anyone',
   removeConnection: 'anyone',

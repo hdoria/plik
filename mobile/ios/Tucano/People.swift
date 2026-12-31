@@ -130,7 +130,7 @@ struct AnswerSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fechar") { dismiss() } } }
         }
-        .tint(Theme.accent)
+        .tint(Theme.tint)
         .presentationDetents([.medium, .large])
         .onAppear { focused = question.decisions.isEmpty }
         // Answered elsewhere (another phone, the page, someone covering): nothing left to do here. After an access
@@ -284,7 +284,7 @@ struct PeopleContent: View {
                     Text("Este servidor é seu: ele não tem como sair de você. Pra apagar tudo, desligue e apague a pasta de dados dele. Neste iPhone, dá pra só esquecer o espaço em Você › Trocar de espaço.")
                         .textStyle(.note).foregroundStyle(Theme.text3).padding(.horizontal, 4)
                 } else {
-                    Button("Sair deste servidor", role: .destructive) { leaving = true }
+                    DangerButton("Sair deste servidor") { leaving = true }
                         .buttonStyle(SoftButtonStyle(color: Theme.chip, text: Theme.danger))
                     Text("Seu acesso acaba na hora, em todos os aparelhos. Suas conversas diretas, memórias e rotinas são apagadas. O que você disse nos canais fica com o time.")
                         .textStyle(.note).foregroundStyle(Theme.text3).padding(.horizontal, 4)

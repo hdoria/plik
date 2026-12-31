@@ -335,7 +335,7 @@ struct TodayScreen: View {
                     ForEach(channels) { c in Button("#" + c.name) { choose("#" + c.id) } }
                 } label: {
                     Label(destinationLabel, systemImage: "chevron.down.circle").font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Theme.accent).frame(minHeight: 40).lines(2)
+                        .foregroundStyle(Theme.actionText).frame(minHeight: 40).lines(2)
                 }.disabled(sending)
             }
             HStack(spacing: 8) {
@@ -472,7 +472,10 @@ enum QuickAnswers {
 struct InboxScreen: View {
     @Environment(Store.self) private var store
     @State private var answering: Question?
-    private var among: String { (store.asked.map(\.id) + store.waitingDocuments.map(\.id) + store.proposals().map(\.id)).joined(separator: ",") }
+    private var among: String {
+        let proposals = store.proposals().map { $0.standsAs(paused: store.paused) }
+        return (store.asked.map(\.id) + store.waitingDocuments.map(\.id) + proposals).joined(separator: ",")
+    }
     var body: some View {
         ScrollView {
             VStack(spacing: 14) {

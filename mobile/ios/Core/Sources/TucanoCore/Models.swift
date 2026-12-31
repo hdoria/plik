@@ -437,6 +437,9 @@ public struct SkillVersion: Decodable, Identifiable, Hashable, Sendable {
     }
 }
 
+/// What a person may do with a change of the wiki.
+public enum WikiDecision: Sendable { case apply, refuse, undo, redo }
+
 /// One change the wiki's curator (or the person) wants to make: pages to write, sections to add, passages to swap.
 public struct WikiChange: Decodable, Identifiable, Hashable, Sendable {
     public let id: String
@@ -469,6 +472,18 @@ public struct WikiChange: Decodable, Identifiable, Hashable, Sendable {
     public static func waiting(_ pending: [WikiChange], _ conflict: [WikiChange]) -> [WikiChange] {
         let moved = Set(conflict.map(\.id))
         return (pending.filter { !moved.contains($0.id) } + conflict).sorted { $0.at > $1.at }
+    }
+
+    /// What this person may do with it in `list`, the list of the ones that wait (`pending`) or one of the others. Only
+    /// who administers decides anything, as on the server. One in conflict can't be applied as it is: among the ones
+    /// that wait it is refused, and in its own list suggested again.
+    public func decisions(admin: Bool, in list: String = "pending") -> [WikiDecision] {
+        guard admin else { return [] }
+        switch list {
+        case "applied": return [.undo]
+        case "conflict": return [.redo]
+        default: return state == "pending" ? [.apply, .refuse] : state == "conflict" ? [.refuse] : []
+        }
     }
 }
 
@@ -611,11 +626,13 @@ public struct Person: Decodable, Identifiable, Hashable, Sendable {
     }
     /// The first name, as a chat shows it.
     public var firstName: String { name.split(separator: " ").first.map(String.init) ?? name }
-    /// How a message calls them: @ and the first name, plain (src/core/people.ts personHandles).
+    /// Use the whole name if the first would call everyone in the channel.
     public var handle: String {
         let plain = name.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil).lowercased()
         let words: [String] = plain.split(whereSeparator: \.isWhitespace).map { w in String(w.filter { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") }) }.filter { !$0.isEmpty }
-        return words.first ?? ""
+        let first = words.first ?? ""
+        guard Mentions.isChannelMention(first) else { return first }
+        return words.count > 1 ? words.joined() : ""
     }
 }
 
@@ -811,6 +828,8 @@ public struct Artifact: Decodable, Identifiable, Hashable, Sendable {
     public var size: Double?
     public var createdAt: Double?
     public var path: String { "artifact/\(id)/\(name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? name)" }
+    /// What it goes by on screen: its title, or the file's name when it has none.
+    public var called: String { title.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 } ?? name }
 }
 
 // MARK: usage

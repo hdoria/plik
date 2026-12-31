@@ -1556,3 +1556,37 @@
   margin-top: 2px;
   font-size: 14px;
 }
+
+.file-change {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+.file-change:not(:has(.note-box, .patch__line:focus-visible)) .picture__foot {
+  position: sticky;
+  bottom: 0;
+}
+.file-change .picture__foot {
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--panel);
+  overflow-wrap: anywhere;
+}
+.file-change .picture__foot label {
+  max-width: 42ch;
+  color: var(--text);
+  cursor: pointer;
+}
+.file-change .note-box {
+  max-width: 100%;
+}
+.file-change .change-aim {
+  pointer-events: none;
+  border-radius: 50%;
+}
+.file-change .picture .patch__note {
+  position: static;
+  margin: 0;
+  width: min(100%, 42ch);
+  overflow-wrap: anywhere;
+}

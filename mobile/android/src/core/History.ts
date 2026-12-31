@@ -41,7 +41,7 @@ export async function readHistory(
     const rows = legacy ? raw : at(part, 'messages')
     const next = at(part, 'next')
     const since = num(at(part, 'since')) ?? null
-    if (!Array.isArray(rows) || (cursor && !rows.length)) throw new Error('Invalid history')
+    if (!Array.isArray(rows)) throw new Error('Invalid history')
     const far = at(part, 'far')
     if (far !== undefined && (far !== true || thread || cursor || rows.length || since !== page.before)) throw new Error('Invalid history')
     if (!thread && (paged || at(part, 'since') !== undefined) && !Number.isSafeInteger(since)) throw new Error('Invalid boundary')
