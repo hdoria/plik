@@ -279,6 +279,8 @@ The owner and administrators connect providers in **People and roles**, under **
 
 A plan or rate limit, an outright provider failure without a charge or a network error before delivery can advance the list. The same choice is never tried twice. No switch follows streamed text, a successful round, a tool call, an ambiguous failure, a refusal or a local budget or permission failure. Each attempt checks access and monthly limits again. Receipts include failed calls. The answer shows the responding model, without billing details.
 
+After an eligible failure, the selected fallback can answer if the primary key becomes unavailable and the primary choice and selected fallback are still the same. An unavailable primary before any attempt ends the reply. A signed-out, removed or private primary subscription also ends it.
+
 Every provider follows the rules on this page: [several lookups](#several-lookups-at-once) or one other tool call per answer, the same limits, one attempt with no automatic resend but [for one case](#an-answer-while-it-is-written), and the same reasons when there is no answer. An answer longer than 4 MB is dropped as `unavailable`, and so is one that comes in parts once they pass 32 MB in all, or 4 MB in one part. The note an agent leaves in place of an answer is in the installation's language (`TUCANO_LOCALE`). Each round's receipt (`reply_receipts`) records the provider, the model and the tokens, when the provider reports them. The audit records `ai.connected`, `ai.replaced`, `ai.checked`, `ai.removed` and `ai.default` with the provider and the model, never the key. `ai.limit`, `ai.agent_limit` and `person.ai_limit` record a limit of the month before and after a change.
 
 ## Subscriptions

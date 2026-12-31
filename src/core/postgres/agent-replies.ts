@@ -130,8 +130,9 @@ import { actionBack, besidesFile, bothRefusals, onlyMemory, proposalRefusal, pro
 import type { ProposalRefusal } from '../../shared/proposal-refusals'
 import type { DocumentRefusal } from '../../shared/document-refusals'
 import type { WikiRefusal } from '../../shared/wiki-refusals'
+import { defaultIn } from './ai-administration'
 import { canSwitch } from './ai-fallbacks'
-import type { AiFallback } from '../../shared/ai-providers'
+import type { AiChoice, AiFallback } from '../../shared/ai-providers'
 import { filesRefusal, modelOf } from '../../shared/ai-providers'
 import type { LimitOf } from '../../shared/ai-limit'
 import type { ChangeOffer } from '../../shared/file-change'
@@ -169,6 +170,7 @@ import type { ComputerFile } from './computer-use'
 import type { PostgresComputers } from './computers'
 import { DocumentProposals, namesLost, placesFor } from './document-proposals'
 import { drizzleOn } from './drizzle'
+import type { Tx } from './drizzle'
 import { offeredTools, stillOffered } from './offered-tools'
 import { everyReaderSees } from './message-readers'
 import { directedInput, directions, directionsCurrent, MAX_DIRECTIONS, steerable, steerThread } from './reply-directions'
@@ -367,6 +369,7 @@ interface Reading {
   webhookOutage?: true
   // The initial order can only shrink. Never move a continuation to a different model.
   primary?: string
+  primaryRoute?: PrimaryRoute
   answers?: string
   alternatives?: AiFallback[]
   selected?: AiFallback
@@ -399,6 +402,14 @@ const weigh = (state: Reading, round: Round): void => {
 // its schedule that is the same person, who keeps it on. Run by hand it counts for whoever did, or one administrator
 // could use up another's month.
 const askedBy = (a: Asked): AskedBy => a.routine ? [a.person.id, a.routine.owner] : [a.person.id]
+
+interface PrimaryRoute {
+  explicit: boolean
+  choice: AiChoice | null
+}
+
+const primaryRoute = async (db: Tx, choice: AiChoice | null): Promise<PrimaryRoute> =>
+  ({ explicit: choice !== null, choice: choice ?? await defaultIn(db) })
 
 function fallbackAfter(state: Reading, outcome: ReplyOutcome, account?: string): AiFallback[] {
   if (state.rounds !== 0 || state.streamed === true || outcome.ok || !canSwitch(outcome)) { return [] }
@@ -1537,21 +1548,33 @@ export class AgentReplies implements ChatAgents {
   // Recheck both the agent's choice and the selected billing source, including after a wait.
   private async answering(c: PoolClient, a: Asked, state: Reading): Promise<AgentService | Unanswered | 'interrupted'> {
     const db = drizzleOn(c)
-    const primary = await this.services.resolve(db, a.agent.ai ?? null, askedBy(a), a.agent.id)
+    const configured = a.agent.ai ?? null
+    const primary = await this.services.resolve(db, configured, askedBy(a), a.agent.id)
     if (typeof primary === 'string') {
-      return primary
-    }
-    const identity = answersOf(primary)
-    if (state.primary !== undefined && state.primary !== identity) {
-      return 'interrupted'
-    }
-    state.primary = identity
-    if (!state.selected) {
-      if (!state.alternatives) {
-        const order = await this.services.fallbacks?.(db) ?? []
-        state.alternatives = order.filter(choice => choice.provider !== primary.provider || choice.model !== primary.model || choice.account !== primary.account)
+      // A key's outage cannot undo an eligible failure. A missing or
+      // inaccessible subscription still ends the reply.
+      if (!state.selected || primary !== 'provider-unavailable' || state.primaryRoute?.choice?.account !== undefined) {
+        return primary
       }
-      return primary
+    } else {
+      const identity = answersOf(primary)
+      if (state.primary !== undefined && state.primary !== identity) {
+        return 'interrupted'
+      }
+      state.primary = identity
+      if (!state.selected) {
+        if (!state.alternatives) {
+          const order = await this.services.fallbacks?.(db) ?? []
+          state.alternatives = order.filter(choice => choice.provider !== primary.provider || choice.model !== primary.model || choice.account !== primary.account)
+          if (state.alternatives.length > 0) {
+            state.primaryRoute = await primaryRoute(db, configured)
+          }
+        }
+        return primary
+      }
+    }
+    if (!isDeepStrictEqual(state.primaryRoute, await primaryRoute(db, configured))) {
+      return 'interrupted'
     }
     const { selected } = state
     const current = await this.services.fallbacks?.(db)

@@ -704,6 +704,71 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(cleared.fallbacks).toBeUndefined();
     });
 
+    it.each(["before dispatch", "before sending", "with a changed default"])(
+      "rechecks an authorized fallback when the primary key goes %s",
+      async (when) => {
+        const changed = when === "with a changed default";
+        const s = await server({ statuses: [503, 200] });
+        const { owner } = FIXTURE;
+        await s.ai.connect(owner, { key: KEY, provider: "anthropic" });
+        await s.ai.connect(owner, { key: GEMINI_KEY, provider: "gemini" });
+        const { connections } = await s.ai.settings(owner);
+        await s.ai.setFallbacks(owner, [
+          {
+            ...GEMINI,
+            connection: connections.find((c) => c.provider === "gemini")?.id,
+          },
+        ]);
+        const agent = await s.agents.create(owner, {
+          handle: `primary-${when.replaceAll(" ", "-")}`,
+          name: `Primary goes ${when}`,
+        });
+        const remove = async () => {
+          if (changed) {
+            await s.ai.setDefault(owner, {
+              ...CLAUDE,
+              model: AI_CATALOG.anthropic.models[1]?.id,
+            });
+          }
+          await s.ai.remove(owner, "anthropic");
+        };
+        if (when === "before sending") {
+          const resolve = s.ai.resolve.bind(s.ai);
+          vi.spyOn(s.ai, "resolve").mockImplementation(async (...args) => {
+            const service = await resolve(...args);
+            return typeof service === "string" || service.provider !== "gemini"
+              ? service
+              : {
+                  ...service,
+                  reply: async (...request) => {
+                    await remove();
+                    return await service.reply(...request);
+                  },
+                };
+          });
+        }
+        s.answering.with = async () => {
+          if (when !== "before sending" && s.sent.length === 1) {
+            await remove();
+          }
+          return geminiSays("From the fallback");
+        };
+
+        const reply = await s.ask(agent.id);
+        expect(reply).toMatchObject(
+          changed ? { reason: "interrupted" } : { status: "done" }
+        );
+        await expect(receiptsOf(reply?.id)).resolves.toMatchObject([
+          { ...CLAUDE, status: "failed" },
+          ...(changed ? [] : [{ ...GEMINI, status: "ok", tokens: 9 }]),
+        ]);
+        await expect(s.ask(agent.id)).resolves.toMatchObject({
+          reason: "provider-unavailable",
+        });
+        expect(s.sent).toHaveLength(changed ? 1 : 2);
+      }
+    );
+
     it.each(["agent", "person"] as const)(
       "does not send a fallback if the %s limit changes during the first call",
       async (of) => {
