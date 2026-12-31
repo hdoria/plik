@@ -72,7 +72,8 @@ const RINGS: { ring: Rule; over: Rule[] }[] = [
 function paintedWith([file, selector]: Rule, property: 'outline' | 'background'): string[] {
   const [, rule, ...others] = readFileSync(join(import.meta.dirname, '..', 'src/renderer/src', file), 'utf-8').split(`\n${selector} {\n`)
   expect(others, `${selector} is in ${file} once`).toStrictEqual([])
-  const value = new RegExp(`^  ${property}(?:-color)?: (?<value>[^;]+);`, 'mu').exec(rule?.split('\n}')[0] ?? '')?.groups?.value ?? ''
+  // The board says the color of its page by that name, for its background and for what passes for it.
+  const value = new RegExp(`^  (?:${property}(?:-color)?|--bd-page): (?<value>[^;]+);`, 'mu').exec(rule?.split('\n}')[0] ?? '')?.groups?.value ?? ''
   const names = [...value.matchAll(/var\(--(?<name>[\w-]+)\)/gu)].map((m) => m.groups!.name!)
   expect(names, `${property} of ${selector} in ${file}`).not.toStrictEqual([])
   return names
