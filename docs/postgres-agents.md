@@ -7,6 +7,7 @@ This module stores agents, private conversations and pending replies for one ins
 - Creating and editing an agent and reading its instructions require `manage_agents`. The administration log records ids and the names of changed fields.
 - Sending a message requires `post`. Invoking an agent also requires `talk_to_agents`, and a private conversation requires `dm_agents`. A private conversation belongs to the person who opened it.
 - In a team channel, mention an agent by handle. A message without a mention goes to no agent, unless the channel has a [lead agent or lets the AI choose one](#when-no-one-is-mentioned). Mentions inside code and replies written by agents do not start calls. A message naming more than three agents is rejected.
+- `@everyone` and `@all` [notify people in the channel](postgres-notices.md). Only agents separately named in that message can answer. Both handles are reserved. An older agent with either handle remains available in its direct conversation. Change its handle to call it by name in a channel.
 - When the installation has just one person and the channel has one active fixed agent, a message without a mention calls that agent, until someone chooses who answers there. Both conditions must still hold at dispatch and publication.
 
 ### When no one is mentioned

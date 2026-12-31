@@ -24,7 +24,7 @@ import { safeUrl } from '../links'
 import { youtubeIds } from '../../../shared/video-preview'
 import { YouTubePreviewCard } from './VideoPreview'
 import { remarkLocalPaths } from '../../../shared/path-text'
-import { remarkMentions, splitMentions } from '../../../shared/mention-text'
+import { CHANNEL_MENTIONS, isChannelMention, remarkMentions, splitMentions } from '../../../shared/mention-text'
 import { agentsMentioned, mentionedHandles } from '../../../shared/agents'
 import { WEB_LIMITS } from '../../../shared/agent-web-tools'
 import { SEARCH_SERVICE } from '../../../shared/web-search'
@@ -3654,7 +3654,7 @@ function MentionSpan({ node: _, ...props }: ComponentProps<'span'> & ExtraProps)
 }
 function Mention({ handle }: { handle: string }): ReactNode {
   const agent = useStore((s) => s.agents.find((a) => a.handle.toLowerCase() === handle.toLowerCase()))
-  if (!agent) return <strong>@{handle}</strong>
+  if (!agent || isChannelMention(handle)) return <strong>@{handle}</strong>
   if (onPostgres() && !isTeam(agent)) return `@${handle}`
   return (
     <AgentCardButton agentId={agent.id} className={`mention c-${agent.color}`} style={ownColor(agent)} title={agent.role ? `${agent.name} · ${agent.role}` : agent.name}>
@@ -4717,7 +4717,7 @@ export function peopleHandles(people: Person[]): { person: Person; handle: strin
   const words = people.map((p) => fold(p.name).split(/\s+/).map((w) => w.replace(/[^a-z0-9_-]/g, '')).filter(Boolean))
   return people.map((person, i) => {
     const first = words[i]![0] ?? ''
-    const shared = words.filter((w) => w[0] === first).length > 1
+    const shared = isChannelMention(first) || words.filter((w) => w[0] === first).length > 1
     return { person, handle: shared ? words[i]!.join('') : first }
   })
 }
@@ -4852,7 +4852,8 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   const platform = useStore((s) => s.platform)
   const agents = useStore((s) => s.agents)
   const allAgents = useStore((s) => s.agents.filter(isReleased))
-  const isDm = useStore((s) => s.conversations.find((c) => c.id === conversationId)?.kind === 'dm')
+  const kind = useStore((s) => s.conversations.find((c) => c.id === conversationId)?.kind)
+  const isDm = kind === 'dm'
   // A closed channel or a conversation between two people: only its people can be called there.
   const readers = useStore((s) => s.conversations.find((c) => c.id === conversationId)?.people?.map((p) => p.id).join(' '))
   const team = useStore(teamMode)
@@ -4981,7 +4982,7 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   }
   const paintedAgents = onPostgres() ? allAgents : agents
   const painted = splitMentions(text).map((p, i) => {
-    const a = 'handle' in p && !plainPair ? paintedAgents.find((x) => x.handle.toLowerCase() === p.handle.toLowerCase()) : undefined
+    const a = 'handle' in p && !plainPair && !isChannelMention(p.handle) ? paintedAgents.find((x) => x.handle.toLowerCase() === p.handle.toLowerCase()) : undefined
     return a ? (
       <mark key={i} className={`c-${a.color}`} style={ownColor(a)}>
         {p.text}
@@ -4993,14 +4994,30 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
 
   // On PostgreSQL a channel has no members of its own: any agent its person sees is called by @handle, never in a
   // conversation between two people (src/core/postgres/agent-replies.ts).
-  const pgChannel = onPostgres() && !isDm
+  const pgChannel = onPostgres() && kind === 'channel'
   const mentionable = pgChannel ? (pair ? [] : allAgents) : members
   const agentOptions = mention
-    ? mentionable.filter((a) => a.handle.startsWith(mention.query.toLowerCase()) || a.name.toLowerCase().startsWith(mention.query.toLowerCase()))
+    ? mentionable.filter((a) => !isChannelMention(a.handle) && (a.handle.startsWith(mention.query.toLowerCase()) || a.name.toLowerCase().startsWith(mention.query.toLowerCase())))
     : []
   // With a team, the people too (not in a DM: no one else reads it), by the handle the core knows them by.
-  const personOptions = mention && !isDm && team ? peopleHandles(people).filter((x) => x.person.id !== you && (readers === undefined || readers.split(' ').includes(x.person.id)) && x.handle.startsWith(fold(mention.query))) : []
-  const options: { key: string; handle: string; agent?: Agent; person?: Person }[] = [...agentOptions.map((a) => ({ key: a.id, handle: a.handle, agent: a })), ...personOptions.map((x) => ({ key: x.person.id, handle: x.handle, person: x.person }))]
+  const personOptions = mention && !isDm && team ? peopleHandles(people).filter((x) => x.person.id !== you && !isChannelMention(x.handle) && (readers === undefined || readers.split(' ').includes(x.person.id)) && x.handle.startsWith(fold(mention.query))) : []
+  const options: { key: string; handle: string; name: string; role: string; agent?: Agent; person?: Person }[] = [
+    ...agentOptions.map((agent) => ({ key: agent.id, handle: agent.handle, name: agent.name, role: agent.role, agent })),
+    ...personOptions.map(({ person, handle }) => ({ key: person.id, handle, name: person.name, role: person.about || L('ui.conversation.person'), person }))
+  ]
+  // Enter still picks an individual first, unless the whole channel mention was typed.
+  if (mention && pgChannel && !pair && people.length > 1) {
+    const query = mention.query.toLowerCase()
+    const handle = CHANNEL_MENTIONS.find((name) => name.startsWith(query))
+    if (handle !== undefined) {
+      const channel = { key: '@everyone', handle, name: L('ui.conversation.channelPeople'), role: '' }
+      if (query === handle) {
+        options.unshift(channel)
+      } else {
+        options.push(channel)
+      }
+    }
+  }
   const outsiders = mention && !pgChannel ? allAgents.filter((a) => !members.includes(a) && a.handle.startsWith(mention.query.toLowerCase())) : []
   const isListed = options.length > 0 || outsiders.length > 0
   const agentsOff = useAgentsOff()
@@ -5159,6 +5176,7 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
           {agentsOff !== undefined && agentOptions.length > 0 && <div className="mention-menu__hint">{agentsOff}</div>}
           {options.map((o, i) => (
             <button
+              type="button"
               key={o.key}
               className={`mention-menu__item ${i === active ? 'is-active' : ''}`}
               onMouseDown={(e) => {
@@ -5166,10 +5184,12 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
                 pick(o)
               }}
             >
-              {o.agent ? <AgentAvatar agent={o.agent} size={20} /> : <MeAvatar initials={initials(o.person!.name)} picture={o.person!.picture} size={20} />}
-              <strong>{o.agent?.name ?? o.person!.name}</strong>
-              <span className="muted">@{o.handle}</span>
-              <span className="mention-menu__role">{o.agent ? o.agent.role : o.person!.about || L('ui.conversation.person')}</span>
+              {o.agent && <AgentAvatar agent={o.agent} size={20} />}
+              {o.person && <MeAvatar initials={initials(o.name)} picture={o.person.picture} size={20} />}
+              {!o.agent && !o.person && <Icon name="users" size={20} />}
+              <strong className="truncate" title={o.name}>{o.name}</strong>
+              <span className="mention-menu__handle muted truncate" title={`@${o.handle}`}>@{o.handle}</span>
+              {o.role !== '' && <span className="mention-menu__role truncate" title={o.role}>{o.role}</span>}
             </button>
           ))}
           {outsiders.length > 0 && (

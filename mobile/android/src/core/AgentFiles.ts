@@ -34,7 +34,15 @@ export interface FileOffer {
 
 const MB = 1024 * 1024
 const CODE = /(`{3,}|~{3,})[\s\S]*?(?:\1|$)|`[^`\n]*`/g
-const MENTION = /(^|[^\w@])@([a-z0-9][a-z0-9_-]{1,31})\b/gi
+const MENTION = /(^|[^\w@])@([a-z0-9][a-z0-9_-]{1,59})\b/gi
+const CHANNEL_MENTIONS = ['everyone', 'all']
+
+export const isChannelMention = (handle: string): boolean => CHANNEL_MENTIONS.includes(handle.toLowerCase())
+
+export function channelMention(query: string, c: Conversation | null): string | undefined {
+  if (!c?.isChannel || c.pair || c.archived) return undefined
+  return CHANNEL_MENTIONS.find((handle) => handle.startsWith(query.toLowerCase()))
+}
 
 /** The @handles of a message, once each, outside code (src/shared/agents.ts mentionedHandles). */
 export const mentionedHandles = (text: string): string[] =>
@@ -50,7 +58,7 @@ export function calledBy(text: string, c: Conversation | null, agents: readonly 
   if (!c.isChannel) return agents.filter((a) => a.id === c.name && !a.archived)
   const callable = agents.filter((a) => !a.archived && a.raw.testing !== true)
   const handles = mentionedHandles(text)
-  if (handles.length > 0) return handles.flatMap((h) => callable.find((a) => a.handle.toLowerCase() === h) ?? [])
+  if (handles.length > 0) return handles.filter((h) => !isChannelMention(h)).flatMap((h) => callable.find((a) => a.handle.toLowerCase() === h) ?? [])
   if (shared || c.answers !== null || text.trim() === '') return []
   // One that isn't among the agents here counts: this person may not see it, and the server does.
   const pinned = c.members.filter((id) => agents.find((a) => a.id === id)?.archived !== true)
