@@ -156,7 +156,7 @@
   };
   // In the page's language: the server gives it in the one the person chose, or
   // in the installation's without one (src/server/page-language.ts). In English
-  // when the page says none of these three.
+  // when the page's isn't in WORDS.
   // The app's styles may be among what was lost, and it reads well without them.
   /** @type {(waiting: boolean, onReload: () => Promise<void>) => HTMLElement} */
   const messageOf = (waiting, onReload) => {

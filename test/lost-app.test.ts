@@ -210,7 +210,6 @@ beforeEach(() => {
   fileAnswer = () => ({ ok: true });
   answer = () => ({ ok: true });
   vi.stubGlobal("HTMLScriptElement", FakeScript);
-  vi.stubGlobal("navigator", { language: "en-US" });
   vi.stubGlobal("sessionStorage", {
     getItem: (key: string) => kept.get(key) ?? null,
     removeItem: (key: string) => kept.delete(key),
@@ -586,12 +585,12 @@ describe("the message", () => {
 
   // The browser is always in another language, which the message never takes.
   describe.each([
+    // As the server gives the page.
     ["pt-BR", "en-US", "pt"],
-    ["pt-PT", "tr-TR", "pt"],
-    ["en", "pt-BR", "en"],
-    ["tr", "pt-BR", "tr"],
-    // The pseudo-language, one that the app doesn't have, and none.
-    ["qps", "pt-BR", "en"],
+    ["en-US", "pt-BR", "en"],
+    ["tr-TR", "pt-BR", "tr"],
+    // As a translator or a proxy may leave it.
+    ["pt", "tr-TR", "pt"],
     ["de-DE", "tr-TR", "en"],
     ["", "pt-BR", "en"],
     [undefined, "tr-TR", "en"],
