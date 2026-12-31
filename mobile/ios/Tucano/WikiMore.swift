@@ -138,7 +138,8 @@ struct WikiReviewScreen: View {
         .tint(Theme.tint)
         .overlay { if review == nil { unread } }
         .navigationTitle("Revisão da wiki")
-        .task(id: "\(store.wikiRevision)\(store.phase == .live)") { if store.phase == .live { await load() } }
+        // Without the server too, to say so, and again when it is back.
+        .task(id: "\(store.wikiRevision)\(store.phase == .live)") { await load() }
         .refreshable { await load() }
     }
 

@@ -808,8 +808,8 @@ export function WikiReviewScreen() {
       if (e instanceof Refusal) setFailed(e.why);
     }
   };
-  const live = store.phase === 'live';
-  useEffect(() => { if (live) void load(); }, [store.wikiRevision, live]);
+  // Without the server too, to say so, and again when it is back.
+  useEffect(() => { void load(); }, [store.wikiRevision, store.phase === 'live']);
 
   const word = (k: string | null): string => {
     switch (k) {

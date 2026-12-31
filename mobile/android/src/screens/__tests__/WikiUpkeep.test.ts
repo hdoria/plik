@@ -57,7 +57,7 @@ const MEMBER = 'Só quem administra muda o modelo da wiki.'
 const GONE = 'O acesso a este servidor não vale mais'
 const UNSAVED = 'Não dá mais para salvar o que você escreveu. O texto fica aqui até você sair: copie se quiser guardar.'
 const settled = (): Promise<void> => new Promise((done) => setTimeout(done))
-type Any = Piece['props'] & { selectable?: boolean; onChange?: (text: string) => void; onAction?: () => void; start?: unknown; end?: { title: string; action: () => void } | null }
+type Any = Piece['props'] & { selectable?: boolean; onChange?: (text: string) => void; onAction?: () => void; start?: unknown; end?: { title: string; action: () => void } | null; detail?: string | null }
 const all = (pieces: Piece[], ...types: string[]): Any[] => pieces.filter((p) => types.includes(p.type)).map((p) => p.props as Any)
 const texts = (pieces: Piece[]): string[] => all(pieces, 'Text').map((p) => [p.children].flat().join(''))
 const buttons = (pieces: Piece[]): Any[] => all(pieces, 'YouAction', 'YouSmallButton', 'PillButton', 'BarAction')
@@ -162,6 +162,8 @@ describe('what the review found', () => {
     expect(all(unread, 'YouUnavailable')).toMatchObject([{ title: 'Não consegui abrir', detail: 'No connection', action: 'Tentar de novo' }])
     phone.store.request = read
     all(unread, 'YouUnavailable')[0]!.onAction!()
+    const again = onScreen(place)
+    expect([all(again, 'YouUnavailable'), all(again, 'YouLoading').length]).toEqual([[], 1])
     const open = await shown(place)
     expect([texts(open), all(open, 'YouUnavailable', 'YouLoading')]).toEqual([['Última revisão: às 7'], []])
     // What was read stays when another reading doesn't come.
@@ -169,6 +171,15 @@ describe('what the review found', () => {
     phone.store.wikiRevision = 1
     const still = await shown(place)
     expect([texts(still), all(still, 'YouUnavailable', 'YouLoading')]).toEqual([['Última revisão: às 7'], []])
+  })
+
+  test.each(['offline', 'signedOut'])('opened with the server away (%s), says so, and is read when it is back', async (phase) => {
+    const read = phone.store.request
+    Object.assign(phone.store, { phase, request: async () => { throw new Refusal('No connection') } })
+    expect(all(await shown(place), 'YouUnavailable', 'YouLoading').map((p) => p.detail)).toEqual(['No connection'])
+    Object.assign(phone.store, { phase: 'live', request: read })
+    const open = await shown(place)
+    expect([texts(open), all(open, 'YouUnavailable', 'YouLoading')]).toEqual([['Última revisão: às 7'], []])
   })
 
   test.each(['Revisar agora', 'Ignorar'])('takes no tap that was on its way when this person stopped being an administrator: %s', async (what) => {
@@ -300,7 +311,10 @@ test('the iPhone asks the same of its core', () => {
   expect(found).toMatch(/func tend\(.*\n +guard store\.noWikiUpkeep == nil else \{ return \}/u)
   expect(found.match(/tend \{ await store\.perform\(\.wiki(?:RunReview|DismissFinding\(f\.id\)), failed: /gu)).toHaveLength(2)
   expect(found).toMatch(/\.overlay \{ if review == nil \{ unread \} \}/u)
-  expect(found).toMatch(/do \{ review = try await store\.request\(\.wikiReview, as: WikiReview\.self\) \} catch/u)
+  // Read whether or not the server is there: without it, that is what the screen says.
+  expect(found).toMatch(/\.task\(id: .+\) \{ await load\(\) \}\n/u)
+  expect(found).toMatch(/failed = nil\n +do \{ review = try await store\.request\(\.wikiReview, as: WikiReview\.self\) \} catch \{\n +if !Task\.isCancelled \{ failed = error\.localizedDescription \}/u)
+  expect(found).toMatch(/if let failed \{\n +ContentUnavailableView \{\n +Label\("Não consegui abrir".+\n +\} description: \{ Text\(failed\) \} actions: \{\n +Button\("Tentar de novo"\) \{ Task \{ await load\(\) \} \}/u)
   const schema = within('struct WikiSchemaScreen', 'struct WikiHistoryScreen')
   expect(schema).toContain('WikiModelShown(store.noWikiUpkeep, changed: text != original)')
   expect(schema).toMatch(/func save\(\) async \{\n +guard store\.noWikiUpkeep == nil else \{ return \}/u)
