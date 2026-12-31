@@ -2,6 +2,7 @@
 // choice or a free text. The answers are kept on the asking message, one per decision, and
 // go to the agent as my next message, one line each.
 import { cut } from './cut'
+import { keepable } from './keepable'
 import { L } from './lang'
 import type { Message, Run } from './types'
 
@@ -171,7 +172,7 @@ export function cleanAnswer(question: Decision, raw: Answer): Answer | undefined
   if (typeof raw !== 'object' || raw === null) return undefined
   // A next-steps card has no Skip: that would wake the agent to say nothing. Cancel closes it quietly.
   if (raw.skipped === true) return isNextSteps(question) ? undefined : { skipped: true }
-  const str = (v: unknown): string => (typeof v === 'string' ? cut(v.trim(), ANSWER_TEXT_MAX).text : '')
+  const str = (v: unknown): string => (typeof v === 'string' ? cut(keepable(v).trim(), ANSWER_TEXT_MAX).text : '')
   if (question.kind === 'text') {
     const text = str(raw.text)
     return text ? { text } : undefined
@@ -189,8 +190,10 @@ export function isAnswered(answer: Answer | null | undefined): boolean {
 }
 
 export function draftAnswer(question: Decision, draft: AnswerDraft): Answer | null {
-  if (question.kind === 'text') return draft.text.trim() ? { text: draft.text.trim() } : null
-  const other = draft.other.trim()
+  // As the server keeps them, or the card would wait for an answer that never comes back the same.
+  const text = keepable(draft.text).trim()
+  if (question.kind === 'text') return text ? { text } : null
+  const other = keepable(draft.other).trim()
   if (question.kind === 'single') return other ? { other } : draft.chosen.length ? { chosen: draft.chosen } : null
   if (!draft.chosen.length && !other) return null
   return { ...(draft.chosen.length ? { chosen: [...draft.chosen].sort((a, b) => a - b) } : {}), ...(other ? { other } : {}) }

@@ -15,7 +15,7 @@ vi.mock('react', async (original) => ({ ...(await original<object>()), ...(await
 vi.mock('react-native', () => ({
   ...named('ActivityIndicator', 'Pressable', 'RefreshControl', 'ScrollView', 'Text', 'View', 'KeyboardAvoidingView', 'TextInput'),
   Animated: { View: 'Animated.View', Value: class { setValue() {} interpolate() {} }, timing: () => ({ start() {} }) },
-  AppState: {}, Easing: { bezier: () => null }, Keyboard: { dismiss() {} }, Linking: {}, StyleSheet: { create: (x: unknown) => x }, Platform: { OS: 'android' },
+  AccessibilityInfo: { announceForAccessibility() {} }, AppState: {}, Easing: { bezier: () => null }, Keyboard: { dismiss() {} }, Linking: {}, StyleSheet: { create: (x: unknown) => x }, Platform: { OS: 'android' },
   useWindowDimensions: () => ({ width: 400, height: 800 }),
 }))
 vi.mock('@react-native-async-storage/async-storage', () => ({ default: {} }))
@@ -46,8 +46,9 @@ vi.mock('../StartFirstSteps', () => named('FirstSteps'))
 vi.mock('../TalkDictation', () => ({ rememberDictation: () => ({}) }))
 vi.mock('../TeamKit', () => ({ ...named('FormColumn', 'FormError', 'FormField', 'FormSection', 'FormSheet'), rememberHaptics: () => ({ success: () => {} }) }))
 
-const proposal = (id: string): AgentReply =>
-  AgentReply.list([{ id: `r-${id}`, agentId: 'a', conversationId: 'c', status: 'done', proposal: { id, tool: 'remember', status: 'pending', createdAt: 1, expiresAt: 9, text: `words of ${id}` } }])[0]!
+/** `more`: beside what it proposed. */
+const proposal = (id: string, more: Record<string, Json> = {}): AgentReply =>
+  AgentReply.list([{ id: `r-${id}`, agentId: 'a', conversationId: 'c', status: 'done', ...more, proposal: { id, tool: 'remember', status: 'pending', createdAt: 1, expiresAt: 9, text: `words of ${id}` } }])[0]!
 const paper = (id: string): WaitingDocument => WaitingDocument.decode({ doc: { id, name: `${id}.md`, version: 1 }, folderPath: [] })
 const question = (id: string, more: Record<string, Json> = {}): Question => Question.decode({ id, conversationId: 'c', agentId: 'a', text: 'Which?\n- Red\n- Blue', ...more })
 const PAIR = { question: 'Which?', kind: 'single', options: [{ label: 'Red' }, { label: 'Blue' }] }
@@ -240,6 +241,25 @@ describe.each([['Today', today], ['the inbox', inbox]] as const)('in %s, a secon
     await tap(place, 'Aprovar')
     expect(sent).toEqual(['first'])
   })
+})
+
+test.each([
+  ['a document', () => { waits.documents = [paper('below')] }],
+  ['another proposal', () => { waits.proposals.push(proposal('below')) }],
+])('in the inbox, a tap decides nothing of %s that went down as the proposal over it can only be refused', async (_what, add) => {
+  waits.proposals = [proposal('over')]
+  add()
+  onScreen(inbox())
+  now += 600
+  onScreen(inbox())
+  waits.proposals[0] = proposal('over', { approvalUnavailable: true })
+  onScreen(inbox())
+  now += 599
+  await tap(inbox, 'Aprovar')
+  expect([sent, told]).toEqual([[], [IGNORED]])
+  now += 1
+  await tap(inbox, 'Aprovar')
+  expect(sent).toEqual(['below'])
 })
 
 describe.each([['Today', today], ['the inbox', inbox]] as const)('in %s, the changes proposed to the wiki', (_, place) => {

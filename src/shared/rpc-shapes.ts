@@ -198,6 +198,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   listSkills: {},
   skillMade: { clientId: 's' },
   saveRoutine: { routine: 'o', clientId: 's?' },
+  setBrowserProxy: { address: 's?', when: '[blocked,always]?' },
   setJevKey: { key: 's|null' },
   probeEndpoint: { baseUrl: 's', key: 's?' },
   setEndpoint: { baseUrl: 's', models: 'S', key: 's|null?' },
@@ -477,6 +478,9 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   sendFeedback: { kind: '[bug,idea,other]', message: 's', image: 's?', lang: '[pt,en]?' },
   survey: { lang: '[pt,en]?' },
   answerSurvey: { survey: 's', choice: 's?', comment: 's?', dismiss: 'b?', lang: '[pt,en]?' },
+  panel: { lang: 's?' },
+  panelWent: { id: 's', what: '[shown,finished,closed]' },
+  answerPanel: { id: 's', step: 's', value: 'S', lang: 's?' },
   trackUsage: { events: 'a' }
 }
 
@@ -693,7 +697,8 @@ export const LIMITS: Partial<Record<Method, Record<string, number>>> = {
   storeReport: { slug: 60, reason: 1000 },
   // The text, and a picture of up to 3 MB as base64 (core/feedback.ts checks the bytes).
   sendFeedback: { message: 5_000, image: 4_200_000 },
-  answerSurvey: { survey: 100, choice: 100, comment: 2_000 }
+  answerSurvey: { survey: 100, choice: 100, comment: 2_000 },
+  answerPanel: { id: 40, step: 30 }
 }
 
 export function limitError(method: Method, params: unknown): string | undefined {
