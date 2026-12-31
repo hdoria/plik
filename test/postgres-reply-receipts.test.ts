@@ -63,7 +63,11 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('reply receipts on Postgr
     await server.replies.idle()
     await server.chat.idle()
     expect(await replies()).toMatchObject([{ id, status: 'done' }])
-    expect(JSON.stringify([events, await replies()])).not.toMatch(/wiki_read|fixture-mini|Private topic|private-reasoning/)
+    // Only the configured model on the answer is public, never the provider's echo or the lookup.
+    const visible = JSON.stringify([events, await replies()])
+    const attribution = `"answerModel":"${model}"`
+    expect(visible).toContain(attribution)
+    expect(visible.replace(attribution, '')).not.toMatch(/wiki_read|fixture-mini|provider-echo|Private topic|private-reasoning/u)
     const rows = await receipts(id)
     expect(rows).toEqual([
       { reply_id: id, round: 1, provider: 'openai', account: null, model, tokens: 31, ms: expect.stringMatching(/^\d+$/), tool: 'wiki_read', calls: null, status: 'ok' },

@@ -305,6 +305,7 @@ export const messages = pgTable(
     // 0079, 0090: why the agent that wrote it was called, when no one had mentioned it.
     picked: text('picked', { enum: ['lead', 'auto'] }),
     pickedWhy: text('picked_why'),
+    answerModel: text('answer_model'),
     // 0096: the web pages an agent read for its answer.
     webPages: text('web_pages').array(),
     replyResult: jsonb('reply_result'),
@@ -937,7 +938,7 @@ export { wikiSources, wikiInstructions } from './wiki-sources-schema'
 export { wikiChanges } from './wiki-changes-schema'
 export { wikiReviewState, wikiFindings } from './wiki-review-schema'
 
-export { aiAccounts, aiConnections, aiDefault, aiLimit, aiMonths, aiPersonLimits, aiPersonMonths, aiUsage } from './ai-schema'
+export { aiAccounts, aiConnections, aiDefault, aiFallbacks, aiLimit, aiMonths, aiPersonLimits, aiPersonMonths, aiUsage } from './ai-schema'
 // 0108: those of one agent.
 export const aiAgentLimits = ownLimits('ai_agent_limits', 'agent_id', () => agents.id)
 export const aiAgentMonths = ownMonths('ai_agent_months', 'agent_id', () => agents.id)

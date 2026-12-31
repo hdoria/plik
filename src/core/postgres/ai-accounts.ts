@@ -197,6 +197,24 @@ async function own(
   return row;
 }
 
+// An installation fallback cannot depend on who happens to ask.
+export async function sharedPlan(
+  db: Tx,
+  choice: AiChoice,
+  purpose: "save" | "reply"
+): Promise<boolean> {
+  const row = await accountOf(db, choice.account ?? "");
+  return (
+    row?.provider === choice.provider &&
+    // Some plans give no renewal date. Only a new reply can learn that they have room again.
+    (stateOf(row) === "ready" ||
+      (purpose === "reply" &&
+        row.status === "limited" &&
+        row.limitedUntil === null)) &&
+    answersOf(row, await ownerOf(db, row)) === "everyone"
+  );
+}
+
 // Whether an agent may be given this account: someone signed in to it once.
 export async function offersAccount(
   db: Tx,

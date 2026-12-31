@@ -861,6 +861,8 @@ export interface Message {
   // the AI said of its choice, if it can be shown.
   picked?: 'lead' | 'auto'
   pickedWhy?: string
+  // The model that wrote this answer, independent of later settings.
+  answerModel?: string
   // PostgreSQL, on an agent's answer: the addresses of the web pages it read, as the server opened them. None: it has no list.
   webPages?: string[]
   // PostgreSQL, on an agent's answer: what it searched the web for, word for word as the server sent it out.
