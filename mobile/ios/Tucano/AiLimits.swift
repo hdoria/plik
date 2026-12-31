@@ -4,6 +4,13 @@ import TucanoCore
 // The month's limit on AI use, as the page has it (AiLimitOf.tsx, AiLimit.tsx, LimitsNear.tsx): an agent's on its page and a
 // person's over the people, for who runs the installation; each person's own, to read; and the ones that are near.
 
+private extension MonthlyLimit {
+    /// What comes after how much was used.
+    var ofHowMuch: String {
+        limit.map { String(localized: "de \(UsageBar.tokens($0)) tokens neste mês") } ?? String(localized: "tokens neste mês, sem limite")
+    }
+}
+
 /// How much of it is gone, and how much is left.
 private struct LimitUse: View {
     let month: MonthlyLimit
@@ -14,7 +21,7 @@ private struct LimitUse: View {
         VStack(alignment: .leading, spacing: 8) {
             SideOrStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(UsageBar.tokens(month.used)).titleStyle(.figure).foregroundStyle(Theme.text)
-                Text(ofHowMuch).textStyle(.note).foregroundStyle(Theme.text2)
+                Text(month.ofHowMuch).textStyle(.note).foregroundStyle(Theme.text2)
             }
             .accessibilityElement(children: .combine)
             if let percent = month.percent, let left = month.left {
@@ -29,10 +36,6 @@ private struct LimitUse: View {
         }
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private var ofHowMuch: String {
-        month.limit.map { String(localized: "de \(UsageBar.tokens($0)) tokens neste mês") } ?? String(localized: "tokens neste mês, sem limite")
     }
 
     /// What it draws is written under it.
@@ -124,7 +127,11 @@ private struct LimitOfOne: View {
             }
             if let month {
                 LimitUse(month: month, reached: reached)
-                if edits && limits.changes { LimitForm(whose: whose, limit: month.limit) }
+                if edits && limits.changes {
+                    LimitForm(whose: whose, limit: month.limit)
+                        // Nothing else on the screen says that a change took.
+                        .onChange(of: month.limit) { AccessibilityNotification.Announcement("\(UsageBar.tokens(month.used)) \(month.ofHowMuch)").post() }
+                }
             }
         }
         .onAppear { limits.show(whose) }

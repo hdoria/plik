@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Pressable, ScrollView, Text, View } from 'react-native'
 import { useNav } from '../app/Nav'
 import { Servers } from '../app/Servers'
@@ -70,8 +70,12 @@ export function PeopleContent({ inviting = false, onInviting = () => {} }: { inv
   const me = store.me
   const rights = access.rights(me)
   const others = store.people.filter((p) => p.id !== store.you)
-  // Of whoever is still here.
+  // Of whoever is still here. One who left takes it along, and coming back doesn't open it.
   const limited = store.people.find((p) => p.id === limiting)
+  const gone = limiting !== null && limited === undefined
+  useEffect(() => {
+    if (gone) setLimiting(null)
+  }, [gone])
   const chevron = Icons.AutoMirrored.Rounded.KeyboardArrowRight
 
   return (

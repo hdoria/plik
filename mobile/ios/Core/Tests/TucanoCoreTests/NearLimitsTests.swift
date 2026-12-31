@@ -103,3 +103,48 @@ struct NearLimitsTests {
         #expect(Self.names(b) == ["Ana"])
     }
 }
+
+/// The app's own code has no tests here, so they read it: who sees a limit, and when what is here of one goes.
+@Suite("The limits on AI use, in the app")
+struct LimitsAppTests {
+    private func source(_ name: String) throws -> String {
+        try String(contentsOf: URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../../Tucano/\(name)").standardizedFileURL, encoding: .utf8)
+    }
+    /// These, one after the other.
+    private func inOrder(_ text: String, _ parts: String...) -> Bool {
+        var rest = text[...]
+        for part in parts {
+            guard let found = rest.range(of: part) else { return false }
+            rest = rest[found.upperBound...]
+        }
+        return true
+    }
+
+    @Test("the Store tells them of the sign-out, the line, the people and the news")
+    func told() throws {
+        let store = try source("Store.swift")
+        #expect(inOrder(store, "var phase", "didSet", "aiLimits.left()", "conversations = []"))
+        #expect(inOrder(store, "you = snap.you", "aiLimits.doubt()", "showInbox()"))
+        #expect(inOrder(store, "case .people(", "aiLimits.doubt()", "case .personPicture("))
+        #expect(inOrder(store, "case .ai:", "aiLimits.news()", "case .connections:"))
+    }
+
+    @Test("the ones that are near are for who runs the installation, and one is gone only once the server took it")
+    func near() throws {
+        let store = try source("Store.swift")
+        #expect(store.contains(#"var nearLimits: [NearLimit] { isAdmin && serves("dismissAiLimit") ? inbox?.limits ?? [] : [] }"#))
+        #expect(store.contains("wiki: inbox?.wiki, limits: nearLimits)"))
+        #expect(inOrder(store, "func dismiss(_ near: NearLimit)", #"guard try await inSession({ visit }, { try await request("dismissAiLimit", params) }) else { return false }"#, "throw error", "inboxBook.dismissed(near)", "showInbox()"))
+    }
+
+    @Test("the way to a change is only on the screen of who may make one, and closes with the role")
+    func screens() throws {
+        let limits = try source("AiLimits.swift"), people = try source("People.swift")
+        #expect(limits.contains("if store.aiLimits.changes && !agent.archived {"))
+        #expect(limits.contains("if edits && limits.changes {"))
+        #expect(inOrder(limits, "private struct LimitCard", "if store.aiLimits.changes {", "Mudar limite"))
+        #expect(limits.contains(".onChange(of: store.aiLimits.changes, initial: true) { if !$1 { dismiss() } }"))
+        #expect(people.contains(#"if store.aiLimits.changes { Button("Limite de IA", systemImage: "chart.bar") { limiting = true } }"#))
+        #expect(people.contains("AiLimitSheet(whose: LimitWhose(.person, person.id), name: person.name)"))
+    }
+}

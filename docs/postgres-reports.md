@@ -124,7 +124,7 @@ Migration [`0109`](../db/migrations/0109_ai_limit_warning.sql) keeps this in the
 
 Right after the update to `0109`, a limit already past 80% is told of when the next call ends.
 
-The phone apps show the items in **Needs you**. An agent's opens the agent's page, a person's opens that person's limit, and the installation's opens **Usage**, which shows the month but doesn't change the limit: that one is still set in the browser. The apps ask the server which methods it has, so on one without `aiLimitOf` they show none of this. A number stays on the screen only while whoever is signed in may read it: when the role changes, or on another server, it goes away.
+The phone apps show the items in **Needs you**. An agent's opens the agent's page, a person's opens that person's limit, and the installation's opens **Usage**, which shows the month but doesn't change the limit: that one is still set in the browser. The apps ask the server which methods it has: without `aiLimitOf` they show no limit, and without `dismissAiLimit` none of the items. A number stays on the screen only while whoever is signed in may read it: when the role changes, or on another server, it goes away.
 
 ## Executions
 
