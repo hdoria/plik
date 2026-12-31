@@ -237,9 +237,14 @@ function running(run: string): Running[] {
 }
 
 // Ends those the program started that moved to a group of their own, and says
-// whether there was any.
-function endKin(pid: number, all: readonly Running[]): boolean {
-  const kin = new Set([pid]);
+// whether there was any. Once it is gone, `from` is empty: nothing is its child
+// any more, and its number may be another program's.
+function endKin(
+  pid: number,
+  all: readonly Running[],
+  from: readonly number[] = [pid]
+): boolean {
+  const kin = new Set(from);
   // A set goes on to what is added to it meanwhile.
   for (const p of all.filter((q) => q.ours)) {
     kin.add(p.pid);
@@ -284,17 +289,46 @@ const listed = (said: string, run: string): Running[] =>
     return pid > 1 ? [{ group, ours, parent, pid }] : [];
   });
 
-// Again while there is any: one may start another meanwhile.
-const SWEEPS = 5;
-async function sweep(pid: number, run: string, left = SWEEPS): Promise<void> {
+// The runs of a Mac that may have left a process behind, until the processes
+// were seen without any.
+interface Forking {
+  pid: number;
+  gone: boolean;
+}
+const forking = new Map<string, Forking>();
+
+// Null when it can't be said, which is not that there is none.
+const processes = async (): Promise<string | null> =>
   // oxlint-disable-next-line promise/avoid-new -- a process says it ended with an event
-  const said = await new Promise<string>((resolve) => {
-    execFile("/bin/ps", PS, PS_LIMITS, (_error, out) => {
-      resolve(out);
+  await new Promise((resolve) => {
+    execFile("/bin/ps", PS, PS_LIMITS, (error, out) => {
+      resolve(error === null ? out : null);
     });
   });
-  if (endKin(pid, listed(said, run)) && left > 1) {
-    await sweep(pid, run, left - 1);
+
+// For every run that is gone, also one whose own turn could not be seen. Again
+// while there is any, since one may start another meanwhile, and when nobody
+// could say. What is still not known then is asked after the next run, and as
+// the server ends.
+const SWEEPS = 5;
+const AGAIN_MS = 200;
+async function sweep(left = SWEEPS): Promise<void> {
+  // Before asking: the answer says nothing of one that ends meanwhile.
+  const gone = [...forking].filter(([, { gone: is }]) => is);
+  const said = await processes();
+  let done = said !== null;
+  if (said !== null) {
+    for (const [run, { pid }] of gone) {
+      if (endKin(pid, listed(said, run), [])) {
+        done = false;
+      } else {
+        forking.delete(run);
+      }
+    }
+  }
+  if (!done && left > 1) {
+    await delay(said === null ? AGAIN_MS : 0);
+    await sweep(left - 1);
   }
 }
 
@@ -348,8 +382,6 @@ async function* nothing(): AsyncGenerator<string> {
 
 // What is still running, ended with the server whatever ends it.
 const alive = new Map<number, string>();
-// Those of a Mac that may leave a process behind.
-const forking = new Map<number, string>();
 function endAll(pid: number, run: string): void {
   endStrays(pid, run);
   killTree(pid, "SIGKILL");
@@ -358,13 +390,16 @@ process.once("exit", () => {
   for (const [pid, run] of alive) {
     endAll(pid, run);
   }
-  for (const [pid, run] of forking) {
-    try {
-      const said = execFileSync("/bin/ps", PS, PS_LIMITS).toString();
-      endKin(pid, listed(said, run));
-    } catch {
-      // Nobody can say what is left.
+  if (forking.size === 0) {
+    return;
+  }
+  try {
+    const said = execFileSync("/bin/ps", PS, PS_LIMITS).toString();
+    for (const [run, { gone, pid }] of forking) {
+      endKin(pid, listed(said, run), gone ? [] : [pid]);
     }
+  } catch {
+    // Nobody can say what is left.
   }
 });
 
@@ -384,7 +419,7 @@ export function start(
   if (pid !== undefined) {
     alive.set(pid, run);
     if (command.forks === true) {
-      forking.set(pid, run);
+      forking.set(run, { gone: false, pid });
     }
   }
   let said = "";
@@ -423,8 +458,9 @@ export function start(
         // Whatever it left behind.
         endAll(pid, run);
         alive.delete(pid);
-        if (forking.delete(pid)) {
-          swept = sweep(pid, run);
+        if (forking.has(run)) {
+          forking.set(run, { gone: true, pid });
+          swept = sweep();
         }
       }
       void close(Date.now() + CLOSE_MS);

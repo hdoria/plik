@@ -16,7 +16,7 @@ test("the subscription programs' tests run when anything they load changes", () 
       (driver) => `test/helpers/${driver}`
     )
   );
-  expect(tests).toHaveLength(9);
+  expect(tests).toHaveLength(10);
   expect(drivers).toHaveLength(6);
   expect(
     unlisted(WORKFLOW, [...tests, ...drivers, "test/helpers/plan-program.ts"])
