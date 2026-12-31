@@ -94,6 +94,8 @@ export class AgentReply {
     /** lead | auto | choosing: who answers a message that named no agent; "choosing" is the choice itself. */
     readonly picked: string | null,
     readonly reason: string | null,
+    /** Whose limit on AI use had no room for it (`spent`), when it wasn't the installation's: agent | person. */
+    private readonly limitOf: string | null,
     /** An agent still deciding whether it answers. */
     readonly considering: boolean,
     /** Why the channel's lead stayed out, not a reply of its own. */
@@ -118,7 +120,7 @@ export class AgentReply {
 
   with(p: { readonly draft?: string; readonly status?: string; readonly proposal?: null }): AgentReply {
     return new AgentReply(
-      this.id, this.agentId, this.conversationId, this.requestId, this.threadId, this.answerId, p.status ?? this.status, this.picked, this.reason,
+      this.id, this.agentId, this.conversationId, this.requestId, this.threadId, this.answerId, p.status ?? this.status, this.picked, this.reason, this.limitOf,
       this.considering, this.leadOut, p.draft ?? this.draft, this.searching, this.truncated, this.unavailable,
       p.proposal === undefined ? this.proposal : p.proposal, this.approvalUnavailable, this.work, this.canSteer, this.directionReceipts,
       this.now, this.rest,
@@ -150,6 +152,12 @@ export class AgentReply {
     return this.reason !== null && LASTING.has(this.reason)
   }
 
+  /** Whose month's limit on AI use had no room for it. null: that isn't why it failed. */
+  get spent(): 'agent' | 'person' | 'installation' | null {
+    if (this.status !== 'failed' || this.reason !== 'spending-limit') return null
+    return this.limitOf === 'agent' || this.limitOf === 'person' ? this.limitOf : 'installation'
+  }
+
   /** What the server takes on it now that it ended, by the page's rule (ReplyRows.tsx canAttempt). */
   get attempt(): Attempt | null {
     if (this.unavailable) return null
@@ -179,6 +187,7 @@ export class AgentReply {
       c.str('status', ''),
       c.str('picked'),
       c.str('reason'),
+      c.str('limitOf'),
       c.bool('reading', false),
       c.bool('leadOut', false),
       c.str('draft'),

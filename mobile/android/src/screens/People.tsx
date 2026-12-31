@@ -9,6 +9,7 @@ import { GroupLabel, Icon, IconTile, Icons, SoftButton, card } from '../ui/Desig
 import { L10n, t } from '../ui/L10n'
 import { Confirm, Screen, Sheet } from '../ui/Scaffolds'
 import { alpha, body, useTheme } from '../ui/Theme'
+import { AiLimitSheet, MyAiUse } from './AiLimits'
 import { LocalServersHolder } from './Home'
 import { InviteMaker, InvitesCard, SharedInviteCard, startsInvites, useInviteAccess } from './Invites'
 import { NameSheet } from './Join'
@@ -63,11 +64,14 @@ export function PeopleContent({ inviting = false, onInviting = () => {} }: { inv
   const [editingMe, setEditingMe] = useState(false)
   const [removing, setRemoving] = useState<Person | null>(null)
   const [menuFor, setMenuFor] = useState<string | null>(null)
+  const [limiting, setLimiting] = useState<string | null>(null)
   const access = useInviteAccess()
 
   const me = store.me
   const rights = access.rights(me)
   const others = store.people.filter((p) => p.id !== store.you)
+  // Of whoever is still here.
+  const limited = store.people.find((p) => p.id === limiting)
   const chevron = Icons.AutoMirrored.Rounded.KeyboardArrowRight
 
   return (
@@ -95,6 +99,7 @@ export function PeopleContent({ inviting = false, onInviting = () => {} }: { inv
                 <Icon name={chevron} size={20} color={T.text3} />
               </Pressable>
             </View>
+            <MyAiUse key={me.id} me={me} />
           </>
         ) : null}
 
@@ -103,14 +108,17 @@ export function PeopleContent({ inviting = false, onInviting = () => {} }: { inv
           {others.map((p) => {
             // An admin takes someone out of the Tucano (abuse, or they left the company).
             const removable = store.isAdmin && p.role !== 'owner'
+            // The owner's limit too, as on the page.
+            const { changes: limits } = store.aiLimits
+            const more = removable || limits
             const coverer = store.person(p.covering())
             const covered = coverer != null ? [t('coberto por %@', coverer.firstName), p.delegateUntil ? new Date(p.delegateUntil).toLocaleString(L10n.locale, {day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}) : null].filter(Boolean).join(' · ') : null
             return (
               <Pressable
                 key={p.id}
-                disabled={!removable}
+                disabled={!more}
                 onPress={() => {}}
-                onLongPress={removable ? () => setMenuFor(p.id) : undefined}
+                onLongPress={more ? () => setMenuFor(p.id) : undefined}
                 style={{ minHeight: 56, flexDirection: 'row', alignItems: 'center', gap: 12 }}
               >
                 <PersonFace person={p} size={40} />
@@ -120,7 +128,7 @@ export function PeopleContent({ inviting = false, onInviting = () => {} }: { inv
                     {[role(p.role), p.about.length > 0 ? p.about : null, covered].filter((x): x is string => x != null).join(' · ')}
                   </Text>
                 </View>
-                {removable ? (
+                {more ? (
                   <View>
                     <Pressable
                       onPress={() => setMenuFor(p.id)}
@@ -132,15 +140,27 @@ export function PeopleContent({ inviting = false, onInviting = () => {} }: { inv
                       <Icon name={Icons.MoreHoriz} size={20} color={T.text2} />
                     </Pressable>
                     <DropdownMenu expanded={menuFor === p.id} onDismissRequest={() => setMenuFor(null)} containerColor={T.panel}>
-                      <MenuChoice
-                        title={t('Remover do servidor')}
-                        icon={Icons.PersonRemove}
-                        destructive
-                        onClick={() => {
-                          setMenuFor(null)
-                          setRemoving(p)
-                        }}
-                      />
+                      {limits ? (
+                        <MenuChoice
+                          title={t('Limite de IA')}
+                          icon={Icons.BarChart}
+                          onClick={() => {
+                            setMenuFor(null)
+                            setLimiting(p.id)
+                          }}
+                        />
+                      ) : null}
+                      {removable ? (
+                        <MenuChoice
+                          title={t('Remover do servidor')}
+                          icon={Icons.PersonRemove}
+                          destructive
+                          onClick={() => {
+                            setMenuFor(null)
+                            setRemoving(p)
+                          }}
+                        />
+                      ) : null}
                     </DropdownMenu>
                   </View>
                 ) : null}
@@ -229,6 +249,7 @@ export function PeopleContent({ inviting = false, onInviting = () => {} }: { inv
         />
       ) : null}
       {inviting ? <InviteMaker onDismiss={() => onInviting(false)} /> : null}
+      {limited != null ? <AiLimitSheet key={limited.id} of="person" id={limited.id} name={limited.name} onDismiss={() => setLimiting(null)} /> : null}
       {editingMe ? <NameSheet onDismiss={() => setEditingMe(false)} /> : null}
     </>
   )

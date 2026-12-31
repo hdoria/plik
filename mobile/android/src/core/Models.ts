@@ -1468,6 +1468,8 @@ export class Inbox {
   readonly proposals: number
   /** The changes proposed to the wiki. null: none waits, this person doesn't decide them, or the server doesn't say. */
   readonly wiki: WaitingWiki | null
+  /** The month's limits on AI use that are near, which the server says only to who runs the installation. */
+  readonly limits: NearLimit[]
   /** The server's clock when it sent this, for the deadlines above: the phone's own may be wrong. null: it doesn't say. */
   readonly serverNow: number | null
 
@@ -1476,6 +1478,7 @@ export class Inbox {
     this.documents = f.documents ?? []
     this.proposals = f.proposals ?? 0
     this.wiki = f.wiki ?? null
+    this.limits = f.limits ?? []
     this.serverNow = f.serverNow ?? null
   }
 
@@ -1494,6 +1497,7 @@ export class Inbox {
       documents: c.value('documents', [], WaitingDocument.lenientList),
       proposals: c.value('proposals', [], listOf(Decodable.json)).length,
       wiki: c.maybe('wiki', WaitingWiki),
+      limits: c.value('limits', [], NearLimit.list),
       serverNow: clockOf(obj(json)),
     })
   }
@@ -1576,6 +1580,51 @@ export class WaitingWikiChange {
   }
 
   static list: Decodable<WaitingWikiChange[]> = (json) => lenient(WaitingWikiChange.decode)(json)
+}
+
+export type NearLimitInit = Init<NearLimit, 'of' | 'limit', 'key' | 'percent'>
+
+/** A month's limit on AI use with little left, as the page lists it (InboxLimit in src/shared/types.ts). */
+export class NearLimit {
+  readonly of: 'agent' | 'person' | 'installation'
+  /** Whose it is, and what they are called. Empty for the installation's. */
+  readonly id: string
+  readonly name: string
+  /** How much it was when it was told of. Another number is another limit. */
+  readonly limit: number
+  readonly used: number
+  /** Less than 80% is used, and a call didn't fit in what is left. */
+  readonly short: boolean
+
+  constructor(f: NearLimitInit) {
+    this.of = f.of
+    this.id = f.id ?? ''
+    this.name = f.name ?? ''
+    this.limit = f.limit
+    this.used = f.used ?? 0
+    this.short = f.short ?? false
+  }
+
+  /** Tells it from another one. */
+  get key(): string {
+    return `${this.of} ${this.id} ${this.limit}`
+  }
+
+  get percent(): number {
+    return Math.min(100, Math.floor((this.used / this.limit) * 100))
+  }
+
+  static decode(json: JSON): NearLimit {
+    const c = keyed(json)
+    const of = c.need('of', Decodable.string)
+    if (of !== 'agent' && of !== 'person' && of !== 'installation') throw new DecodingError('nobody known')
+    const limit = c.need('limit', Decodable.double)
+    if (limit <= 0) throw new DecodingError('nothing can be near it')
+    const whose = of === 'installation' ? {} : { id: c.need('id', Decodable.string), name: c.need('name', Decodable.string) }
+    return new NearLimit({ of, limit, used: c.need('used', Decodable.double), short: c.bool('short', false), ...whose })
+  }
+
+  static list: Decodable<NearLimit[]> = (json) => lenient(NearLimit.decode)(json)
 }
 
 export type WaitingDocumentInit = Init<WaitingDocument, 'id', 'agentId' | 'personId' | 'path'>

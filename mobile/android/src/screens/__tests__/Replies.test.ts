@@ -41,6 +41,33 @@ describe('a reply the server cancelled', () => {
   })
 })
 
+describe('a reply that a limit on AI use had no room for', () => {
+  const said = (more: Record<string, Json>, over = false): string[] => {
+    clearScreen()
+    const reply = AgentReply.decode({ id: 'r', agentId: 'a', conversationId: 'c', requestId: 'm', status: 'failed', reason: 'spending-limit', ...more })
+    phone.store = { agent: () => ({ name: 'Ana' }), replyAttempts: () => (over ? [] : [reply]), replyOver: () => (over ? reply : null), serves: () => true }
+    return text(h(ReplyAttempts, { conversationId: 'c', threadRootId: null }))
+  }
+
+  test.each([
+    ['agent', 'Ana não respondeu: o limite de IA dele no mês não tem mais espaço para isso.'],
+    ['person', 'Ana não respondeu: o seu limite de IA no mês não tem mais espaço para isso.'],
+    [undefined, 'Ana não respondeu: o limite de IA deste mês não tem mais espaço para isso.'],
+  ])('says whose limit it was: %s', (limitOf, words) => {
+    const more = limitOf === undefined ? {} : { limitOf }
+    expect(said(more)[0]).toBe(words)
+    expect(said(more, true)[0]).toBe(words)
+  })
+
+  test('says it also of the AI that chooses who answers', () => {
+    expect(said({ picked: 'choosing', limitOf: 'person' })[0]).toBe('A IA que escolhe quem responde não respondeu: o seu limite de IA no mês não tem mais espaço para isso.')
+  })
+
+  test('and nothing of a limit when that isn’t why', () => {
+    expect(said({ reason: 'plan-limit', limitOf: 'agent' })[0]).toBe('Ana não conseguiu responder.')
+  })
+})
+
 const IGNORED = ['Toque ignorado: o cartão tinha acabado de aparecer ou de mudar de lugar. Confira e toque de novo.', false, true]
 
 describe('the line of a reply that failed', () => {

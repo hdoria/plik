@@ -1,4 +1,4 @@
-import { Inbox } from './Models'
+import { Inbox, type NearLimit } from './Models'
 import { Reread } from './Reread'
 
 /** How long until a read that failed is tried again, twice as long each time, up to the last. */
@@ -25,6 +25,8 @@ export class InboxBook {
   private withdrawn = false
   /** Closed from here: a read from before that would bring them back. */
   private readonly closed = new Set<string>()
+  /** The same of the limits on AI use, by what tells one from another. The same one may be near again next month: a read from after ends it. */
+  private readonly closedLimits = new Set<string>()
   private delay = FIRST_WAIT
   private retryAt: number | null = null
 
@@ -65,6 +67,13 @@ export class InboxBook {
     this.inbox = this.without((q) => q === id)
   }
 
+  /** The server took this limit out for the person. A read from after that has to follow. */
+  dismissedLimit(near: NearLimit): void {
+    this.closedLimits.add(near.key)
+    this.reads.told()
+    this.inbox = this.withoutLimits()
+  }
+
   /** Asks for a read, which goes back to `ended`. null: there is nothing to read, or another one follows the one on its way. */
   ask(): number | null {
     if (this.inbox === null || !this.reads.ask()) return null
@@ -79,6 +88,7 @@ export class InboxBook {
     if (!live) return 'over'
     if (read !== null && keep) {
       this.unsure = false
+      this.closedLimits.clear()
       this.take(read, now)
     }
     if (again) return 'again'
@@ -113,6 +123,7 @@ export class InboxBook {
     this.inbox = null
     this.unsure = this.withdrawn = false
     this.closed.clear()
+    this.closedLimits.clear()
     this.delay = FIRST_WAIT
     this.retryAt = null
   }
@@ -120,6 +131,7 @@ export class InboxBook {
   private take(inbox: Inbox | null, now: number): void {
     this.inbox = inbox
     this.inbox = this.without((id) => this.closed.has(id))
+    this.inbox = this.withoutLimits()
     this.came = now
     this.delay = FIRST_WAIT
     this.retryAt = null
@@ -128,6 +140,12 @@ export class InboxBook {
   private without(gone: (id: string) => boolean): Inbox | null {
     if (this.inbox?.questions.some((q) => gone(q.id)) !== true) return this.inbox
     return this.inbox.copy({ questions: this.inbox.questions.filter((q) => !gone(q.id)) })
+  }
+
+  private withoutLimits(): Inbox | null {
+    const { closedLimits, inbox } = this
+    if (inbox?.limits.some((l) => closedLimits.has(l.key)) !== true) return inbox
+    return inbox.copy({ limits: inbox.limits.filter((l) => !closedLimits.has(l.key)) })
   }
 
   /** When a deadline of the server's comes here, by what was left of it when the inbox came. */
