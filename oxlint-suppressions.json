@@ -67227,7 +67227,7 @@
   },
   "test/whatsapp-link.test.ts": {
     "curly": {
-      "count": 8
+      "count": 7
     },
     "import/consistent-type-specifier-style": {
       "count": 4
