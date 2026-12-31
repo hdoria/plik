@@ -181,7 +181,7 @@ function AnswerText({ text, known, onChip }: { text: string; known: Set<number>;
   )
 }
 
-function AnswerBody({ asking, tree, withFiles = true, onRetry }: { asking: Asking; tree?: DocsTree; withFiles?: boolean; onRetry: () => void }): ReactNode {
+function AnswerBody({ asking, tree, withFiles = true, failure, onRetry }: { asking: Asking; tree?: DocsTree; withFiles?: boolean; failure: React.RefObject<HTMLParagraphElement | null>; onRetry: () => void }): ReactNode {
   const [lit, setLit] = useState<number | null>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   useEffect(() => () => clearTimeout(timer.current), [])
@@ -203,7 +203,7 @@ function AnswerBody({ asking, tree, withFiles = true, onRetry }: { asking: Askin
         onRetry={onRetry}
         render={(reason, again) => (
           <>
-            <p className="note note--error" role="alert">
+            <p ref={failure} className="note note--error" role="alert">
               {reason}
             </p>
             {again}
@@ -253,19 +253,37 @@ function AnswerBody({ asking, tree, withFiles = true, onRetry }: { asking: Askin
 }
 
 export function AskAnswer(props: { asking: Asking; tree?: DocsTree; withFiles?: boolean }): ReactNode {
-  const { state, retry } = props.asking
+  const { state, retry, confirmation } = props.asking
   const place = useRef<HTMLParagraphElement>(null)
+  // Why no answer came. The button that asks again is beside it, a new one each time.
+  const failure = useRef<HTMLParagraphElement>(null)
+  // Whether the keyboard was taken from that button.
+  const left = useRef(false)
   // The keyboard goes to that place at the press: the question asked before it is sent (QuestionConsent) opens over the
   // page then, and gives the keyboard back there, when the button is gone. A tap may have left it in the field.
   const askAgain = (): void => {
-    if (document.activeElement?.tagName === 'BUTTON') {
+    left.current = document.activeElement?.tagName === 'BUTTON'
+    if (left.current) {
       place.current?.focus({ preventScroll: true })
     }
     retry()
   }
+  // Not sent after all, the button is there again, and so is the keyboard, unless it went elsewhere meanwhile. The window
+  // that asked has given it to that place by now: what a window does as it closes comes before this.
+  const asks = Boolean(confirmation)
+  useEffect(() => {
+    if (asks) {
+      return
+    }
+    const again = failure.current?.nextElementSibling
+    if (left.current && document.activeElement === place.current && again instanceof HTMLElement) {
+      again.focus()
+    }
+    left.current = false
+  }, [asks])
   return (
     <WhatCame lost={state.status === 'error' ? 1 : 0} name={L('ui.docs.docAsk.answer')} place={place} waits={state.status !== 'done'}>
-      <AnswerBody {...props} onRetry={askAgain} />
+      <AnswerBody {...props} failure={failure} onRetry={askAgain} />
     </WhatCame>
   )
 }
