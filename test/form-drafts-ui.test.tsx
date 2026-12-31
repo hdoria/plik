@@ -3,7 +3,8 @@
 // back (src/renderer/src/form-drafts.ts). With the whole app and a stand-in for
 // the server, which cleans and keeps what it saves as src/core/postgres does. In
 // Chromium, with the server going down, it is in
-// test/postgres-web-form-drafts-ui.test.ts.
+// test/postgres-web-form-drafts-ui.test.ts. And what may close that window with
+// the page still open: news of the team, and the answer to an earlier save.
 import { parseHTML } from "linkedom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
@@ -160,8 +161,14 @@ interface Asked {
 // What the page asked to be saved, in the order it came.
 let asked: [string, Asked][] = [];
 // What happens to a save whose answer never comes: it gets there or not, or it
-// does and the page gives up waiting ("unsaid").
-let lost: "done" | "never" | "unsaid" | undefined;
+// does and the page gives up waiting ("unsaid"). Or the answer is only late, and
+// comes with `answerLate`.
+let lost: "done" | "late" | "never" | "unsaid" | undefined;
+let answerLate: () => void = noop;
+// How it says which routines there are: at once, once `sayRoutines` is called,
+// or failing.
+let lists: "failing" | "later" | "now" = "now";
+let sayRoutines: () => void = noop;
 // How the opening of an agent's DM ends for the page, when not well: with no
 // answer. And why the server refuses a save.
 let isDmLost = false;
@@ -305,6 +312,9 @@ const answer = (method: string, params: Asked): unknown => {
     return skills;
   }
   if (method === "listRoutines") {
+    if (lists === "failing") {
+      throw new Error("Unavailable");
+    }
     return routines;
   }
   if (method.endsWith("Made")) {
@@ -329,6 +339,12 @@ const call = async (method: string, params: Asked = {}): Promise<unknown> => {
     }
     return `dm-${agentId}`;
   }
+  if (lost === "late" && method.startsWith("save")) {
+    lost = undefined;
+    await new Promise<void>((resolve) => {
+      answerLate = resolve;
+    });
+  }
   if (refusal !== undefined && method.startsWith("save")) {
     const { RpcRejection } = await import("../src/renderer/src/rpc-errors");
     throw new RpcRejection(refusal);
@@ -341,6 +357,11 @@ const call = async (method: string, params: Asked = {}): Promise<unknown> => {
       throw new Error("No confirmation");
     }
     return await new Promise(noop);
+  }
+  if (method === "listRoutines" && lists === "later") {
+    await new Promise<void>((resolve) => {
+      sayRoutines = resolve;
+    });
   }
   return answer(method, params);
 };
@@ -558,6 +579,7 @@ beforeEach(() => {
   tab.clear();
   isFull = false;
   lost = undefined;
+  lists = "now";
   isDmLost = false;
   refusal = undefined;
   says = "now";
@@ -569,8 +591,8 @@ beforeEach(() => {
   asked = [];
 });
 afterEach(async () => {
-  await leave();
   vi.useRealTimers();
+  await leave();
 });
 
 describe("a skill being written as the page starts over", () => {
@@ -1505,5 +1527,287 @@ describe("a routine being written as the page starts over", () => {
     await hear("tucano:signed-out");
     await hear("pagehide");
     expect(tab.has(KEY)).toBeFalsy();
+  });
+});
+
+// A change of what this person may see comes with no routine: the page takes the
+// ones it has away, and asks which are still theirs.
+const hearPeople = (): void => {
+  const people = [
+    person(you, role),
+    person("oak", "owner"),
+    person("ivy", "member"),
+  ];
+  hears({ former: [], people, type: "people" });
+};
+const rows = (): number => at.querySelectorAll(".rt-row").length;
+
+// With the page's clock in the test's hands.
+const later = async (ms: number): Promise<void> => {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+};
+
+// What takes the routines off the page until the server says which are theirs.
+const NEWS: [string, () => void][] = [
+  ["someone comes in", hearPeople],
+  [
+    "the agents' service changes",
+    () => {
+      const access = { manage: false, service: "available" } as const;
+      hears({ access, type: "agent_access" });
+    },
+  ],
+  [
+    "the conversation it runs in changes",
+    () => {
+      const conversation = { ...DM, archived: true, owner: you };
+      hears({ conversation, type: "conversation" });
+    },
+  ],
+];
+
+describe("a routine being written as someone comes into the team", () => {
+  beforeEach(async () => {
+    location.hash = "#/routines";
+    await start();
+  });
+
+  it.each(
+    NEWS.flatMap(([what, news]) => [
+      { how: "edit", news, what },
+      { how: "duplicate", news, what },
+    ])
+  )("stays in its window when $what ($how)", async ({ how, news }) => {
+    await openRoutine(how);
+    await type("textarea", "Say what is dry.");
+    lists = "later";
+    await settle(news);
+    // The list isn't on the page until it is known to be theirs.
+    expect(rows()).toBe(0);
+    expect(fields()[1]).toBe("Say what is dry.");
+    await settle(sayRoutines);
+    expect(rows()).toBe(1);
+    expect(fields()[1]).toBe("Say what is dry.");
+  });
+
+  it("is saved from there while the page still asks which routines are theirs", async () => {
+    await openRoutine();
+    await type("textarea", "Say what is dry.");
+    lists = "later";
+    await settle(hearPeople);
+    refusal = "This routine isn't yours any more";
+    await click(L("ui.routines.save"));
+    expect(formText()).toContain(refusal);
+    refusal = undefined;
+    await click(L("ui.routines.save"));
+    expect(form()).toBeNull();
+    expect(routines[0]?.prompt).toBe("Say what is dry.");
+  });
+
+  it.each(["edit", "duplicate"])(
+    "closes once the server says that it isn't theirs any more (%s)",
+    async (how) => {
+      await openRoutine(how);
+      await type("textarea", "Say what is dry.");
+      routines = [];
+      await settle(hearPeople);
+      expect(form()).toBeNull();
+      await hear("tucano:reloading");
+      expect(tab.has(KEY)).toBeFalsy();
+    }
+  );
+
+  it.each([
+    { event: { id: DM.id, type: "conversation_removed" }, how: "edit" },
+    { event: { id: DM.id, type: "conversation_removed" }, how: "duplicate" },
+    { event: { id: SEEDS.agentId, type: "agent_removed" }, how: "edit" },
+    { event: { id: SEEDS.agentId, type: "agent_removed" }, how: "duplicate" },
+    {
+      event: {
+        agent: { ...agentOf("desk", "Desk"), archived: true },
+        type: "agent",
+      },
+      how: "duplicate",
+    },
+  ] satisfies { event: CoreEvent; how: string }[])(
+    "takes the form away on $event.type while the list is still waiting ($how)",
+    async ({ event, how }) => {
+      await openRoutine(how);
+      await type("textarea", "Say what is dry.");
+      if (how === "duplicate") {
+        await click("Books", form()!);
+        await click(L("ui.routines.channels"));
+      }
+      expect(form()?.querySelector(".agent-face.is-on")?.textContent).toBe(
+        how === "duplicate" ? "Books" : "Desk"
+      );
+      expect(formText().includes("#garden")).toBe(how === "duplicate");
+      lists = "later";
+      await settle(hearPeople);
+      expect(rows()).toBe(0);
+      expect(fields()[1]).toBe("Say what is dry.");
+      await settle(() => {
+        hears(event);
+      });
+      expect(form()).toBeNull();
+      await hear("tucano:reloading");
+      expect(tab.has(KEY)).toBeFalsy();
+    }
+  );
+
+  it("stays in its window when the page can't read which are theirs, and closes if a later read has it no more", async () => {
+    await openRoutine();
+    await type("textarea", "Say what is dry.");
+    lists = "failing";
+    vi.useFakeTimers({
+      now: Date.now(),
+      toFake: ["Date", "clearTimeout", "setTimeout"],
+    });
+    hearPeople();
+    await later(0);
+    expect(rows()).toBe(0);
+    expect(fields()[1]).toBe("Say what is dry.");
+    // It asks again by itself, waiting longer each time.
+    await later(2000);
+    lists = "now";
+    await later(3999);
+    expect(rows()).toBe(0);
+    await later(1);
+    expect(rows()).toBe(1);
+    expect(fields()[1]).toBe("Say what is dry.");
+
+    lists = "failing";
+    hearPeople();
+    await later(0);
+    expect(fields()[1]).toBe("Say what is dry.");
+    lists = "now";
+    routines = [];
+    await later(2000);
+    expect(form()).toBeNull();
+  });
+
+  it("closes when the page is brought up to date without it, after a read that failed", async () => {
+    await openRoutine();
+    await type("textarea", "Say what is dry.");
+    lists = "failing";
+    await settle(hearPeople);
+    expect(fields()[1]).toBe("Say what is dry.");
+    routines = [];
+    await act(store.start);
+    await settle();
+    expect(form()).toBeNull();
+  });
+
+  it("comes back after a reload once the page knows which are theirs, over the one its save made", async () => {
+    says = "later";
+    await openRoutine("duplicate");
+    await type("textarea", "Say what is dry.");
+    lost = "done";
+    await createRoutine();
+    await type("textarea", "Say what is late.");
+    await reload();
+    lists = "later";
+    await settle(hearPeople);
+    vi.useFakeTimers({
+      now: Date.now(),
+      toFake: ["Date", "clearTimeout", "setTimeout"],
+    });
+    say();
+    await later(0);
+    // Longer than it waits for the list to have what its save made.
+    await later(10_000);
+    expect(form()).toBeNull();
+    vi.useRealTimers();
+    await settle(sayRoutines);
+    expect(fields()[1]).toBe("Say what is late.");
+    await click(L("ui.routines.save"));
+    expect(form()).toBeNull();
+    expect(routines.map((r) => r.prompt)).toStrictEqual([
+      SEEDS.prompt,
+      "Say what is late.",
+    ]);
+  });
+});
+
+describe("a window opened while an earlier one waits for its answer", () => {
+  const FORMS = {
+    routines: {
+      cancel: L("ui.routines.cancel"),
+      create: createRoutine,
+      open: L("ui.routines.newRoutine"),
+      saved: () => routines.length,
+      write: writeRoutine,
+    },
+    skills: {
+      cancel: L("ui.skills.skillForm.cancel"),
+      create: createSkill,
+      open: L("ui.skills.newSkill"),
+      saved: () => skills.length,
+      write: writeSkill,
+    },
+  };
+  const NO = "Not now";
+
+  it.each([
+    ["routines", undefined],
+    ["routines", NO],
+    ["skills", undefined],
+    ["skills", NO],
+  ] as const)(
+    "stays open, with what is written in it (%s, refused: %s)",
+    async (page, no) => {
+      const { cancel, create, open, saved, write } = FORMS[page];
+      location.hash = `#/${page}`;
+      await start();
+      await write();
+      lost = "late";
+      await create();
+      await click(cancel);
+      expect(form()).toBeNull();
+      await click(open);
+      await type("textarea", "Another one.");
+      refusal = no;
+      await settle(answerLate);
+      expect(saved()).toBe(no === undefined ? 2 : 1);
+      expect(fields()).toContain("Another one.");
+      expect(formText()).not.toContain(NO);
+      await reload();
+      expect(fields()).toContain("Another one.");
+      // Its own answer still closes it.
+      refusal = undefined;
+      lost = "late";
+      await click(cancel);
+      await click(open);
+      await type("input:not([type=time])", "Another name");
+      if (page === "skills") {
+        await type(".grid2 .field:nth-child(2) input", "At times");
+      }
+      await type("textarea", "Another one.");
+      await create();
+      expect(fields()).toContain("Another one.");
+      await settle(answerLate);
+      expect(form()).toBeNull();
+    }
+  );
+
+  it("stays open when it is the one that waited for the page to come back", async () => {
+    location.hash = "#/skills";
+    await start();
+    says = "later";
+    await writeSkill();
+    lost = "never";
+    await createSkill();
+    await reload();
+    await openSkill("List what is late.");
+    lost = "late";
+    await saveOpenSkill();
+    await click(L("ui.skills.skillForm.cancel"));
+    await settle(say);
+    expect(fields()).toStrictEqual(NEW_SKILL);
+    await settle(answerLate);
+    expect(skills[0]?.body).toBe("List what is late.");
+    expect(fields()).toStrictEqual(NEW_SKILL);
   });
 });

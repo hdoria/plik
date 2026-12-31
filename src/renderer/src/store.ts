@@ -206,6 +206,9 @@ export interface State {
   computers: ComputerInfo[]
   browsers: BrowserView[]
   routines: Routine[]
+  // PostgreSQL: some of them left the page before the server said which are still mine, and it hasn't said it yet. One
+  // that is missing may be back.
+  routinesUnsure?: boolean
   skills: Skill[]
   channelSummaryRev: number // access changes invalidate every open summary
   channelSummaryChanges: Record<string, number> // an edit invalidates only its own channel
@@ -1141,6 +1144,28 @@ async function thenSettled(sent: Promise<void>): Promise<void> {
 }
 
 let routineRead = 0
+async function readRoutines(retryIn = 2000): Promise<void> {
+  const read = ++routineRead
+  let routines: Routine[] | null = null
+  try {
+    routines = await callWithTimeout(15_000, 'listRoutines')
+  } catch {
+    // Asked again below.
+  }
+  if (read !== routineRead || window.tucano?.isSignedOut?.() === true) {
+    return
+  }
+  set((s) => ({ ...s, routines: routines ?? [], routinesUnsure: routines === null }))
+  if (routines === null) {
+    // The next event may be long in coming. A later read or a snapshot takes the place of this one.
+    setTimeout(() => {
+      if (read === routineRead && inboxClosed() !== true) {
+        void readRoutines(Math.min(60_000, retryIn * 2))
+      }
+    }, retryIn)
+  }
+}
+
 function syncRoutines(e: CoreEvent): void {
   if (!onPostgres() || !serves('listRoutines')) return
   let keep: ((r: Routine) => boolean) | undefined
@@ -1171,12 +1196,8 @@ function syncRoutines(e: CoreEvent): void {
     default:
       return
   }
-  const read = ++routineRead
-  if (keep && state.routines.length) set((s) => ({ ...s, routines: s.routines.filter(keep) }))
-  const accept = (routines: Routine[]): void => {
-    if (read === routineRead) set((s) => ({ ...s, routines }))
-  }
-  void call('listRoutines').then(accept, () => accept([]))
+  if (keep && state.routines.length) set((s) => ({ ...s, routines: s.routines.filter(keep), routinesUnsure: true }))
+  void readRoutines()
 }
 
 // Whether something that approving a proposal may take changed (src/core/postgres/proposal-approval.ts): what someone may
@@ -1830,6 +1851,7 @@ export async function start(): Promise<void> {
       computers: snap.computers,
       browsers: snap.browsers,
       routines: snap.routines,
+      routinesUnsure: false,
       skills: snap.skills,
       skillImports: freshImports(s),
       selectedSkills: new Set(),
