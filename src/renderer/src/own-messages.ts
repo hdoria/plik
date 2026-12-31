@@ -5,23 +5,33 @@ import { useCallback, useSyncExternalStore } from "react";
 import { L } from "../../shared/lang";
 import { TAB_TEXTS } from "../../shared/tab-texts";
 import type { Message } from "../../shared/types";
+import {
+  deletions,
+  edits,
+  keepUnsavedEdits,
+  lines,
+  refused,
+} from "./changed-messages";
+import { readHistory } from "./history-pages";
 import { call } from "./rpc";
-import { NoAnswer } from "./rpc-errors";
-import { getState, toast } from "./store";
+import { NoAnswer, FailedError } from "./rpc-errors";
+import { serves } from "./served";
+import { conversationRevision, getState, messageById, toast } from "./store";
 
 // How long a change with no answer may still be made. The page gives its request up after 120 s (`ask`,
 // src/server/index.ts), and the server may hold one that came for 30 s more before it runs it (`lineWaitMs`,
 // src/server/opening-room.ts). The rest is for the change itself. Any less, and it could go over the one that waited.
 const ANSWER_MS = 160_000;
 
-// Why the server didn't do it, or undefined when it did. An answer lost on its way back counts as a no: nothing else ever
-// says so, and what waits for it would wait for good.
-const failureOf = async (
-  asked: Promise<void>
-): Promise<{ error: unknown } | undefined> => {
+// Keep the answer to this request separate from later events from other tabs.
+type SaveOutcome<T> =
+  | { result: T; failure?: never }
+  | { result?: never; failure: { error: unknown } };
+
+const settleSave = async <T>(asked: Promise<T>): Promise<SaveOutcome<T>> => {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    await Promise.race([
+    const result = await Promise.race([
       asked,
       // oxlint-disable-next-line promise/avoid-new -- a timer has a callback, not a promise
       new Promise<never>((_resolve, reject) => {
@@ -30,13 +40,18 @@ const failureOf = async (
         }, ANSWER_MS);
       }),
     ]);
-    return undefined;
+    return { result };
   } catch (error) {
-    return { error };
+    return { failure: { error } };
   } finally {
     clearTimeout(timer);
   }
 };
+
+const acknowledgedAt = (result: unknown): number | undefined =>
+  typeof result === "number" && Number.isSafeInteger(result) && result >= 0
+    ? result
+    : undefined;
 
 const passed = async (ms: number): Promise<void> => {
   if (ms > 0) {
@@ -59,12 +74,21 @@ const say = (failed: string, error?: unknown): void => {
 
 // One sending of a message's new words. Its answer is told by it from the answer to any other.
 interface Save {
+  expectedAt?: number;
   text: string;
 }
 
 // A message of mine open to be changed, until it is saved or left. Kept out of its row, which goes from the page with the
 // scroll, or with another conversation, and comes back to the field as it is by then.
+type Review = Pick<Message, "text" | "editedAt">;
+
 export interface Edit {
+  comparedText?: string;
+  expectedAt?: number;
+  // Reopening may start from the words of a save that has no answer yet.
+  follows?: Save;
+  // A read can show what is selected without proving which request wrote it.
+  review?: Review | null;
   // What the server is still to answer for. More can be typed meanwhile.
   save?: Save;
   text: string;
@@ -72,44 +96,19 @@ export interface Edit {
 
 // A message's changes on their way, one at a time: the server keeps the last to arrive, and two sent together may arrive
 // in either order.
-interface Line {
+export interface Line {
+  askingAgain?: true;
+  expectedAt?: number;
   // Saved since, and the last there is: it goes once `sent` is answered for.
   next?: Save;
   sent: Save;
 }
 
-const edits = new Map<string, Edit>();
 const listeners = new Set<() => void>();
-const lines = new Map<string, Line>();
-// Those being deleted.
-const deletions = new Map<string, Promise<boolean>>();
-// Those the server refused with no field open to keep them in. "Edit" brings them back.
-const refused = new Map<string, string>();
-
 const KEY = TAB_TEXTS.unsavedEdits;
 
-// What waits its turn has not left this page, which may start over before it does, also by itself, to reconnect. So it is
-// kept in the tab meanwhile, and so is what was refused, until "Edit" opens with it.
 const keepUnsaved = (): void => {
-  const waiting = [...lines].flatMap(([id, { next }]) =>
-    next === undefined ? [] : [[id, next.text] as const]
-  );
-  try {
-    if (waiting.length === 0 && refused.size === 0) {
-      sessionStorage.removeItem(KEY);
-    } else {
-      sessionStorage.setItem(
-        KEY,
-        JSON.stringify({
-          account: getState().you,
-          refused: Object.fromEntries(refused),
-          waiting: Object.fromEntries(waiting),
-        })
-      );
-    }
-  } catch {
-    // Storage is off or full: it lasts while the page is open.
-  }
+  keepUnsavedEdits(getState().you);
 };
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
@@ -139,6 +138,10 @@ export const restoreUnsavedEdits = (): void => {
     return;
   }
   isRestored = true;
+  if (serves("showVersion")) {
+    keepUnsaved();
+    return;
+  }
   try {
     const kept: unknown = JSON.parse(sessionStorage.getItem(KEY) ?? "null");
     if (isObject(kept) && kept.account === you) {
@@ -161,6 +164,7 @@ export const forgetMessageEdits = (): void => {
   edits.clear();
   lines.clear();
   refused.clear();
+  deletions.clear();
   keepUnsaved();
 };
 
@@ -194,18 +198,22 @@ export const useIsEditing = (messageId: string): boolean => {
 };
 
 // The last words saved for it that the server is still to answer for, sent or not.
-const lastSaved = (messageId: string): string | undefined => {
-  const line = lines.get(messageId);
-  return (line?.next ?? line?.sent)?.text;
-};
+const lastSave = (line?: Line): Save | undefined => line?.next ?? line?.sent;
 
 // It starts from the last words saved, also while the server is to answer for them: that is what the message is about to
 // say, and refused, they are still here.
-export const openEdit = ({ id, text }: Message): void => {
-  const last = lastSaved(id) ?? refused.get(id) ?? text;
+export const openEdit = ({ id, text, editedAt }: Message): void => {
+  const line = lines.get(id);
+  const follows = lastSave(line);
+  const last = follows?.text ?? refused.get(id) ?? text;
   refused.delete(id);
   keepUnsaved();
-  keep(id, { text: last });
+  keep(id, {
+    text: last,
+    expectedAt: line?.next?.expectedAt ?? line?.expectedAt ?? editedAt ?? 0,
+    follows,
+    save: line?.askingAgain === true ? follows : undefined,
+  });
 };
 
 export const typeEdit = (messageId: string, text: string): void => {
@@ -222,31 +230,153 @@ export const closeEdit = (messageId: string): void => {
 
 // An answer is only for the words it was asked with. The field they were sent from may have closed by now, and another
 // be open in its place, or it may have more in it.
-const answered = (messageId: string, save: Save, isMade: boolean): void => {
+interface Answered {
+  made: boolean;
+  recordedAt?: number;
+  review?: Review | null;
+}
+
+const answered = (
+  messageId: string,
+  save: Save,
+  { made, recordedAt, review }: Answered
+): void => {
   const edit = edits.get(messageId);
   if (edit === undefined) {
-    if (!isMade) {
+    if (!made) {
       refused.set(messageId, save.text);
       keepUnsaved();
     }
-  } else if (edit.save === save) {
-    if (isMade && edit.text.trim() === save.text) {
+  } else if (edit.save === save || edit.follows === save) {
+    if (edit.save === save && made && edit.text.trim() === save.text) {
       closeEdit(messageId);
     } else {
-      keep(messageId, { text: edit.text });
+      keep(messageId, {
+        text: edit.text,
+        expectedAt: recordedAt ?? edit.expectedAt,
+        comparedText: made ? save.text : edit.comparedText,
+        review,
+      });
     }
   }
 };
 
-const send = async (messageId: string, save: Save): Promise<void> => {
-  const line: Line = { sent: save };
+function stillHere(message: Message): () => boolean {
+  const { id, conversationId } = message;
+  const revision = conversationRevision(conversationId);
+  return () => {
+    const here = messageById(getState(), id, conversationId);
+    return (
+      here !== undefined &&
+      !getState().coreDown &&
+      window.tucano.isSignedOut?.() !== true &&
+      conversationRevision(conversationId) === revision &&
+      here.deletedAt === undefined
+    );
+  };
+}
+
+const lostAnswer = (failure?: { error: unknown }): boolean =>
+  failure?.error instanceof NoAnswer || failure?.error instanceof FailedError;
+
+async function selectedMessage(
+  message: Message,
+  current: () => boolean
+): Promise<Message | undefined> {
+  const { id, threadId, conversationId } = message;
+  const page = await readHistory(
+    { rootId: threadId ?? id },
+    (here) => here === conversationId && current()
+  ).catch(() => null);
+  return page?.messages.find(
+    (m) => m.id === id && m.conversationId === conversationId
+  );
+}
+
+const reviewOf = (selected?: Message): Review | null =>
+  selected && selected.deletedAt === undefined
+    ? {
+        text: selected.text,
+        editedAt: selected.editedAt,
+      }
+    : null;
+
+export async function reviewEdit(message: Message): Promise<void> {
+  const edit = edits.get(message.id);
+  const current = stillHere(message);
+  if (edit?.review === undefined || !current()) {
+    return;
+  }
+  if (edit.review === null) {
+    const selected = await selectedMessage(message, current);
+    if (edits.get(message.id) === edit && current()) {
+      keep(message.id, { ...edit, review: reviewOf(selected) });
+    }
+    return;
+  }
+  // Saving still checks this exact revision at the server.
+  keep(message.id, {
+    text: edit.text,
+    expectedAt: edit.review.editedAt ?? 0,
+    comparedText: edit.review.text,
+  });
+}
+
+async function uncertainCorrection(
+  message: Message,
+  save: Save,
+  line: Line,
+  current: () => boolean
+): Promise<void> {
+  const selected = await selectedMessage(message, current);
+  if (lines.get(message.id) !== line) {
+    return;
+  }
+  lines.delete(message.id);
+  keepUnsaved();
+  if (!current()) {
+    return;
+  }
+  const last = line.next ?? save;
+  const made =
+    line.next === undefined &&
+    selected?.deletedAt === undefined &&
+    selected?.text === save.text &&
+    selected.version?.n === message.version?.n;
+  // A matching text is useful to confirm the display. It does not identify
+  // this request against other tabs, so require review before saving again.
+  if (!made) {
+    toast(L("ui.ownMessage.unconfirmed"));
+  }
+  answered(message.id, last, { made, review: reviewOf(selected) });
+}
+
+const send = async (
+  message: Message,
+  save: Save,
+  current: () => boolean,
+  expectedAt = save.expectedAt
+): Promise<void> => {
+  if (!current()) {
+    return;
+  }
+  const { id: messageId } = message;
+  const line: Line = { sent: save, expectedAt };
   lines.set(messageId, line);
   keepUnsaved();
   const until = Date.now() + ANSWER_MS;
-  const failure = await failureOf(
-    call("editMessage", { messageId, text: save.text })
+  const { failure, result } = await settleSave(
+    call("editMessage", {
+      messageId,
+      text: save.text,
+      ...(expectedAt === undefined ? {} : { answerAgain: false, expectedAt }),
+    })
   );
-  if (line.next !== undefined && failure?.error instanceof NoAnswer) {
+  if (
+    expectedAt === undefined &&
+    line.next !== undefined &&
+    failure?.error instanceof NoAnswer
+  ) {
     // The network lost it on the way there or back, and it may still be made.
     await passed(until - Date.now());
   }
@@ -255,41 +385,75 @@ const send = async (messageId: string, save: Save): Promise<void> => {
   if (lines.get(messageId) !== line) {
     return;
   }
+  if (!current()) {
+    lines.delete(messageId);
+    keepUnsaved();
+    return;
+  }
+  if (expectedAt !== undefined && lostAnswer(failure)) {
+    await uncertainCorrection(message, save, line, current);
+    return;
+  }
+  const recordedAt = acknowledgedAt(result);
   if (line.next !== undefined) {
-    // Whatever came of these words, others took their place. What its person hears of is the last.
-    await send(messageId, line.next);
+    // Advance only work based on the same revision, using this call's own result.
+    const nextAt =
+      line.next.expectedAt === expectedAt ||
+      line.next.expectedAt === save.expectedAt
+        ? (recordedAt ?? expectedAt)
+        : line.next.expectedAt;
+    await send(message, line.next, current, nextAt);
     return;
   }
   lines.delete(messageId);
   if (failure !== undefined) {
     say(L("ui.store.iCouldntEditTheMessage"), failure.error);
   }
-  answered(messageId, save, failure === undefined);
+  answered(messageId, save, {
+    made: failure === undefined,
+    recordedAt: recordedAt ?? expectedAt,
+  });
 };
 
-export const saveEdit = async ({ id, text }: Message): Promise<void> => {
+export const saveEdit = async (message: Message): Promise<void> => {
+  const { id, text } = message;
   const edit = edits.get(id);
-  if (edit === undefined || edit.save !== undefined) {
+  if (
+    edit === undefined ||
+    edit.save !== undefined ||
+    edit.review !== undefined
+  ) {
     return;
   }
-  const save = { text: edit.text.trim() };
-  if (save.text === (lastSaved(id) ?? text).trim()) {
+  const save = {
+    text: edit.text.trim(),
+    expectedAt: serves("showVersion") ? edit.expectedAt : undefined,
+  };
+  const line = lines.get(id);
+  if (
+    save.text === (lastSave(line)?.text ?? edit.comparedText ?? text).trim()
+  ) {
     closeEdit(id);
     return;
   }
-  keep(id, { ...edit, save });
-  const line = lines.get(id);
+  keep(id, { ...edit, follows: undefined, save });
   if (line === undefined) {
-    await send(id, save);
+    await send(message, save, stillHere(message));
   } else {
     line.next = save;
     keepUnsaved();
   }
 };
 
-const erase = async (messageId: string): Promise<boolean> => {
-  const failure = await failureOf(call("deleteMessage", { messageId }));
+const erase = async (
+  messageId: string,
+  current: () => boolean
+): Promise<boolean> => {
+  const { failure } = await settleSave(call("deleteMessage", { messageId }));
   deletions.delete(messageId);
+  if (!current()) {
+    return failure === undefined;
+  }
   if (failure !== undefined) {
     say(L("ui.store.iCouldntDeleteTheMessage"), failure.error);
     return false;
@@ -301,7 +465,113 @@ const erase = async (messageId: string): Promise<boolean> => {
 };
 
 export const deleteMessage = async (messageId: string): Promise<boolean> => {
-  const deletion = erase(messageId);
+  const message = messageById(getState(), messageId);
+  if (!message) {
+    return false;
+  }
+  const current = stillHere(message);
+  if (!current()) {
+    return false;
+  }
+  const deletion = erase(messageId, current);
   deletions.set(messageId, deletion);
   return await deletion;
 };
+
+async function versionResult(
+  message: Message,
+  choice: { text: string } | { n: number },
+  failure: { error: unknown } | undefined,
+  current: () => boolean
+): Promise<Answered> {
+  if (lostAnswer(failure)) {
+    const now = await selectedMessage(message, current);
+    if (!current()) {
+      return { made: false };
+    }
+    const n = "n" in choice ? choice.n : (message.version?.of ?? 1) + 1;
+    const made =
+      now?.version?.n === n && ("n" in choice || now.text === choice.text);
+    if (!made) {
+      toast(L("ui.ownMessage.unconfirmed"));
+    }
+    return { made, review: reviewOf(now) };
+  }
+  if (failure) {
+    say(L("ui.store.iCouldntEditTheMessage"), failure.error);
+  }
+  return { made: failure === undefined };
+}
+
+const beginAnotherReply = (
+  messageId: string,
+  text: string,
+  expectedAt: number,
+  edit?: Edit
+): Line => {
+  const sent = { text, expectedAt };
+  const line: Line = { askingAgain: true, expectedAt, sent };
+  lines.set(messageId, line);
+  if (edit) {
+    keep(messageId, { ...edit, follows: undefined, save: sent });
+  }
+  return line;
+};
+
+function finishAnotherReply(
+  messageId: string,
+  line: Line,
+  answer?: Answered
+): void {
+  if (lines.get(messageId) !== line) {
+    return;
+  }
+  lines.delete(messageId);
+  if (answer && edits.has(messageId)) {
+    answered(messageId, line.sent, answer);
+  }
+}
+
+// A new reply is conditional on the exact edit shown. Even if the response
+// is lost and the person clicks again, that edit can only be used once.
+export async function requestVersion(
+  message: Message,
+  choice: { text: string } | { n: number }
+): Promise<void> {
+  const { id: messageId } = message;
+  const expectedAt = edits.get(messageId)?.expectedAt ?? message.editedAt ?? 0;
+  const current = stillHere(message);
+  if (!current() || lines.has(messageId) || deletions.has(messageId)) {
+    return;
+  }
+  const edit = edits.get(messageId);
+  if (edit?.save || edit?.review !== undefined) {
+    return;
+  }
+  const line =
+    "text" in choice
+      ? beginAnotherReply(messageId, choice.text, expectedAt, edit)
+      : undefined;
+  const { failure, result } = await settleSave<unknown>(
+    "text" in choice
+      ? call("editMessage", {
+          messageId,
+          expectedAt,
+          text: choice.text,
+          answerAgain: true,
+        })
+      : call("showVersion", { messageId, expectedAt, n: choice.n })
+  );
+  const answer = current()
+    ? await versionResult(message, choice, failure, current)
+    : undefined;
+  if (line) {
+    finishAnotherReply(
+      messageId,
+      line,
+      answer && current()
+        ? { ...answer, recordedAt: acknowledgedAt(result) }
+        : undefined
+    );
+  }
+}

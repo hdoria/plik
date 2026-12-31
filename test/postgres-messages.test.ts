@@ -13,6 +13,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PostgresAdministration } from '../src/core/postgres/administration'
 import { type AgentGate, type ChatAgents, type ChatDelivery, PostgresChat, type SentMessage } from '../src/core/postgres/chat'
 import { addressees, type NewMessage, replyThread, threadOf, visibleAt } from '../src/core/message-routing'
+import { readAttachments } from '../src/core/postgres/attachments'
 import { PostgresPeople } from '../src/core/postgres/people'
 import type { Conversation, Message, Person } from '../src/shared/types'
 import { cleanProof, connection, defaultRevocations, discardRevocations, FIXTURE, loadProof, prepareProof, type ProofInstallation, revocationsOf, startInstallation } from './helpers/postgres-proof'
@@ -196,6 +197,34 @@ describe.skipIf(!PROOF)('writing a message on PostgreSQL', () => {
     expect(message?.author).toEqual({ kind: 'agent', id: 'agent-1' })
     expect(seen).toEqual([])
     expect(committed).toEqual([])
+  })
+
+  // PostgreSQL keeps no U+0000 in a text, and no one sees it in what they pasted.
+  it('writes the message of a person or an agent without the null characters in it, and nothing when it has nothing else', async () => {
+    const { chat, heard, seen } = server()
+    const ana = await newcomer()
+    const id = await room(chat, [ana])
+    heard.length = 0
+    const pasted = { conversationId: id, text: '\0 copied\0 from a\0 file \0', clientId: 'pasted-1' }
+    const message = await chat.sendMessage({ id: ana }, pasted)
+    expect(message?.text).toBe('copied from a file')
+    // Asked again after a lost answer, it is still the same send.
+    await expect(chat.sendMessage({ id: ana }, pasted)).resolves.toMatchObject({ id: message?.id })
+    await expect(chat.sendMessage({ id: ana }, { conversationId: id, text: ' \0\0 ' })).resolves.toBeUndefined()
+
+    const said = { conversationId: id, agentId: 'agent-1' }
+    await expect(chat.agentMessage({ ...said, text: 'read\0 it' }, gate(true))).resolves.toMatchObject({ text: 'read it' })
+    await expect(chat.agentMessage({ ...said, text: '\0' }, gate(true))).resolves.toBeUndefined()
+    // Its file has no room, and it says so instead.
+    const full = new PostgresChat(pool, { revocations: revocationsOf(alpha), attachmentRoom: { person: 0, team: 0 } })
+    const attachments = readAttachments([], [{ name: 'a.txt', data: Buffer.from('a').toString('base64') }])
+    await expect(full.agentMessage({ ...said, text: 'here it is', attachments, withoutFiles: 'no\0 room' }, gate(true))).resolves.toMatchObject({ text: 'no room' })
+
+    await chat.idle()
+    const kept = await rows(id)
+    expect(kept.map((r) => r.text)).toStrictEqual(['copied from a file', 'read it', 'no room'])
+    expect(summary(heard, id).filter((s) => s.startsWith(`${ana} message`))).toStrictEqual([`${ana} message copied from a file`, `${ana} message read it`])
+    expect(seen.map((s) => s.message.text)).toStrictEqual(['copied from a file'])
   })
 
   it('leaves no message, unread row or event when what a person message adds fails in the middle of its transaction, and the next one goes', async () => {

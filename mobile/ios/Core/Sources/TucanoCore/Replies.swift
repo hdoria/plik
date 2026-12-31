@@ -38,6 +38,10 @@ func atWorkAtOpening(_ postgres: JSON?, _ conversations: [Conversation]) -> [AtW
 /// A reply this person asked an agent for (src/shared/agents.ts AgentReplyView). Stopping it or asking
 /// again goes by its id, not the message's.
 public struct AgentReply: Decodable, Identifiable, Hashable, Sendable {
+    public struct Direction: Decodable, Hashable, Sendable {
+        public let available: Bool
+        public let receipts: [String]
+    }
     public enum Attempt: Sendable { case retry, goOn }
     /// Why the server cancelled it: the routine it ran for changed, someone's access did, or a reason this app doesn't know.
     public enum Refusal: Sendable { case routine, access, unknown }
@@ -55,13 +59,16 @@ public struct AgentReply: Decodable, Identifiable, Hashable, Sendable {
     public var leadOut: Bool // why the channel's lead stayed out, not a reply of its own
     public var draft: String? // its words so far, only while it is written
     public var searching: Bool // looking on the web right now
+    public var work: ReplyWork?
+    public var steer: Direction?
     public internal(set) var proposal: ToolProposal? // what its answer proposed, for this person to decide
+    var approvalUnavailable: Bool // approving that now would only end it (src/shared/agents.ts AgentReplyView): beside it, and never in it
     var truncated: Bool
     var unavailable: Bool
     var now: [JSON?] // what it is reading or writing, and all the rest of it, as they came: only to tell news apart
     var rest: [String: JSON]
 
-    enum K: String, CodingKey { case id, agentId, conversationId, requestId, threadId, answerId, status, picked, reason, considering = "reading", leadOut, draft, step, proposal, truncated, unavailable = "attemptUnavailable" }
+    enum K: String, CodingKey { case id, agentId, conversationId, requestId, threadId, answerId, status, picked, reason, considering = "reading", leadOut, draft, step, proposal, approvalUnavailable, steer, truncated, unavailable = "attemptUnavailable" }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
         id = try c.decode(String.self, forKey: .id)
@@ -77,12 +84,27 @@ public struct AgentReply: Decodable, Identifiable, Hashable, Sendable {
         leadOut = c.value(.leadOut, false)
         draft = c.maybe(.draft)
         if case .object(let step)? = c.maybe(.step) as JSON? { searching = step["kind"] == .string("web") } else { searching = false }
+        work = try? ReplyWork(from: d)
+        steer = c.maybe(.steer)
         proposal = c.maybe(.proposal)
+        approvalUnavailable = c.value(.approvalUnavailable, false)
         truncated = c.value(.truncated, false)
         unavailable = c.value(.unavailable, false)
         rest = try d.singleValueContainer().decode([String: JSON].self)
-        now = [rest.removeValue(forKey: "step"), rest.removeValue(forKey: "draft")]
+        now = [rest.removeValue(forKey: "step"), rest.removeValue(forKey: "draft"), rest.removeValue(forKey: "work")]
     }
+
+    /// Why what it proposed can only be refused for now, by the page's rule (PostgresToolApprovals.tsx useHeld). Nil: it isn't
+    /// so, or it isn't decided here.
+    public func held(paused: Bool) -> Held? {
+        guard proposal?.decidable == true else { return nil }
+        if approvalUnavailable { return .changed }
+        return paused ? .paused : nil
+    }
+
+    /// What the ones it is in a list with are told of it, for their taps (Standing.swift): held or free again, it grows or
+    /// shrinks, and moves the ones below.
+    public func standsAs(paused: Bool) -> String { "\(id) \(held(paused: paused)?.rawValue ?? "")" }
 
     public var choosing: Bool { picked == "choosing" }
     public var going: Bool { !leadOut && (status == "pending" || status == "running") }
@@ -282,6 +304,13 @@ public struct ReplyBook: Sendable {
         return going.reads.ended().again
     }
 
+    public func work(_ conversationId: String, requestId: String, batch: String? = nil, thread: String? = nil) -> [AgentReply] {
+        (lists[conversationId] ?? []).filter {
+            $0.work != nil && !$0.leadOut && (batch == nil ? $0.requestId == requestId : $0.work?.batch == batch)
+                && (thread == nil || $0.threadId == thread)
+        }
+    }
+
     /// What can be stopped, the latest last. In a thread, only its own.
     public func going(_ conversationId: String, thread: String?) -> [AgentReply] {
         shown(conversationId).filter { $0.going && (thread == nil || $0.threadId == thread) }.reversed()
@@ -309,6 +338,14 @@ public struct ReplyBook: Sendable {
         return all.filter { $0.proposal?.waits == true && (thread == nil || $0.threadId == thread) }
             .reversed()
             .sorted { ($0.proposal?.createdAt ?? 0) < ($1.proposal?.createdAt ?? 0) }
+    }
+
+    /// The conversations where one waits.
+    public var waitingIn: [String] { lists.filter { $0.value.contains { $0.proposal?.waits == true } }.keys.sorted() }
+
+    /// `AgentReply.held`, by the last that was heard of it: the card that was tapped may be from before.
+    public func held(_ reply: AgentReply, paused: Bool) -> Held? {
+        (lists[reply.conversationId]?.first { $0.id == reply.id } ?? reply).held(paused: paused)
     }
 
     /// Whether what an agent proposed with this message still waits for this person.

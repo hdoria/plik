@@ -1,15 +1,18 @@
 // The app itself, from its entry (src/renderer/src/main.tsx), over a core that answers from a list, in a channel where
 // people and an agent sent files: for a browser to lay out the ones a person chooses for an agent
 // (test/conversation-files-browser.test.ts), and to reload with files in the message field
-// (test/lost-attachments-browser.test.ts). `?lang=` says in which language, and `?sqlite` is an installation without
-// PostgreSQL. Made-up people, agents and files.
+// (test/lost-attachments-browser.test.ts). Nothing was said in the others, one of them a channel without agents
+// (test/empty-channel-browser.test.ts). `?lang=` says in which language, and `?sqlite` is an installation without
+// PostgreSQL. With `?choices`, Lia may search the web and has a direct conversation, "lia-dm", where the person's
+// Documents can be shared. Made-up people, agents and files.
 import { getState } from "../../src/renderer/src/store";
 import { toAgent } from "../../src/shared/agents";
 import type { Method, Request, Snapshot } from "../../src/shared/rpc";
 import type { Agent, Artifact, Message } from "../../src/shared/types";
 
 const query = new URLSearchParams(location.search);
-const agentOf = (id: string, name: string): Agent =>
+const choices = query.has("choices");
+const agentOf = (id: string, name: string, more = {}): Agent =>
   toAgent(
     {
       createdAt: 1,
@@ -19,6 +22,7 @@ const agentOf = (id: string, name: string): Agent =>
       name,
       updatedAt: 1,
       wiki: "none",
+      ...more,
     },
     false
   );
@@ -71,9 +75,18 @@ const messages = [
     ],
   ]),
 ];
-const METHODS: Method[] = ["agentsWithComputer", "sendMessage", "snapshot"];
+const METHODS: Method[] = [
+  "agentsWithComputer",
+  "sendMessage",
+  "snapshot",
+  ...(choices ? (["docs"] as const) : []),
+];
 const snapshot = (): Snapshot => ({
-  agents: [agentOf("lia", "Lia"), agentOf("rex", "Rex")],
+  agents: [
+    agentOf("lia", "Lia", choices ? { web: true, webSearch: true } : {}),
+    agentOf("rex", "Rex"),
+    agentOf("care", "Assistente de Atendimento ao Cliente"),
+  ],
   approvals: [],
   artifacts: [],
   browsers: [],
@@ -96,6 +109,42 @@ const snapshot = (): Snapshot => ({
       name: "compras",
       unread: 0,
     },
+    {
+      createdAt: 1,
+      id: "care-direct",
+      kind: "dm",
+      members: ["care"],
+      name: "care",
+      unread: 0,
+    },
+    {
+      createdAt: 1,
+      id: "front-desk",
+      kind: "channel",
+      members: [],
+      name: "recepcao",
+      unread: 0,
+    },
+    {
+      createdAt: 1,
+      id: "growth",
+      kind: "channel",
+      members: ["rex"],
+      name: "desenvolvimentoorganizacionaleatendimento",
+      unread: 0,
+    },
+    ...(choices
+      ? [
+          {
+            createdAt: 1,
+            id: "lia-dm",
+            kind: "dm" as const,
+            members: ["lia"],
+            name: "lia",
+            unread: 0,
+          },
+        ]
+      : []),
   ],
   delegations: [],
   inbox: { approvals: [], questions: [] },
@@ -105,7 +154,24 @@ const snapshot = (): Snapshot => ({
   packaged: false,
   people: [
     { about: "", id: "ana", name: "Ana Fictícia", role: "owner" },
-    { about: "", id: "bia", name: "Bia Inventada", role: "member" },
+    {
+      about: "Mobile Software Engineering Lead",
+      id: "bia",
+      name: "Bia Inventada",
+      role: "member",
+    },
+    {
+      about: "Desenvolvimento".repeat(4),
+      id: "marina",
+      name: "Marina Fictícia de Albuquerque e Vasconcelos",
+      role: "member",
+    },
+    {
+      about: "Design",
+      id: "rui",
+      name: "Rui".repeat(16),
+      role: "member",
+    },
   ],
   platform: "linux",
   ...(query.has("sqlite")

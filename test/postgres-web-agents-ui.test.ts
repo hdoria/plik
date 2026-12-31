@@ -16,7 +16,7 @@ import pg from 'pg'
 import { chromium, type Browser, type Page } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PostgresPeople } from '../src/core/postgres/people'
-import { firstNavigation } from './helpers/first-navigation'
+import { firstNavigation, reloadToPrepare } from './helpers/first-navigation'
 import { makeAgent } from './helpers/make-agent'
 import { pageErrors } from './helpers/page-errors'
 import { pastTheEdge } from './helpers/past-the-edge'
@@ -218,7 +218,7 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     await owner.getByText('Em teste. Só estas pessoas veem este agente.').waitFor()
     await shot(owner, 'owner-agent-testing-page-1280')
     await owner.goto(`${url()}/${inTest}`)
-    await member.reload()
+    await reloadToPrepare(member)
     await member.locator(FIELD).waitFor()
     await expect(member.locator('.agent-row').count()).resolves.toBe(0)
     await release.click()
@@ -372,7 +372,7 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     await drawer(member)
     await member.locator('.sidebar').getByText('geral', { exact: true }).click()
     await member.waitForFunction((url) => location.hash !== url, dm)
-    await member.reload()
+    await reloadToPrepare(member)
     await member.locator(FIELD).waitFor()
     await drawer(member)
     const liaRow = member.locator('.agent-row', { hasText: 'Lia' })
@@ -402,7 +402,7 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     await begun.waitFor()
     await expect(begun.textContent()).resolves.not.toContain(whole)
     await shot(member, 'member-dm-key-words-390')
-    await member.reload()
+    await reloadToPrepare(member)
     await begun.waitFor()
     writeFileSync(join(data, 'allow-reply'), '')
     await member.locator('.messages').getByText(whole).waitFor()
@@ -423,7 +423,7 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     await member.getByRole('radio').nth(1).click()
     await member.getByRole('button', { name: 'Salvar', exact: true }).click()
     await member.locator('.choices').waitFor({ state: 'detached' })
-    await member.reload()
+    await reloadToPrepare(member)
     await member.locator(FIELD).waitFor()
     await preferences()
     expect(await member.getByRole('radio').nth(1).getAttribute('aria-checked')).toBe('true')
@@ -435,7 +435,7 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     await privateThread.getByText('Resposta simulada para: Uma pergunta em particular').waitFor()
     await member.keyboard.press('Escape')
     await privateThread.waitFor({ state: 'detached' })
-    await member.reload()
+    await reloadToPrepare(member)
     await member.locator('.thread-reply__main').click()
     await privateThread.getByText('Resposta simulada para: Uma pergunta em particular').waitFor()
     await member.keyboard.press('Escape')
@@ -594,12 +594,12 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     await owner.locator('.menu').getByText('Arquivar', { exact: true }).click()
     await owner.getByRole('button', { name: 'Arquivar Lia Nova', exact: true }).click()
     await member.getByText('Agente arquivado. Você ainda pode ler a conversa com Lia Nova.').waitFor()
-    await member.reload()
+    await reloadToPrepare(member)
     await member.getByText('Agente arquivado. Você ainda pode ler a conversa com Lia Nova.').waitFor()
     expect(await member.locator(FIELD).count()).toBe(0)
     expect(await member.content()).not.toContain(SECRET)
     await member.getByText('Oi Lia, me responde devagar', { exact: true }).waitFor()
-    await owner.reload()
+    await reloadToPrepare(owner)
     const archived = owner.locator('.agent-sector').getByRole('button', { name: 'Arquivados' })
     const fold = owner.waitForRequest(r => new URL(r.url()).pathname === '/rpc' && r.postDataJSON()?.method === 'setMyFold')
     await archived.click()
@@ -664,7 +664,7 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     await owner.locator('.menu').getByText('Arquivar', { exact: true }).click()
     await owner.getByRole('button', { name: 'Arquivar Lia Nova', exact: true }).click()
     await member.getByText('Agente arquivado. Você ainda pode ler a conversa com Lia Nova.').waitFor()
-    await owner.reload()
+    await reloadToPrepare(owner)
     // The archived section stays open for this owner across a server restart.
     await expect.poll(() => archived.getAttribute('aria-expanded')).toBe('true')
     await owner.locator('.agent-row.is-archived').hover()
@@ -678,7 +678,7 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     const gone = member.getByText('Lia Nova foi excluído. A conversa fica aqui pra ler.')
     await gone.waitFor()
     expect(await member.locator(FIELD).count()).toBe(0)
-    await member.reload()
+    await reloadToPrepare(member)
     await gone.waitFor()
     await member.getByText('Oi Lia, me responde devagar', { exact: true }).waitFor()
     await member.getByText('Alguém aí?', { exact: true }).waitFor()

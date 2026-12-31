@@ -9,7 +9,13 @@ import { Home } from "../Home";
 import { clearScreen, onScreen } from "./onScreen";
 import type { Piece } from "./onScreen";
 
-const phone = vi.hoisted(() => ({ arrived: null as string | null }));
+const phone = vi.hoisted(() => ({
+  arrived: null as string | null,
+  /** Whether a tap now decides a request in the conversation that is open. */
+  decides: (): boolean => false,
+  opening: null as { server: string } | null,
+  switchServer: () => {},
+}));
 const named = vi.hoisted(
   () =>
     (...names: string[]): Record<string, string> =>
@@ -33,11 +39,11 @@ vi.mock("react-native", () => {
       timing: moves,
     },
     AppState: {},
-    BackHandler: {},
+    BackHandler: { addEventListener: () => ({ remove: () => {} }) },
     Easing: { bezier: () => 0 },
     Keyboard: {},
     Linking: {},
-    PanResponder: {},
+    PanResponder: { create: () => ({ panHandlers: {} }) },
     Platform: { OS: "android" },
     useWindowDimensions: () => ({ height: 800, width: 400 }),
   };
@@ -54,7 +60,7 @@ vi.mock("@react-native-async-storage/async-storage", () => ({
   },
 }));
 vi.mock("expo-clipboard", () => ({}));
-vi.mock("../../app/Brand", () => ({ brand: {} }));
+vi.mock("../../app/Brand", () => ({ brand: {}, spaceName: () => null }));
 vi.mock("../../app/Help", () => ({ Help: { whereToConnect: "" } }));
 vi.mock("../../app/Links", () => ({
   Links: {
@@ -65,8 +71,17 @@ vi.mock("../../app/Links", () => ({
   },
   useArrived: () => phone.arrived,
 }));
-vi.mock("../../app/Notifications", () => ({ useOpening: () => null }));
-vi.mock("../../app/Root", () => named("RootView"));
+vi.mock("../../app/Notifications", () => ({ useOpening: () => phone.opening }));
+vi.mock("../../app/Root", async () => {
+  const { useSettled } = await import("../../ui/Over");
+  return {
+    RootView: ({ switchServer }: { switchServer: () => void }) => {
+      phone.switchServer = switchServer;
+      phone.decides = useSettled("a request");
+      return null;
+    },
+  };
+});
 vi.mock("../../app/Servers", () => ({
   redeemErrorWords: () => "",
   useServers: ({ list }: Servers) => list,
@@ -88,7 +103,7 @@ vi.mock("../../ui/Theme", () => ({
 }));
 vi.mock("../Join", () => named("InviteSheet"));
 vi.mock("../StartPieces", () => ({
-  ...named("ToucanOnBlob", "ToucanTile"),
+  ...named("ProductOnBlob", "ProductTile"),
   pullUp: () => {},
   reduceMotion: () => true,
 }));
@@ -194,7 +209,7 @@ describe("a connection link from outside", () => {
     clock += 60_000;
     vi.advanceTimersByTime(clock);
     clearScreen();
-    phone.arrived = null;
+    [phone.arrived, phone.opening] = [null, null];
     [asked, used] = [[], []];
     Http.setDefault({
       request: async (request) => {
@@ -328,6 +343,60 @@ describe("a connection link from outside", () => {
     expect(used.map(({ origin }) => origin)).toStrictEqual([
       "https://acme.example",
     ]);
+  });
+
+  // They cover the whole app and are no window of their own: the conversation is under them, as it was.
+  describe.each([
+    [
+      "an invite the person leaves",
+      async () => {
+        await opens(
+          "popos://connect?url=https%3A%2F%2Fthird.example&invite=i123456789012345"
+        );
+        home()
+          .find(({ type }) => type === "InviteSheet")
+          ?.props.onDismiss?.();
+      },
+    ],
+    [
+      "the camera, with the conversation opened under it by a notification",
+      async () => {
+        phone.switchServer();
+        home()
+          .find(({ props }) => props.title === "Ler QR code")
+          ?.props.onClick?.();
+        await settles();
+        phone.opening = { server: "home" };
+        await settles(5000);
+        const { close } = home().find(({ type }) => type === "StartScanner")
+          ?.props as { close: () => void };
+        close();
+      },
+    ],
+    [
+      "the wait, once connected",
+      async () => {
+        await opens(LINK);
+        button("Conectar")();
+        await settles();
+        says("Plik", false);
+        await settles(5000);
+        expect(waits()).toBe(true);
+        connected();
+      },
+    ],
+  ])("after %s", (_, leaves) => {
+    it("takes no tap on what was under it, until it is a tap of its own", async () => {
+      await settles(5000);
+      expect(phone.decides()).toBe(true);
+      await leaves();
+      await settles();
+      expect([question(), waits()]).toStrictEqual([[], false]);
+      await settles(150);
+      expect(phone.decides()).toBe(false);
+      await settles(450);
+      expect(phone.decides()).toBe(true);
+    });
   });
 
   it("lets go of a service's way back after a no to the name", async () => {

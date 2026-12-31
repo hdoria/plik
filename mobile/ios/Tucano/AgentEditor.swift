@@ -123,7 +123,11 @@ struct AgentEditor: View {
                         Section {
                             ForEach(channels) { c in
                                 let now = id.map { c.members.contains($0) } ?? false
+                                let change = id.flatMap { f.channelChanges($0, in: [c]).first }
+                                let warning = change.flatMap { store.answerWarning(c, after: $0.choice) }
                                 Toggle("# \(c.name)", isOn: Binding(get: { !testing && f.channels.isOn(c.id, now: now) }, set: { f.channels.turn(c.id, $0, now: now) }))
+                                    .announces(warning)
+                                if let warning { AnswerWarning(words: warning) }
                             }
                             .disabled(testing)
                         } header: { Text("Canais") } footer: {

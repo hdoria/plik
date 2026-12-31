@@ -128,6 +128,36 @@ const changeAnswer = (prompt: unknown): Response | undefined => {
   return undefined;
 };
 
+function delivered(asked: string, output: unknown) {
+  if (asked.includes("Some as vendas") && typeof output === "string") {
+    const result: unknown = JSON.parse(output);
+    if (
+      isRecord(result) &&
+      Array.isArray(result.images) &&
+      isRecord(result.images[0])
+    ) {
+      return Response.json({
+        status: "completed",
+        output: [
+          {
+            type: "function_call",
+            call_id: "deliver",
+            name: "deliver_result",
+            arguments: JSON.stringify({
+              title: "O gráfico e a tabela estão aqui.",
+              state: "done",
+              needs: "Confira os totais antes de enviar.",
+              link: "https://example.org/vendas",
+              proof: { ran: result.check, image: result.images[0].id },
+            }),
+          },
+        ],
+      });
+    }
+  }
+  return null;
+}
+
 globalThis.fetch = async (input, init = {}) => {
   const address = input instanceof Request ? input.url : String(input);
   if (local.test(address)) {
@@ -159,6 +189,10 @@ globalThis.fetch = async (input, init = {}) => {
         ? "Li as notas do pacote."
         : "Não recebi as notas."
     );
+  }
+  const result = delivered(asked, turns.at(-1)?.output);
+  if (result) {
+    return result;
   }
   const writing = turns.at(-1)?.type === "function_call_output";
   return writing || Array.isArray(body.tools)

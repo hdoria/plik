@@ -1,8 +1,12 @@
 // What the page asked for about a connector, checked before anything uses it
 // (docs/adr/0011). Everything here comes in as unknown.
-import { CONNECTION_LIMITS } from "../../shared/connections";
-import type { ConnectionApp } from "../../shared/connections";
+import { CONNECTION_LIMITS, isConnectionAuth } from "../../shared/connections";
+import type { ConnectionApp, ConnectionAuth } from "../../shared/connections";
+import { L } from "../../shared/lang";
 import { cleanName } from "../people-rules";
+import { refuse } from "./administration";
+import { isClientId } from "./message-receipts";
+import { SaidRefusal } from "./said-refusal";
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
@@ -33,6 +37,51 @@ export function connectionApp(v: unknown): ConnectionApp | null | undefined {
     return undefined;
   }
   return { clientId, ...(clientSecret === undefined ? {} : { clientSecret }) };
+}
+
+export function connectionEdit(p: Record<string, unknown>): {
+  app: ConnectionApp | null;
+  auth: ConnectionAuth;
+  clientId: string;
+  confirmedOrigin: string | undefined;
+  id: string;
+  revision: number;
+  token: string | undefined;
+  url: string | undefined;
+} {
+  const { app, auth, clientId, confirmedOrigin, id, revision, token, url } = p;
+  if (
+    typeof id !== "string" ||
+    typeof revision !== "number" ||
+    !Number.isSafeInteger(revision) ||
+    revision < 0 ||
+    !isConnectionAuth(auth) ||
+    !isClientId(clientId) ||
+    (url !== undefined && typeof url !== "string") ||
+    (confirmedOrigin !== undefined && typeof confirmedOrigin !== "string") ||
+    (auth !== "oauth" && app !== undefined) ||
+    (auth !== "token" && token !== undefined)
+  ) {
+    refuse("invalid");
+  }
+  const own = connectionApp(app);
+  if (own === undefined) {
+    throw new SaidRefusal(() => L("core.remote.appInvalid"));
+  }
+  const supplied = token === undefined ? undefined : credential(token);
+  if (token !== undefined && supplied === undefined) {
+    throw new SaidRefusal(() => L("core.remote.tokenInvalid"));
+  }
+  return {
+    app: own,
+    auth,
+    clientId,
+    confirmedOrigin,
+    id,
+    revision,
+    token: supplied,
+    url,
+  };
 }
 
 export function connectionName(v: unknown): string | undefined {

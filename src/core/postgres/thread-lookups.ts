@@ -49,6 +49,7 @@ async function candidates(c: PoolClient, a: Asked, probe: boolean) {
        FROM messages m JOIN messages r ON r.id = m.thread_id AND r.conversation_id = m.conversation_id
        CROSS JOIN boundary b
        WHERE m.conversation_id = $1 AND m.thread_id IS NOT NULL AND m.seq < $2
+         AND m.steer_reply_id IS NULL AND r.steer_reply_id IS NULL
          AND r.id IS DISTINCT FROM $3 AND r.thread_id IS NULL AND r.seq < m.seq
          AND r.author_kind = 'person' AND r.text ~ '[^[:space:]]' AND m.text ~ '[^[:space:]]'
          AND least(r.at, m.at) >= $4 AND (b.since IS NULL OR least(r.at, m.at) >= b.since)

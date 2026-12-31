@@ -104,15 +104,17 @@ export async function answerRpc(chat: PostgresChat, person: Pick<Person, 'id'>, 
     case 'snapshot':
       return chat.snapshot(person)
     case 'olderMessages': {
-      const { conversationId, before, through, reopening } = params as Params<'olderMessages'>
-      return chat.olderMessages(person, { conversationId, before: exactTime(before), ...(through !== undefined ? { through } : {}), reopening: reopening === true }, large)
+      const { conversationId, before, through, reopening, cursor } = params as Params<'olderMessages'>
+      return chat.olderMessages(person, { conversationId, before: exactTime(before), ...(through !== undefined ? { through } : {}), reopening: reopening === true, ...(typeof cursor === 'string' ? { cursor } : {}) }, large)
     }
     case 'archiveThread': {
       await chat.archiveThread(person, archiveParams(params))
       return
     }
-    case 'threadMessages':
-      return chat.threadMessages(person, { rootId: (params as Params<'threadMessages'>).rootId }, large)
+    case 'threadMessages': {
+      const { rootId, cursor } = params as Params<'threadMessages'>
+      return chat.threadMessages(person, { rootId, ...(typeof cursor === 'string' ? { cursor } : {}) }, large)
+    }
     case 'searchMessages': {
       const { q, conversationId } = params as Params<'searchMessages'>
       return chat.searchMessages(person, { q, ...(conversationId !== undefined ? { conversationId } : {}) }, now)

@@ -68,9 +68,10 @@ import { permissionsIn, shareAdministration } from './administration'
 import { refuseWhilePaused } from './agent-pause'
 import { attachmentDetails, attachmentFile, attachmentText, olderMessages, searchMessages, threadMessages } from './history'
 import type { AttachmentDetails, AttachmentFile, LargePage } from './history'
+import { keepable } from '../../shared/keepable'
 import type { Answer } from '../../shared/questions'
 import { cardSend, closed, questionDm, questionFor, type QuestionAnswer } from './agent-questions'
-import { contentHash, isClientId, resend, type SentContent } from './message-receipts'
+import { contentHash, directionTarget, isClientId, resend, type SentContent } from './message-receipts'
 import { queueForWiki } from './wiki-audience'
 import { insertMessage, insertReceipt, messageById, messageReceipt, storedMessage } from './message-store'
 import { addressees, visibleAt, type NewMessage, replyThread, threadIn, threadOf } from '../message-routing'
@@ -136,6 +137,7 @@ export interface ChatAgents {
   // Inside the transaction of a person's message, once it is written: throwing refuses the message (nothing is
   // written); what it writes commits with the message.
   sent(c: PoolClient, sent: SentMessage, now: number): Promise<void>
+  steerThread?: (c: PoolClient, personId: string, conversationId: string, replyId: string) => Promise<string | null>
   // After that message committed and its events were queued. Must not wait for the conversation's turn.
   committed(message: Message): void
 }
@@ -150,6 +152,7 @@ export interface AgentGate {
   webPages?: readonly string[]
   // What the answer searched the web for, shown under it too.
   webSearches?: readonly string[]
+  result?: Message['result']
   allowed(c: PoolClient, conversation: Conversation, ownerId: string): Promise<boolean>
   written(c: PoolClient, message: Message): Promise<void>
 }
@@ -197,7 +200,7 @@ export async function conversationsAt(c: PoolClient, ids: readonly string[]): Pr
 
 // What a message's transaction decided to write, and by whom: a person, whose message `agents` see, or an agent,
 // through its gate. A person's send with an id of the page's own leaves its receipt with it.
-type Writing = { conversation: Conversation; text: string; threadId?: string } & ({ by: 'person'; person: Person; attachments: NewAttachment[]; shareFiles: boolean; shareFilesWith?: readonly string[]; shareAnyFile?: boolean; shareZip?: boolean; chosenFiles?: readonly string[]; chosenComputer?: boolean; markedPicture?: boolean; sharePersonalDocs?: boolean; searchWeb?: boolean; question?: QuestionAnswer; task?: { newDm: boolean; agentId: string }; receipt?: { clientId: string; contentHash: string } } | { by: 'routine'; shared: boolean; agentId: string; person: Person; id: string; run: NonNullable<Message['routine']>; revision: number } | { by: 'agent'; agentId: string; attachments: NewAttachment[]; withoutFiles: string; gate: AgentGate; picked?: Message['picked']; pickedWhy?: string; failed?: boolean; asked?: boolean })
+type Writing = { conversation: Conversation; text: string; threadId?: string; steerReplyId?: string } & ({ by: 'person'; person: Person; attachments: NewAttachment[]; shareFiles: boolean; shareFilesWith?: readonly string[]; shareAnyFile?: boolean; shareZip?: boolean; chosenFiles?: readonly string[]; chosenComputer?: boolean; markedPicture?: boolean; sharePersonalDocs?: boolean; searchWeb?: boolean; question?: QuestionAnswer; task?: { newDm: boolean; agentId: string }; receipt?: { clientId: string; contentHash: string } } | { by: 'routine'; shared: boolean; agentId: string; person: Person; id: string; run: NonNullable<Message['routine']>; revision: number } | { by: 'agent'; agentId: string; attachments: NewAttachment[]; withoutFiles: string; gate: AgentGate; picked?: Message['picked']; pickedWhy?: string; failed?: boolean; asked?: boolean })
 
 // A send whose id found the receipt of one already written: what it wrote, and nothing is written now.
 interface SentBefore {
@@ -263,11 +266,13 @@ export class PostgresChat {
 
   // A page further back, a thread whole and the message search, in what the person reads now
   // (src/core/postgres/history.ts). They change nothing, so they don't wait for the conversation's turn.
-  olderMessages(who: Pick<Person, 'id'>, p: { conversationId: string; before: number; through?: string; reopening?: boolean }, large?: LargePage): Promise<{ messages: Message[]; since: number; far?: true }> {
+  olderMessages(who: Pick<Person, 'id'>, p: { conversationId: string; before: number; through?: string; reopening?: boolean; cursor?: string }, large?: LargePage): Promise<{ messages: Message[]; since: number; far?: true; next?: string }> {
     return olderMessages(this.pool, who, p, large)
   }
 
-  threadMessages(who: Pick<Person, 'id'>, p: { rootId: string }, large?: LargePage): Promise<Message[]> {
+  threadMessages(who: Pick<Person, 'id'>, p: { rootId: string; cursor?: undefined }, large?: LargePage): Promise<Message[]>
+  threadMessages(who: Pick<Person, 'id'>, p: { rootId: string; cursor?: string }, large?: LargePage): ReturnType<typeof threadMessages>
+  threadMessages(who: Pick<Person, 'id'>, p: { rootId: string; cursor?: string }, large?: LargePage): ReturnType<typeof threadMessages> {
     return threadMessages(this.pool, who, p, large)
   }
 
@@ -418,7 +423,7 @@ export class PostgresChat {
       const [person, conversation] = reach(at)
       const p = card ? { ...params, ...await cardSend(c, person.id, conversation.id, card.messageId, card.submitted) } : params
       const attachments = p.attachments ?? []
-      const typed = withoutGoal(p.text.trim())
+      const typed = withoutGoal(keepable(p.text).trim())
       if (card && !typed) return closed()
       const hash = p.clientId !== undefined ? contentHash(p) : undefined
       const receipt = p.clientId !== undefined && hash ? { clientId: p.clientId, contentHash: hash } : undefined
@@ -432,6 +437,18 @@ export class PostgresChat {
       }
       // Set aside by its last person: nothing is written there until they bring it back.
       if (conversation.archived) throw new Refusal(setAsideError())
+      if (p.mode !== undefined || p.steerTo !== undefined) {
+        const steer = this.options.agents?.steerThread
+        const reply = directionTarget(p, typed)
+        if (!steer || !receipt) {
+          throw new Refusal(L('shared.rpcShapes.invalidRequestField', { field: 'steerTo' }))
+        }
+        const thread = await steer(c, person.id, conversation.id, reply)
+        if (p.threadId !== undefined && p.threadId !== thread) {
+          throw new Refusal(L('shared.rpcShapes.invalidRequestField', { field: 'threadId' }))
+        }
+        return { by: 'person', person, conversation, text: typed, attachments: [], shareFiles: false, ...(thread === null ? {} : { threadId: thread }), steerReplyId: reply, receipt }
+      }
       if (p.sharePersonalDocs && (!typed || conversation.kind !== 'dm' || this.options.agents?.service() !== 'available')) {
         throw new Refusal(L('core.agentKnowledge.dmOnly'))
       }
@@ -445,7 +462,14 @@ export class PostgresChat {
       if (p.chosenComputer !== undefined && (await refuseWhilePaused(c, CHANGE_PAUSED)) !== p.pauseRevision) {
         throw new Refusal(L('shared.fileChange.resumed'), CHANGE_RESUMED)
       }
-      const target = p.threadId ? threadOf(person, conversation, p.threadId, await storedMessage(c, p.threadId), limit) : undefined
+      // A stale page may still be in a thread on a version just hidden.
+      // Do not orphan the reply or fall back to the main conversation.
+      const root = p.threadId === undefined ? undefined : await storedMessage(c, p.threadId, (hidden) => {
+        if (hidden.conversationId === conversation.id && visibleAt(person, conversation, hidden.at, limit)) {
+          threadGone()
+        }
+      })
+      const target = p.threadId ? threadOf(person, conversation, p.threadId, root, limit) : undefined
       const asked = this.options.agents ? await questionFor(c, conversation, person.id, typed, now, p.clientId, target) : undefined
       // Files chosen here are of the messages here: it stays where it was written, and a question of a thread waits there.
       const question = chosen && target === undefined && asked?.threadId !== undefined ? undefined : asked
@@ -504,9 +528,10 @@ export class PostgresChat {
   agentMessage(p: { conversationId: string; agentId: string; text: string; attachments?: NewAttachment[]; withoutFiles?: string; threadId?: string; picked?: Message['picked']; pickedWhy?: string; failed?: boolean; asked?: boolean }, gate: AgentGate, now = Date.now()): Promise<Message | undefined> {
     return this.write(p.conversationId, '', now, async (c, at): Promise<Writing | undefined> => {
       const conversation = at.conversation
-      if (!p.text.trim() || !conversation || conversation.archived || !(await gate.allowed(c, conversation, at.ownerId))) return undefined
+      const text = keepable(p.text)
+      if (!text.trim() || !conversation || conversation.archived || !(await gate.allowed(c, conversation, at.ownerId))) return undefined
       const threadId = p.threadId === undefined ? undefined : threadIn(conversation, p.threadId, await storedMessage(c, p.threadId))
-      return { by: 'agent', agentId: p.agentId, attachments: p.attachments ?? [], withoutFiles: p.withoutFiles ?? p.text, gate, conversation, text: p.text, ...(threadId === undefined ? {} : { threadId }), ...(p.picked ? { picked: p.picked } : {}), ...(p.pickedWhy === undefined ? {} : { pickedWhy: p.pickedWhy }), failed: p.failed === true, asked: p.asked === true }
+      return { by: 'agent', agentId: p.agentId, attachments: p.attachments ?? [], withoutFiles: keepable(p.withoutFiles ?? text), gate, conversation, text, ...(threadId === undefined ? {} : { threadId }), ...(p.picked ? { picked: p.picked } : {}), ...(p.pickedWhy === undefined ? {} : { pickedWhy: p.pickedWhy }), failed: p.failed === true, asked: p.asked === true }
     })
   }
 
@@ -739,6 +764,10 @@ export class PostgresChat {
           if (fit.full === undefined) {
             roomNear = fit.near
           } else {
+            if (w.gate.result) {
+              const { status, needs, unchecked } = w.gate.result
+              w.gate.result = { status: status === 'stopped' ? status : 'unchecked', ...(needs === undefined ? {} : { needs }), ...(unchecked === undefined ? {} : { unchecked }) }
+            }
             w = { ...w, attachments: [], text: w.withoutFiles }
           }
         }
@@ -751,6 +780,7 @@ export class PostgresChat {
           message.routine = w.run
           to.unread = []
         }
+        if (w.by === 'agent' && w.gate.result) { message.result = w.gate.result }
         if (w.by === 'agent' && w.picked) {
           message.picked = w.picked
           if (w.pickedWhy !== undefined) {
@@ -770,12 +800,12 @@ export class PostgresChat {
           message.asked = true
         }
         if (w.by === 'agent' && w.gate.notify) to.unread = to.unread.filter(id => w.gate.notify!.has(id))
-        await insertMessage(c, message, to.unread, w.by === 'routine' ? w.revision : undefined)
-        if (conv.wikiCapture === true && message.text.trim() && (w.by === 'person' || (w.by === 'agent' && w.failed !== true))) {
+        await insertMessage(c, message, to.unread, w.by === 'routine' ? w.revision : undefined, w.steerReplyId)
+        if (w.steerReplyId === undefined && conv.wikiCapture === true && message.text.trim() && (w.by === 'person' || (w.by === 'agent' && w.failed !== true))) {
           await queueForWiki(c, conv, message.id, message.at)
         }
         const told = w.by === 'agent' ? w.gate.notify : undefined
-        const noticed = w.by === 'routine' ? [] : await insertNotices(c, message, conv, {
+        const noticed = w.by === 'routine' || w.steerReplyId !== undefined ? [] : await insertNotices(c, message, conv, {
           everyone: at.everyone, shown: told === undefined ? to.shown : to.shown.filter((q) => told.has(q.id)), viewing: (id) => this.viewing.get(id) === conv.id
         })
         if (w.by !== 'routine') {
@@ -785,7 +815,7 @@ export class PostgresChat {
         if (w.by === 'person') {
           if (w.receipt) await insertReceipt(c, { personId: w.person.id, conversationId: conv.id, clientId: w.receipt.clientId }, message.id, w.receipt.contentHash, now)
           // File-only DMs still require permission to talk privately to that agent. Files asked to go need someone to go to.
-          if (message.text || conv.kind === 'dm' || w.shareFiles || w.chosenFiles !== undefined) {
+          if (w.steerReplyId === undefined && (message.text || conv.kind === 'dm' || w.shareFiles || w.chosenFiles !== undefined)) {
             const team = at.everyone.length > 1
             const replyThreadId = replyThread(conv, message, team)
             await this.options.agents?.sent(c, { person: w.person, conversation: conv, message, team, replyThreadId, ...(w.task ? { taskAgentId: w.task.agentId } : {}), ...(w.question ? { question: w.question } : {}), ownerId: at.ownerId, ...(w.shareFilesWith === undefined ? {} : { shareFilesWith: w.shareFilesWith }), ...(w.shareFiles ? { shareFiles: true, shareAnyFile: w.shareAnyFile === true } : {}), ...(w.shareZip === true ? { shareZip: true } : {}), ...(w.chosenFiles === undefined ? {} : { chosenFiles: w.chosenFiles, chosenComputer: w.chosenComputer, markedPicture: w.markedPicture }), ...(w.sharePersonalDocs ? { sharePersonalDocs: true } : {}), ...(w.searchWeb === true ? { searchWeb: true } : {}) }, now)

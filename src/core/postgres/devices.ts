@@ -9,7 +9,7 @@
 // (PostgresPeople.removedKey), not a guess. Whoever serves the pages ends that device's open lines after the commit
 // (src/server/postgres-devices.ts).
 import { createHash } from 'node:crypto'
-import type { Pool } from 'pg'
+import type { Pool, PoolClient } from 'pg'
 import type { Device } from '../../shared/types'
 import { hashSecret } from '../people-rules'
 import { forgetBrowsers } from './known-browsers'
@@ -27,6 +27,13 @@ export const deviceIdFromHash = (hash: string): string => `d_${createHash('sha25
 export const deviceIdOf = (key: unknown): string | undefined => (typeof key === 'string' && KEY.test(key) ? deviceIdFromHash(hashSecret(key)) : undefined)
 
 export const isDeviceId = (id: unknown): id is string => typeof id === 'string' && DEVICE.test(id)
+
+// Hold present keys until a change commits, so disconnecting its device and
+// committing the change have a definite order.
+export async function keepsDevice(c: PoolClient, personId: string, id: string): Promise<boolean> {
+  const { rows } = await c.query<{ hash: string }>('SELECT hash FROM person_keys WHERE person_id = $1 ORDER BY hash FOR SHARE', [personId])
+  return rows.some(({ hash }) => deviceIdFromHash(hash) === id)
+}
 
 interface KeyRow {
   hash: string

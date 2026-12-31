@@ -82,8 +82,11 @@ const fake = vi.hoisted(() => ({
   // The servers of the calls it was shown in.
   sharedAt: [] as string[],
   stopped: vi.fn<() => void>(),
-  // Whether what was picked can be shown, and what was asked of the picker.
+  // Each time one is about to be shown, until when, and whether it can be.
+  starts: vi.fn<(at: number) => void>(),
+  starting: Promise.resolve(),
   shows: true,
+  // What was asked of the picker.
   picker: undefined as unknown,
   // How long the choices are up before the person follows one.
   thinksMs: 1000,
@@ -242,7 +245,8 @@ vi.mock(import("../src/main/screen-share"), () => {
     ScreenShare: vi.fn<() => object>(function share() {
       return {
         start: async (picked: unknown, at: string): Promise<unknown> => {
-          await Promise.resolve();
+          fake.starts(performance.now());
+          await fake.starting;
           if (!fake.shows) {
             throw new Error("The screen took too long");
           }
@@ -261,6 +265,7 @@ vi.mock(import("../src/main/screen-share"), () => {
 
 const { BrowserWindow } = await import("electron");
 const { keepNoCameraList } = await import("../src/main/camera-off");
+const { TOO_SOON_MS } = await import("../src/main/server-screen");
 const { Servers } = await import("../src/main/servers");
 
 const ANA = "https://ana.example.com";
@@ -408,6 +413,8 @@ beforeEach(async () => {
   fake.sees = "granted";
   fake.sharedAt.length = 0;
   fake.stopped.mockReset();
+  fake.starts.mockReset();
+  fake.starting = Promise.resolve();
   fake.shows = true;
   fake.thinksMs = 1000;
   fake.listing = Promise.resolve();
@@ -900,6 +907,11 @@ const page = (id: string): object =>
     forcefullyCrashRenderer: vi.fn<() => void>(),
   });
 
+// The app looks again at a busy window ten times a second.
+const lookedAgain = async (): Promise<void> => {
+  await wait(150);
+};
+
 describe("the screen a server's page shows", () => {
   it("is the one the person picks, each time, and never comes with sound", async () => {
     const sender = page("ana");
@@ -1037,6 +1049,124 @@ describe("the screen a server's page shows", () => {
     expect(fake.choices).toHaveLength(1);
   });
 
+  it("lets the camera be asked for while it is about to be shown, as ever", async () => {
+    const shown = latch();
+    fake.starting = shown.opened;
+    const sender = page("ana");
+    const before = performance.now();
+    const first = askForScreen("ana", { sender });
+    await vi.waitFor(() => {
+      expect(fake.starts).toHaveBeenCalledOnce();
+    });
+    window.isVisible.mockReturnValue(false);
+    await expect(ask("ana", ["video"])).resolves.toBeFalsy();
+    window.isVisible.mockReturnValue(true);
+    expect(fake.asked).toStrictEqual([]);
+    // Their no holds until they do something there.
+    fake.says = 1;
+    await expect(ask("ana", ["video"])).resolves.toBeFalsy();
+    // Not right under the click that picked it, which may be the first of two.
+    expect(performance.now() - before).toBeGreaterThan(TOO_SOON_MS - 10);
+    fake.says = 0;
+    await expect(ask("ana", ["video"])).resolves.toBeFalsy();
+    expect(fake.asked).toHaveLength(1);
+    input("mouseDown");
+    await expect(ask("ana", ["video"])).resolves.toBeTruthy();
+    expect(fake.asked).toHaveLength(2);
+    // Another screen isn't chosen before this one is shown.
+    await expect(askForScreen("ana", { sender })).resolves.toBeNull();
+    expect(fake.choices).toHaveLength(1);
+    shown.open();
+    await expect(first).resolves.toStrictEqual({
+      video: { shows: fake.screens[1] },
+    });
+    expect(fake.starts).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["is out of sight", window.isVisible],
+    ["has another question over it, on a Mac", window.isEnabled],
+  ])(
+    "brings no question about the camera when the window %s by then",
+    async (_what, says) => {
+      on("darwin");
+      const shown = latch();
+      fake.starting = shown.opened;
+      const first = askForScreen("ana", { sender: page("ana") });
+      await vi.waitFor(() => {
+        expect(fake.starts).toHaveBeenCalledOnce();
+      });
+      // Right after they picked, however busy this computer.
+      const [[at] = [0]] = fake.starts.mock.calls;
+      const now = vi.spyOn(performance, "now").mockReturnValue(at);
+      const camera = ask("ana", ["video"]);
+      now.mockRestore();
+      says.mockReturnValue(false);
+      await expect(camera).resolves.toBeFalsy();
+      expect(fake.asked).toStrictEqual([]);
+      // Nobody said no: it is asked as soon as the window is back.
+      says.mockReturnValue(true);
+      await expect(ask("ana", ["video"])).resolves.toBeTruthy();
+      shown.open();
+      await expect(first).resolves.not.toBeNull();
+    }
+  );
+
+  it("is said to have failed only after the question to restart, on a Mac", async () => {
+    on("darwin");
+    const failed = latch();
+    fake.starting = failed.opened;
+    fake.shows = false;
+    const first = askForScreen("ana", { sender: page("ana") });
+    await vi.waitFor(() => {
+      expect(fake.starts).toHaveBeenCalledOnce();
+    });
+    window.isEnabled.mockReturnValue(false);
+    failed.open();
+    await lookedAgain();
+    expect(fake.asked).toStrictEqual([]);
+    window.isEnabled.mockReturnValue(true);
+    await expect(first).resolves.toBeNull();
+    expect(fake.asked).toStrictEqual(["Couldn't share what you picked"]);
+  });
+
+  it("is said to have failed only after the question about the camera, and under no other", async () => {
+    const [failed, answer, read] = [latch(), latch(), latch()];
+    fake.starting = failed.opened;
+    fake.shows = false;
+    fake.answering = answer.opened;
+    const first = askForScreen("ana", { sender: page("ana") });
+    await vi.waitFor(() => {
+      expect(fake.starts).toHaveBeenCalledOnce();
+    });
+    const camera = ask("ana", ["video"]);
+    failed.open();
+    await vi.waitFor(
+      () => {
+        expect(fake.asked).toHaveLength(1);
+      },
+      { timeout: 5000 }
+    );
+    await wait(50);
+    const asksForCamera = L("main.servers.letItUseTheCamera", {
+      server: "ana.example.com",
+    });
+    expect(fake.asked).toStrictEqual([asksForCamera]);
+    fake.answering = read.opened;
+    answer.open();
+    await expect(camera).resolves.toBeTruthy();
+    const told = [asksForCamera, "Couldn't share what you picked"];
+    await vi.waitFor(() => {
+      expect(fake.asked).toStrictEqual(told);
+    });
+    await servers.show("bia");
+    await expect(ask("bia", ["video"])).resolves.toBeFalsy();
+    expect(fake.asked).toStrictEqual(told);
+    read.open();
+    await expect(first).resolves.toBeNull();
+    await expect(ask("bia", ["video"])).resolves.toBeTruthy();
+  });
+
   it("isn't given to a server the person left while they picked", async () => {
     const picks = latch();
     fake.picking = picks.opened;
@@ -1126,10 +1256,6 @@ describe("the screen a server's page shows", () => {
 const LINK = `popos://connect?url=https%3A%2F%2Fcy.example.com&invite=${"c".repeat(32)}`;
 const question = (): string =>
   L("main.servers.connectToTheTucanoAtName", { name: "cy.example.com" });
-// The app looks again at a busy window ten times a second.
-const lookedAgain = async (): Promise<void> => {
-  await wait(150);
-};
 
 describe("a question about connecting to a server", () => {
   it("has no camera or screen asked for behind it on a Mac", async () => {
@@ -1163,6 +1289,24 @@ describe("a question about connecting to a server", () => {
     await lookedAgain();
     expect(fake.asked).toStrictEqual([]);
     list.open();
+    await expect(shows).resolves.not.toBeNull();
+    await connects;
+    expect(fake.asked).toStrictEqual([question()]);
+  });
+
+  it("waits on a Mac for what they picked to be shown, or they may hear that it failed", async () => {
+    on("darwin");
+    const shown = latch();
+    fake.starting = shown.opened;
+    const shows = askForScreen("ana", { sender: page("ana") });
+    await vi.waitFor(() => {
+      expect(fake.starts).toHaveBeenCalledOnce();
+    });
+    fake.says = 1;
+    const connects = servers.openLink(LINK);
+    await lookedAgain();
+    expect(fake.asked).toStrictEqual([]);
+    shown.open();
     await expect(shows).resolves.not.toBeNull();
     await connects;
     expect(fake.asked).toStrictEqual([question()]);

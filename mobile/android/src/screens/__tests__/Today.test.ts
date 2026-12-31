@@ -1,6 +1,7 @@
 import { createElement as h, type ComponentProps, type ReactElement } from 'react'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
-import { Question, WaitingDocument, type JSON as Json } from '../../core/Models'
+import { Inbox, Question, WaitingDocument, type JSON as Json, type WaitingWiki } from '../../core/Models'
+import { needsOf } from '../../core/Needs'
 import { AgentReply } from '../../core/Replies'
 import { followsFinger } from '../../ui/Standing'
 import * as Haptics from 'expo-haptics'
@@ -14,7 +15,7 @@ vi.mock('react', async (original) => ({ ...(await original<object>()), ...(await
 vi.mock('react-native', () => ({
   ...named('ActivityIndicator', 'Pressable', 'RefreshControl', 'ScrollView', 'Text', 'View', 'KeyboardAvoidingView', 'TextInput'),
   Animated: { View: 'Animated.View', Value: class { setValue() {} interpolate() {} }, timing: () => ({ start() {} }) },
-  AppState: {}, Easing: { bezier: () => null }, Keyboard: { dismiss() {} }, Linking: {}, StyleSheet: { create: (x: unknown) => x }, Platform: { OS: 'android' },
+  AccessibilityInfo: { announceForAccessibility() {} }, AppState: {}, Easing: { bezier: () => null }, Keyboard: { dismiss() {} }, Linking: {}, StyleSheet: { create: (x: unknown) => x }, Platform: { OS: 'android' },
   useWindowDimensions: () => ({ width: 400, height: 800 }),
 }))
 vi.mock('@react-native-async-storage/async-storage', () => ({ default: {} }))
@@ -22,7 +23,11 @@ vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({})
 vi.mock('expo-application', () => ({}))
 vi.mock('expo-haptics', () => ({ performAndroidHapticsAsync: async () => {}, AndroidHaptics: {} }))
 vi.mock('expo-notifications', () => ({}))
-vi.mock('../../app/Nav', () => ({ useTabShown: () => true, Route: {}, useNav: () => ({ back: () => {} }) }))
+vi.mock('../../app/Nav', () => ({
+  useTabShown: () => true,
+  Route: { WikiChange: (id: string) => `change ${id}`, WikiChanges: 'changes' },
+  useNav: () => ({ back: () => {}, open: (route: unknown) => void sent.push(route) }),
+}))
 vi.mock('../../app/Notifications', () => ({ Notifications: {} }))
 vi.mock('../../app/Store', () => ({ Refusal: class {}, useStore: () => phone.store, useStoreRef: () => phone.store }))
 vi.mock('../../app/TabBar', () => ({ Emphasized: 'Emphasized', emphasized: (x: string) => x, markdownSafe: (x: string) => x }))
@@ -32,7 +37,7 @@ vi.mock('../../ui/L10n', () => ({ L10n: { locale: 'en' }, t: (x: string) => x })
 vi.mock('../../ui/Markdown', () => named('MarkdownView'))
 vi.mock('../../ui/Scaffolds', () => ({ ...named('Screen', 'Sheet'), useKeyboardHeight: () => 0 }))
 vi.mock('../../ui/Theme', () => ({ alpha: () => '', body: () => ({}), display: () => ({}), softShadow: () => ({}), useTheme: () => ({}) }))
-vi.mock('../../ui/When', () => ({ When: {} }))
+vi.mock('../../ui/When', () => ({ When: { ago: () => 'agora' } }))
 vi.mock('../ActivityFeed', () => named('ActivityFeed', 'WorkSummary'))
 vi.mock('../Artifacts', () => ({ absolute: () => '', ArtifactKinds: { icon: () => '' } }))
 vi.mock('../Asked', () => named('AnswerSheet', 'AskedRow'))
@@ -41,8 +46,9 @@ vi.mock('../StartFirstSteps', () => named('FirstSteps'))
 vi.mock('../TalkDictation', () => ({ rememberDictation: () => ({}) }))
 vi.mock('../TeamKit', () => ({ ...named('FormColumn', 'FormError', 'FormField', 'FormSection', 'FormSheet'), rememberHaptics: () => ({ success: () => {} }) }))
 
-const proposal = (id: string): AgentReply =>
-  AgentReply.list([{ id: `r-${id}`, agentId: 'a', conversationId: 'c', status: 'done', proposal: { id, tool: 'remember', status: 'pending', createdAt: 1, expiresAt: 9, text: `words of ${id}` } }])[0]!
+/** `more`: beside what it proposed. */
+const proposal = (id: string, more: Record<string, Json> = {}): AgentReply =>
+  AgentReply.list([{ id: `r-${id}`, agentId: 'a', conversationId: 'c', status: 'done', ...more, proposal: { id, tool: 'remember', status: 'pending', createdAt: 1, expiresAt: 9, text: `words of ${id}` } }])[0]!
 const paper = (id: string): WaitingDocument => WaitingDocument.decode({ doc: { id, name: `${id}.md`, version: 1 }, folderPath: [] })
 const question = (id: string, more: Record<string, Json> = {}): Question => Question.decode({ id, conversationId: 'c', agentId: 'a', text: 'Which?\n- Red\n- Blue', ...more })
 const PAIR = { question: 'Which?', kind: 'single', options: [{ label: 'Red' }, { label: 'Blue' }] }
@@ -50,7 +56,7 @@ const PAIR = { question: 'Which?', kind: 'single', options: [{ label: 'Red' }, {
 const ANSWERED = { decisions: [PAIR, PAIR], answers: [{ chosen: [0] }, { chosen: [1] }] }
 const CHOICE = { decisions: [{ question: 'Which?', kind: 'single', options: [{ label: 'Red' }, { label: 'Blue' }] }] }
 
-let waits: { asked: Question[]; proposals: AgentReply[]; documents: WaitingDocument[] }
+let waits: { asked: Question[]; proposals: AgentReply[]; documents: WaitingDocument[]; wiki: WaitingWiki | null }
 let now: number
 /** Every decision that left the phone, in order. */
 let sent: unknown[]
@@ -59,7 +65,7 @@ let working: Promise<unknown>[]
 let told: unknown[]
 beforeEach(() => {
   clearScreen()
-  waits = { asked: [], proposals: [], documents: [] }
+  waits = { asked: [], proposals: [], documents: [], wiki: null }
   sent = []
   working = []
   told = []
@@ -71,6 +77,7 @@ beforeEach(() => {
     tell: (...said: unknown[]) => void told.push(said),
     get asked() { return waits.asked },
     get waitingDocuments() { return waits.documents },
+    get inbox() { return { wiki: waits.wiki } },
     launch: (work: () => Promise<unknown>) => void working.push(work()),
     decideProposal: async (r: AgentReply) => {
       sent.push(r.proposal!.id)
@@ -140,14 +147,7 @@ describe('the field of Today', () => {
   })
 })
 
-const today = (): ReactElement => {
-  const all: ComponentProps<typeof NeedsYou>['all'] = [
-    ...waits.asked.map((q) => ({ kind: 'ask', q }) as const),
-    ...waits.proposals.map((r) => ({ kind: 'proposal', r }) as const),
-    ...waits.documents.map((d) => ({ kind: 'document', d }) as const),
-  ]
-  return h(NeedsYou, { all, openConversation: () => {}, answer: () => {} })
-}
+const today = (): ReactElement => h(NeedsYou, { all: needsOf(waits), openConversation: () => {}, answer: () => {} })
 const inbox = (): ReactElement => h(InboxScreen)
 
 const IGNORED = ['Toque ignorado: o cartão tinha acabado de aparecer ou de mudar de lugar. Confira e toque de novo.', false, true]
@@ -240,6 +240,51 @@ describe.each([['Today', today], ['the inbox', inbox]] as const)('in %s, a secon
     now += 100
     await tap(place, 'Aprovar')
     expect(sent).toEqual(['first'])
+  })
+})
+
+test.each([
+  ['a document', () => { waits.documents = [paper('below')] }],
+  ['another proposal', () => { waits.proposals.push(proposal('below')) }],
+])('in the inbox, a tap decides nothing of %s that went down as the proposal over it can only be refused', async (_what, add) => {
+  waits.proposals = [proposal('over')]
+  add()
+  onScreen(inbox())
+  now += 600
+  onScreen(inbox())
+  waits.proposals[0] = proposal('over', { approvalUnavailable: true })
+  onScreen(inbox())
+  now += 599
+  await tap(inbox, 'Aprovar')
+  expect([sent, told]).toEqual([[], [IGNORED]])
+  now += 1
+  await tap(inbox, 'Aprovar')
+  expect(sent).toEqual(['below'])
+})
+
+describe.each([['Today', today], ['the inbox', inbox]] as const)('in %s, the changes proposed to the wiki', (_, place) => {
+  const TITLE = 'Mudanças na wiki esperando você · %lld'
+  const wiki = (...ids: string[]): WaitingWiki | null => Inbox.decode({ wiki: { total: ids.length + 15, newest: ids.map((id) => ({ id, pages: [id] })) } }).wiki
+  const words = (): unknown[] => onScreen(place()).filter((p) => p.type === 'Text').map((p) => p.props.children)
+
+  test('come in one card after all that waits, and open from there', () => {
+    waits.proposals = [proposal('first')]
+    waits.documents = [paper('last')]
+    waits.wiki = wiki('w1', 'w2')
+    const all = words()
+    expect(all.filter((x) => x === TITLE)).toHaveLength(1)
+    expect(all.indexOf(TITLE)).toBeGreaterThan(all.lastIndexOf('Aprovar'))
+    for (const title of ['w1', 'Ver mais %lld na wiki']) taps(onScreen(place()), title)[0]!()
+    expect(sent).toEqual(['change w1', 'changes'])
+  })
+
+  test('leave when somebody decides them', () => {
+    waits.wiki = wiki('w1', 'w2')
+    expect(words()).toEqual(expect.arrayContaining(['w1', 'w2']))
+    waits.wiki = wiki('w2')
+    expect([words().includes('w1'), words().includes('w2')]).toEqual([false, true])
+    waits.wiki = null
+    expect(words()).not.toContain(TITLE)
   })
 })
 

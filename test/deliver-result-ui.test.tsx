@@ -6,6 +6,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { setLang } from '../src/shared/lang'
 import type { Artifact, Conversation, Message, ResultCard as Card, Run } from '../src/shared/types'
+import { setServed } from '../src/renderer/src/served'
 import type { State } from '../src/renderer/src/store'
 
 let fake: State
@@ -82,5 +83,19 @@ describe('in the sidebar, how what I have not seen ended', () => {
     expect(ended(message(card({ state: 'stopped' })))).toBe('stopped')
     expect(ended(message(undefined, { status: 'failed' }))).toBeUndefined()
     expect(ended(message(undefined, { endedAt: 9 }), message(undefined, { status: 'failed', endedAt: 5 }, { id: 'n', at: 4 }))).toBe('done')
+  })
+
+  it('shows the latest PostgreSQL delivery without keeping a mark from an older reply', () => {
+    setServed({ postgres: { methods: ['snapshot'] } })
+    try {
+      const stopped = message(undefined, {}, { run: undefined, result: { status: 'stopped', needs: 'Check the log' } })
+      const next = message(undefined, {}, { id: 'n', at: 5, run: undefined })
+      expect(ended(stopped)).toBe('stopped')
+      expect(ended(stopped, { ...next, result: { status: 'checked' } })).toBe('done')
+      expect(ended(stopped, { ...next, result: { status: 'unchecked' } })).toBe('done')
+      expect(ended(stopped, next)).toBeUndefined()
+    } finally {
+      setServed({})
+    }
   })
 })

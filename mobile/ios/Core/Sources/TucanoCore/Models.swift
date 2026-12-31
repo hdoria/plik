@@ -181,6 +181,31 @@ public enum Author: Decodable, Hashable, Sendable {
     public var isHuman: Bool { switch self { case .me, .person: true; default: false } }
 }
 
+public struct ReplyResult: Decodable, Hashable, Sendable {
+    public enum Status: String, Decodable, Sendable { case checked, unchecked, stopped }
+    public let status: Status
+    public let run: Int?
+    public let passed: Bool?
+    public let image: String?
+    public let imageBefore: String?
+    public let needs: String?
+    public let unchecked: String?
+    private let link: String?
+
+    public var page: URL? {
+        guard let link, link.range(of: #"^https?://[^/\s\\][^\s\\]*$"#, options: [.regularExpression, .caseInsensitive]) != nil,
+              let url = URL(string: link), url.host != nil, url.user == nil, url.password == nil else { return nil }
+        return url
+    }
+    public var valid: Bool {
+        switch status {
+        case .checked: unchecked == nil && passed != false && (image != nil || (run != nil && passed == true))
+        case .stopped: needs?.isEmpty == false
+        case .unchecked: true
+        }
+    }
+}
+
 public struct Message: Decodable, Identifiable, Hashable, Sendable {
     public let id: String
     public var threadArchivedAt: Double?
@@ -194,9 +219,11 @@ public struct Message: Decodable, Identifiable, Hashable, Sendable {
     public var threadId: String?
     public var failed: Bool // a note left in place of an answer: the reply failed
     public var asked: Bool // a question the agent asked, whose answer the inbox takes
+    public let result: ReplyResult?
+    public let attachments: [Artifact]
     public var noNews: Bool // a routine's request whose run found nothing new and ended without a message
 
-    enum K: String, CodingKey { case id, conversationId, author, text, at, threadId, threadArchivedAt, threadSummary, deletedAt, failed, asked, noNews }
+    enum K: String, CodingKey { case id, conversationId, author, text, at, threadId, threadArchivedAt, threadSummary, deletedAt, failed, asked, noNews, result, attachments }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
         id = try c.decode(String.self, forKey: .id)
@@ -214,6 +241,11 @@ public struct Message: Decodable, Identifiable, Hashable, Sendable {
         failed = c.value(.failed, false)
         asked = c.value(.asked, false)
         noNews = c.value(.noNews, false)
+        let card: ReplyResult? = c.maybe(.result)
+        let answer = !deleted && author.agentId != nil
+        result = answer && card?.valid == true ? card : nil
+        let files: [Artifact] = c.value(.attachments, [])
+        attachments = answer ? files.filter { [id, conversationId] in $0.messageId == id && $0.conversationId == conversationId } : []
     }
 
     /// One taken back comes without words: every place that shows a message says so, in the app's language now.
@@ -405,6 +437,9 @@ public struct SkillVersion: Decodable, Identifiable, Hashable, Sendable {
     }
 }
 
+/// What a person may do with a change of the wiki.
+public enum WikiDecision: Sendable { case apply, refuse, undo, redo }
+
 /// One change the wiki's curator (or the person) wants to make: pages to write, sections to add, passages to swap.
 public struct WikiChange: Decodable, Identifiable, Hashable, Sendable {
     public let id: String
@@ -427,6 +462,29 @@ public struct WikiChange: Decodable, Identifiable, Hashable, Sendable {
     }
     /// The pages it touches, each once.
     public var pages: [String] { ops.reduce(into: [String]()) { if !$0.contains($1.page) { $0.append($1.page) } } }
+
+    /// `read`, when nobody decided it yet. One in conflict waits too, to be refused or suggested again. nil: it is gone.
+    public static func stillWaiting(_ read: WikiChange?) -> WikiChange? {
+        read?.state == "pending" || read?.state == "conflict" ? read : nil
+    }
+
+    /// All that wait, the newest first. The server lists them by state, and one may go from a list to the other meanwhile.
+    public static func waiting(_ pending: [WikiChange], _ conflict: [WikiChange]) -> [WikiChange] {
+        let moved = Set(conflict.map(\.id))
+        return (pending.filter { !moved.contains($0.id) } + conflict).sorted { $0.at > $1.at }
+    }
+
+    /// What this person may do with it in `list`, the list of the ones that wait (`pending`) or one of the others. Only
+    /// who administers decides anything, as on the server. One in conflict can't be applied as it is: among the ones
+    /// that wait it is refused, and in its own list suggested again.
+    public func decisions(admin: Bool, in list: String = "pending") -> [WikiDecision] {
+        guard admin else { return [] }
+        switch list {
+        case "applied": return [.undo]
+        case "conflict": return [.redo]
+        default: return state == "pending" ? [.apply, .refuse] : state == "conflict" ? [.refuse] : []
+        }
+    }
 }
 
 public struct WikiOp: Decodable, Hashable, Sendable {
@@ -568,11 +626,13 @@ public struct Person: Decodable, Identifiable, Hashable, Sendable {
     }
     /// The first name, as a chat shows it.
     public var firstName: String { name.split(separator: " ").first.map(String.init) ?? name }
-    /// How a message calls them: @ and the first name, plain (src/core/people.ts personHandles).
+    /// Use the whole name if the first would call everyone in the channel.
     public var handle: String {
         let plain = name.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil).lowercased()
         let words: [String] = plain.split(whereSeparator: \.isWhitespace).map { w in String(w.filter { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") }) }.filter { !$0.isEmpty }
-        return words.first ?? ""
+        let first = words.first ?? ""
+        guard Mentions.isChannelMention(first) else { return first }
+        return words.count > 1 ? words.joined() : ""
     }
 }
 
@@ -616,15 +676,18 @@ public struct Inbox: Decodable, Hashable, Sendable {
     public var questions: [Question]
     public var documents: [WaitingDocument]
     public var proposals: Int // members' Tuca cards waiting for an admin (shown on the page)
+    /// The changes proposed to the wiki. nil: none waits, this person doesn't decide them, or the server doesn't say.
+    public var wiki: WaitingWiki?
     /// The server's clock when it sent this, for the deadlines above: the phone's own may be wrong. nil: it doesn't say.
     public var serverNow: Double?
 
-    enum K: String, CodingKey { case questions, proposals, documents, joined, toolProposals, refreshInMs }
+    enum K: String, CodingKey { case questions, proposals, documents, wiki, joined, toolProposals, refreshInMs }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
         questions = c.value(.questions, [])
         documents = c.value(.documents, [JSON]()).compactMap { try? $0.decode(WaitingDocument.self) }
         proposals = (c.value(.proposals, [JSON]())).count
+        wiki = c.maybe(.wiki)
         serverNow = Self.clock(c)
     }
 
@@ -644,6 +707,43 @@ public struct Inbox: Decodable, Hashable, Sendable {
     }
 
     public init() { questions = []; documents = []; proposals = 0 }
+}
+
+/// The changes proposed to the wiki that wait, for whoever decides them: how many, and the newest ones (InboxWiki in src/shared/types.ts).
+public struct WaitingWiki: Decodable, Hashable, Sendable {
+    public var total: Int
+    public var newest: [WaitingWikiChange]
+    /// The ones that are only in the wiki.
+    public var others: Int { total - newest.count }
+
+    enum K: String, CodingKey { case total, newest }
+    public init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: K.self)
+        newest = c.value(.newest, [JSON]()).compactMap { try? $0.decode(WaitingWikiChange.self) }
+        total = max(c.value(.total, 0), newest.count)
+        if total == 0 { throw DecodingError.dataCorrupted(.init(codingPath: d.codingPath, debugDescription: "nothing waits")) }
+    }
+}
+
+/// One of them, without what it writes.
+public struct WaitingWikiChange: Decodable, Identifiable, Hashable, Sendable {
+    public let id: String
+    public var at: Double
+    public var pages: [String] // the titles of the first pages it changes
+    public var more: Int // how many others
+    public var source: String? // the title of what it came from
+    public var conflict: Bool // a page changed since, so it can only be refused or suggested again
+
+    enum K: String, CodingKey { case id, at, pages, more, source, conflict }
+    public init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: K.self)
+        id = try c.decode(String.self, forKey: .id)
+        at = c.value(.at, 0)
+        pages = c.value(.pages, [])
+        more = c.value(.more, 0)
+        source = c.maybe(.source)
+        conflict = c.value(.conflict, false)
+    }
 }
 
 public struct WikiPageInfo: Decodable, Identifiable, Hashable, Sendable {

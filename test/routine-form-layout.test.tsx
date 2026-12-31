@@ -12,6 +12,7 @@ import type { State } from "../src/renderer/src/store";
 import { L, setLang } from "../src/shared/lang";
 import type { Lang } from "../src/shared/lang";
 import type { Agent, Conversation } from "../src/shared/types";
+import { closeBrowser } from "./helpers/close-browser";
 
 // Where the app's page is drawn, to be measured in the browser as it comes out.
 const dom = parseHTML(
@@ -127,7 +128,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await browser?.close();
+  await closeBrowser(browser);
 });
 
 const press = async (button: Element): Promise<void> => {

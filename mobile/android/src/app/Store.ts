@@ -5,7 +5,7 @@ import { createContext, useContext, useSyncExternalStore } from 'react'
 import { delay } from '../core/L'
 import { Link } from '../core/Link'
 import { comesBack, contentOf, conversationOf, filesWithout, foundWithout, revives, withoutManaging } from '../core/Access'
-import { History, type OlderPage } from '../core/History'
+import { History, type OlderPage, readHistory } from '../core/History'
 import { pushHandle } from '../core/Push'
 import { OneWrite } from '../core/OneWrite'
 import type { OpenFile } from '../core/OpenFile'
@@ -36,14 +36,15 @@ import {
   WikiHit,
   WikiIndex,
   WikiPage,
-  num,
   obj,
   plain,
+  randomUUID,
   str,
 } from '../core/Models'
 import type { Answer } from '../core/Questions'
 import { type Ending, saidAway, type OwnTexts, type ToolProposal } from '../core/Proposals'
 import { type Reading, Told, readBack } from '../core/Decision'
+import { movesApprovals } from '../core/Approvals'
 import { AgentReply, type AtWork, ReplyBook } from '../core/Replies'
 import { type Arrival, type FirstSetup, type Look, type OpeningStep, Picks, type ProfileChange, arrivalAfter, lacksFirstAgent, lookOf, openingKept, openingLeaves, partsOf, profileHas } from '../core/Preferences'
 import { ComputerBook, type ComputerChange } from '../core/Computers'
@@ -51,6 +52,7 @@ import { Elapsed } from '../core/Elapsed'
 import { InboxBook } from '../core/InboxBook'
 import { KeptFiles } from '../core/KeptFiles'
 import { inSession } from '../core/InSession'
+import { LostPictures } from '../core/LostPictures'
 import { refused, refusedAs } from '../core/InviteDesk'
 import { ReadingPlaces, placeName } from '../core/ReadingPlaces'
 import { Reread } from '../core/Reread'
@@ -66,6 +68,7 @@ import { Turns } from '../core/Turns'
 import { WikiDesk } from '../core/WikiDesk'
 import { WikiSourceDesk } from '../core/WikiSourceDesk'
 import { AgentAccess, type AgentsOff } from '../core/AgentAccess'
+import { type Need, countOf, needsOf } from '../core/Needs'
 import { OwnMemoryDesk } from '../core/OwnMemoryDesk'
 import { type AttachedFile, type FileLeave, type FileOffer, behind, calledBy, fileOffer, leaveParams, notSent, sameAgents } from '../core/AgentFiles'
 import type { MemoryShelf } from '../core/AgentMemories'
@@ -238,6 +241,7 @@ export class Store {
   set phase(v: Phase) {
     this.set('phase', v)
     if (v === 'signedOut') {
+      this.lostPictures.pause()
       this.copying.drop()
       eraseOffline(this.server.id)
       this.offline.reset()
@@ -284,6 +288,7 @@ export class Store {
       this.typedWords.clear()
       this.todaySends.clear()
       this.suggestedSends.clear()
+      this.directionSends.clear()
       this.visit++
       for (const shelf of this.shelves) shelf.forget()
       for (const shelf of this.sources) shelf.forget()
@@ -545,6 +550,7 @@ export class Store {
     this.stopIncoming?.()
     this.stopIncoming = null
     this.watchNetwork()
+    this.lostPictures.pause()
     this.timeInbox()
     this.link.stop()
   }
@@ -605,6 +611,7 @@ export class Store {
     const away = this.pausedAt !== null ? (Date.now() - this.pausedAt) / 1000 : null
     this.pausedAt = null
     this.elapsed.back()
+    if (away !== null && this.phase !== 'signedOut') this.lostPictures.back()
     if (this.phase !== 'live') {
       this.lookAtInbox()
       this.comeBack(away)
@@ -638,6 +645,7 @@ export class Store {
   pause(): void {
     this.foreground = false
     this.watchNetwork()
+    this.lostPictures.pause()
     this.copying.now()
     if (Notifications.liveServer === this.server.id) Notifications.liveServer = null
     this.pausedAt = Date.now()
@@ -754,8 +762,10 @@ export class Store {
       this.s.revision++
       this.s.invitesRevision++
       this.loaded = true
+      const back = this.phase !== 'live'
       this.s.phase = 'live'
       this.changed()
+      if (back && this.foreground) this.lostPictures.back()
       this.computers.doubt()
       this.loadOpenReplies(snap.proposedIn)
       if (this.managesConnections) void this.readConnections()
@@ -788,6 +798,9 @@ export class Store {
     if (this.history.gone(contentOf(e)) || (e.kind === 'agent' && this.onPostgres && revives(this.agent(e.agent.id), e.agent))) return
     this.skillBook.heard(e, e.kind === 'agent' ? this.agent(e.agent.id) : null)
     for (const shelf of this.sources) shelf.heard(e, e.kind === 'conversation' ? this.conversation(e.conversation.id) : null)
+    // Whether what waits can be approved is asked again, wherever it waits.
+    const moved = movesApprovals(e, e.kind === 'agent' ? this.agent(e.agent.id) : null, e.kind === 'conversation' ? this.conversation(e.conversation.id) : null) ? this.replyBook.waitingIn : []
+    for (const id of moved) void this.refreshReplies(id)
     switch (e.kind) {
       case 'message': {
         const m = e.message
@@ -837,7 +850,7 @@ export class Store {
           void this.loadOlder(e.conversation.id) // its messages went with it, and only the conversation comes back
         }
         // This comes with every message and every read: only a change in who answers is worth another read.
-        if (before?.answersLike(e.conversation) !== true && this._onScreen.includes(e.conversation.id)) void this.refreshReplies(e.conversation.id)
+        if (before?.answersLike(e.conversation) !== true && this._onScreen.includes(e.conversation.id) && !moved.includes(e.conversation.id)) void this.refreshReplies(e.conversation.id)
         if (before?.audienceLike(e.conversation) !== true) this.withdrawRoutines((r) => r.conversationId === e.conversation.id)
         break
       }
@@ -960,6 +973,7 @@ export class Store {
 
   /** …nor anything else of it: its replies and proposals, what a screen read of its memories, what was being written there and what waited to go. */
   private clearPhone(id: string): void {
+    this.directionSends.delete(id)
     for (const [asked, conversation] of this.archiving) if (conversation === id) this.archiving.delete(asked)
     for (const proposal of this.replyBook.forget(id)) {
       this.ownWords.delete(proposal)
@@ -1014,7 +1028,7 @@ export class Store {
   has(area: Area): boolean { return this.s.served.has(area) }
 
   /** On PostgreSQL: it lists what it answers, and says that some things changed without sending them. */
-  private get onPostgres(): boolean { return this.s.served.methods !== null }
+  get onPostgres(): boolean { return this.s.served.methods !== null }
 
   /** It says what a routine can look up. An older server lists nothing, and refuses to say. */
   get servesSources(): boolean { return this.onPostgres && this.serves('routineSources') }
@@ -1098,8 +1112,11 @@ export class Store {
     return [...(this.inbox?.documents ?? [])].sort((a, b) => a.updatedAt - b.updatedAt)
   }
 
-  /** Everything that waits on this person. */
-  get waitingCount(): number { return this.asked.length + this.waitingDocuments.length + this.proposals().length }
+  /** Everything that waits on this person, in the order it is shown. */
+  get needs(): Need[] {
+    return needsOf({ asked: this.asked, proposals: this.proposals(), documents: this.waitingDocuments, wiki: this.inbox?.wiki ?? null })
+  }
+  get waitingCount(): number { return countOf(this.needs) }
 
   /** Who is at work on what this person asked. Without the line, nobody knows. */
   get working(): AtWork[] {
@@ -1121,6 +1138,58 @@ export class Store {
   }
 
   // MARK: actions
+
+  private readonly directionSends = new Map<string, SameSend>()
+
+  async directReply(reply: AgentReply, text: string): Promise<boolean> {
+    const { conversationId, id } = reply
+    if (this.phase !== 'live' || this.history.gone(conversationId)) return false
+    const sends = this.directionSends.get(conversationId) ?? new SameSend()
+    this.directionSends.set(conversationId, sends)
+    const previous = sends.pending(id, text)
+    const clientId = sends.id(id, text)
+    const live = () => this.directionSends.get(conversationId) === sends && this.phase === 'live'
+    const received = async () => {
+      try {
+        const list = await this.link.call('agentReplies', { conversationId }, AgentReply.list)
+        return list.some((r) => r.id === id && r.directionReceipts.includes(clientId))
+      } catch {
+        return undefined
+      }
+    }
+    const unknown = () => { this.problem = t('Envio sem confirmação. Confira a conversa antes de repetir.') }
+    if (previous) {
+      const known = await received()
+      if (!live()) return false
+      if (known === true) {
+        sends.went(id, text)
+        return true
+      }
+      if (known === undefined) {
+        unknown()
+        return false
+      }
+    }
+    if (!live()) return false
+    try {
+      await this.link.call('sendMessage', { conversationId, text, mode: 'steer', steerTo: id, clientId })
+    } catch (error) {
+      if (!live()) return false
+      if (error instanceof Link.Failure.Refused && refused(error)) {
+        sends.went(id, text)
+        this.problem = notSent(error.why, error.code)
+        return false
+      }
+      const known = await received()
+      if (!live()) return false
+      if (known !== true) {
+        unknown()
+        return false
+      }
+    }
+    sends.went(id, text)
+    return live()
+  }
 
   /** The ids of what Today asks and of what a new conversation suggests: after a doubt, each goes again as the same message. */
   readonly todaySends = new SameSend()
@@ -1175,8 +1244,8 @@ export class Store {
 
   /** The last messages the server has of a conversation, back to `thread`. Only to look at: what comes in goes through loadOlder or a snapshot. */
   private async readLast(conversationId: string, thread: string | null): Promise<Message[]> {
-    const o = obj(await this.link.call('olderMessages', { conversationId, before: Number.MAX_SAFE_INTEGER, ...(thread !== null && { through: thread }) }))
-    return Array.isArray(o?.messages) ? Message.list(o.messages) : []
+    const page = { conversationId, before: Number.MAX_SAFE_INTEGER, asked: this.history.asking() }
+    return (await this.readPage(page, thread ?? undefined)).messages
   }
 
   private calledBy(text: string, conversationId: string): Agent[] {
@@ -1209,13 +1278,13 @@ export class Store {
     const over = (): 'stale' | 'lost' => (this.closed || this.phase === 'signedOut' || this.history.gone(conversationId) ? 'lost' : 'stale')
     try {
       const page = await this.readPage(asked, through)
-      if (!this.history.counts(asked)) return over()
+      if (!this.historyCurrent(asked)) return over()
       this.history.join(asked, page.messages, page.since)
       this.bumpRevision()
       return page.messages.length > 0 ? 'came' : 'none'
     } catch (e) {
       if (isCancel(e)) throw e
-      if (!this.history.counts(asked)) return over()
+      if (!this.historyCurrent(asked)) return over()
       this.problem = t('Não consegui trazer as mensagens anteriores.')
       return 'lost'
     }
@@ -1242,19 +1311,16 @@ export class Store {
         return
       }
       const reading = this.history.asking()
-      const rows = await this.link.call('threadMessages', { rootId }).catch(() => null)
+      const messages = await this.readThread(conversationId, rootId, reading).catch(() => null)
       if (!current()) return
       if (!this.history.counts({ conversationId, asked: reading })) {
         // A newer opening has precedence over the page we just read.
         const latest = this.messageById(rootId)
         if (latest?.conversationId === conversationId && (latest.threadArchivedAt != null) === archived) return
-      } else if (Array.isArray(rows)) {
-        const messages = Message.list(rows)
-        if (messages.some(m => m.id === rootId && m.conversationId === conversationId)) {
-          this.history.joinThread(conversationId, rootId, reading, messages)
-          this.bumpRevision()
-          if ((this.messageById(rootId)?.threadArchivedAt != null) === archived) return
-        }
+      } else if (messages?.some(m => m.id === rootId && m.conversationId === conversationId)) {
+        this.history.joinThread(conversationId, rootId, reading, messages)
+        this.bumpRevision()
+        if ((this.messageById(rootId)?.threadArchivedAt != null) === archived) return
       }
       this.problem = t('Não deu para confirmar a alteração na thread.')
     } finally {
@@ -1274,11 +1340,10 @@ export class Store {
   async lookForThread(conversationId: string, rootId: string): Promise<ThreadStanding> {
     const look = this.threadRoots.look(rootId, async () => {
       const asked = this.history.asking()
-      const counts = (): boolean => this.history.counts({ conversationId, asked })
+      const counts = (): boolean => this.historyCurrent({ conversationId, asked })
       try {
-        const thread = await this.link.call('threadMessages', { rootId })
-        if (!Array.isArray(thread)) throw new Error('Invalid thread')
-        if (counts()) return this.history.joinThread(conversationId, rootId, asked, Message.list(thread)) ? 'here' : 'gone'
+        const thread = await this.readThread(conversationId, rootId, asked)
+        if (counts()) return this.history.joinThread(conversationId, rootId, asked, thread) ? 'here' : 'gone'
       } catch (e) {
         if (counts()) throw e
       }
@@ -1290,10 +1355,21 @@ export class Store {
     return this.threadStanding(conversationId, rootId)
   }
 
-  private async readPage(page: OlderPage, through = page.through): Promise<{ messages: Message[]; since: number | null }> {
-    const o = obj(await this.link.call('olderMessages', { conversationId: page.conversationId, before: page.before, ...(through ? { through } : {}) }))
-    if (!Array.isArray(o?.messages)) throw new Error('Invalid history')
-    return { messages: Message.list(o.messages), since: num(o.since) ?? null }
+  private historyCurrent(page: Pick<OlderPage, 'conversationId' | 'asked'>): boolean {
+    return !this.closed && this.phase !== 'signedOut' && !this.history.gone(page.conversationId) && this.history.counts(page)
+  }
+
+  private readPage(page: OlderPage, through = page.through): Promise<{ messages: Message[]; since: number | null }> {
+    const params = { conversationId: page.conversationId, before: page.before, ...(through ? { through } : {}) }
+    return readHistory(page, this.s.served.historyPages, () => this.historyCurrent(page),
+      (cursor) => this.link.call('olderMessages', { ...params, ...cursor }))
+  }
+
+  private async readThread(conversationId: string, rootId: string, asked: number): Promise<Message[]> {
+    const page = { conversationId, rootId, asked }
+    const thread = await readHistory(page, this.s.served.historyPages, () => this.historyCurrent(page),
+      (cursor) => this.link.call('threadMessages', { rootId, ...cursor }))
+    return thread.messages
   }
 
   private renewals = 0
@@ -1334,6 +1410,10 @@ export class Store {
   private readonly replyBook = new ReplyBook()
 
   /** Waiting or being written. */
+  replyWork(conversationId: string, requestId: string, batch?: string, threadId: string | null = null): AgentReply[] {
+    return this.phase === 'live' ? this.replyBook.work(conversationId, requestId, batch, threadId) : []
+  }
+
   goingReplies(conversationId: string, threadId: string | null): AgentReply[] {
     return this.phase === 'live' ? this.replyBook.going(conversationId, threadId) : []
   }
@@ -1654,11 +1734,12 @@ export class Store {
    * Approves or refuses what an agent proposed; `texts` are the words approved in place of the agent's, as the card
    * showed them. Returns the proposal as it ended, 'unconfirmed' when the server took it, or may have, but this phone
    * couldn't read how it ended (it is told once it is read: tellCleared), or null when there is nothing to say: it was
-   * already deciding it, or was signed out or lost the conversation meanwhile. Throws what the server refused.
+   * already deciding it, or it can't be approved any more, as its card says by now, or was signed out or lost the
+   * conversation meanwhile. Throws what the server refused.
    */
   async decideProposal(reply: AgentReply, approve: boolean, texts: OwnTexts | null = null): Promise<ToolProposal | 'unconfirmed' | null> {
     const p = reply.proposal
-    if (p === null || !p.decidable) return null
+    if (p === null || !p.decidable || (approve && this.replyBook.held(reply, this.paused) !== null)) return null
     const { visit } = this
     const left = (): boolean => visit !== this.visit || this.history.gone(reply.conversationId)
     try {
@@ -1866,19 +1947,30 @@ export class Store {
     this.files.only(paths)
     this.pictures.only(paths)
   }
-  artifactsOf(messageId: string): Artifact[] { return this.s.artifacts.filter((a) => a.messageId === messageId) }
+  artifactsOf(messageId: string): Artifact[] {
+    // PostgreSQL delivers the files on the message, including on a history page.
+    const attached = this.messageById(messageId)?.attachments
+    return attached?.length ? attached : this.s.artifacts.filter((a) => a.messageId === messageId)
+  }
 
   private readonly files = new KeptFiles<Uint8Array>()
   /** The pictures already drawn: scrolling back doesn't decode them again. */
   readonly pictures = new KeptFiles<Picture>(PICTURES, weightOf)
   /** A file of the server's, signed in; pictures are kept while the app runs. */
-  async fetch(path: string): Promise<Uint8Array> {
+  async fetch(path: string, signal?: AbortSignal): Promise<Uint8Array> {
     const kept = this.files.get(path)
     if (kept) return kept
-    const d = await this.link.fetch(path)
+    const d = await this.link.fetch(path, signal)
     if (d.length < 8_000_000) this.files.put(path, d)
     return d
   }
+  /** What came of it is no picture: asked for again, it comes from the server. */
+  spoiled(path: string): void {
+    this.files.drop(path)
+    this.pictures.drop(path)
+  }
+  /** The pictures on screen, asked for again when the network loses them. */
+  readonly lostPictures = new LostPictures<Picture>()
 
   /** A file that is open, to be saved: from the server each time, never from `files` (Link.bring). */
   bring(file: OpenFile, signal?: AbortSignal): Promise<Uint8Array> { return this.link.bring(file, signal) }
@@ -1927,8 +2019,23 @@ export class Store {
 
   // the wiki's pending changes
   wikiChanges(state = 'pending'): Promise<WikiChange[]> { return this.request('wikiChanges', { state }, WikiChange.list) }
+  /** The ones nobody decided yet, those in conflict too. */
+  async waitingWikiChanges(): Promise<WikiChange[]> { return WikiChange.waiting(...(await Promise.all([this.wikiChanges(), this.wikiChanges('conflict')]))) }
+  /** null: it is gone. */
+  async wikiChange(id: string): Promise<WikiChange | null> {
+    const json = await this.request('wikiChange', { id })
+    try {
+      return json === null ? null : WikiChange.decode(json)
+    } catch {
+      throw new Refusal(t('Resposta inesperada do servidor.'), false, 'failed')
+    }
+  }
   applyWikiChange(id: string): Promise<WikiChange> { return this.request('wikiApplyChange', { id }, WikiChange) }
-  async refuseWikiChange(id: string): Promise<void> { await this.request('wikiRefuseChange', { id }) }
+  /** What it is then, since the server says nothing when somebody had decided it first. null: it is gone. */
+  async refuseWikiChange(id: string): Promise<WikiChange | null> {
+    await this.request('wikiRefuseChange', { id })
+    return this.wikiChange(id)
+  }
   saveWikiPage(title: string, body: string, kind: string | null, expectedHash: string | null): Promise<WikiPage> {
     const p: Record<string, JSON> = { title, body }
     if (kind) p.kind = kind
@@ -2189,7 +2296,7 @@ export class Store {
    * already, or whoever asked has since lost the right or left. When the answer is lost, what the server has now says
    * whether it went through (`went`), and `doubt` is said when that can't be told either.
    */
-  private async changeConnection<T>(key: string, asked: AskedOfConnections, went: T, doubt: string, change: () => Promise<T>): Promise<T | null> {
+  private async changeConnection<T>(key: string, asked: AskedOfConnections, went: T, doubt: string, change: () => Promise<T>, receipt?: string): Promise<T | null> {
     const work = this.connectionWork
     if (!work.change(key)) return null
     this.changed()
@@ -2200,6 +2307,11 @@ export class Store {
     } catch (e) {
       if (session !== work.session) return null
       if (!(e instanceof Refusal) || refused(e)) throw e
+      if (receipt !== undefined) {
+        const done = await this.request('connectionEditDone', { clientId: receipt }, (json: JSON) => json === true).catch(() => false)
+        if (session !== work.session) return null
+        if (done) return went
+      }
       const has = await this.askConnections()
       if (session !== work.session || has === 'refused') return null
       const how = howItWent(asked, has)
@@ -2229,6 +2341,11 @@ export class Store {
     const p = connectParams(target, typed)
     const asked = askedToConnect(target, typed, this.connections)
     const went: ConnectOutcome = { kind: 'connected' }
+    if (target.kind === 'edit') {
+      const clientId = randomUUID()
+      const unconfirmed = t('Não deu para confirmar a mudança. Confira o conector antes de tentar de novo.')
+      return this.changeConnection(target.connection.id, asked, went, unconfirmed, () => this.request('editConnection', { ...p, clientId }, connectOutcome), clientId)
+    }
     if (target.kind !== 'again') return this.changeConnection('', asked, went, doubt, () => this.request('connectService', p, connectOutcome))
     return this.changeConnection(target.connection.id, asked, went, doubt, () => this.request('reconnectService', p, connectOutcome))
   }

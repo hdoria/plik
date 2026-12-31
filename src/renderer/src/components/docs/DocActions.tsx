@@ -1,6 +1,6 @@
 // What a person does with one file: open, download, rename, move, send to the trash. The same menu in
 // a folder's row and at the top of an open document; the windows it opens live here too.
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useLayoutEffect, useState, type ReactNode } from 'react'
 import { L } from '../../../../shared/lang'
 import { docUrl, type Doc, type DocsTree } from '../../../../shared/docs'
 import type { Params } from '../../../../shared/rpc'
@@ -12,7 +12,7 @@ import { confirmDialog, type MenuItem } from '../Dialogs'
 import { Modal } from '../Modal'
 import { FolderPicker, NameDialog } from './doc-ui'
 import { copyAudience } from './SaveToDocs'
-import { folderOf, liveDocs, mayEdit, pathText, treeNow, useDocs } from './useDocs'
+import { folderOf, liveDocs, mayEdit, newTurn, pathText, treeNow, useDocs } from './useDocs'
 
 // Down to the computer. (The file itself is served at docUrl; the browser or the app saves it.)
 export function downloadDoc(doc: Pick<Doc, 'id' | 'name'>, version?: number): void {
@@ -32,6 +32,7 @@ export async function sendToWiki(files: WikiFile[], forAll: boolean): Promise<vo
   if (ready.length < files.length) toast(L('ui.docs.docActions.thisDocumentIsStillWaiting'))
   if (!ready.length) return
   if (onPostgres()) {
+    newTurn()
     const label = L('ui.docs.docActions.sendToTheWiki')
     if (!await confirmDialog({ title: label, body: L('ui.docs.docActions.wikiCopy'), confirm: label })) return
   }
@@ -133,6 +134,35 @@ const fileToWiki = (doc: Doc, tree: DocsTree): void => {
   void sendToWiki([doc], tree.forAll.includes(doc.folderId))
 }
 
+// How many times what waits for a file was given up: the person left where the file was, searched for something else
+// or sent one to the trash. What waits for a folder goes on.
+let givenUp = 0
+
+// The open menu keeps the file from when it opened, and someone else may have renamed it, moved it, deleted it or
+// sent another version since: what goes by its name, its version or its folder reads it again.
+const withFileNow = async (doc: Doc, act: (now: Doc, latest: DocsTree) => void): Promise<void> => {
+  const isTurn = newTurn()
+  const before = givenUp
+  let latest: DocsTree
+  try {
+    latest = await treeNow()
+  } catch {
+    // The page says that the documents couldn't be read.
+    return
+  }
+  if (!isTurn() || givenUp !== before) {
+    return
+  }
+  const now = liveDocs(latest).find((d) => d.id === doc.id)
+  if (!now) {
+    toast(L('ui.docs.documents.thatFileOrFolderIsntHere'))
+  } else if (mayEdit(latest, now.folderId)) {
+    act(now, latest)
+  } else {
+    toast(L('ui.docs.docFolder.youCanOnlyReadThisFolder'))
+  }
+}
+
 // `search`: the words in the search of its page, which is the same page while they change.
 export function useDocActions(onGone?: (doc: Doc) => void, search?: string): { items: (doc: Doc, may: boolean, open?: () => void) => MenuItem[]; dialogs: ReactNode } {
   const { tree } = useDocs()
@@ -140,18 +170,17 @@ export function useDocActions(onGone?: (doc: Doc) => void, search?: string): { i
   const [moving, setMoving] = useState<Doc | null>(null)
   const move = useDocMove(tree, (path) => toast(L('ui.docs.docActions.movedToTheFolder', { pathText: path || L('ui.docs.docActions.folder'), hasTree: !!tree, pathText2: path || undefined })))
 
-  // The person's turn in the menu: another one with each window they ask for and each search, and none once they left
-  // the page or sent a file to the trash. What a pick opens comes up only in its own turn.
-  const turn = useRef<{ search: string | undefined } | null>(null)
-  useLayoutEffect(() => {
-    turn.current = { search }
-    return () => {
-      turn.current = null
-    }
-  }, [search])
+  // What a pick opens doesn't come up once the person left the page or searched for something else.
+  useLayoutEffect(
+    () => () => {
+      givenUp += 1
+    },
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- another search is what ends the turn
+    [search]
+  )
 
   const trash = (doc: Doc): void => {
-    turn.current = null
+    givenUp += 1
     call('docTrash', { id: doc.id }).then(
       () => {
         toast(L('ui.docs.docActions.nameWentToTheTrash', { name: doc.name }), {
@@ -166,31 +195,6 @@ export function useDocActions(onGone?: (doc: Doc) => void, search?: string): { i
       },
       (e: unknown) => toast(`${L('ui.docs.docActions.iCouldntSendItToTheTrash')} ${message(e)}`.trim())
     )
-  }
-
-  // The open menu keeps the file from when it opened, and someone else may have renamed it, moved it, deleted it or
-  // sent another version since: what goes by its name, its version or its folder reads it again.
-  const withFileNow = async (doc: Doc, act: (now: Doc, latest: DocsTree) => void): Promise<void> => {
-    const mine = { search }
-    turn.current = mine
-    let latest: DocsTree
-    try {
-      latest = await treeNow()
-    } catch {
-      // The page says that the documents couldn't be read.
-      return
-    }
-    if (turn.current !== mine) {
-      return
-    }
-    const now = liveDocs(latest).find((d) => d.id === doc.id)
-    if (!now) {
-      toast(L('ui.docs.documents.thatFileOrFolderIsntHere'))
-    } else if (mayEdit(latest, now.folderId)) {
-      act(now, latest)
-    } else {
-      toast(L('ui.docs.docFolder.youCanOnlyReadThisFolder'))
-    }
   }
 
   const items = (doc: Doc, may: boolean, open?: () => void): MenuItem[] => [

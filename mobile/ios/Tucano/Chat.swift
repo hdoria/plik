@@ -292,6 +292,9 @@ private struct MessageList: View {
                                 if m.id == reading.focus { DispatchQueue.main.async { center(proxy) } }
                             }
                             .id(m.id)
+                        if threadRootId != nil || m.threadArchivedAt == nil {
+                            FinishedWork(message: m, thread: threadRootId)
+                        }
                         if threadRootId != nil && i == 0 && all.count > 1 {
                             HStack {
                                 Rectangle().fill(Theme.border).frame(height: 1)
@@ -685,6 +688,28 @@ struct MessageRow: View, Equatable {
                     .background(Theme.panel, in: Bubble(mine: false, tail: tail))
                 }
                 let made = store.artifacts(of: message.id)
+                if let card = message.result {
+                    let after = made.first { $0.id == card.image && $0.kind == "image" }
+                    let before = made.first { $0.id == card.imageBefore && $0.kind == "image" }
+                    VStack(alignment: .leading, spacing: 6) {
+                        Group {
+                            if card.status == .stopped { Text("Parou no meio") }
+                            else if card.status == .checked && (card.image == nil || after != nil) { Text("Conferido") }
+                            else { Text("Não conferido") }
+                        }.font(.subheadline.bold())
+                        if let run = card.run {
+                            if card.passed == true { Text("Execução \(run) concluída com sucesso") }
+                            else { Text("A execução \(run) falhou") }
+                        }
+                        if let before { HStack { Text("Antes"); Text(verbatim: before.name) } }
+                        if let after { HStack { if before != nil { Text("Depois") }; Text(verbatim: after.name) } }
+                        if let why = card.unchecked { Text(verbatim: why) }
+                        if let needs = card.needs { Text("Próximo passo").bold(); Text(verbatim: needs) }
+                        if let page = card.page {
+                            Button { openURL(page) } label: { Text(verbatim: page.absoluteString).foregroundStyle(Theme.actionText) }
+                        }
+                    }.font(.subheadline).foregroundStyle(Theme.text).padding(12).background(Theme.panel, in: RoundedRectangle(cornerRadius: 12))
+                }
                 if !made.isEmpty { ArtifactStrip(artifacts: made) }
                 // Its run found nothing new, and no answer will come.
                 if message.noNews { Text("Sem novidade.").font(.footnote).foregroundStyle(Theme.text3).padding(.leading, 4) }
@@ -796,12 +821,20 @@ struct Composer: View {
         VStack(spacing: 10) {
             OutboxRows(conversation: conversationId, thread: thread, draft: draft, standing: standing)
             if open, let q = mentionQuery {
-                let options = store.team.filter { q.isEmpty || $0.name.lowercased().hasPrefix(q) || $0.handle.lowercased().hasPrefix(q) }.prefix(6)
+                let options = store.team.filter { !Mentions.isChannelMention($0.handle) && (q.isEmpty || $0.name.lowercased().hasPrefix(q) || $0.handle.lowercased().hasPrefix(q)) }.prefix(6)
                 // Someone of the team too, with a server shared by several people: @ana asks Ana.
                 let people = store.people.filter { $0.id != store.you && !$0.handle.isEmpty && (q.isEmpty || $0.handle.hasPrefix(q) || $0.name.lowercased().hasPrefix(q)) }.prefix(4)
                 if !options.isEmpty { PausedMention(conversationId: conversationId, thread: thread) }
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
+                        if store.people.count > 1, let handle = Mentions.channel(q, in: store.conversation(conversationId)) {
+                            Button { mention(handle) } label: {
+                                Label("@\(handle) · Pessoas do canal", systemImage: "person.3")
+                                    .textStyle(.detail, .semibold).foregroundStyle(Theme.text)
+                                    .padding(.horizontal, 12).frame(minHeight: 36).background(Theme.panel, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
                         ForEach(Array(options)) { a in
                             Button { mention(a.handle) } label: {
                                 HStack(spacing: 6) { AgentFace(agent: a, size: 24); Text(a.name).textStyle(.detail, .semibold).foregroundStyle(Theme.text) }

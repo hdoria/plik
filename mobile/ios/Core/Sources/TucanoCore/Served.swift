@@ -3,11 +3,13 @@
 /// Tucano of a computer at home, sends no list: it answers everything but `listedOnly`.
 public struct Served: Equatable, Sendable {
     public let methods: Set<String>?
+    private(set) var historyPages = false
 
     public init(_ methods: Set<String>? = nil) { self.methods = methods }
 
     /// What the snapshot's `postgres` says. There with no list that can be read, nothing is answered.
     init(_ postgres: JSON) {
+        historyPages = postgres["historyPages"] == .bool(true)
         guard case .object(let o) = postgres, case .array(let list)? = o["methods"] else { methods = []; return }
         methods = Set(list.compactMap { if case .string(let name) = $0 { name } else { nil } })
     }
@@ -37,7 +39,7 @@ public struct Served: Equatable, Sendable {
         "addRunner", "agentComputers", "agentDesk", "agentMemories", "agentReplies", "agentsWithComputer", "aiAccountSignIn",
         "aiLimitOf", "aiOptions", "aiSettings", "arrival", "askMyEmail", "cancelAgentReply", "cancelAiAccount", "changeDesk",
         "channelSummary", "checkAiProvider", "checkConnection", "checkRunner", "closeSharedInvite", "companySignIn", "confirmMyEmail",
-        "connectAiAccount", "connectAiProvider", "connectCompanySignIn", "connectService", "connectionTools",
+        "connectAiAccount", "connectAiProvider", "connectCompanySignIn", "connectService", "connectionEditDone", "connectionTools", "editConnection",
         "connections", "continueAgentReply", "createAgent", "createSharedInvite", "declineCall", "deleteRole", "deleteTeam",
         "disconnectCompanySignIn", "dismissAiLimit", "docAddVersion", "draftAgent", "editAgentMemory", "effectiveAccess",
         "endArrival", "exportAgents", "finishAiAccount", "firstSetup", "importAgentFile", "invitePerson",

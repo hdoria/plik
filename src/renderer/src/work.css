@@ -69,7 +69,7 @@
   white-space: nowrap;
 }
 .work-card__now.is-you {
-  color: var(--accent);
+  color: var(--toast-ink);
   font-weight: 600;
   white-space: normal;
 }
@@ -646,7 +646,7 @@
   overflow-wrap: anywhere;
 }
 .stage.is-you .stage__title small {
-  color: var(--accent);
+  color: var(--toast-ink);
 }
 .stage__title small.is-bad {
   color: var(--danger);
@@ -1419,7 +1419,7 @@
   color: var(--text);
 }
 .piece.is-you {
-  color: var(--accent);
+  color: var(--toast-ink);
 }
 .piece.is-failed small {
   color: var(--danger);

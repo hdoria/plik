@@ -40,6 +40,7 @@ const { call, callWithTimeout, connect } =
   await import("../src/renderer/src/rpc");
 const { FailedError, NoAnswer, Refused } =
   await import("../src/renderer/src/rpc-errors");
+const { dmWith } = await import("../src/renderer/src/store");
 
 beforeAll(async () => {
   await connect(vi.fn<() => void>());
@@ -102,6 +103,29 @@ const IN_A_CONVERSATION = [
   "stopRun",
   "submitDecisions",
 ];
+// Who asked for one of these changed nothing, looked up in both servers one by
+// one: a name that sounds like reading may still save something.
+const ONLY_READ = [
+  "agentComputers",
+  "docAsk",
+  "docHistory",
+  "docSearch",
+  "docs",
+  "exportAgents",
+  "previewAgentFile",
+  "readyTeam",
+  "whatsappChats",
+  "whatsappState",
+  "wiki",
+  "wikiChanges",
+  "wikiHistory",
+  "wikiOpenOriginal",
+  "wikiPage",
+  "wikiReview",
+  "wikiSchema",
+  "wikiSource",
+  "wikiSources",
+];
 const isMethod = (name: string): name is Method => Object.hasOwn(COUNTED, name);
 const METHODS = Object.keys(COUNTED).filter(isMethod);
 
@@ -123,7 +147,9 @@ describe.each<[string, Answer]>([
     return error instanceof NoAnswer ? error.message : "";
   };
 
-  it("only what is of a conversation sends the person to it", async () => {
+  // A new method is in neither list, so it is told as a change until someone
+  // looks up what it does.
+  it("only what is of a conversation sends the person to it, and only what reads is to be tried again", async () => {
     setLang("en");
     const words = await Promise.all(
       METHODS.map(async (method) => ({ method, said: await told(method) }))
@@ -134,8 +160,9 @@ describe.each<[string, Answer]>([
         .map(({ method }) => method)
         .toSorted();
     expect(sentTo(L("ui.rpc.noConfirmation"))).toStrictEqual(IN_A_CONVERSATION);
+    expect(sentTo(L("ui.rpc.notAnswered"))).toStrictEqual(ONLY_READ);
     expect(sentTo(L("ui.rpc.changeNotConfirmed"))).toHaveLength(
-      METHODS.length - IN_A_CONVERSATION.length
+      METHODS.length - IN_A_CONVERSATION.length - ONLY_READ.length
     );
   });
 
@@ -156,4 +183,40 @@ describe.each<[string, Answer]>([
       expect(elsewhere).not.toContain(conversation);
     }
   );
+
+  it.each([
+    ["en", "The server didn’t answer. Try again."],
+    ["pt", "O servidor não respondeu. Tente de novo."],
+    ["tr", "Sunucu yanıt vermedi. Yeniden dene."],
+  ])(
+    "in %s, whoever only opened something is told to try again",
+    async (language, words) => {
+      setLang(language);
+      await expect(told("wikiSource")).resolves.toBe(words);
+      await expect(told("docHistory")).resolves.toBe(words);
+    }
+  );
+
+  // The page opens it by itself, on the way to what the person did ask for.
+  it("a conversation opened for something else speaks of that", async () => {
+    vi.useFakeTimers();
+    answer = given;
+    const opened = dmWith("cedar", "The routine wasn’t saved.").catch(
+      (error_: unknown) => error_
+    );
+    await vi.runAllTimersAsync();
+    vi.useRealTimers();
+    const error = await opened;
+    expect(error).toBeInstanceOf(NoAnswer);
+    expect(error).toMatchObject({ message: "The routine wasn’t saved." });
+  });
+});
+
+test("a refusal to open that conversation keeps its own words", async () => {
+  answer = { code: "not-found", error: "No such agent." };
+  const refused: unknown = await dmWith("cedar", "Not saved.").catch(
+    (error: unknown) => error
+  );
+  expect(refused).toBeInstanceOf(Refused);
+  expect(refused).toMatchObject({ message: "No such agent." });
 });

@@ -7,6 +7,7 @@ import type { AgentReplyView, BoardReplyProgress } from '../../shared/agents'
 import type { AgentAccess, CoreEvent } from '../../shared/rpc'
 import type { Agent, Message } from '../../shared/types'
 import { call } from './rpc'
+import { Refused } from './rpc-errors'
 import { serves } from './served'
 
 let access: AgentAccess | null = null
@@ -20,6 +21,65 @@ export function useBoardReplies(): ReadonlyMap<string, BoardReplyProgress[]> {
 // The last words heard of each reply being written, by conversation: '' once they left. News of them comes in order,
 // and what a read brings may be older.
 const words = new Map<string, Map<string, string>>()
+
+const directions = new Map<string, Map<string, string>>()
+
+// Keep the original ID after a lost response. Check the receipt before a
+// second send, and invalidate the whole operation when this access ends.
+export async function directReply(reply: AgentReplyView, text: string): Promise<'sent' | 'unknown' | 'gone' | { refused: string }> {
+  const place = reply.conversationId
+  const pending = directions.get(place) ?? new Map<string, string>()
+  directions.set(place, pending)
+  const key = JSON.stringify([reply.id, text])
+  const previous = pending.get(key)
+  const clientId = previous ?? crypto.randomUUID()
+  pending.set(key, clientId)
+  const live = (): boolean => directions.get(place) === pending
+  const received = async (): Promise<boolean | undefined> => {
+    try {
+      const list = await call('agentReplies', { conversationId: place })
+      return list.some((r) => r.id === reply.id && r.steer?.receipts.includes(clientId) === true)
+    } catch {
+      return undefined
+    }
+  }
+  if (previous !== undefined) {
+    const sent = await received()
+    if (sent === true) {
+      pending.delete(key)
+      return live() ? 'sent' : 'gone'
+    }
+    if (sent === undefined) {
+      return live() ? 'unknown' : 'gone'
+    }
+  }
+  if (!live()) {
+    return 'gone'
+  }
+  try {
+    await call('sendMessage', { conversationId: place, text, clientId, mode: 'steer', steerTo: reply.id })
+    pending.delete(key)
+    return live() ? 'sent' : 'gone'
+  } catch (error) {
+    if (!live()) {
+      return 'gone'
+    }
+    if (error instanceof Refused) {
+      pending.delete(key)
+      return { refused: error.message }
+    }
+    const sent = await received()
+    if (!live()) {
+      return 'gone'
+    }
+    if (sent !== true) {
+      return 'unknown'
+    }
+    pending.delete(key)
+    return 'sent'
+  }
+}
+
 
 function remember(id: string, list: AgentReplyView[]): void {
   const heard = words.get(id)
@@ -56,6 +116,7 @@ export function forgetAgentReplies(id: string): void {
   pendingAtOpen.delete(id)
   news.delete(id)
   words.delete(id)
+  directions.delete(id)
   replies.delete(id)
   if (board.has(id)) {
     board = new Map(board)
@@ -77,6 +138,7 @@ export function setAgentAccess(a: AgentAccess | undefined, pendingDms: string[] 
   replies.clear()
   news.clear()
   words.clear()
+  directions.clear()
   said.clear()
   wake()
 }
@@ -94,8 +156,8 @@ export function addProgress(progress: BoardReplyProgress[]): void {
   wake()
 }
 
-const stepsOf = (list: AgentReplyView[]): string => JSON.stringify(list.map((r) => [r.step, r.draft]))
-const restOf = (list: AgentReplyView[]): string => JSON.stringify(list.map(({ step: _step, draft: _draft, ...rest }) => rest))
+const stepsOf = (list: AgentReplyView[]): string => JSON.stringify(list.map((r) => [r.step, r.draft, r.work]))
+const restOf = (list: AgentReplyView[]): string => JSON.stringify(list.map(({ step: _step, draft: _draft, work: _work, ...rest }) => rest))
 
 // Whether all this news says is what a reply went to read or wrote so far. Asked before agentNews takes it in.
 export function onlyStepsMoved(e: Extract<CoreEvent, { type: 'agent_replies' }>): boolean {
@@ -155,8 +217,11 @@ export function useAgentBusy(id: string): boolean {
   return useSyncExternalStore(subscribe, read, read)
 }
 
+// None of a conversation this page didn't read.
+export const agentRepliesIn = (conversationId: string): AgentReplyView[] => replies.get(conversationId) ?? NONE
+
 export function useAgentReplies(conversationId: string): AgentReplyView[] {
-  const read = useCallback(() => replies.get(conversationId) ?? NONE, [conversationId])
+  const read = useCallback(() => agentRepliesIn(conversationId), [conversationId])
   return useSyncExternalStore(subscribe, read, read)
 }
 

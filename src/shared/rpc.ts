@@ -20,7 +20,7 @@ import type { ConnectionApp, ConnectionAuth, ConnectionLevel, ConnectionTool, Co
 import type { DestinationRules } from './destinations'
 import type { ComputersView } from './computers'
 import type { DeskStep, DeskView } from './desks'
-import type { PushLevel } from './push'
+import type { PushLevel, PushNote } from './push'
 import type { Answer } from './questions'
 import type { SharedInviteState } from './shared-invite'
 import type { ConfirmedEmail, MyEmail, PendingEmail } from './sign-in-email'
@@ -38,6 +38,8 @@ import type { Lang } from './lang'
 import type { AgentLook, AgentReplyView, AgentServiceState, AgentWas, BoardReplyProgress } from './agents'
 import type { ThreadSummary, HookCheck, HookService, RoutineCalls, RoutineSources, ExecutionFilter, ExecutionPage, ExecutionStep, TracesTest, TracesView, MessageHit, Specialty } from './types'
 import type { WikiChange, WikiGitSetup, WikiGitStatus, WikiGitTest, WikiHit, WikiPage, WikiImport, WikiPageInfo, WikiReview, WikiSource, WikiVersion, NodeInfo, NodeLogEntry } from './types'
+import type { PanelView } from './panels'
+import type { ProxyWhen } from './exit'
 import type { Doc, DocAnswer, DocEvent, DocFolder, DocHit, DocsTree, DocVersion, FolderAccess } from './docs'
 import type { AppProvider, CatalogCategory, CatalogView, OwnAppGuide } from './connector-catalog'
 import type { WhatsAppAccess, WhatsAppChat, WhatsAppNumber, WhatsAppNumberInput, WhatsAppSettings, WhatsAppState, WhatsAppTemplate } from './whatsapp'
@@ -88,7 +90,7 @@ export interface Snapshot {
   leaves?: TucaLeave[] // what this person let the Tuca do himself (src/core/tuca-leave.ts)
   // The installation keeps its data in PostgreSQL (src/server/postgres-chat.ts): only these methods answer, any
   // other is refused, and the app offers only what they serve. Unset: the SQLite core, where every method answers.
-  postgres?: { methods: Method[]; timeZone?: string; summaryFloor?: number; agents?: AgentAccess; pendingDms?: string[]; boardReplies?: BoardReplyProgress[]; firstSetup?: FirstSetup; readyTeam?: true; arrival?: Arrival; agentVoice?: true }
+  postgres?: { methods: Method[]; historyPages?: true; timeZone?: string; summaryFloor?: number; agents?: AgentAccess; pendingDms?: string[]; boardReplies?: BoardReplyProgress[]; firstSetup?: FirstSetup; readyTeam?: true; arrival?: Arrival; agentVoice?: true }
 }
 
 // On PostgreSQL (src/server/postgres-agents.ts): whether agents answer on this server, and whether this person may
@@ -120,8 +122,10 @@ export interface Api {
   // A page from before `before` (or back to `through`, a message to show), with their threads; since: from when it's whole
   // now, 0 once all of it is. reopening: `through` is where the person stopped, and not a message they came for. When
   // that is too far back (REOPEN_MOST, reading-places.ts), nothing comes but `far`.
-  olderMessages(p: { conversationId: string; before: number; through?: string; reopening?: boolean }): { messages: Message[]; since: number; far?: true }
-  threadMessages(p: { rootId: string }): Message[] // a thread whole: the message that started it and its replies
+  // On servers advertising historyPages, start with cursor: '' and send back next until absent.
+  // Only then is a thread complete or the conversation's since safe to advance.
+  olderMessages(p: { conversationId: string; before: number; through?: string; reopening?: boolean; cursor?: string }): { messages: Message[]; since: number; far?: true; next?: string }
+  threadMessages(p: { rootId: string; cursor?: string }): Message[] | { messages: Message[]; next?: string }
   stepOutput(p: { messageId: string; stepId: string }): { text: string } // the whole of what a step got back (Step.outputMore), for whoever the reply was for and for admins
   runSteps(p: { ids: string[] }): Record<string, Step[]> // finished replies' steps whole, by message id, for those that came in brief (src/shared/run-brief.ts)
   fileChange: (p: { id: string; open?: boolean; clientId?: string }) => ChangeOffer | null
@@ -155,8 +159,8 @@ export interface Api {
   stopRun(p: { messageId: string }): void
   // On PostgreSQL both change my message where it is, for everyone: new words, or none and no files (src/server/postgres-message-edits.ts).
   stopBackground(p: { messageId: string; id: string }): Promise<void> // a command a reply left running, from its line
-  editMessage(p: { messageId: string; text: string }): void // my own message, sent again with other words: whoever it calls answers them, and what followed the old ones stays in the version they were
-  showVersion(p: { messageId: string; n: number }): void // which version of my edited message the conversation goes on from, with what followed it there
+  editMessage(p: { messageId: string; text: string; answerAgain?: boolean; expectedAt?: number }): number | undefined // PostgreSQL returns the revision it wrote when answerAgain was explicit
+  showVersion(p: { messageId: string; n: number; expectedAt?: number }): void // which version of my edited message the conversation goes on from, with what followed it there
   deleteMessage(p: { messageId: string }): void // a message for good, with its whole thread and its files (src/shared/message-rights.ts says who may)
   archiveThread(p: { rootId: string; archived: boolean }): void // a thread set aside, for everyone who reads the conversation; something new said in it brings it back
   cancelRequest(p: { id: string }): void // whoever asked for a request (or an admin) stops it, and what it set off
@@ -355,16 +359,24 @@ export interface Api {
   folderAction(p: { agentId: string; name: string; action: 'read_only' | 'read_write' | 'return' }): void
   openExternal(p: { url: string }): void
   listRoutines(): Routine[]
+  // The id of the one that this person's saveRoutine with that clientId made, for a page that lost the answer: null when
+  // it made none, or when they can't see it any more. Nothing is made.
+  routineMade: (p: { clientId: string }) => string | null
   // What one can look up by itself, asked when it opens.
   routineSources: (p: { id: string }) => RoutineSources
   // Runs from `from` until `before`, newest first when they don't all fit. `since`: from when they are whole. Without
   // `before`, each routine's last ones come too, however old.
   routineRuns: (p: { from: number; before?: number }) => RoutineRuns
   listSkills(): Skill[]
+  // The same, of saveSkill.
+  skillMade: (p: { clientId: string }) => string | null
   // clientId: on PostgreSQL, the page's own id for a new routine, as in sendMessage. Asked again with the same id and the
   // same routine, it answers with the one the first made, as it is now, and makes nothing (src/core/postgres/made-once.ts).
   // Deleted since, it is refused with the code 'not-found'. A change to a routine takes none.
   saveRoutine(p: { routine: RoutineInput; clientId?: string }): Routine // throws a message for the form
+  // The agents' browsers' own proxy: tried before it is saved (throws why it can't be used), and null removes it.
+  // With only `when`, the one saved stays and is used at another time. The answer: the address a site sees.
+  setBrowserProxy(p: { address?: string | null; when?: ProxyWhen }): Promise<{ ip?: string; country?: string }>
   setJevKey(p: { key: string | null }): Promise<void> // checks the key with TypeSafe; throws why it's refused
   probeEndpoint(p: { baseUrl: string; key?: string }): Promise<{ models: string[]; error?: string }> // an OpenAI-format address tried: what it lists, or why not
   setEndpoint(p: { baseUrl: string; models: string[]; key?: string | null }): Promise<void> // saved; key undefined keeps the saved one, null removes it
@@ -666,7 +678,9 @@ export interface Api {
   // connects nothing more and answers with the one it connected, as it is now. Not used with the service's page.
   connectService: (p: { catalog?: string; values?: Record<string, string>; url?: string; name?: string; auth?: ConnectionAuth; token?: string; app?: ConnectionApp; clientId?: string }) => ConnectOutcome
   // The same service, signed in to again. Which agents use it stays.
-  reconnectService: (p: { id: string; token?: string; app?: ConnectionApp }) => ConnectOutcome
+  reconnectService: (p: { id: string; revision?: number; token?: string; app?: ConnectionApp }) => ConnectOutcome
+  editConnection: (p: { id: string; revision: number; clientId: string; auth: ConnectionAuth; url?: string; confirmedOrigin?: string; token?: string; app?: ConnectionApp }) => ConnectOutcome
+  connectionEditDone: (p: { clientId: string }) => boolean
   // Asked for its tools again. What a restored copy waits for.
   checkConnection: (p: { id: string }) => void
   renameConnection: (p: { id: string; name: string }) => void
@@ -715,7 +729,10 @@ export interface Api {
   // PostgreSQL: what this device is told of while the app is closed (docs/postgres-push.md), and the key its browser
   // subscribes with; and to change it, with what the browser gave, or 'off'.
   webPush: () => { level: PushLevel; publicKey: string }
-  setWebPush: (p: { level: PushLevel; lang?: string; endpoint?: string; p256dh?: string; auth?: string }) => void
+  // `desktop`: from the desktop app, which has no push service and is told down this page's own line instead.
+  setWebPush: (p: { level: PushLevel; lang?: string; endpoint?: string; p256dh?: string; auth?: string; desktop?: boolean }) => void
+  // PostgreSQL: this page, in the desktop app, took that notice (the `notice` event).
+  noticeTaken: (p: { id: string }) => void
   // PostgreSQL: whether nobody is told when I am writing.
   setMyTyping: (p: { hidden: boolean }) => void
   // PostgreSQL: the version whose news I closed, so no device of mine shows them again. It never goes back.
@@ -751,6 +768,11 @@ export interface Api {
   survey(p: { lang?: Lang }): Promise<SurveyView | null>
   // A choice (kept the moment it's clicked), the same choice with its comment, or dismiss: "Não quero responder".
   answerSurvey(p: { survey: string; choice?: string; comment?: string; dismiss?: boolean; lang?: Lang }): Promise<void>
+  // The owner's: the panel to show now (core/panels.ts), or none. Shown, gone through or closed, it is told so; an answer
+  // goes to tucano.sh with the install's id, and an email goes alone.
+  panel(p: { lang?: Lang }): Promise<PanelView | null>
+  panelWent(p: { id: string; what: 'shown' | 'finished' | 'closed' }): void
+  answerPanel(p: { id: string; step: string; value: string[]; lang?: Lang }): Promise<void>
   // What the window saw that only it sees (the introduction's screens), for the usage data: checked against
   // the events a window may send (shared/usage-telemetry.ts) and dropped unless it's on.
   trackUsage(p: { events: UsageEventInput[] }): void
@@ -760,6 +782,7 @@ export interface Api {
 export interface UsageEventInput {
   name: string
   props?: Record<string, unknown>
+  ago?: number // how long before this call it happened, in milliseconds: a window hands over what it saw every few seconds
 }
 
 // A survey as the app shows it, already in the person's language (core/feedback.ts).
@@ -845,6 +868,8 @@ export type CoreEvent =
   | { type: 'team_board'; id: string }
   // PostgreSQL: the company's provider was connected or not, or this person's account there changed.
   | { type: 'company_sign_in' }
+  // PostgreSQL: something to tell this device of, in the desktop app (docs/postgres-push.md). Its page says it took it (noticeTaken).
+  | { type: 'notice'; id: string; note: PushNote }
   | { type: 'inbox'; inbox?: Inbox } // what waits on this person changed (each gets their own)
   | { type: 'delegations'; delegations?: Delegation[] } // work handed down the tree changed (each gets what they may see)
   | { type: 'whatsapp' } // a number's state changed (admins read it again: whatsappState)
@@ -852,7 +877,7 @@ export type CoreEvent =
   | { type: 'invites'; summaryFloor?: number } // an invite was made, taken back, renewed or used: admins read listInvites() again
 
 // Every kind of event, so a test can go through them all (people.ts's eventFor decides each one's audience).
-export const CORE_EVENT_TYPES = ['voice', 'node', 'tasks', 'message', 'typing', 'message_changed', 'message_reactions', 'call', 'call_ended', 'thread_summary', 'delta', 'thinking', 'agent', 'agent_removed', 'agent_replies', 'agent_draft', 'agent_access', 'ai', 'connections', 'agent_computers', 'agent_desks', 'person_picture', 'workspace_picture', 'agents_paused', 'conversation', 'store_catalog', 'settings', 'connector', 'connector_removed', 'approval', 'memory', 'memory_removed', 'computer', 'browser', 'browser_frame', 'browser_sessions', 'artifact', 'mini_app', 'mini_app_data', 'routine', 'routines_changed', 'skills_changed', 'channel_summary_changed', 'routine_removed', 'conversation_removed', 'messages_removed', 'skill', 'skill_removed', 'wiki', 'docs', 'people', 'inbox', 'delegations', 'leaves', 'invites', 'my_email', 'ready_team', 'team_board', 'whatsapp', 'company_sign_in'] as const satisfies readonly CoreEvent['type'][]
+export const CORE_EVENT_TYPES = ['voice', 'node', 'tasks', 'message', 'typing', 'message_changed', 'message_reactions', 'call', 'call_ended', 'thread_summary', 'delta', 'thinking', 'agent', 'agent_removed', 'agent_replies', 'agent_draft', 'agent_access', 'ai', 'connections', 'agent_computers', 'agent_desks', 'person_picture', 'workspace_picture', 'agents_paused', 'conversation', 'store_catalog', 'settings', 'connector', 'connector_removed', 'approval', 'memory', 'memory_removed', 'computer', 'browser', 'browser_frame', 'browser_sessions', 'artifact', 'mini_app', 'mini_app_data', 'routine', 'routines_changed', 'skills_changed', 'channel_summary_changed', 'routine_removed', 'conversation_removed', 'messages_removed', 'skill', 'skill_removed', 'wiki', 'docs', 'people', 'inbox', 'delegations', 'leaves', 'invites', 'my_email', 'ready_team', 'team_board', 'whatsapp', 'company_sign_in', 'notice'] as const satisfies readonly CoreEvent['type'][]
 // …and none left out: a new kind of event fails to compile here until it's listed.
 type _AllListed = Exclude<CoreEvent['type'], (typeof CORE_EVENT_TYPES)[number]> extends never ? true : never
 export const _allEventsListed: _AllListed = true

@@ -690,8 +690,15 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         id,
       });
       const { connections: after } = await s.call("connections", undefined);
+      const [previous] = before;
+      const [current] = after;
+      expect(current?.revision).toBeGreaterThan(previous?.revision ?? Infinity);
       expect(
-        after.map((c) => ({ ...c, checkedAt: before[0]?.checkedAt }))
+        after.map((c) => ({
+          ...c,
+          checkedAt: previous?.checkedAt,
+          revision: previous?.revision,
+        }))
       ).toStrictEqual(before);
       await s.call("checkConnection", { id });
     }, 60_000);

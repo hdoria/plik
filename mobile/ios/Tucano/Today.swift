@@ -149,13 +149,7 @@ struct TodayScreen: View {
 
     // MARK: what needs you, one card at a time
 
-    private enum Need: Identifiable {
-        case ask(Question), document(WaitingDocument), proposal(AgentReply)
-        var id: String { switch self { case .document(let d): "d" + d.id; case .ask(let q): "k" + q.id; case .proposal(let r): "m" + r.id } }
-    }
-
-    // Questions first: an agent is paused until someone answers.
-    private var needs: [Need] { store.asked.map(Need.ask) + store.proposals().map(Need.proposal) + store.waitingDocuments.map(Need.document) }
+    private var needs: [Need] { store.needs }
 
     /// What each card is in the list with.
     private var among: String { needs.map(\.id).joined(separator: ",") }
@@ -206,6 +200,7 @@ struct TodayScreen: View {
         switch n {
         case .document(let d): shell { DocumentReview(item: d, among: among) }
         case .ask(let q): questionCard(q)
+        case .wiki(let w): shell { WikiWaitingCard(wiki: w) }
         case .proposal(let r):
             shell {
                 ProposalView(reply: r, among: among)
@@ -472,11 +467,15 @@ enum QuickAnswers {
     }
 }
 
-/// Everything that needs you, in full: each proposal and document to decide here, each question to answer in its conversation.
+/// Everything that needs you, in full: each proposal and document to decide here, each question to answer in its conversation,
+/// and the changes of the wiki to open and decide.
 struct InboxScreen: View {
     @Environment(Store.self) private var store
     @State private var answering: Question?
-    private var among: String { (store.asked.map(\.id) + store.waitingDocuments.map(\.id) + store.proposals().map(\.id)).joined(separator: ",") }
+    private var among: String {
+        let proposals = store.proposals().map { $0.standsAs(paused: store.paused) }
+        return (store.asked.map(\.id) + store.waitingDocuments.map(\.id) + proposals).joined(separator: ",")
+    }
     var body: some View {
         ScrollView {
             VStack(spacing: 14) {
@@ -485,6 +484,7 @@ struct InboxScreen: View {
                 }
                 ForEach(store.waitingDocuments) { DocumentReview(item: $0, among: among).card() }
                 ForEach(store.proposals()) { ProposalView(reply: $0, among: among).card() }
+                if let wiki = store.inbox?.wiki { WikiWaitingCard(wiki: wiki).card() }
             }
             .padding(20)
             .animation(.spring(duration: 0.35), value: among)

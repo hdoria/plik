@@ -48,11 +48,12 @@ import { fakeGrok, GROK_CODE, GROK_PAGE } from "./helpers/fake-grok";
 import type { FakeGrok } from "./helpers/fake-grok";
 import { fakeRemote, text } from "./helpers/fake-remote-mcp";
 import type { FakeRemote } from "./helpers/fake-remote-mcp";
-import { firstNavigation } from "./helpers/first-navigation";
+import { firstNavigation, reloadToPrepare } from "./helpers/first-navigation";
 import { skipFirstSetup } from "./helpers/first-setup";
 import { makeAgent } from "./helpers/make-agent";
 import { errorsByCase, onScreenReload } from "./helpers/page-errors";
 import { pastTheEdge } from "./helpers/past-the-edge";
+import { pickLanguage } from "./helpers/pick-language";
 import {
   cleanProof,
   connection,
@@ -788,11 +789,9 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
       ["pt", "Português", "Contas de IA", "People and roles"],
     ] as const) {
       await page.getByRole("button", { name: people }).click();
-      await page
-        .getByRole("radiogroup", { name: "Idioma · Language" })
-        .getByRole("radio", { exact: true, name })
-        .click();
-      await cardOf(page, title).waitFor();
+      await pickLanguage(page, name, async () => {
+        await cardOf(page, title).waitFor();
+      });
       await both(page, `accounts-${language}`, last);
     }
 
@@ -1106,7 +1105,7 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
     await page.emulateMedia({ colorScheme: "light", reducedMotion: null });
 
     // Opened again half way: the same words, once, and they go on.
-    await page.reload();
+    await reloadToPrepare(page);
     await writing.getByText("O contrato tem três partes").waitFor();
     await expect(rows.count()).resolves.toBe(before + 1);
     second({ goesOn: true, text: " e um anexo" });
@@ -1122,7 +1121,7 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
         .evaluate((e) => getComputedStyle(e).animationName)
     ).resolves.toBe("none");
     await both(page, "draft-done");
-    await page.reload();
+    await reloadToPrepare(page);
     await rows.getByText("três partes e um anexo, assinado.").waitFor();
     await expect(rows.count()).resolves.toBe(before + 1);
 

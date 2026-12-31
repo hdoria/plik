@@ -5,7 +5,7 @@ export class RpcRejection extends Error {
   override name = 'RpcRejection'
 }
 
-// The server never answered: the change may have been made or not.
+// The server never answered: if it was a change, it may have been made or not.
 export class NoAnswer extends Error {
   override name = 'NoAnswer'
 }

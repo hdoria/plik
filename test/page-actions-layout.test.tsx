@@ -14,6 +14,7 @@ import { L, setLang } from "../src/shared/lang";
 import type { Lang } from "../src/shared/lang";
 import type { Method, Params, Result } from "../src/shared/rpc";
 import type { Agent, Settings, Skill } from "../src/shared/types";
+import { closeBrowser } from "./helpers/close-browser";
 
 // Where the app's pages are drawn, to be measured in the browser as they come out.
 const dom = parseHTML(
@@ -167,7 +168,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await browser?.close();
+  await closeBrowser(browser);
 });
 
 interface Shown {

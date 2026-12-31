@@ -11,6 +11,7 @@ import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import type { ServiceRow } from "../src/renderer/src/agent-picks";
 import { toAgent } from "../src/shared/agents";
 import { LANGS, setLang } from "../src/shared/lang";
+import { closeBrowser } from "./helpers/close-browser";
 
 // What the page's modules ask of a browser as they load.
 const { document, window } = parseHTML("<!doctype html><html></html>");
@@ -63,7 +64,7 @@ afterEach(() => {
 });
 
 afterAll(async () => {
-  await browser?.close();
+  await closeBrowser(browser);
 });
 
 const AGENT = toAgent(

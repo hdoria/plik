@@ -4,7 +4,8 @@
 // The link is the real one, and its boxes only objects (helpers/fake-box.ts).
 // Needs `npm run build`, Chromium (Playwright) and Docker: runs only with
 // POSTGRES_PROOF=1. COMPUTERS_SHOTS=<folder> keeps pictures of what it saw.
-import { existsSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { existsSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -12,6 +13,8 @@ import { chromium } from "playwright";
 import type { Browser, Locator, Page } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { openingFor } from "../src/core/postgres/opening";
+import { PostgresPeople } from "../src/core/postgres/people";
 import { serve } from "../src/runner/serve.ts";
 import { builtServer, builtServerReady } from "./helpers/built-server";
 import type { BuiltServer } from "./helpers/built-server";
@@ -29,6 +32,8 @@ import { withoutFirstSetup } from "./helpers/first-setup";
 import { makeAgent } from "./helpers/make-agent";
 import { pageErrors } from "./helpers/page-errors";
 import { pastTheEdge } from "./helpers/past-the-edge";
+import { phoneApp } from "./helpers/phone-app";
+import { waitFor } from "./helpers/postgres-page";
 
 const LATE = 120_000;
 const SHOTS = process.env.COMPUTERS_SHOTS ?? "";
@@ -50,7 +55,15 @@ async function shoot(page: Page, name: string, at?: Locator): Promise<void> {
     // oxlint-disable-next-line eslint/no-await-in-loop -- one width, then the other
     await at?.scrollIntoViewIfNeeded();
     // oxlint-disable-next-line eslint/no-await-in-loop -- one width, then the other
-    const past = await pastTheEdge(page);
+    const [past, clipped] = await Promise.all([
+      pastTheEdge(page),
+      page
+        .locator(".reply-result")
+        .evaluateAll((els) =>
+          els.some((el) => el.scrollWidth > el.clientWidth)
+        ),
+    ]);
+    expect(clipped).toBeFalsy();
     expect({ name, past }).toStrictEqual({ name, past: [] });
     if (SHOTS !== "") {
       // oxlint-disable-next-line eslint/no-await-in-loop -- one width, then the other
@@ -120,6 +133,49 @@ const asOwner = async (check: (page: Page) => Promise<void>) => {
     await context.close();
   }
 };
+
+async function checkPhone(chart: Buffer): Promise<void> {
+  const { rows } = await server.admin.query<{ id: string }>(
+    "SELECT id FROM people WHERE role = 'owner'"
+  );
+  const id = rows[0]?.id ?? "";
+  const opening = await openingFor(server.admin, { id });
+  const answer = opening.messages.find((m) => m.result !== undefined);
+  expect(answer?.result?.status).toBe("checked");
+  if (SHOTS !== "") {
+    writeFileSync(path.join(SHOTS, "answer.json"), JSON.stringify(answer));
+  }
+  const key = await new PostgresPeople(server.admin).deviceKey(id, "phone");
+  const app = await phoneApp();
+  const phone = new app.Store(
+    { id: randomUUID(), origin: server.url, pin: null },
+    key?.key ?? ""
+  );
+  phone.start();
+  try {
+    await waitFor("the result on Android", () => phone.phase === "live");
+    const result = phone.messageById(answer?.id ?? "")?.result;
+    expect(result).toMatchObject({
+      status: "checked",
+      run: 1,
+      passed: true,
+      image: answer?.result?.image,
+      link: "https://example.org/vendas",
+      needs: "Confira os totais antes de enviar.",
+    });
+    const files = phone.artifactsOf(answer?.id ?? "");
+    const picture = files.find((f) => f.id === result?.image);
+    expect(picture).toMatchObject({
+      kind: "image",
+      name: "Vendas por cidade.png",
+    });
+    expect(files.map((f) => f.name)).toContain("Vendas por cidade.csv");
+    const bytes = await phone.fetch(picture?.path ?? "");
+    expect(Buffer.from(bytes).equals(chart)).toBeTruthy();
+  } finally {
+    phone.stop();
+  }
+}
 
 describe.skipIf(!ready)("the agents' computer, in the browser", () => {
   beforeAll(async () => {
@@ -212,7 +268,7 @@ describe.skipIf(!ready)("the agents' computer, in the browser", () => {
       // once it is chosen, with no pointer.
       await page.locator(".sidebar").getByText("Lia").first().click();
       await page.locator('.composer input[type="file"]').setInputFiles({
-        buffer: Buffer.from("cidade;total\nExemplo;12\n"),
+        buffer: Buffer.from("cidade;total\nCuritiba;7\nPelotas;5\n"),
         mimeType: "text/csv",
         name: "vendas de março de todas as lojas da região sul.csv",
       });
@@ -249,7 +305,7 @@ describe.skipIf(!ready)("the agents' computer, in the browser", () => {
         );
         box.makes.set(
           "/work/Vendas por cidade.csv",
-          Buffer.from("cidade,total\nExemplo,12\n")
+          Buffer.from("cidade,total\nCuritiba,7\nPelotas,5\n")
         );
       }
       const field = page.locator(FIELD).first();
@@ -273,7 +329,18 @@ describe.skipIf(!ready)("the agents' computer, in the browser", () => {
             )
         )
         .toBeTruthy();
+      const result = page.locator(".reply-result");
+      await result.getByText("Conferido", { exact: true }).waitFor();
+      await result.getByText("Execução 1 concluída com sucesso").waitFor();
+      await result
+        .getByText("Confira os totais antes de enviar.", { exact: false })
+        .waitFor();
+      await expect(result.getByRole("link").getAttribute("href")).resolves.toBe(
+        "https://example.org/vendas"
+      );
+      await expect(result.getByRole("img").count()).resolves.toBe(1);
       await shoot(page, "made", sheet);
+      await checkPhone(chart);
       // A file beside a picture isn't as tall as it, and one with a long name is
       // whole on a phone.
       const { height = 0 } = (await sheet.boundingBox()) ?? {};
@@ -285,6 +352,40 @@ describe.skipIf(!ready)("the agents' computer, in the browser", () => {
         .boundingBox();
       expect(sent?.x).toBeGreaterThanOrEqual(0);
       await page.setViewportSize({ height: 860, width: 1280 });
+      // The same real delivery, aged past the single-stage threshold.
+      // Its panel must contain the result only, never the CSV sent to Lia.
+      await expect(page.locator(".reply-work").count()).resolves.toBe(0);
+      const updated = await server.admin.query<{ work_stages: unknown }>(
+        "UPDATE agent_replies SET created_at = created_at - 121000 WHERE answer_id IS NOT NULL RETURNING work_stages"
+      );
+      expect(updated.rows).toStrictEqual([
+        {
+          work_stages: [
+            { at: expect.any(Number) as unknown, kinds: ["computer"] },
+          ],
+        },
+      ]);
+      const runs = boxes.map((box) => box.ran.length);
+      await page.reload();
+      await result.getByText("Conferido", { exact: true }).waitFor();
+      const work = page.locator(".reply-work");
+      await work.locator("button[aria-expanded]").click();
+      await work.getByText("Vendas por cidade.csv", { exact: true }).waitFor();
+      await expect
+        .poll(
+          async () =>
+            await work
+              .getByRole("img", { name: "Vendas por cidade.png" })
+              .evaluate(
+                (e) => e instanceof HTMLImageElement && e.naturalWidth > 0
+              )
+        )
+        .toBeTruthy();
+      await expect(work.textContent()).resolves.not.toMatch(
+        /vendas de março|somar.py|python3/u
+      );
+      await shoot(page, "work", work);
+      expect(boxes.map((box) => box.ran.length)).toStrictEqual(runs);
       await page.getByRole("button", { name: "Pessoas e papéis" }).click();
 
       await page.locator(".sidebar").getByText("Lia").first().click();

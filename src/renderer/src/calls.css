@@ -126,6 +126,10 @@
   color: var(--danger);
 }
 
+.call-quiet {
+  margin: 0;
+}
+
 .call-switch {
   display: grid;
   flex: none;
@@ -411,6 +415,22 @@ main[tabindex="-1"]:focus {
 :root[data-os="mac"] .app.is-focused .call-stage__bar {
   padding-left: calc(var(--buttons-w) - 14px);
 }
+/* So are the two of focus (.desk-corner, desktop.css), on every page but a
+   conversation: the bar starts after them, in line with them. Expanded, the call
+   hides them. */
+@media (width >= 761px) {
+  :root:not([data-os="mac"])
+    .call-stage:not(.is-wide):has(~ .desk-corner)
+    > .call-stage__bar {
+    margin-top: -3px;
+    padding-left: 62px;
+  }
+  :root[data-os="mac"]
+    .call-stage:not(.is-wide):has(~ .desk-corner)
+    > .call-stage__bar {
+    padding-left: calc(var(--buttons-w) + 38px);
+  }
+}
 @media (width <= 760px) {
   /* No room for both: the panel of who is here counts the people too. */
   .topbar:has(.topbar__call) .topbar__title > button.tag {
@@ -436,6 +456,11 @@ main[tabindex="-1"]:focus {
   .main > .call-stage > .call-stage__bar {
     flex-wrap: wrap;
     padding-left: 40px;
+  }
+  /* A Mac's window, zoomed in until the page is this narrow: its own buttons come
+     before the menu's (styles.css), in focus too. */
+  :root[data-os="mac"] .main > .call-stage > .call-stage__bar {
+    padding-left: calc(var(--buttons-w) + 32px);
   }
   /* The menu's button is over the call, not over the header below it. */
   .main > .call-stage ~ .split .topbar {

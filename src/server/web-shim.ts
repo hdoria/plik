@@ -107,7 +107,7 @@ export const INSECURE_CONTEXT_SHIM = `(() => {
 // reconnecting, so nothing seems to work while it silently doesn't. Defines `access` for the bridge:
 // `answer(status)` with a server's answer (true: access is gone), `check()` after the line dropped
 // for good (asks the server once; a network error is not a refusal, nor is no answer in 10 s, twice what the
-// server gives its database), and `unread`, true until the app is there.
+// server gives its database).
 // The app hears `tucano:signed-out` first, and forgets what was written over proposals, and lets go of the
 // camera and the microphone (signed-out.ts). The answer may come while the app is still being read, and nothing hears
 // it then: so what was written in the tab is forgotten here too, and the message waits for the page to have a body.
@@ -146,9 +146,9 @@ export const ACCESS_SHIM = `const access = (() => {
       pt: { title: 'Este aparelho foi desconectado de ' + name + '.', why: 'Para entrar de novo, gere um código em outro aparelho conectado ou peça um novo convite.', back: 'Entrar de novo' },
       tr: { title: 'Bu cihazın ' + name + ' oturumu kapatıldı.', why: 'Yeniden giriş yapmak için bağlı başka bir cihazdan kod al veya yeni bir davet iste.', back: 'Yeniden giriş yap' }
     }
-    // The app gives the page its person's language. Before the app is there, it is the browser's, as in lost-app.js.
-    const lang = access.unread ? navigator.language || '' : document.documentElement.lang
-    const said = words[lang.slice(0, 2)] || words.en
+    // The server gives the page in its person's language, or in the installation's without one (page-language.ts), and
+    // the app keeps it in theirs.
+    const said = words[document.documentElement.lang.slice(0, 2)] || words.en
     const main = document.createElement('main')
     main.style.cssText = 'font:15px system-ui;max-width:460px;margin:20vh auto 0;padding:24px;line-height:1.5;border-top:3px solid var(--accent,currentColor)'
     if (icon) {
@@ -177,7 +177,6 @@ export const ACCESS_SHIM = `const access = (() => {
     return gone
   }
   return {
-    unread: false,
     get gone() {
       return gone
     },
@@ -192,7 +191,8 @@ export const ACCESS_SHIM = `const access = (() => {
 // page would fail to load and leave a blank window or an error in its place. Defines `reloader` for
 // the bridge: `start()` asks the server, and reloads as soon as it answers (any answer from the
 // Tucano itself, a refusal too: the page shows that, or a redirect: a sign-in in front of it, which only
-// a real load can follow to its own site); until then it asks again, waiting longer each time, up to
+// a real load can follow to its own site; or a proxy's that takes no HEAD, 405 or 501, as in lost-app.js: the page
+// would wait there for good); until then it asks again, waiting longer each time, up to
 // 15 s. `nudge()` (the network came back, the page is on screen again) asks right away, or a second
 // after the request already out, if that one fails: one at a time.
 // A 401 is said to the app first, as ACCESS_SHIM does: the page that opens next doesn't have it.
@@ -216,7 +216,7 @@ export const RELOAD_SHIM = `const reloader = (() => {
       (r) => {
         clearTimeout(cut)
         if (r.status === 401) window.dispatchEvent(new Event('tucano:signed-out'))
-        if (r.ok || r.status === 401 || r.status === 403 || r.type === 'opaqueredirect') location.reload()
+        if (r.ok || [401, 403, 405, 501].includes(r.status) || r.type === 'opaqueredirect') location.reload()
         else later()
       },
       () => {

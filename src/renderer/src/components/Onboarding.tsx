@@ -298,9 +298,10 @@ export function Onboarding({ build = false, from, manual, making = false, byHand
       await saveAgent(a, [])
       const studies = await study()
       if (fromTuca) settleDraft(fromTuca.messageId, a.id)
-      const dm = await dmWith(a.id)
+      const studying = typeof studies === 'object' && studies !== null
+      const dm = await dmWith(a.id, studying ? L('ui.onboarding.createdNotOpened') : L('ui.onboarding.createdTaskNotSent'))
       // An agent that studies shows its study first: it answers no one until it's done, so no first task goes yet.
-      if (studies && typeof studies === 'object') return setStudyOf(a.id)
+      if (studying) return setStudyOf(a.id)
       navigate({ kind: 'conversation', id: dm })
       sendMessage(dm, task.trim())
     } catch (e) {

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from 'vitest'
+import { afterEach, describe, expect, test, vi } from 'vitest'
 import { phoneHttp, queryComponent, xhrHttp } from '../Http'
 
 /**
@@ -118,6 +118,34 @@ describe('xhrHttp', () => {
     expect((await r).status).toBe(204)
   })
 
+  test('a request with a quiet limit goes on for as long as something comes, and is given up when nothing does', async () => {
+    vi.useFakeTimers()
+    try {
+      g.XMLHttpRequest = FakeXHR
+      const asked = { url: 'https://x/artifact/a/big.png', quiet: 15_000 }
+      const slow = xhrHttp.request(asked)
+      const x = FakeXHR.last!
+      x.headersIn(200)
+      for (let i = 0; i < 10; i++) {
+        vi.advanceTimersByTime(14_000)
+        x.more('x')
+      }
+      x.done()
+      expect((await slow).text).toBe('x'.repeat(10))
+      const stuck = expect(xhrHttp.request(asked)).rejects.toThrow('aborted')
+      const y = FakeXHR.last!
+      y.headersIn(200)
+      y.more('x')
+      vi.advanceTimersByTime(14_999)
+      expect(y.readyState).toBe(3)
+      vi.advanceTimersByTime(1)
+      await stuck
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   test("a query's value is written as OkHttp writes it", () => {
     expect(queryComponent('nota 1+1.txt')).toBe('nota%201%2B1.txt')
     expect(queryComponent('ação/é?')).toBe('a%C3%A7%C3%A3o%2F%C3%A9%3F')
@@ -148,12 +176,33 @@ describe('phoneHttp', () => {
     expect(FakeXHR.last).toBeNull()
   })
 
-  test('the rest goes as before', async () => {
+  test('ordinary requests still go through XMLHttpRequest', async () => {
     g.XMLHttpRequest = FakeXHR
     const [before, r] = [asked.length, http.request({ url: 'https://x/rpc' })]
     FakeXHR.last!.status = 200
     FakeXHR.last!.done()
     expect([(await r).status, asked.length]).toEqual([200, before])
-    expect(http.stream).toBe(xhrHttp.stream)
+  })
+
+  test('phone events use a streaming fetch, preserve UTF-8 across chunks and stop on disconnect', async () => {
+    const headers = { Cookie: 'tucano=k', Accept: 'text/event-stream' }
+    const phone = phoneHttp(async (url, init) => {
+      expect(url).toBe('https://x/events')
+      expect(init).toMatchObject({ method: 'GET', headers, redirect: 'follow' })
+      return new Response(new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(Uint8Array.of(0xc3))
+          controller.enqueue(Uint8Array.of(0xa9))
+          init.signal.addEventListener('abort', () => controller.error(new Error('aborted')))
+        },
+      }))
+    })
+    const connection = new AbortController()
+    const stream = await phone.stream({ url: 'https://x/events', headers, signal: connection.signal })
+    expect(await stream.read()).toBe('é')
+    const waiting = stream.read()
+    connection.abort()
+    await expect(waiting).rejects.toThrow('aborted')
+    stream.close()
   })
 })

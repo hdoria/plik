@@ -26,7 +26,7 @@ The [comparison](images/pt/change-compare.png), [image notes](images/pt/change-i
 
 Decision after review of 28614d8f6. A last read in the client alone cannot protect the interval between accepting the message and running the agent. Record the choice shown for this request in `agent_replies.chosen_computer` and the send receipt. Check it against the available destination inside the send transaction. A request accepted without a computer stays inline even if one becomes available later. A request that requires a computer stops if access goes away. An approved repeat with internet keeps the same destination. A null value identifies earlier callers of the ordinary file picker and preserves their existing behavior. A change request always sends the boolean.
 
-Decision after main merged #1320 in 2faeb674a. Keep the published wiki migration 0117 intact. Use 0118 for the chosen computer and 0119 for the marked picture. Only the filenames of these two pending migrations change. Discard proof databases created from earlier drafts before testing this revision.
+Decision after main merged message versions in 031f1c1e4. Keep the published migrations through 0121 intact. Use 0122 for the chosen computer and 0123 for the marked picture. Only the filenames of these two pending migrations change. Discard proof databases created from earlier drafts before testing this revision.
 
 A missing offer cannot rule out an earlier send. Preserve its request id until the receipt is readable or a send receives a definite refusal. Rechecking computer access keeps the editor mounted for the same person and attachment. The permission applies only to the notes and destination reviewed.
 
