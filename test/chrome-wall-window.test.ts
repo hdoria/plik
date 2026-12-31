@@ -112,13 +112,13 @@ describe.skipIf(process.platform === 'win32' || !hasChrome())('a lane switching 
 
   it('brings nothing back to a profile cleared while its window was opening for the person', async () => {
     const lane = browsers('cleared')
-    await lane.run('a', 'open', { url: `${url}session` })
-    await lane.run('a', 'open', { url: `${url}session` })
+    await lane.run('g', 'open', { url: `${url}session` })
+    await lane.run('g', 'open', { url: `${url}session` })
     expect(sessions.at(-1)).toBe('yes')
-    await Promise.all([lane.run('a', 'show'), lane.run('a', 'clear')])
-    await lane.run('a', 'open', { url: `${url}session` })
+    await Promise.all([lane.run('g', 'show'), lane.run('g', 'clear')])
+    await lane.run('g', 'open', { url: `${url}session` })
     expect(sessions.at(-1)).toBe('none')
-    await lane.run('a', 'close')
+    await lane.run('g', 'close')
   }, 120_000)
 
   it('keeps the agent driving, keeps the login, comes into view without a reload, and never asks twice', async () => {
