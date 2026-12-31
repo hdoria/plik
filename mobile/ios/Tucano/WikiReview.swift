@@ -271,7 +271,7 @@ struct WikiChangeScreen: View {
                     Button { Task { await decide(false) } } label: { Text("Descartar").frame(maxWidth: .infinity) }.buttonStyle(.bordered).controlSize(.large)
                 }
                 if may.contains(.apply) {
-                    Button { Task { await decide(true) } } label: { Text("Aplicar").frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent).controlSize(.large)
+                    Button { Task { await decide(true) } } label: { Text("Aplicar").frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent).tint(Theme.tintFill).controlSize(.large)
                 }
             }
             .disabled(busy)
