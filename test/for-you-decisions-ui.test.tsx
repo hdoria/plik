@@ -11,6 +11,7 @@ import { L } from "../src/shared/lang";
 import type { CoreEvent, Method, Params, Result } from "../src/shared/rpc";
 import type { ToolProposalView } from "../src/shared/tool-approvals";
 import type { Agent, Inbox } from "../src/shared/types";
+import { focusShows } from "./helpers/focus-shows";
 
 const noop = (): void => {};
 const tab = new Map<string, string>();
@@ -52,6 +53,7 @@ Object.defineProperty(document, "activeElement", {
   configurable: true,
   get: () => document.body,
 });
+focusShows(window, () => true);
 
 type Listed = NonNullable<Inbox["toolProposals"]>[number];
 type Channel = Extract<ToolProposalView, { tool: "create_channel" }>;

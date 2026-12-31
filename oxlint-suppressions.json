@@ -29302,7 +29302,7 @@
       "count": 5
     },
     "typescript/promise-function-async": {
-      "count": 154
+      "count": 152
     },
     "typescript/return-await": {
       "count": 1
@@ -29317,7 +29317,7 @@
       "count": 1
     },
     "unicorn/catch-error-name": {
-      "count": 12
+      "count": 11
     },
     "unicorn/no-array-for-each": {
       "count": 6
