@@ -116,7 +116,7 @@ Restoring a copy archives all active skills. An administrator must check the rec
 
 ### Resuming routines
 
-The original server may have run or cancelled a routine after the snapshot. A restore pauses all routines and keeps their schedules, past runs and notification preferences. Watching a routine only affects unread counts for people who can still read the channel.
+The original server may have run or cancelled a routine after the snapshot. A restore pauses all routines and keeps their schedules, past runs and notification preferences. It retains GitHub delivery metadata, discards the issue excerpts, and revokes the webhook URLs and secrets. Configure a new webhook before accepting deliveries again. Watching a routine only affects unread counts for people who can still read the channel.
 
 In **Routines**, review the agent, destination, prompt and schedule before turning a routine back on. The owner can resume a personal routine. A channel routine needs an administrator with access to the channel. If a one-time date has passed, choose a new date first. The server calculates the next run from the time you turn the routine back on and skips missed runs.
 

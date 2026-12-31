@@ -241,50 +241,6 @@ const write = async (page: Page, id: string, words: string): Promise<void> => {
   await expect.poll(async () => await panel(page)).toBe(`To do: ${id}`);
   await page.locator(TITLE).fill(words);
 };
-const dragToDoing = async (page: Page): Promise<void> => {
-  const card = await page.locator(`${WATER} .bd-c-title`).boundingBox();
-  const doing = await page.locator('[data-col="doing"]').boundingBox();
-  if (!card || !doing) {
-    throw new Error("Nothing to drag, or nowhere to drop it");
-  }
-  await page.mouse.move(card.x + 20, card.y + 8);
-  await page.mouse.down();
-  await page.mouse.move(doing.x + 60, doing.y + 60, { steps: 8 });
-  await page.locator(".bd-clone").waitFor();
-  await page.mouse.up();
-};
-// The ways to start a to-do from the board with one open beside it. S is none of them.
-const STARTS_BESIDE = [
-  ...STARTS.filter(({ how }) => !how.startsWith("S ")),
-  { go: dragToDoing, how: "a drag to Doing" },
-].flatMap((start) =>
-  start.how === "a click"
-    ? [
-        { ...start, search: "pg" },
-        { ...start, how: "a click, on SQLite", search: "" },
-      ]
-    : [{ ...start, search: "pg" }]
-);
-const saysNotSaved = async (page: Page): Promise<void> => {
-  await expect
-    .poll(async () => await page.evaluate(() => window.board?.said()))
-    .toContain("Not now");
-  await settle(page);
-};
-// The to-dos from the top of their column down, as the page shows them.
-const inOrder = async (page: Page): Promise<(string | undefined)[]> =>
-  await page.evaluate(() =>
-    [
-      ...document.querySelectorAll<HTMLElement>(
-        '[data-col="todo"] [data-card^="t:"]'
-      ),
-    ].map((card) => card.dataset.card)
-  );
-const isInConversation = async (page: Page): Promise<void> => {
-  await expect
-    .poll(async () => await page.evaluate(() => window.board?.view()))
-    .toBe("conversation");
-};
 interface Point {
   x: number;
   y: number;
@@ -327,6 +283,48 @@ const pressOn = async (
   await page.mouse.move(spot.x, spot.y);
   await page.mouse.down();
   return spot;
+};
+const dragToDoing = async (page: Page): Promise<void> => {
+  await pressOn(page, "t:water");
+  const doing = await page.locator('[data-col="doing"]').boundingBox();
+  if (!doing) {
+    throw new Error("There is nowhere to drop it");
+  }
+  await page.mouse.move(doing.x + 60, doing.y + 60, { steps: 8 });
+  await page.locator(".bd-clone").waitFor();
+  await page.mouse.up();
+};
+// The ways to start a to-do from the board with one open beside it. S is none of them.
+const STARTS_BESIDE = [
+  ...STARTS.filter(({ how }) => !how.startsWith("S ")),
+  { go: dragToDoing, how: "a drag to Doing" },
+].flatMap((start) =>
+  start.how === "a click"
+    ? [
+        { ...start, search: "pg" },
+        { ...start, how: "a click, on SQLite", search: "" },
+      ]
+    : [{ ...start, search: "pg" }]
+);
+const saysNotSaved = async (page: Page): Promise<void> => {
+  await expect
+    .poll(async () => await page.evaluate(() => window.board?.said()))
+    .toContain("Not now");
+  await settle(page);
+};
+// The to-dos from the top of their column down, as the page shows them.
+const inOrder = async (page: Page): Promise<(string | undefined)[]> =>
+  await page.evaluate(() =>
+    [
+      ...document.querySelectorAll<HTMLElement>(
+        '[data-col="todo"] [data-card^="t:"]'
+      ),
+    ].map((card) => card.dataset.card)
+  );
+const isInConversation = async (page: Page): Promise<void> => {
+  await expect
+    .poll(async () => await page.evaluate(() => window.board?.view()))
+    .toBe("conversation");
 };
 // A finger does, and what takes it up again, once it trembled and until its click came.
 const touchOn = async (

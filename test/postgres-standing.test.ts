@@ -155,7 +155,7 @@ describe('what a restore takes away', () => {
     // A browser an agent uses stays, with nobody to use it. An agent's desktop opens with no files before somebody chooses.
     const cleared = [
       'browser_sessions', 'browser_session_people', 'browser_session_teams',
-      'call_people', 'connectors', 'connector_tools', 'connector_access', 'runners', 'computer_access', 'desk_homes', 'desk_marks', 'ai_accounts', 'ai_connections', 'ai_default', 'person_keys', 'push_devices', 'person_emails', 'company_sign_in', 'company_accounts', 'email_codes', 'email_limits', 'known_browsers', 'email_outbox', 'invites', 'invite_teams', 'shared_invites', 'shared_invite_teams', 'document_folder_agent_access', 'skills', 'routines', 'agent_replies', 'call_asks', 'agent_questions', 'tool_approvals', 'web_search',
+      'call_people', 'connectors', 'connector_tools', 'connector_access', 'runners', 'computer_access', 'desk_homes', 'desk_marks', 'ai_accounts', 'ai_connections', 'ai_default', 'person_keys', 'push_devices', 'person_emails', 'company_sign_in', 'company_accounts', 'email_codes', 'email_limits', 'known_browsers', 'email_outbox', 'invites', 'invite_teams', 'shared_invites', 'shared_invite_teams', 'document_folder_agent_access', 'skills', 'routines', 'routine_github_hooks', 'agent_replies', 'call_asks', 'agent_questions', 'tool_approvals', 'web_search',
       'whatsapp_numbers', 'whatsapp_access', 'whatsapp_chats', 'whatsapp_events', 'whatsapp_messages',
       'wiki_captures', 'wiki_readings'
     ]
@@ -163,7 +163,7 @@ describe('what a restore takes away', () => {
     // Read by whoever reads where it is, or by its owner alone. What was deleted or moved since is back (docs/backup.md).
     const content = [
       'activity', 'agent_memories', 'agent_pause', 'ai_agent_limits', 'ai_agent_months', 'ai_limit', 'ai_months', 'ai_person_limits', 'ai_person_months', 'ai_usage', 'allowed_destinations', 'attachment_room_near', 'calls', 'channel_summaries', 'document_arrivals', 'document_attachments', 'document_dates', 'document_events', 'document_versions', 'documents', 'made_receipts', 'message_attachments', 'message_notices', 'message_reactions', 'message_receipts', 'messages',
-      'personal_memories', 'read_state', 'reply_receipts', 'routine_used_sources', 'routine_watchers', 'skill_versions', 'spoken_lines', 'tasks', 'team_card_comments', 'team_cards', 'team_columns', 'unread', 'wiki_changes', 'wiki_findings', 'wiki_instructions', 'wiki_pages', 'wiki_review_state', 'wiki_sources',
+      'personal_memories', 'read_state', 'reply_receipts', 'routine_github_deliveries', 'routine_used_sources', 'routine_watchers', 'skill_versions', 'spoken_lines', 'tasks', 'team_card_comments', 'team_cards', 'team_columns', 'unread', 'wiki_changes', 'wiki_findings', 'wiki_instructions', 'wiki_pages', 'wiki_review_state', 'wiki_sources',
       'wiki_versions', 'workspace_picture'
     ]
     // What was to be erased from the agents' computer still is, and gives nobody anything.

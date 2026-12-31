@@ -91,7 +91,8 @@ import type { ChangeOffer } from '../../shared/file-change'
 import { markThread } from './thread-archive'
 import { transaction } from './transaction'
 import { Refusal } from './refusal'
-import { destination, takeRoutine } from './routine-dispatch'
+import { destination, takeGithubRoutine, takeRoutine } from './routine-dispatch'
+import type { GithubHookOutcome, GithubRoutineDelivery } from './routine-webhook-deliveries'
 import { takeTask } from './tasks'
 
 // One event for one person.
@@ -109,6 +110,7 @@ export interface SentMessage {
   // Chosen by the to-do owner. Text in its notes must never address other agents.
   taskAgentId?: string
   routineAgentId?: string
+  routineWebhook?: boolean
   // Where an answer will appear, decided when the user sends the message.
   team: boolean
   replyThreadId: string | undefined
@@ -200,7 +202,7 @@ export async function conversationsAt(c: PoolClient, ids: readonly string[]): Pr
 
 // What a message's transaction decided to write, and by whom: a person, whose message `agents` see, or an agent,
 // through its gate. A person's send with an id of the page's own leaves its receipt with it.
-type Writing = { conversation: Conversation; text: string; threadId?: string; steerReplyId?: string } & ({ by: 'person'; person: Person; attachments: NewAttachment[]; shareFiles: boolean; shareFilesWith?: readonly string[]; shareAnyFile?: boolean; shareZip?: boolean; chosenFiles?: readonly string[]; chosenComputer?: boolean; markedPicture?: boolean; sharePersonalDocs?: boolean; searchWeb?: boolean; question?: QuestionAnswer; task?: { newDm: boolean; agentId: string }; receipt?: { clientId: string; contentHash: string } } | { by: 'routine'; shared: boolean; agentId: string; person: Person; id: string; run: NonNullable<Message['routine']>; revision: number } | { by: 'agent'; agentId: string; attachments: NewAttachment[]; withoutFiles: string; gate: AgentGate; picked?: Message['picked']; pickedWhy?: string; failed?: boolean; asked?: boolean })
+type Writing = { conversation: Conversation; text: string; threadId?: string; steerReplyId?: string } & ({ by: 'person'; person: Person; attachments: NewAttachment[]; shareFiles: boolean; shareFilesWith?: readonly string[]; shareAnyFile?: boolean; shareZip?: boolean; chosenFiles?: readonly string[]; chosenComputer?: boolean; markedPicture?: boolean; sharePersonalDocs?: boolean; searchWeb?: boolean; question?: QuestionAnswer; task?: { newDm: boolean; agentId: string }; receipt?: { clientId: string; contentHash: string } } | { by: 'routine'; shared: boolean; agentId: string; person: Person; id: string; run: NonNullable<Message['routine']>; revision: number; github?: GithubRoutineDelivery } | { by: 'agent'; agentId: string; attachments: NewAttachment[]; withoutFiles: string; gate: AgentGate; picked?: Message['picked']; pickedWhy?: string; failed?: boolean; asked?: boolean })
 
 // A send whose id found the receipt of one already written: what it wrote, and nothing is written now.
 interface SentBefore {
@@ -491,6 +493,19 @@ export class PostgresChat {
     })
   }
 
+  async runGithubRoutine(delivery: GithubRoutineDelivery, now: number): Promise<GithubHookOutcome> {
+    const { routineId: id, conversationId } = delivery
+    let outcome: GithubHookOutcome = 'gone'
+    await this.write(conversationId, delivery.owner, now, async (c, { person, conversation, ownerId }) => {
+      const result = await takeGithubRoutine(c, { person, conversation, ownerId }, delivery, now)
+      const { next, outcome: decided } = result
+      outcome = decided
+      return person && conversation && next ? { by: 'routine', shared: next.shared, conversation, person, agentId: next.agentId,
+        id, run: next.run, revision: next.revision, text: next.prompt, github: delivery } : undefined
+    }, { webhook: true })
+    return outcome
+  }
+
   // New DMs take the proposed id. If there is already a DM, or the to-do goes to a channel, release the provisional
   // turn without writing, then check the task again in that conversation's own turn. Never hold two turns.
   async startTask(who: Pick<Person, 'id'>, taskId: string, now = Date.now()): Promise<{ conversationId: string }> {
@@ -735,9 +750,10 @@ export class PostgresChat {
   // its gate; either may refuse it, and then nothing of it stays. Its events are queued once it committed, and
   // only then are `agents` told of a person's. A person's send that was written before (SentBefore) changes
   // nothing and tells no one: it only answers with that message.
-  private write(conversationId: string, callerId: string, now: number, admit: (c: PoolClient, at: Place, limit: number) => Promise<Writing | SentBefore | undefined>): Promise<Message | undefined> {
+  private write(conversationId: string, callerId: string, now: number, admit: (c: PoolClient, at: Place, limit: number) => Promise<Writing | SentBefore | undefined>, options?: { webhook: true }): Promise<Message | undefined> {
     return this.inTurn(conversationId, async () => {
       const out = await transaction(this.pool, async (c) => {
+        if (options?.webhook === true) { await c.query("SET LOCAL statement_timeout = '3s'") }
         await shareAdministration(c)
         const at = await place(c, callerId, conversationId, 'FOR NO KEY UPDATE')
         const limit = await historyLimit(c)
@@ -826,9 +842,15 @@ export class PostgresChat {
           }
         } else if (w.by === 'routine') {
           await this.options.agents!.sent(c, { person: w.person, conversation: conv, message, team: at.everyone.length > 1,
-            routineAgentId: w.agentId, replyThreadId: message.id, ownerId: at.ownerId }, now)
+            routineAgentId: w.agentId, routineWebhook: w.github !== undefined, replyThreadId: message.id, ownerId: at.ownerId }, now)
           const queued = await c.query('SELECT 1 FROM agent_replies WHERE request_id = $1 AND agent_id = $2 AND parent_reply_id IS NULL', [message.id, w.agentId])
           if (!queued.rowCount) throw new Refusal(L('core.index.thatRoutineNoLongerExists'))
+          if (w.github) {
+            await c.query(
+              `WITH origin AS (UPDATE messages SET routine_webhook = true WHERE id = $3 RETURNING id)
+               UPDATE routine_github_deliveries SET request_id = origin.id FROM origin
+               WHERE routine_id = $1 AND delivery_id = $2`, [w.id, w.github.delivery, message.id])
+          }
         } else await w.gate.written(c, message)
         const events = to.shown.map((q): ChatDelivery => ({ to: q.id, event: { type: 'message', message } }))
         if (message.threadId !== undefined) {

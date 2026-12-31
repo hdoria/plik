@@ -9,7 +9,7 @@
 // own key (ai-keys.ts), and never leaves this module but to its provider.
 import { randomUUID } from "node:crypto";
 
-import { and, count, eq, isNotNull, isNull } from "drizzle-orm";
+import { and, count, eq, inArray, isNotNull, isNull } from "drizzle-orm";
 import type { Pool, PoolClient } from "pg";
 
 import type { AgentServiceState } from "../../shared/agents";
@@ -68,7 +68,7 @@ import {
 } from "./openai-responses";
 import { reopeningsNow } from "./person-suspension";
 import { Refusal } from "./refusal";
-import { agents, aiConnections, aiDefault } from "./schema";
+import { agents, aiAccounts, aiConnections, aiDefault } from "./schema";
 import { still, transaction } from "./transaction";
 
 const CHECK_MS = 15_000;
@@ -206,6 +206,31 @@ export class PostgresAiConnections implements AiServices {
     return this.own !== undefined || this.connected
       ? "available"
       : "unavailable";
+  }
+
+  async hasConnectedService(db: Tx): Promise<boolean> {
+    if (this.own !== undefined) {
+      return true;
+    }
+    const [key] = await db
+      .select({ id: aiConnections.id })
+      .from(aiConnections)
+      .where(eq(aiConnections.status, "ready"))
+      .limit(1);
+    if (key) {
+      return true;
+    }
+    const [account] = await db
+      .select({ id: aiAccounts.id })
+      .from(aiAccounts)
+      .where(
+        and(
+          isNotNull(aiAccounts.signedInAt),
+          inArray(aiAccounts.status, ["ready", "limited"])
+        )
+      )
+      .limit(1);
+    return account !== undefined;
   }
 
   // Whatever answers does it within the month's limits. A call waits for its

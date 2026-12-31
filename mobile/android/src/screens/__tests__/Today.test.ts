@@ -288,6 +288,23 @@ describe.each([['Today', today], ['the inbox', inbox]] as const)('in %s, the cha
   })
 })
 
+test('in Today, no card keeps the height of the changes proposed to the wiki once fewer of them are listed', () => {
+  const wiki = (...ids: string[]): WaitingWiki | null => Inbox.decode({ wiki: { total: ids.length, newest: ids.map((id) => ({ id, pages: [id] })) } }).wiki
+  const cards = (): { style: { minHeight?: number }; lays: NonNullable<Piece['props']['onLayout']> }[] =>
+    onScreen(today()).flatMap(({ props }) => {
+      const style = (props.style ?? {}) as { minHeight?: number }
+      return 'minHeight' in style && props.onLayout !== undefined ? [{ style, lays: props.onLayout }] : []
+    })
+  const heights = (): unknown[] => cards().map(({ style }) => style.minHeight)
+  waits.proposals = [proposal('first')]
+  waits.wiki = wiki('w1', 'w2')
+  expect(heights()).toEqual([0, 0])
+  cards()[1]!.lays({ nativeEvent: { layout: { x: 0, y: 0, width: 360, height: 420 } } })
+  expect(heights()).toEqual([420, 420])
+  waits.wiki = wiki('w2')
+  expect(heights()).toEqual([0, 0])
+})
+
 // The line is one button, and a screen reader says its sentence in place of what is in it: a face it doesn't name says who it is.
 describe('the team in Today', () => {
   test.each([

@@ -12,7 +12,7 @@ import { drizzleOn } from './drizzle'
 import { reopenAllRestored } from './person-suspension'
 import { forgetWordsOf } from './proposal-words'
 import type { RevocationLog } from './revocations'
-import { agentQuestions, agentReplies, agents, aiAccounts, aiConnections, browserSessionPeople, browserSessionTeams, callPeople, calls, companyAccounts, companySignIn, computerAccess, connectorAccess, connectors, deskHomes, documentFolderAgentAccess, documentFolders, emailCodes, emailLimits, knownBrowsers, emailOutbox, personEmails, routines, runners, skills, toolApprovals, webSearch, whatsappNumbers } from './schema'
+import { agentQuestions, agentReplies, agents, aiAccounts, aiConnections, browserSessionPeople, browserSessionTeams, callPeople, calls, companyAccounts, companySignIn, computerAccess, connectorAccess, connectors, deskHomes, documentFolderAgentAccess, documentFolders, emailCodes, emailLimits, knownBrowsers, emailOutbox, personEmails, routineGithubDeliveries, routineGithubHooks, routines, runners, skills, toolApprovals, webSearch, whatsappNumbers } from './schema'
 import { type AccessList, checkAccessList, folderLevels, lesser, permissionsOf, readAccessList, seenBy } from './standing'
 import { transaction } from './transaction'
 
@@ -125,6 +125,9 @@ export async function reconcile(admin: Pool, log: RevocationLog, now: number): P
       .where(eq(skills.state, 'active'))
     // The original may have run or cancelled a routine after the snapshot. Keep its schedule for review.
     await db.update(routines).set({ enabled: false, nextAt: null })
+    // Reconnecting GitHub takes a fresh secret. A key in the backup may have been revoked since it was made.
+    await db.delete(routineGithubHooks)
+    await db.update(routineGithubDeliveries).set({ event: null }).where(isNotNull(routineGithubDeliveries.event))
     // The original server may have dispatched these calls since the recovery point. Only an ordinary
     // restart may resume them. Keep the requests and completed replies in the restored history.
     await db.update(agentReplies)

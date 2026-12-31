@@ -198,6 +198,19 @@ describe.skipIf(!PROOF)('the web server on PostgreSQL', () => {
     if (emptyRegistry) discardRevocations(emptyRegistry)
   }, 120_000)
 
+  it('answers an unknown GitHub routine webhook without a browser sign-in', async () => {
+    const server = await listening(dataDir(alpha.secrets.serverKey), settingsOf(alpha))
+    const response = await fetch(at(server, '/routine-webhook/8e32a15f-1896-4d5e-8cf1-aea82c05314b'), {
+      method: 'POST',
+      body: '{}',
+      headers: { 'x-github-delivery': randomUUID(), 'x-github-event': 'issues', 'x-hub-signature-256': `sha256=${'0'.repeat(64)}` },
+      signal: AbortSignal.timeout(10_000)
+    })
+    expect(response.status).toBe(404)
+    await expect(response.text()).resolves.toBe('')
+    await server.stop()
+  }, 120_000)
+
   it('starts on its own database without a SQLite file or a token, asks for a key, and starts again', async () => {
     const dir = dataDir(alpha.secrets.serverKey)
     for (const round of ['first start', 'restart']) {

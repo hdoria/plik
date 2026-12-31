@@ -211,6 +211,81 @@ export const onHand = (
   );
 };
 
+// What someone reads in a list: its messages, the one that opens a thread, a reply on its way. Not the room of the rows that
+// aren't drawn, nor what the list says of itself.
+const READ = ":scope > :not(.row-space, .messages__older, .messages__jump)";
+
+// Without its styles, which may still come (bare-list.ts): the list doesn't scroll, the page does.
+export const isBare = (list: HTMLElement): boolean =>
+  window.getComputedStyle?.(list).overflowY === "visible";
+
+// Where in a bare list someone is, by what is on the screen: its first row there, and how far below the top of the list
+// that is, or of the window once that is past it. `end`: the end of the list, wherever the rows are.
+export type Seen = { offset: number; row: HTMLElement } | "end";
+
+// Nothing, with the list off the screen, or only the room of its rows on it, or all of it there. Nor for whoever has only
+// begun to see it, less than half a window of it: they are still at what comes before it.
+const seenIn = (list: HTMLElement): Seen | null => {
+  const { bottom, top } = list.getBoundingClientRect();
+  const { innerHeight } = window;
+  if (
+    bottom <= 0 ||
+    top >= innerHeight / 2 ||
+    (top >= 0 && bottom <= innerHeight)
+  ) {
+    return null;
+  }
+  if (bottom <= innerHeight) {
+    return "end";
+  }
+  const from = Math.max(0, top);
+  for (const row of list.querySelectorAll<HTMLElement>(READ)) {
+    const at = row.getBoundingClientRect();
+    if (at.bottom > from) {
+      return at.top < innerHeight ? { offset: at.top - from, row } : null;
+    }
+  }
+  return null;
+};
+
+// While a list is bare, where each scroll of the page that follows a hand on it takes someone in the list. The page moves by
+// itself too: to the field that takes the keyboard, or to a message someone came for. It returns how to forget the hand.
+export const onPageScroll = (
+  list: HTMLElement,
+  signal: AbortSignal,
+  heard: (seen: Seen) => void
+): (() => void) => {
+  const page = document.documentElement;
+  let hand = false;
+  const letGo = (): void => {
+    hand = false;
+  };
+  onHand(page, signal, () => {
+    hand = true;
+  });
+  // This follows the last scroll of a gesture, including key repeats and a finger's glide after it lifts.
+  document.addEventListener("scrollend", letGo, { signal });
+  // A press on something of the page scrolls nothing by itself. One on the page alone is on its scrollbar.
+  document.addEventListener(
+    "pointerdown",
+    ({ target }) => {
+      hand = target === page;
+    },
+    { signal }
+  );
+  document.addEventListener(
+    "scroll",
+    () => {
+      const seen = hand && isBare(list) ? seenIn(list) : null;
+      if (seen !== null) {
+        heard(seen);
+      }
+    },
+    { signal }
+  );
+  return letGo;
+};
+
 // For what is asked for and gets no answer: asked for again when the network comes back.
 export function useAskAgain(): AskAgain {
   const again = useMemo(() => askAgain(), []);
@@ -298,6 +373,9 @@ export function useGone(
         },
         { signal }
       );
+      if (isBare(el)) {
+        onPageScroll(el, signal, gone);
+      }
     }
     return () => {
       done.abort();

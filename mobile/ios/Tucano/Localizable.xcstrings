@@ -1,6 +1,30 @@
 {
   "sourceLanguage": "pt-BR",
   "strings": {
+    "Adicione o endereço como webhook do repositório no GitHub, selecione application/json e Issues e cole o segredo.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Add the address as a repository webhook in GitHub, select application/json and Issues, and paste the secret."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Adicione o endereço como webhook do repositório no GitHub, selecione application/json e Issues e cole o segredo."}}}},
+    "O endereço e o segredo atuais deixarão de funcionar.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "The current address and secret will stop working."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "O endereço e o segredo atuais deixarão de funcionar."}}}},
+    "Novas entregas não vão mais iniciar esta rotina.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "New deliveries will no longer start this routine."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Novas entregas não vão mais iniciar esta rotina."}}}},
+    "Atualizar entregas": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Refresh deliveries"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Atualizar entregas"}}}},
+    "Webhook do GitHub": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "GitHub webhook"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Webhook do GitHub"}}}},
+    "Repositório (dono/nome)": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Repository (owner/name)"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Repositório (dono/nome)"}}}},
+    "Configurar webhook": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Configure webhook"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Configurar webhook"}}}},
+    "Trocar endereço e segredo": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Rotate address and secret"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Trocar endereço e segredo"}}}},
+    "Desativar webhook": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Disable webhook"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Desativar webhook"}}}},
+    "Segredo de assinatura": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Signing secret"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Segredo de assinatura"}}}},
+    "Copiar segredo": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Copy secret"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Copiar segredo"}}}},
+    "Segredo copiado.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Secret copied."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Segredo copiado."}}}},
+    "Copie o segredo agora. Ele só aparece uma vez.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Copy the secret now. It appears only once."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Copie o segredo agora. Ele só aparece uma vez."}}}},
+    "Entregas recentes": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Recent deliveries"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Entregas recentes"}}}},
+    "Nenhuma entrega recebida.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "No deliveries received."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Nenhuma entrega recebida."}}}},
+    "Entrega aceita": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Accepted delivery"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Entrega aceita"}}}},
+    "Entrega ignorada": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Ignored delivery"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Entrega ignorada"}}}},
+    "Em execução": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Running"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Em execução"}}}},
+    "Concluída": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Finished"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Concluída"}}}},
+    "Recusada": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Refused"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Recusada"}}}},
+    "Cancelada": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Cancelled"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Cancelada"}}}},
+    "Não consegui confirmar a alteração. Confira o webhook antes de tentar de novo.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "I couldn't confirm the change. Check the webhook before trying again."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Não consegui confirmar a alteração. Confira o webhook antes de tentar de novo."}}}},
+    "Não consegui alterar o webhook.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "I couldn't change the webhook."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Não consegui alterar o webhook."}}}},
+    "Não consegui carregar o webhook.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "I couldn't load the webhook."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Não consegui carregar o webhook."}}}},
     "Orientar": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Steer"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Orientar"}}}},
     "Orientação para a resposta": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Direction for the reply"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Orientação para a resposta"}}}},
     "A execução %lld falhou": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Run %lld failed"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "A execução %lld falhou"}}}},
@@ -3528,9 +3552,21 @@
           }
         },
         "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld mudanças esperando sua aprovação"
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld mudança esperando sua aprovação"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld mudanças esperando sua aprovação"
+                }
+              }
+            }
           }
         }
       }
@@ -8497,6 +8533,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "Nada aqui."
+          }
+        }
+      }
+    },
+    "Só quem administra muda o modelo da wiki.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only admins change the wiki's model."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Só quem administra muda o modelo da wiki."
+          }
+        }
+      }
+    },
+    "Não dá mais para salvar o que você escreveu. O texto fica aqui até você sair: copie se quiser guardar.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What you wrote can no longer be saved. The text stays here until you leave: copy it if you want to keep it."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não dá mais para salvar o que você escreveu. O texto fica aqui até você sair: copie se quiser guardar."
           }
         }
       }

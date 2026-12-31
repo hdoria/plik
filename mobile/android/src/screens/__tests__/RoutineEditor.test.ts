@@ -25,6 +25,7 @@ vi.mock('expo-localization', () => ({
 vi.mock('../../ui/Theme', () => ({ alpha: () => '', body: () => ({}), display: () => ({}), useTheme: () => ({}) }))
 vi.mock('../../ui/Scaffolds', () => names('Confirm'))
 vi.mock('../RoutineSources', () => names('RoutineSources'))
+vi.mock('../RoutineWebhook', () => ({ RoutineWebhook: () => null }))
 vi.mock('../TeamKit', () => ({
   ...names('FormButton', 'FormColumn', 'FormError', 'FormField', 'FormPicker', 'FormRow', 'FormSection', 'FormSheet', 'FormToggle'),
   rememberHaptics: () => ({ selection: () => {}, success: () => {} }),

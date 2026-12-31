@@ -173,7 +173,45 @@ describe('phoneHttp', () => {
     expect(asked[0].init.signal).toBeInstanceOf(AbortSignal)
     expect(FakeXHR.last).toBeNull()
     await expect(xhrHttp.request({ url: 'https://x/join', redirect: 'manual' })).rejects.toThrow()
+    const events = { url: 'https://x/events', redirect: 'manual' } as const
+    expect((await http.stream(events)).status).toBe(302)
+    expect(asked[1]).toMatchObject({ url: 'https://x/events', init: { redirect: 'manual' } })
+    await expect(xhrHttp.stream(events)).rejects.toThrow()
     expect(FakeXHR.last).toBeNull()
+  })
+
+  test('a picture that stays at its address comes whole, for as long as its pieces do, and is given up when none does', async () => {
+    vi.useFakeTimers()
+    try {
+      let more: (piece: Uint8Array | null) => void = () => {}
+      const phone = phoneHttp(async (_, { signal }) => new Response(new ReadableStream<Uint8Array>({
+        start(controller) {
+          more = (piece) => (piece === null ? controller.close() : controller.enqueue(piece))
+          signal.addEventListener('abort', () => controller.error(new Error('aborted')))
+        },
+      })))
+      const asked = { url: 'https://x/artifact/a/big.png', as: 'bytes', quiet: 15_000, redirect: 'manual' } as const
+      const slow = phone.request(asked)
+      for (let i = 0; i < 10; i++) {
+        await vi.advanceTimersByTimeAsync(14_000)
+        more(Uint8Array.of(i, i + 100))
+      }
+      more(null)
+      expect([...(await slow).bytes]).toEqual(Array.from({ length: 10 }, (_, i) => [i, i + 100]).flat())
+      const stuck = expect(phone.request(asked)).rejects.toThrow('aborted')
+      await vi.advanceTimersByTimeAsync(0)
+      more(Uint8Array.of(1))
+      await vi.advanceTimersByTimeAsync(15_000)
+      await stuck
+      const leaves = new AbortController()
+      const left = expect(phone.request({ ...asked, signal: leaves.signal })).rejects.toThrow('aborted')
+      await vi.advanceTimersByTimeAsync(0)
+      leaves.abort()
+      await left
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   test('ordinary requests still go through XMLHttpRequest', async () => {

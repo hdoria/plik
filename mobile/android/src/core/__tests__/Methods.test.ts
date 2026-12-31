@@ -39,7 +39,9 @@ const WAYS_IN: Record<string, Record<string, string[]>> = {
 const PASSED_ON: Record<string, string[]> = {
   iPhone: [
     'HistoryQuery.swift: ServerCall(request.method)', // Keeps the method and adds the continuation cursor.
-    'Link.swift: call(method)', 'ServerCall.swift: call(c.method)', 'ServerCall.swift: call(c.method)', 'Store.swift: act(method)',
+    'Link.swift: call(method)', 'ServerCall.swift: call(c.method)', 'ServerCall.swift: call(c.method)',
+    'Store.swift: act(call.method)', // undoWikiChange supplies ServerCall.wikiUndoChange.
+    'Store.swift: act(method)',
     'Store.swift: call($0)', // HistoryQuery supplies olderMessages or threadMessages via ServerCall.
     'Store.swift: call(message)', 'Store.swift: call(message)', 'Store.swift: call(method)', 'Store.swift: call(method)', 'Store.swift: perform(call.method)',
     'Store.swift: request(call.method)', 'Store.swift: request(call.method)', 'Store.swift: request(method)', 'Store.swift: request(method)',
@@ -706,6 +708,14 @@ const KEPT: Record<string, [string, RegExp][]> = {
     ['Artifacts.swift', /private func again\(\) \{\n {8}asked = true\n {8}missing = false\n {8}onNow\?\(nil\)\n {8}picture\?\.ask\(\)\n/],
     ['Artifacts.swift', /guard let came = UIImage\(data: try await store\.fetch\(path\)\) else \{\n {20}store\.spoiled\(path\)\n/],
   ],
+  // Another server may have a picture at the same path: neither the one that is there nor the one on its way is shown for it.
+  'a picture is of its server, and one that leaves the screen is asked for no more': [
+    ['Artifacts.swift', /struct RemoteImage: View \{(?:(?!\n\}\n)[\s\S])*\n {4}private var key: String \{ "\\\(store\.server\.id\)\|\\\(path\)" \}\n/],
+    ['Artifacts.swift', /if let image, image\.of == key \{\n {16}drawn\(image\.drawn\)/],
+    ['Artifacts.swift', /\n {8}\.task\(id: key\) \{ await watch\(\) \}\n/],
+    ['Artifacts.swift', /private func watch\(\) async \{\n {8}let mine = key\n(?:(?!\n {4}\}\n)[\s\S])*\n {16}image = \(of: mine, drawn: came\)\n/],
+    ['Artifacts.swift', /for await news in watched\.news \{\n(?:(?!\n {8}\}\n)[\s\S])*\n {8}\}\n {8}watched\.forget\(\)\n {4}\}\n/],
+  ],
   // The words are the Core's to say (OpenFileTests.swift); the screen of Android has these in ImageViewer.test.ts.
   'a picture in full is shared as it is there, and with none there the button says why': [
     ['Artifacts.swift', /\n {12}\} catch \{\n[^\n]*\n {16}if !Task\.isCancelled \{ onNow\?\(\.failure\(NotSaved\(error\)\)\) \}\n {16}throw error\n/],
@@ -799,7 +809,7 @@ const KEPT: Record<string, [string, RegExp][]> = {
     ['Store.swift', /catch Link\.Failure\.timeout where late != nil \{ throw Refusal\(late \?\? "", code: "failed"\) \}/],
     ['Store.swift', /throw Refusal\(String\(localized: "Resposta vazia do servidor\."\), code: "failed"\) \}\n {8}do \{ return try json\.decode\(T\.self\) \} catch is DecodingError \{ throw Refusal\(String\(localized: "Resposta inesperada do servidor\."\), code: "failed"\) \}\n/],
     // A button with no answer looks at the state, and never sends again.
-    ['Store.swift', /do \{ try await link\.call\(method, params\) \} catch \{\n[^\n]*\n {12}guard visit == self\.visit else \{ return \}\n {12}if refused\(error\), case Link\.Failure\.refused\(let why, _\) = error \{ return problem = [^\n]*\n {12}let done = await went\(\)\n {12}guard visit == self\.visit, !done else \{ return \}\n {12}problem = String\(localized: "Não deu para saber/],
+    ['Store.swift', /do \{ try await link\.call\(method, params\) \} catch \{\n[^\n]*\n {12}guard visit == self\.visit, current\(\) else \{ return \}\n {12}if refused\(error\), case Link\.Failure\.refused\(let why, _\) = error \{ return problem = [^\n]*\n {12}let done = await went\(\)\n {12}guard visit == self\.visit, current\(\), !done else \{ return \}\n {12}problem = String\(localized: "Não deu para saber/],
     ['Store.swift', /guard let asked, await self\.reload\(\) else \{ return false \}\n {12}return asked\.shown\(routines: self\.routines, memories: self\.memories\)\n/],
     ['Store.swift', /asked: \.routine\(r\.id, on: on\)\)\n[\s\S]*asked: \.watch\(r\.id, by: you, on: on\)\) \}\n[\s\S]*asked: \.forget\(m\.id\)\) \}\n/],
     ['MemoryUsage.swift', /asked: \.confirm\(m\.id, since: m\.confirmedAt\)\)[\s\S]*asked: \.purge\(m\.id\)\)/],
@@ -1010,6 +1020,7 @@ const SPEAKS: Record<string, [number, string]> = {
   'Proposals.swift': [1, 'the card of a conversation on screen'],
   'Replies.swift': [1, 'a change to what a sheet shows'],
   'RoutineSources.swift': [2, 'a change to what a sheet shows, and `announce` itself'],
+  'RoutineWebhook.swift': [2, 'copy buttons in a routine sheet'],
   'Store.swift': [1, 'the notice over every tab'],
   'WebView.swift': [1, 'words that come up in a sheet or a cover'],
 }
@@ -1175,7 +1186,7 @@ it.each([
 // And on its page, where only since when it is there counts. Android's is run (AgentPage.test.ts).
 it.each([
   ['the page has the one that asks, made anew when the notice comes back', 'Screens.swift', /struct AgentScreen: View \{(?:(?!\n\}\n)[^])*\n {24}if a\.shownInTest \{ AgentInTestOnPage\(agent: a\) \}\n/],
-  ['which asks of a tap since when the button is on screen, and not where', 'AgentTest.swift', /struct AgentInTestOnPage: View \{(?:(?!\n\}\n)[^])*\n {8}AgentInTest\(agent: agent\) \{ standing\.takes\(store\) \}\n {12}\.stands\(\$standing, among: "\\\(shows\) \\\(tabShown\) \\\(store\.releases\(agent\)\)"\)\n {12}\.onAppear \{ shows \+= 1 \}\n {4}\}\n/],
+  ['which asks of a tap since when the button is on screen, and not where', 'AgentTest.swift', /struct AgentInTestOnPage: View \{(?:(?!\n\}\n)[^])*\n {8}AgentInTest\(agent: agent\) \{ standing\.takes\(store\) \}\n {12}\.stands\(\$standing, among: "\\\(store\.releases\(agent\)\)"\)\n {4}\}\n/],
 ])('an agent in test on its page, on the iPhone: %s', (_, file, code) => {
   expect(readFileSync(join(mobile, 'ios/Tucano', file), 'utf8')).toMatch(code)
 })

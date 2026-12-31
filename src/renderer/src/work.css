@@ -1011,7 +1011,7 @@
   color: var(--text-3);
 }
 .code-string {
-  color: color-mix(in srgb, var(--accent) 88%, var(--text));
+  color: color-mix(in srgb, var(--toast-ink) 88%, var(--text));
 }
 .code-word {
   color: color-mix(in srgb, var(--c-violet) 78%, var(--text));

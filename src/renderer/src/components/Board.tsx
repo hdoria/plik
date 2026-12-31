@@ -21,6 +21,7 @@ import type { Wants } from '../to-do-saves'
 import { cardAt, useBoardFocus } from '../use-board-focus'
 import { PRESS_SLACK, useCardPress } from '../use-card-press'
 import { useRequestFocus } from '../use-request-focus'
+import { useStillBoard } from '../use-still-board'
 import { useToDoWords } from '../use-to-do-words'
 import { answerDecision, cancelQuestion, continueRun, getState, isTeam, loadTasks, navigate, openThread, personName, retryRun, sendMessage, stopRun, submitDecisions, toast, useStore, useWholeSteps, type Agent, type Conversation, type State } from '../store'
 import { onPostgres, serves } from '../served'
@@ -33,6 +34,8 @@ import { BeforeChange } from './BeforeChange'
 import { KeepCaret } from './KeepCaret'
 import { LeftWords } from './LeftWords'
 import { DelegationActions } from './DelegationActions'
+import { BoardDocs } from './docs/BoardDocs'
+import type { KeptFiles } from './docs/BoardDocs'
 import { DocBoardLine } from './docs/DocBoardLine'
 import { BoardPicker } from './BoardPicker'
 import { plainText } from '../plain'
@@ -52,7 +55,7 @@ const RETRYABLE = new Set(['failed', 'stopped', 'interrupted', 'limit_reached'])
 
 function Glyph({ col }: { col: Col }): ReactNode {
   if (col === 'todo') return <svg className="bd-glyph" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="var(--text-3)" strokeWidth="1.6" strokeDasharray="2.4 2.4" /></svg>
-  if (col === 'doing') return <svg className="bd-glyph doing" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="var(--bd-line2)" strokeWidth="1.8" /><path d="M8 2a6 6 0 0 1 6 6" fill="none" stroke="var(--accent)" strokeWidth="1.8" strokeLinecap="round" /></svg>
+  if (col === 'doing') return <svg className="bd-glyph doing" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="var(--bd-line2)" strokeWidth="1.8" /><path d="M8 2a6 6 0 0 1 6 6" fill="none" stroke="var(--icon-ink, var(--accent))" strokeWidth="1.8" strokeLinecap="round" /></svg>
   if (col === 'you') return <svg className="bd-glyph wait" viewBox="0 0 16 16" aria-hidden="true"><circle className="p" cx="8" cy="8" r="6" fill="var(--warn)" /><circle cx="8" cy="8" r="4" fill="var(--warn)" /></svg>
   return <svg className="bd-glyph" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="var(--ok)" /><path d="M5 8.2l2 2 4-4.2" fill="none" stroke="#fff" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" /></svg>
 }
@@ -98,6 +101,9 @@ function Where({ conv }: { conv: Conversation | undefined }): ReactNode {
   return <span className="where">{conv.kind === 'channel' ? `#${conv.name}` : 'DM'}</span>
 }
 
+// The files that came of it.
+const filesOf = (c: BoardTask): string[] => c.replies.flatMap((r) => r.run?.artifactIds ?? [])
+
 // Where the card rests, not where a slide still running (or a hover lift) shows it: measured
 // mid-slide, the next render would take that for a move and slide it back from the other side.
 const restOf = (el: HTMLElement, box: DOMRect): { x: number; y: number } => {
@@ -116,6 +122,7 @@ interface Ctx {
   tasks: Map<string, BoardTask>
   inbox: ReturnType<typeof useInbox>
   can: Can
+  inDocs: KeptFiles | undefined
 }
 // What this server answers, so the board offers nothing it would refuse for lack of the method.
 interface Can {
@@ -205,7 +212,9 @@ export function BoardPage(): ReactNode {
   const { cards, tasks: tasksAll } = useCards(readCards, open)
   const byId = useMemo(() => new Map(cards.map((c) => [c.id, c])), [cards])
   const taskById = useMemo(() => new Map(tasksAll.map((t) => [t.id, t])), [tasksAll])
-  const ctx: Ctx = { agents, convs, cards: byId, tasks: taskById, inbox, can }
+  const files = useMemo(() => tasksAll.flatMap((t) => (t.column === 'done' ? filesOf(t) : [])), [tasksAll])
+  const [inDocs, setInDocs] = useState<KeptFiles>()
+  const ctx: Ctx = { agents, convs, cards: byId, tasks: taskById, inbox, can, inDocs }
   // A to-do starts where the server takes it, with an agent to give it to and, on PostgreSQL, agents that answer.
   const canStart = serves('startTask') && team.length > 0 && agentsOff === undefined
   const canSave = serves('saveTask')
@@ -221,6 +230,7 @@ export function BoardPage(): ReactNode {
   const [moved, setMoved] = useState<Record<string, { position: number }>>({}) // a to-do's new place, while it is being saved
   const [over, setOver] = useState<string | null>(null) // the column or agent a dragged to-do is over
   const root = useRef<HTMLDivElement>(null)
+  const wrapRef = useRef<HTMLDivElement>(null)
   const colsRef = useRef<HTMLDivElement>(null)
   const { last: lastFocus, mark, marked, watch } = useBoardFocus(colsRef, open)
   const { presses } = useCardPress()
@@ -275,9 +285,9 @@ export function BoardPage(): ReactNode {
   const rects = useRef(new Map<string, { x: number; y: number }>())
   // Right before the page changes, for each to slide from where the person sees it: since it was last drawn its column
   // may have scrolled, or the window changed its width, and neither is a move. One just let go after a drag has no
-  // place in the list, and comes in as a new one.
+  // place in the list, and comes in as a new one. Each place is on the screen, from where the columns begin.
   const lookAgain = (): void => {
-    const box = colsRef.current?.getBoundingClientRect()
+    const box = wrapRef.current?.getBoundingClientRect()
     for (const el of colsRef.current?.querySelectorAll<HTMLElement>('[data-card]') ?? []) {
       const id = el.dataset.card
       if (box && id !== undefined && rects.current.has(id)) {
@@ -285,8 +295,8 @@ export function BoardPage(): ReactNode {
       }
     }
   }
-  useLayoutEffect(() => {
-    const box = colsRef.current?.getBoundingClientRect()
+  const slide = (): void => {
+    const box = wrapRef.current?.getBoundingClientRect()
     if (!box) return
     const next = new Map<string, { x: number; y: number }>()
     const first = rects.current.size === 0
@@ -310,6 +320,12 @@ export function BoardPage(): ReactNode {
       )
     }
     rects.current = next
+  }
+  // What the person is on stays in its place on the screen, whatever comes above it.
+  const still = useStillBoard(wrapRef, { after: slide, before: lookAgain })
+  useLayoutEffect(() => {
+    still.current?.keep(JSON.stringify([group, q, only, allStuck, showTeam]))
+    slide()
   })
 
   // ---------- to-dos ----------
@@ -606,7 +622,9 @@ export function BoardPage(): ReactNode {
         const id = l[Math.max(0, Math.min(l.length - 1, r))]!
         const node = colsRef.current?.querySelector<HTMLElement>(`[data-card="${id}"]`)
         node?.focus({ preventScroll: true })
-        node?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' })
+        if (node) {
+          still.current?.follow(node)
+        }
         return true
       }
       if (['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'j', 'k'].includes(e.key)) {
@@ -743,7 +761,8 @@ export function BoardPage(): ReactNode {
 
   return (
     <div className={`bd ${group === 'none' ? 'flat' : ''}`} ref={root}>
-      <BeforeChange onChange={lookAgain} />
+      <BeforeChange onChange={() => { still.current?.look(); lookAgain() }} />
+      {files.length > 0 && <BoardDocs files={files} onKept={setInDocs} />}
       <div className="bd-drag" />
       <div className="bd-top">
         <header className="bd-head">
@@ -813,7 +832,7 @@ export function BoardPage(): ReactNode {
           </div>
         )}
       </div>
-      <div className="bd-wrap" onPointerDown={(e) => open && !(e.target as HTMLElement).closest('[data-card], button, input, a') && closeBeside()}>
+      <div className="bd-wrap" ref={wrapRef} onPointerDown={(e) => open && !(e.target as HTMLElement).closest('[data-card], button, input, a') && closeBeside()}>
         <div className="bd-cols" ref={colsRef} {...watch} {...presses}>
           {COLS.map((col) => {
             const n = col.id === 'todo' ? shownTasks.length + shownRoutines.length : shownCards.filter((c) => c.column === col.id).length
@@ -1059,7 +1078,7 @@ function CardView({ c, ctx, focus, fresh, onOpen, onDecide, onCancel }: { c: Boa
       <>
         <div className="bd-done-row"><Face agent={a} alone /><div className="bd-c-title">{c.title}</div><span className="time">{c.endedAt ? new Date(c.endedAt).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' }) : ''}</span></div>
         <div className={`bd-res ${c.state === 'stopped' || cancelled ? 'stopped' : ''}`}><Check /><span>{result}</span></div>
-        <DocBoardLine artifactIds={c.replies.flatMap((r) => r.run?.artifactIds ?? [])} />
+        <DocBoardLine artifactIds={filesOf(c)} kept={ctx.inDocs} />
       </>
     )
   } else if (c.column === 'you') {
