@@ -2023,7 +2023,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const room = new PostgresAttachmentRoom(pool, s.chat);
       const personId = d.person.id;
       const name = "map.png";
-      const deliver = async (request: Record<string, unknown> = {}) => {
+      const attachPicture = async (request: Record<string, unknown> = {}) => {
         box?.makes.set(`/work/${name}`, PNG);
         await d.ask([runs("make", name), say("Attached")], request);
         const { rows } = await sql.query<{ id: string }>(
@@ -2034,11 +2034,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         );
         return rows[0]?.id ?? "";
       };
-      const original = await deliver();
+      const original = await attachPicture();
       const { people, until } = await room.report(owner);
       const mark = people.find((p) => p.id === personId)?.part?.mark;
-      const middle = await deliver();
-      const latest = await deliver({
+      const middle = await attachPicture();
+      const latest = await attachPicture({
         chosenComputer: true,
         pauseRevision: 0,
         chosenFiles: [original],
@@ -2069,7 +2069,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const [box] = await connected();
       const s = await server();
       const d = await desk(s);
-      const deliver = async (
+      const attachPicture = async (
         name: string,
         request: Record<string, unknown> = {}
       ) => {
@@ -2083,15 +2083,18 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         expect(rows).toHaveLength(1);
         return rows[0]?.id ?? "";
       };
-      const original = await deliver("map.png");
+      const original = await attachPicture("map.png");
       const share = {
         chosenFiles: [original],
         shareFiles: true,
         shareFilesWith: [d.agent.id],
       };
-      const chart = await deliver("revenue.png", { ...share, files: [bill] });
-      await deliver("other.png", { ...share, images: [plan] });
-      await deliver("wrong.png", {
+      const chart = await attachPicture("revenue.png", {
+        ...share,
+        files: [bill],
+      });
+      await attachPicture("other.png", { ...share, images: [plan] });
+      await attachPicture("wrong.png", {
         ...share,
         images: [{ ...plan, marks: chart }],
       });
@@ -2102,7 +2105,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         clientId: "marked-map",
         images: [{ ...plan, marks: original }],
       };
-      const revision = await deliver("map-v2.png", request);
+      const revision = await attachPicture("map-v2.png", request);
       const offer = async (id: string) =>
         await answerRpc(s.chat, { id: d.person.id }, "fileChange", {
           id,
