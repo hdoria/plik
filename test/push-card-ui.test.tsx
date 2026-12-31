@@ -353,9 +353,17 @@ describe("what this device is told of", () => {
   });
 
   it.each([
-    ["en", "proposed wiki changes"],
-    ["pt", "propostas de mudança da wiki"],
-    ["tr", "wiki değişikliği önerileri"],
+    // Also the ones that come from a channel by themselves, which whoever
+    // enabled that isn't told of.
+    [
+      "en",
+      "wiki proposals for you to decide on (except any you made or enabled)",
+    ],
+    [
+      "pt",
+      "propostas para a wiki que esperam a sua decisão (menos os que você fez ou ativou)",
+    ],
+    ["tr", "wiki önerileri (sizinkiler ve açtığınız otomatik öneriler hariç)"],
   ] as const)(
     "says what only whoever runs the installation is told of, and to nobody else: %s",
     async (lang, proposals) => {
