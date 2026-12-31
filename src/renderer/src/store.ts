@@ -2271,7 +2271,11 @@ export const newChannel = (name: string): Promise<string> => call('createChannel
 // A new channel opens with the window to pick who's in it, where the server keeps a channel's agents. `people`:
 // closed to them (and me) from the start.
 export async function createChannel(name: string, o: { threads?: boolean; people?: string[]; topic?: string; label?: string } = {}): Promise<void> {
+  const asked = state.dialog
   const id = await call('createChannel', { name, ...(onPostgres() && o.label ? { label: o.label } : {}), ...(o.topic ? { topic: o.topic } : {}), ...(o.threads ? { threads: o.threads } : {}), ...(o.people ? { people: o.people } : {}) })
+  // Its window was closed, or gave its place to another, before the answer: whoever did that is on something else by now, and
+  // the channel waits in the list.
+  if (state.dialog !== asked) { return }
   navigate({ kind: 'conversation', id })
   set((s) => ({ ...s, dialog: serves('setChannelMembers') && s.agents.some(isTeam) ? { kind: 'members', id } : null }))
 }
@@ -2867,7 +2871,9 @@ export const openLightbox = (items: LightboxItem[], index: number): void => set(
 export const closeLightbox = (): void => set((s) => ({ ...s, lightbox: null }))
 export const moveLightbox = (by: number): void =>
   set((s) => (s.lightbox ? { ...s, lightbox: { ...s.lightbox, index: (s.lightbox.index + by + s.lightbox.items.length) % s.lightbox.items.length } } : s))
-export const openDialog = (dialog: Dialog | null): void => set((s) => ({ ...s, dialog, dialogAsks: s.dialogAsks + 1, navOpen: dialog ? false : s.navOpen }))
+// A new channel's window asked for again, with it open, is the one that is there: what waits for its answer knows it by that.
+export const openDialog = (dialog: Dialog | null): void =>
+  set((s) => (dialog?.kind === 'new-channel' && s.dialog?.kind === 'new-channel' ? s : { ...s, dialog, dialogAsks: s.dialogAsks + 1, navOpen: dialog ? false : s.navOpen }))
 export const setTab = (page: string, tab: string): void => set((s) => ({ ...s, tabs: { ...s.tabs, [page]: tab } }))
 export const computerAction = (agentId: string, action: 'start' | 'restart' | 'erase' | 'open_folder' | 'refresh'): void =>
   void fire(L('ui.store.iCouldntActOnTheAgentsComputer'), 'computerAction', { agentId, action })
