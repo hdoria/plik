@@ -309,6 +309,8 @@ export type AiConnectionState = "ready" | "review" | "unreadable";
 // A connected provider as the owner and administrators read it. `server`: the
 // key comes from the server's own settings and is not changed here.
 export interface AiConnection {
+  // Pins a fallback to the saved key the administrator saw.
+  id?: string;
   provider: KeyProvider;
   source: "settings" | "server";
   state: AiConnectionState;
@@ -319,7 +321,11 @@ export interface AiConnection {
   agents: number;
 }
 
+export const MAX_AI_FALLBACKS = 3;
+export type AiFallback = AiChoice & { connection?: string };
+
 export interface AiSettings {
+  fallbacks?: AiChoice[];
   connections: AiConnection[];
   accounts: AiAccount[];
   // Null: the server's own settings, when it has them.

@@ -147,6 +147,7 @@ export interface ChatAgents {
 // Whether an agent's message may still go where it was asked for, decided inside its transaction after the
 // conversation's row is locked; and what to record with it once written.
 export interface AgentGate {
+  answerModel?: string | undefined
   // A normal completion of an earlier attempt leaves its thread as the readers put it.
   keepArchivedSince?: number
   notify?: ReadonlySet<string>
@@ -797,6 +798,9 @@ export class PostgresChat {
           to.unread = []
         }
         if (w.by === 'agent' && w.gate.result) { message.result = w.gate.result }
+        if (w.by === 'agent' && w.gate.answerModel !== undefined) {
+          message.answerModel = w.gate.answerModel
+        }
         if (w.by === 'agent' && w.picked) {
           message.picked = w.picked
           if (w.pickedWhy !== undefined) {

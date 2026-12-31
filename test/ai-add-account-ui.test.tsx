@@ -10,6 +10,7 @@ import type { ReactNode } from "react";
 import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { setServed } from "../src/renderer/src/served";
 import type { State } from "../src/renderer/src/store";
 import type { AiAccount, AiSignIn } from "../src/shared/ai-accounts";
 import type { AiConnection, AiSettings } from "../src/shared/ai-providers";
@@ -38,6 +39,18 @@ vi.mock(import("../src/renderer/src/store"), async (original) => {
   const real = await original<typeof import("../src/renderer/src/store")>();
   return {
     ...real,
+    getState: (): State => {
+      const state = real.getState();
+      return fake === undefined
+        ? state
+        : {
+            ...state,
+            aiRev: fake.aiRev,
+            coreDown: fake.coreDown,
+            people: fake.people,
+            you: fake.you,
+          };
+    },
     useStore: <T,>(select: (s: State) => T): T => select(fake),
   };
 });
@@ -58,7 +71,17 @@ async function fakeCall<M extends Method>(
   }
   return await answer(p);
 }
-vi.mock(import("../src/renderer/src/rpc"), () => ({ call: fakeCall }));
+async function fakeTimedCall<M extends Method>(
+  _timeout: number | undefined,
+  method: M,
+  ...args: Params<M> extends undefined ? [] : [Params<M>]
+): Promise<Result<M>> {
+  return await fakeCall(method, ...args);
+}
+vi.mock(import("../src/renderer/src/rpc"), () => ({
+  call: fakeCall,
+  callWithTimeout: fakeTimedCall,
+}));
 vi.mock(import("../src/renderer/src/components/Modal"), () => ({
   Modal: ({ title, children }: { title: string; children: ReactNode }) => (
     <div aria-label={title} role="dialog">
@@ -131,7 +154,14 @@ const show = async (settings: Partial<AiSettings>): Promise<void> => {
     default: null,
     ...settings,
   });
-  fake = { ...getState(), people: [renata], ready: true, you: "renata" };
+  fake = {
+    ...getState(),
+    aiRev: 0,
+    coreDown: false,
+    people: [renata],
+    ready: true,
+    you: "renata",
+  };
   await act(async () => {
     root.render(<AiProvidersCard />);
   });
@@ -230,6 +260,7 @@ const press = async (input: Element | null, key: string): Promise<void> => {
 };
 
 beforeEach(() => {
+  setServed({});
   const at = document.querySelector("#root");
   if (at === null) {
     throw new Error("no root");
@@ -243,6 +274,7 @@ beforeEach(() => {
   calls.length = 0;
   focusing.mockClear();
 });
+
 afterEach(async () => {
   await act(async () => {
     root.unmount();
@@ -273,6 +305,43 @@ describe("AI accounts, added from one button", () => {
     expect(button("Adicionar conta")).toBeDefined();
     expect(button("Conectar assinatura")).toBeUndefined();
     expect(button("Conectar provedor")).toBeUndefined();
+  });
+
+  it("names the fallback subscription and offers only ready, shared accounts and saved keys", async () => {
+    await show({
+      accounts: [
+        account({ answers: "everyone" }),
+        account({ id: "private", name: "Private" }),
+        account({
+          answers: "everyone",
+          id: "signed-out",
+          name: "Signed out",
+          state: "signed-out",
+        }),
+      ],
+      connections: [
+        { agents: 0, provider: "openai", source: "server", state: "ready" },
+        {
+          agents: 0,
+          id: "review",
+          last4: "AB12",
+          provider: "gemini",
+          source: "settings",
+          state: "review",
+        },
+      ],
+      fallbacks: [
+        { account: "acc-1", model: "claude-sonnet-5-6", provider: "anthropic" },
+      ],
+    });
+    const order = document.querySelector(".ai-fallbacks");
+    expect(text(order)).toContain("Anthropic recebe a conversa");
+    expect(text(order)).toContain("plano de Renata Costa (Claude de Renata)");
+    const groups = [...(order?.querySelectorAll("optgroup") ?? [])];
+    expect(groups.map((g) => g.getAttribute("label"))).toStrictEqual([
+      "Claude de Renata (assinatura)",
+    ]);
+    expect(asked("setAiFallbacks")).toStrictEqual([]);
   });
 
   it("says what each icon does, and to which account or key", async () => {
@@ -1042,5 +1111,156 @@ describe("a key whose answer the network lost", () => {
     });
     await settle();
     expect(dialog()).not.toBeNull();
+  });
+});
+
+const fallbackCard = (): Element | null =>
+  document.querySelector(".ai-fallbacks");
+const saveFallbackOrder = async (): Promise<void> => {
+  await click(button("Salvar ordem das reservas", fallbackCard()));
+};
+
+describe("a new fallback order whose answer was lost", () => {
+  const saved = keyOf({ id: "saved-key", provider: "anthropic" });
+  const first = { model: "claude-sonnet-5-6", provider: "anthropic" } as const;
+  const next = { model: "claude-opus-5-6", provider: "anthropic" } as const;
+  const change = async (): Promise<void> => {
+    await show({ ...settingsWith(saved), fallbacks: [first, next] });
+    await click(
+      fallbackCard()?.querySelector<HTMLButtonElement>('[title^="Remover"]') ??
+        undefined
+    );
+  };
+
+  it("offers no editor on a server without this operation", async () => {
+    setServed({ postgres: { methods: ["aiSettings"] } });
+    await show(settingsWith(saved));
+    expect(fallbackCard()).toBeNull();
+  });
+
+  it("uses the confirmed order even when the notification was lost", async () => {
+    await change();
+    const reads = asked("aiSettings").length;
+    answers.setAiFallbacks = () => {
+      answers.aiSettings = () => ({
+        ...settingsWith(saved),
+        fallbacks: [next],
+      });
+      throw new NoAnswer(UNCONFIRMED);
+    };
+    await saveFallbackOrder();
+    expect(asked("aiSettings")).toHaveLength(reads + 1);
+    expect(asked("setAiFallbacks")).toStrictEqual([
+      { choices: [{ ...next, connection: saved.id }] },
+    ]);
+    expect(fallbackCard()?.querySelectorAll("li")).toHaveLength(1);
+    expect(button("Salvar ordem das reservas", fallbackCard())).toBeUndefined();
+    expect(fallbackCard()?.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("does not confirm an equal model on a different key", async () => {
+    await change();
+    answers.setAiFallbacks = () => {
+      answers.aiSettings = () => ({
+        ...settingsWith({ ...saved, id: "new-key", last4: "BB22" }),
+        fallbacks: [next],
+      });
+      throw new NoAnswer(UNCONFIRMED);
+    };
+    await saveFallbackOrder();
+    expect(button("Salvar ordem das reservas", fallbackCard())).toBeUndefined();
+    expect(text(fallbackCard())).toContain("BB22");
+    expect(text(fallbackCard()?.querySelector('[role="alert"]'))).toContain(
+      UNCONFIRMED
+    );
+    expect(asked("setAiFallbacks")).toHaveLength(1);
+  });
+
+  it("keeps a draft with the same key when the server has a different order", async () => {
+    await change();
+    answers.setAiFallbacks = () => {
+      answers.aiSettings = () => ({
+        ...settingsWith(saved),
+        fallbacks: [first],
+      });
+      throw new NoAnswer(UNCONFIRMED);
+    };
+    await saveFallbackOrder();
+    expect(button("Salvar ordem das reservas", fallbackCard())).toBeDefined();
+    expect(text(fallbackCard())).toContain("Claude Opus 5.6");
+    answers.setAiFallbacks = () => {
+      answers.aiSettings = () => ({
+        ...settingsWith(saved),
+        fallbacks: [next],
+      });
+    };
+    await saveFallbackOrder();
+    expect(asked("setAiFallbacks")).toStrictEqual([
+      { choices: [{ ...next, connection: saved.id }] },
+      { choices: [{ ...next, connection: saved.id }] },
+    ]);
+    expect(button("Salvar ordem das reservas", fallbackCard())).toBeUndefined();
+  });
+
+  it("checks again without sending when the first read was also lost", async () => {
+    await change();
+    const reads = asked("aiSettings").length;
+    answers.setAiFallbacks = () => {
+      answers.aiSettings = () => {
+        throw new NoAnswer(UNCONFIRMED);
+      };
+      throw new NoAnswer(UNCONFIRMED);
+    };
+    await saveFallbackOrder();
+    expect(text(fallbackCard()?.querySelector('[role="alert"]'))).toContain(
+      UNCONFIRMED
+    );
+    answers.aiSettings = () => ({ ...settingsWith(saved), fallbacks: [next] });
+    await click(button("Verificar ordem no servidor", fallbackCard()));
+    expect(asked("aiSettings")).toHaveLength(reads + 2);
+    expect(asked("setAiFallbacks")).toHaveLength(1);
+    expect(button("Salvar ordem das reservas", fallbackCard())).toBeUndefined();
+  });
+
+  it("keeps the draft and shows a refusal without reading the order again", async () => {
+    await change();
+    const reads = asked("aiSettings").length;
+    const refused = "Esta conta não está mais disponível.";
+    answers.setAiFallbacks = () => {
+      throw new Refused(refused, "not-allowed");
+    };
+    await saveFallbackOrder();
+    expect(asked("aiSettings")).toHaveLength(reads);
+    expect(button("Salvar ordem das reservas", fallbackCard())).toBeDefined();
+    expect(text(fallbackCard()?.querySelector('[role="alert"]'))).toBe(refused);
+  });
+
+  it("takes away old settings when the server refuses to read them", async () => {
+    await change();
+    answers.setAiFallbacks = () => {
+      answers.aiSettings = () => {
+        throw new Refused("Sem permissão.", "not-allowed");
+      };
+      throw new NoAnswer(UNCONFIRMED);
+    };
+    await saveFallbackOrder();
+    expect(fallbackCard()).toBeNull();
+    expect(asked("setAiFallbacks")).toHaveLength(1);
+  });
+
+  it("does not apply a late confirmation after lost administrator access", async () => {
+    await change();
+    const read = later<AiSettings>();
+    answers.setAiFallbacks = () => {
+      answers.aiSettings = async () => await read.answer;
+      throw new NoAnswer(UNCONFIRMED);
+    };
+    await saveFallbackOrder();
+    fake = { ...fake, people: [{ ...renata, role: "member" }] };
+    await act(async () => {
+      read.give({ ...settingsWith(saved), fallbacks: [next] });
+    });
+    expect(button("Salvar ordem das reservas", fallbackCard())).toBeDefined();
+    expect(asked("setAiFallbacks")).toHaveLength(1);
   });
 });
