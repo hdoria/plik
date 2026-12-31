@@ -23,8 +23,17 @@ import { setTimeout } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { Worker } from "node:worker_threads";
 
-import type { Pool, PoolClient } from "pg";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { Pool } from "pg";
+import type { PoolClient } from "pg";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 
 import { EmbeddedDatabase } from "../src/core/postgres/embedded/database";
 import type { EmbeddedOptions } from "../src/core/postgres/embedded/database";
@@ -36,6 +45,11 @@ import { Upkeep } from "../src/core/postgres/embedded/upkeep";
 import { openPool } from "../src/core/postgres/installation";
 import { transaction } from "../src/core/postgres/transaction";
 import { REASONS } from "./helpers/embedded-exceptions";
+import {
+  nameSlowEnds,
+  startEmbedded,
+  stopEmbedded,
+} from "./helpers/embedded-postgres";
 
 const EMBEDDED = path.join(
   import.meta.dirname,
@@ -465,6 +479,129 @@ describe("the process an embedded database runs in", () => {
     const alone = `once(new Worker(new URL(${url("thread.ts")}), { workerData: data }), "message")`;
     expect(opening(alone).stdout).toContain("[wasm-gc] Triggering GC");
   }, 90_000);
+});
+
+// A database behind a port (helpers/embedded-postgres.ts) whose main thread runs `first` before anything else.
+const startWith = async (first: string, limitMs?: number): Promise<number> => {
+  const program = `import { isMainThread, Worker } from "node:worker_threads";
+    const { postMessage } = Worker.prototype;
+    if (isMainThread) { ${first} }`;
+  const before = process.env.NODE_OPTIONS ?? "";
+  vi.stubEnv(
+    "NODE_OPTIONS",
+    `${before} --import=data:text/javascript,${encodeURIComponent(program)}`
+  );
+  try {
+    return await startEmbedded(folder(), 0, limitMs);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+};
+const NEVER = "new Promise(() => { setInterval(() => {}, 1000); })";
+// Its thread never hears this.
+const deafTo = (what: string): string =>
+  `Worker.prototype.postMessage = function (asked) {
+    if (!(${what})) postMessage.call(this, asked);
+  };`;
+const poolAt = (port: number): Pool => {
+  const pool = new Pool({ host: "127.0.0.1", port, user: "someone" });
+  pool.on("error", () => {
+    // The database goes away under it, which is what is asked here.
+  });
+  return pool;
+};
+
+// When what starts and ends a database for each installation of the PostgreSQL proof fails, the log is all there is to
+// know why.
+describe("the process of an embedded database behind a port", () => {
+  const killed =
+    process.platform === "win32" ? "ended with code 1" : "ended with SIGKILL";
+
+  it.each([
+    [
+      "waiting for whoever has the database",
+      deafTo('asked.sql === "ROLLBACK"'),
+    ],
+    [
+      "PostgreSQL is putting the database away",
+      deafTo('asked.kind === "close"'),
+    ],
+    [
+      "the thread of the database is ending",
+      `Worker.prototype.terminate = () => ${NEVER};`,
+    ],
+  ])(
+    "is ended when it doesn't end by itself, and stopped at: %s",
+    async (step, first) => {
+      const port = await startWith(first);
+      const pool = poolAt(port);
+      const client = await pool.connect();
+      client.on("error", () => {
+        // As above.
+      });
+      await client.query("BEGIN");
+      await expect(stopEmbedded(port, 5000)).rejects.toThrow(
+        `did not end in 5000 ms, and its process was ended. The last it said: ${step}.`
+      );
+      client.release(true);
+      await pool.end();
+      // The port is free, so the process is gone.
+      await expect(startEmbedded(folder(), port)).resolves.toBe(port);
+      await stopEmbedded(port);
+    },
+    60_000
+  );
+
+  it("says how it ended when it couldn't start, or that it took too long", async () => {
+    await expect(startWith("process.exit(7);")).rejects.toThrow(
+      "did not start. Its process ended with code 7. The last it said: nothing yet."
+    );
+    await expect(
+      startWith('process.kill(process.pid, "SIGKILL");')
+    ).rejects.toThrow(`did not start. Its process ${killed}.`);
+    await expect(startWith(`await ${NEVER};`, 1000)).rejects.toThrow(
+      "did not start in 1000 ms, and its process was ended. The last it said: nothing yet."
+    );
+  }, 60_000);
+
+  it("says how it ended when it was gone before anyone ended it", async () => {
+    const port = await startWith(
+      `Worker.prototype.postMessage = function (asked) {
+        if (Buffer.from(asked.bytes ?? "").includes("goodbye")) process.kill(process.pid, "SIGKILL");
+        postMessage.call(this, asked);
+      };`
+    );
+    const pool = poolAt(port);
+    await expect(pool.query("SELECT 'goodbye'")).rejects.toThrow(
+      /terminated|ECONNRESET/u
+    );
+    await pool.end();
+    const gone = `Its process ${killed}. The last it said: the database is open.`;
+    await expect(startEmbedded(folder(), port)).rejects.toThrow(gone);
+    await expect(stopEmbedded(port)).rejects.toThrow(gone);
+  }, 60_000);
+
+  it("has the connections named that nobody gives back", async () => {
+    const port = await startEmbedded(folder(), 0);
+    const said = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    const asBefore = nameSlowEnds(100);
+    const pool = poolAt(port);
+    try {
+      const client = await pool.connect();
+      const ended = pool.end();
+      await vi.waitFor(() => {
+        expect(said).toHaveBeenCalledWith(
+          `the connections of someone to port ${port} did not end in 100 ms: 1 still in use\n`
+        );
+      });
+      client.release();
+      await ended;
+    } finally {
+      asBefore();
+      said.mockRestore();
+      await stopEmbedded(port);
+    }
+  }, 60_000);
 });
 
 describe("a database that breaks under a query", () => {
