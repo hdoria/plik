@@ -23,6 +23,7 @@ import { drizzleOn } from "./drizzle";
 import { sees } from "./opening";
 import { pushDevices } from "./schema";
 import { transaction } from "./transaction";
+import type { NewWikiChange } from "./wiki-changes";
 
 // The page's own device, and whose it is.
 export interface OwnDevice {
@@ -188,11 +189,11 @@ const ADMINISTERING = `SELECT d.key_hash, d.endpoint, d.p256dh, d.auth, d.lang, 
  ORDER BY d.key_hash`;
 
 // The devices of whoever decides what is proposed to the wiki, but for the one who
-// proposed it, while that proposal waits: also once a page moved on under it,
-// which only they can settle. All of them, or the one named.
+// asked for it, if someone did, while that proposal waits: also once a page moved
+// on under it, which only they can settle. All of them, or the one named.
 const PROPOSED = `SELECT d.key_hash, d.endpoint, d.p256dh, d.auth, d.lang, k.person_id, 'wiki' AS why
   FROM wiki_changes w
-  JOIN people p ON p.active AND p.role IN ('owner', 'admin') AND p.id <> w.proposed_by
+  JOIN people p ON p.active AND p.role IN ('owner', 'admin') AND (p.id <> w.proposed_by OR NOT $3)
   JOIN person_keys k ON k.person_id = p.id
   JOIN push_devices d ON d.key_hash = k.hash
  WHERE w.id = $1 AND w.state IN ('pending', 'conflict') AND ($2::text IS NULL OR d.key_hash = $2)
@@ -200,10 +201,10 @@ const PROPOSED = `SELECT d.key_hash, d.endpoint, d.p256dh, d.auth, d.lang, k.per
 
 async function proposedOf(
   c: Pool | PoolClient,
-  changeId: string,
+  { asked, id }: NewWikiChange,
   keyHash: string | null
 ): Promise<PushTarget[]> {
-  const { rows } = await c.query<TargetRow>(PROPOSED, [changeId, keyHash]);
+  const { rows } = await c.query<TargetRow>(PROPOSED, [id, keyHash, asked]);
   return rows.map(targetOf);
 }
 
@@ -348,18 +349,18 @@ export class PostgresPushDevices {
   }
 
   // Of who decides a change proposed to the wiki, the devices to tell.
-  async proposed(changeId: string): Promise<PushTarget[]> {
-    return await proposedOf(this.#pool, changeId, null);
+  async proposed(change: NewWikiChange): Promise<PushTarget[]> {
+    return await proposedOf(this.#pool, change, null);
   }
 
   // The same device, if it is still to be told of that change, asked right before
   // each notice leaves. While it waited, someone may have decided it, its source
   // been removed, and its person may no longer decide.
   async stillProposed(
-    changeId: string,
+    change: NewWikiChange,
     { keyHash, to }: PushTarget
   ): Promise<PushTarget | undefined> {
-    const targets = await proposedOf(this.#pool, changeId, keyHash);
+    const targets = await proposedOf(this.#pool, change, keyHash);
     return targets.find((o) => o.to.endpoint === to.endpoint);
   }
 

@@ -3,6 +3,7 @@ import type { Pool } from "pg";
 import type { AiServices } from "../core/postgres/ai-services";
 import { Refusal } from "../core/postgres/refusal";
 import { setWikiCapture } from "../core/postgres/wiki-capture";
+import type { NewWikiChange } from "../core/postgres/wiki-changes";
 import {
   readForWiki,
   resumeWikiReadings,
@@ -24,7 +25,7 @@ export async function serveWikiCapture(
   pages: PostgresChatPages,
   pool: Pool,
   service: AiServices,
-  proposed: (id: string) => void,
+  proposed: (change: NewWikiChange) => void,
   failed: () => void
 ): Promise<() => Promise<void>> {
   await resumeWikiReadings(pool);
@@ -40,7 +41,7 @@ export async function serveWikiCapture(
   const run = async (): Promise<void> => {
     const change = await readForWiki(pool, service);
     if (change !== undefined) {
-      proposed(change.id);
+      proposed({ asked: false, id: change.id });
       pages.tell({ type: "wiki" });
       await pages.tellAdministrators();
     }

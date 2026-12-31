@@ -26,6 +26,8 @@ import {
 
 import { PostgresAgents } from "../src/core/postgres/agents";
 import { monthOf } from "../src/core/postgres/ai-limit";
+import { aiServices } from "../src/core/postgres/ai-services";
+import type { AiServices } from "../src/core/postgres/ai-services";
 import { deviceIdOf } from "../src/core/postgres/devices";
 import { openAiService } from "../src/core/postgres/openai-responses";
 import type { HttpAnswer } from "../src/core/postgres/openai-responses";
@@ -36,6 +38,7 @@ import { serveMessageEdits } from "../src/server/postgres-message-edits";
 import { servePeople } from "../src/server/postgres-people";
 import { servePush, startPush } from "../src/server/postgres-push";
 import type { Push } from "../src/server/postgres-push";
+import { serveWikiCapture } from "../src/server/postgres-wiki-capture";
 import { serveWikiChanges } from "../src/server/postgres-wiki-changes";
 import { serveWikiSources } from "../src/server/postgres-wiki-sources";
 import type { LimitWarning } from "../src/shared/ai-limit";
@@ -147,6 +150,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     let pool: Pool;
     let push: Push;
     let agents: PostgresAgents;
+    let ai: AiServices;
     let opened: Page[] = [];
     let logged: string[] = [];
     // What the service of each browser was handed, opened as it would.
@@ -527,9 +531,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         request,
         site: "https://a.example",
       });
-      const ai = openAiService(
-        { TUCANO_OPENAI_API_KEY: "sk-test-not-a-real-key-0000" },
-        async () => await Promise.resolve(respond())
+      ai = aiServices(
+        openAiService(
+          { TUCANO_OPENAI_API_KEY: "sk-test-not-a-real-key-0000" },
+          async () => await Promise.resolve(respond())
+        )
       );
       pages = new PostgresChatPages(pool, revocationsOf(alpha), {
         arrived: push.arrived,
@@ -540,7 +546,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         log: (line) => {
           logged.push(line);
         },
-        ...(ai ? { agents: { service: ai } } : {}),
+        agents: { service: ai },
       });
       agents = new PostgresAgents(pool, pages.chat);
       serveChannels(pages, pool);
@@ -557,7 +563,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       servePush(pages, push);
       serveWikiSources(pages, pool, {
         proposed: push.proposed,
-        ...(ai ? { service: ai } : {}),
+        service: ai,
       });
       serveWikiChanges(pages, pool);
       await pages.start();
@@ -1418,6 +1424,139 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         }
       );
 
+      describe("from what a channel said, with nobody asking", () => {
+        let born = 0;
+        let stopReading: () => Promise<void>;
+
+        beforeEach(async () => {
+          await sql.query("DELETE FROM wiki_captures");
+          born = 0;
+          stopReading = await serveWikiCapture(
+            pages,
+            pool,
+            ai,
+            (change) => {
+              push.proposed(change);
+              born += 1;
+            },
+            () => {
+              logged.push("the reading failed");
+            }
+          );
+        });
+
+        afterEach(async () => {
+          await stopReading();
+        });
+
+        // This person enables the reading of a channel of theirs, something is
+        // said there, and ten minutes go by.
+        const reads = async (from: Device): Promise<string> => {
+          const conversationId = await from.page.call<string>("createChannel", {
+            name: `room-${fresh()}`,
+          });
+          await from.page.call("setWikiCapture", { conversationId, on: true });
+          await say(from, conversationId, `Overtime ${fresh()}`);
+          // The message itself was news to some.
+          got = [];
+          const before = born;
+          await sql.query(
+            "UPDATE wiki_readings SET queued_at = queued_at - 600000"
+          );
+          await vi.waitFor(
+            () => {
+              expect(born).toBe(before + 1);
+            },
+            { timeout: 10_000 }
+          );
+          return await lastChange();
+        };
+
+        it.each(["all", "mine"] as const)(
+          "tells the only one who decides, who enabled it there, and not of one they ask for: %s",
+          async (level) => {
+            await sql.query(
+              "UPDATE people SET role = 'member' WHERE role = 'admin'"
+            );
+            await boss.subscribe(level);
+            const changeId = await reads(boss);
+            await settle();
+            expect(got).toStrictEqual([
+              {
+                endpoint: boss.endpoint,
+                note: {
+                  again: false,
+                  body: WIKI,
+                  changeId,
+                  tag: "wiki",
+                  title: "Pomar",
+                },
+              },
+            ]);
+            got = [];
+            await proposes(boss);
+            await expect(told(boss)).resolves.toStrictEqual([[]]);
+          }
+        );
+
+        it("tells everyone who decides, and nobody else", async () => {
+          const [bia, caio, dora] = [
+            await newcomer(),
+            await admin(),
+            await admin(),
+          ];
+          await boss.subscribe("mine");
+          const enabled = await on(caio, "all");
+          const none = await on(dora, "off");
+          const member = await on(bia, "all");
+          await reads(enabled);
+          await expect(
+            told(boss, enabled, none, member)
+          ).resolves.toStrictEqual([[WIKI], [WIKI], [], []]);
+        });
+
+        it.each<
+          [
+            string,
+            number,
+            (w: { change: string; id: string }) => Promise<unknown>,
+          ]
+        >([
+          ["nothing changed", 3, async () => await Promise.resolve("")],
+          [
+            "it was refused",
+            1,
+            async ({ change }) =>
+              await boss.page.call("wikiRefuseChange", { id: change }),
+          ],
+          [
+            "they are no longer an administrator",
+            1,
+            async ({ id }) =>
+              await boss.page.call("setRole", { id, role: "member" }),
+          ],
+          [
+            "they were suspended",
+            1,
+            async ({ id }) => await boss.page.call("suspendPerson", { id }),
+          ],
+        ])(
+          "waits for another try with who enabled it and %s: leaves %i times",
+          async (_, times, change) => {
+            const id = await admin();
+            const phone = await on(id, "mine");
+            const went = meanwhile(phone, async () => {
+              await change({ change: await lastChange(), id });
+            });
+            await reads(phone);
+            await expect(told(phone)).resolves.toStrictEqual([
+              Array.from({ length: times }, () => WIKI),
+            ]);
+            expect(went()).toBe("ok");
+          }
+        );
+      });
+
       it("is kept whatever becomes of the notice, and says so without a name", async () => {
         const other = await on(await admin(), "off");
         await boss.subscribe("mine");
@@ -1435,7 +1574,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           request,
           site: "https://a.example",
         });
-        blind.proposed(changeId);
+        blind.proposed({ asked: true, id: changeId });
         await blind.idle();
         await blind.stop();
         const written = [...lines.mock.calls];

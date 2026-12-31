@@ -30,23 +30,27 @@ const FAKES = ["fake-openai.mjs", "fake-push-service.ts"].map(
   (name) => `--import=${pathToFileURL(path.join(HELPERS, name)).href}`
 );
 const ENDPOINT = "https://fcm.googleapis.com/fcm/send/fixture";
+// The owner's, while a case has it on.
+const OWN = "https://fcm.googleapis.com/fcm/send/fixture-own";
 
 describe.skipIf(!builtServerReady)(
   "told while the app is closed, by a server",
   () => {
     let server: BuiltServer;
     let pushes = "";
-    // The owner, who sets most of it going.
+    // The owner, who sets most of it going. Her device is told of nothing, but in
+    // the case that turns it on.
     let ana: Page;
-    // An administrator, on the one device that is told of anything: what is for
-    // her, and no other message.
+    const own = pushBrowser();
+    // An administrator, on a device that is told of what is for her, and of no
+    // other message.
     let bia: Page;
     const phone = pushBrowser();
     // A member, and their id.
     let caio: Page;
     let member = "";
 
-    // What her device was handed since the case began.
+    // What their devices were handed since the case began, by address.
     const told = (): unknown[] =>
       readFileSync(pushes, "utf-8")
         .split("\n")
@@ -54,12 +58,15 @@ describe.skipIf(!builtServerReady)(
         .map((line) => {
           // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- as fake-push-service.ts writes it
           const one = JSON.parse(line) as { body: string; endpoint: string };
-          const words = phone.read(Buffer.from(one.body, "base64"));
+          const { endpoint } = one;
+          const browser = endpoint === OWN ? own : phone;
+          const words = browser.read(Buffer.from(one.body, "base64"));
           const note: unknown = JSON.parse(words);
-          return { endpoint: one.endpoint, note };
-        });
-    const noticesOf = async (what: string): Promise<unknown[]> => {
-      await waitFor(`the notice of ${what}`, () => told().length > 0);
+          return { endpoint, note };
+        })
+        .toSorted((a, b) => a.endpoint.localeCompare(b.endpoint));
+    const noticesOf = async (what: string, many = 1): Promise<unknown[]> => {
+      await waitFor(`the notice of ${what}`, () => told().length >= many);
       return told();
     };
     // The change that waits for a decision on this page of the wiki.
@@ -114,7 +121,8 @@ describe.skipIf(!builtServerReady)(
       });
     }, 300_000);
 
-    beforeEach(() => {
+    beforeEach(async () => {
+      await ana.call("setWebPush", { level: "off" });
       writeFileSync(pushes, "");
     });
 
@@ -150,7 +158,13 @@ describe.skipIf(!builtServerReady)(
       ]);
     }, 60_000);
 
-    it("tells whoever decides it of a change proposed from what a channel said, with nobody asking", async () => {
+    it("tells whoever decides it of a change proposed from what a channel said, with nobody asking, also who enabled that", async () => {
+      await ana.call("setWebPush", {
+        ...own.keys,
+        endpoint: OWN,
+        lang: "pt",
+        level: "mine",
+      });
       const conversationId = await ana.call<string>("createChannel", {
         name: "decisoes",
       });
@@ -169,10 +183,10 @@ describe.skipIf(!builtServerReady)(
       });
 
       await expect(
-        noticesOf("the proposal from the channel")
-      ).resolves.toStrictEqual([
-        {
-          endpoint: ENDPOINT,
+        noticesOf("the proposal from the channel", 2)
+      ).resolves.toStrictEqual(
+        [ENDPOINT, OWN].map((endpoint) => ({
+          endpoint,
           note: {
             again: false,
             body: "Uma mudança na wiki espera a sua decisão.",
@@ -180,8 +194,8 @@ describe.skipIf(!builtServerReady)(
             tag: "wiki",
             title: "Pomar",
           },
-        },
-      ]);
+        }))
+      );
     }, 60_000);
 
     it("tells who is mentioned in a message", async () => {

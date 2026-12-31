@@ -10457,7 +10457,7 @@
   "ui.pushCard.lead": "Yalnızca bu cihaz için. Bildirim ne yazıldığını, kimin yazdığını veya nerede yazıldığını asla söylemez.",
   "ui.pushCard.thisDevice": "Bu cihaza şunları bildir",
   "ui.pushCard.mineIs": "Sizin için olanlar: bahsetmeler, doğrudan mesajlar, takip ettiğiniz dizilerdeki yanıtlar, onaylar ve ajanların soruları.",
-  "ui.pushCard.adminsToo": "Kurulumu yönettiğiniz için ayrıca: kararınızı bekleyen belgeler ve wiki önerileri (sizinkiler ve açtığınız otomatik öneriler hariç) ve dolmak üzere olan yapay zekâ sınırı veya dosyalar için yer.",
+  "ui.pushCard.adminsToo": "Kurulumu yönettiğiniz için ayrıca: kararınızı bekleyen belgeler ve wiki önerileri (sizinkiler ve talep ettikleriniz hariç) ve dolmak üzere olan yapay zekâ sınırı veya dosyalar için yer.",
   "ui.pushCard.all": "Her şey",
   "ui.pushCard.mine": "Benim için olanlar",
   "ui.pushCard.off": "Hiçbir şey",

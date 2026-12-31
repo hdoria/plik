@@ -353,17 +353,17 @@ describe("what this device is told of", () => {
   });
 
   it.each([
-    // Also the ones that come from a channel by themselves, which whoever
-    // enabled that isn't told of.
+    // But for the ones they asked for: what comes from a channel by itself,
+    // whoever enabled that is told of too.
     [
       "en",
-      "wiki proposals for you to decide on (except any you made or enabled)",
+      "wiki proposals for you to decide on (except any you made or asked for)",
     ],
     [
       "pt",
-      "propostas para a wiki que esperam a sua decisão (menos os que você fez ou ativou)",
+      "propostas para a wiki que esperam a sua decisão (menos os que você fez ou pediu)",
     ],
-    ["tr", "wiki önerileri (sizinkiler ve açtığınız otomatik öneriler hariç)"],
+    ["tr", "wiki önerileri (sizinkiler ve talep ettikleriniz hariç)"],
   ] as const)(
     "says what only whoever runs the installation is told of, and to nobody else: %s",
     async (lang, proposals) => {

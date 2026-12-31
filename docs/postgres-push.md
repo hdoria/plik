@@ -57,7 +57,7 @@ Numa pasta da equipe que [pede aprovação](postgres-documents.md#approval), o a
 Uma [proposta de mudança](postgres-wiki-changes.md) só vale depois que o dono ou um administrador aprova. Quando ela nasce, eles são avisados, nas duas opções, menos quem a pediu.
 
 - Avisa a proposta feita a partir de uma fonte e a que alguém pede de novo depois de um conflito. Entrar em conflito não avisa: ela continua à espera, em **Pra você**.
-- Avisa também a que nasce da [leitura automática de um canal](postgres-wiki.md#automatic-proposals-from-a-channel), sem ninguém pedir. Quem ativou a leitura naquele canal conta como quem a pediu: não é avisado e a encontra em **Pra você**. Se mais ninguém administra a instalação, essa proposta não avisa.
+- Avisa também a que nasce da [leitura automática de um canal](postgres-wiki.md#automatic-proposals-from-a-channel), sem ninguém pedir. Dessa são avisados todos os que decidem, também quem ativou a leitura naquele canal, que não tem como saber a hora em que ela vem.
 - A que já esperava não avisa quem vira administrador depois. Aparece em **Pra você**.
 - Todas as propostas ocupam um lugar só na tela, com a mais nova, e a troca não toca de novo: vinte fontes lidas de uma vez não viram vinte toques. O toque abre a mais nova na wiki, com as outras logo abaixo.
 - Se a proposta já foi decidida quando a pessoa tocar, abrem as que ainda esperam.

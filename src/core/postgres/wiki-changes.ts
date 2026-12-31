@@ -16,6 +16,12 @@ import { wikiPages, wikiVersions } from './wiki-schema'
 import { wikiSources } from './wiki-sources-schema'
 
 export type WikiProposal = Pick<WikiChange, 'ops' | 'reason' | 'source'>
+// One just written, for whoever tells of it (push.ts). `asked`: a person asked for it, and knows it comes. What a
+// channel's automatic reading proposes has the name of whoever enabled it there, but nobody asked for it.
+export interface NewWikiChange {
+  asked: boolean
+  id: string
+}
 type Row = typeof changes.$inferSelect
 type Source = NonNullable<WikiChange['source']>
 type Package = { row: Row; source: Source | null }

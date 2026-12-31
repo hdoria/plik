@@ -21,6 +21,7 @@ import { PostgresAiConnections } from "../src/core/postgres/ai-connections";
 import { aiKeys } from "../src/core/postgres/ai-keys";
 import { PostgresReports } from "../src/core/postgres/operations-reports";
 import { PostgresWiki } from "../src/core/postgres/wiki";
+import type { NewWikiChange } from "../src/core/postgres/wiki-changes";
 import { due, proposedText } from "../src/core/postgres/wiki-reading-rules";
 import { readForWiki } from "../src/core/postgres/wiki-readings";
 import { WIKI_LIMITS } from "../src/core/postgres/wiki-rules";
@@ -85,7 +86,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     let stop: () => Promise<void>;
     let stopClock: () => Promise<void>;
     const calls: string[] = [];
-    const proposals: string[] = [];
+    const proposals: NewWikiChange[] = [];
     let during: (() => Promise<void>) | undefined;
     let failures = 0;
     let status = 200;
@@ -136,8 +137,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         pages,
         pool,
         ai,
-        (id) => {
-          proposals.push(id);
+        (change) => {
+          proposals.push(change);
         },
         () => {
           failures += 1;
@@ -349,7 +350,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           ops: [{ op: "create", text: "The release is Friday." }],
         },
       ]);
-      const [id] = proposals;
+      // Nobody asked for it: it is news to whoever enabled the reading too.
+      const id = changes[0]?.id;
+      expect(proposals).toStrictEqual([{ asked: false, id }]);
       await expect(reader.call("wikiApplyChange", { id })).rejects.toThrow(
         Error
       );
@@ -386,7 +389,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(calls[1]).toContain("Later");
       expect(calls[1]).not.toContain("Twelfth");
       await expect(
-        boss.call("wikiApplyWaiting", { ids: proposals })
+        boss.call("wikiApplyWaiting", { ids: proposals.map(({ id }) => id) })
       ).resolves.toMatchObject({ applied: 2, left: 0 });
       const pages = await pool.query<{ body: string }>(
         "SELECT body FROM wiki_pages"

@@ -11693,7 +11693,7 @@
   "ui.pushCard.lead": "For this device only. A notice never says what was written, who wrote it or where.",
   "ui.pushCard.thisDevice": "Tell this device of",
   "ui.pushCard.mineIs": "What's for you: mentions, direct messages, replies in threads you follow, approvals and questions from agents.",
-  "ui.pushCard.adminsToo": "Because you run this installation, also: documents and wiki proposals for you to decide on (except any you made or enabled) and an AI limit or the room for files almost used up.",
+  "ui.pushCard.adminsToo": "Because you run this installation, also: documents and wiki proposals for you to decide on (except any you made or asked for) and an AI limit or the room for files almost used up.",
   "ui.pushCard.all": "Everything",
   "ui.pushCard.mine": "What's for me",
   "ui.pushCard.off": "Nothing",
