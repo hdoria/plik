@@ -1818,25 +1818,31 @@ const DIFF_FOLD = 360 // px a long change shows before "Ver tudo"; a bit longer 
 const STATE_LABEL = (s: WikiChange['state']): string =>
   s === 'pending' ? L('ui.wiki.waitingForYou') : s === 'conflict' ? L('ui.wiki.pageChangedSince') : s === 'applied' ? L('ui.wiki.applied') : s === 'undone' ? L('ui.wiki.undone') : L('ui.wiki.rejected')
 
-// The person's decision on a proposal, then how it stands. One that somebody else had decided first stays as they left it,
-// and it is said in a note, since the card goes once the list is read again. No event comes for that: nothing changed.
-async function decideChange(id: string, wanted: 'applied' | 'refused'): Promise<void> {
-  let left: WikiChange | null
+// How a proposal stands after the person's decision on it. Rejecting answers nothing, whether it did or not.
+async function decided(id: string, wanted: 'applied' | 'refused'): Promise<WikiChange | null> {
   if (wanted === 'applied') {
-    left = await call('wikiApplyChange', { id })
-  } else {
-    // Rejecting answers nothing, whether it did or not.
-    await call('wikiRefuseChange', { id })
-    left = await call('wikiChange', { id })
+    return await call('wikiApplyChange', { id })
   }
-  if (left?.state === wanted) {
-    return
+  await call('wikiRefuseChange', { id })
+  return await call('wikiChange', { id })
+}
+
+// One that somebody else had decided first stays as they left it, and no event comes for that. So the lists are read again,
+// and what there is to say goes in a note: the card may be gone by then. Only a refusal is said on the card, which stays.
+async function decideChange(id: string, wanted: 'applied' | 'refused'): Promise<void> {
+  try {
+    const left = await decided(id, wanted)
+    // In conflict, the card says so by itself.
+    if (left?.state !== wanted && left?.state !== 'conflict') {
+      toast(L('ui.wiki.alreadyDecided', { state: left?.state ?? 'gone' }))
+    }
+  } catch (error) {
+    if (!(error instanceof Error) || isRefusal(error)) {
+      throw error
+    }
+    toast(error.message)
   }
   readWikiAgain()
-  // The card says that one by itself.
-  if (left?.state !== 'conflict') {
-    toast(L('ui.wiki.alreadyDecided', { state: left?.state ?? 'gone' }))
-  }
 }
 
 // `ref`: takes the keyboard, in a list that loses the card once it is decided.
@@ -1942,7 +1948,7 @@ function WikiPending({ list, change, lost }: { list: WikiChange[]; change: strin
   useEffect(() => {
     let current = true
     void call('wikiChanges', {}).then(
-      (all) => current && setRecent(all.filter((c) => c.state !== 'pending' && c.state !== 'conflict' && c.by !== 'review').slice(0, 12))
+      (all) => current && setRecent(all.filter((c) => c.state !== 'pending' && c.state !== 'conflict' && c.by !== 'review').toSorted((a, b) => (b.decidedAt ?? b.at) - (a.decidedAt ?? a.at)).slice(0, 12))
     ).then(
       () => current && setUnread(''),
       (e: Error) => { if (current) { setUnread(e.message) } }

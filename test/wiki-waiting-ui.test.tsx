@@ -9,11 +9,13 @@ import type { ReactNode } from "react";
 import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
+import { NoAnswer } from "../src/renderer/src/rpc-errors";
 import { postgresSnapshot } from "../src/server/postgres-chat";
 import { WIKI_CHANGE_METHODS } from "../src/server/postgres-wiki-changes";
 import { L } from "../src/shared/lang";
 import type { CoreEvent, Method, Params, Result } from "../src/shared/rpc";
 import type { Inbox, InboxWiki, Role, WikiChange } from "../src/shared/types";
+import { focusShows } from "./helpers/focus-shows";
 
 const noop = (): void => {};
 const { document, window } = parseHTML(
@@ -35,17 +37,12 @@ Object.assign(window.HTMLElement.prototype, {
       focusOn(this);
     }
   },
-  // Nor does it know whether the focus shows: here it is the keyboard's.
-  matches(this: Element, selector: string): boolean {
-    return selector === ":focus-visible"
-      ? this === active
-      : window.Element.prototype.matches.call(this, selector);
-  },
   // What was brought in sight, by the first proposal in it.
   scrollIntoView(this: HTMLElement) {
     seen(this.querySelector(".wiki-change__why")?.textContent);
   },
 });
+focusShows(window);
 Object.assign(globalThis, {
   HTMLElement: window.HTMLElement,
   IS_REACT_ACT_ENVIRONMENT: true,
@@ -396,10 +393,13 @@ const openToDecide = async (language = "en"): Promise<void> => {
   );
   await go();
 };
+// Those a screen reader says by itself.
 const notes = (): (string | null)[] =>
-  [...document.querySelectorAll(".toast:not(.is-leaving) .toast__text")].map(
-    (note) => note.textContent
-  );
+  [
+    ...document.querySelectorAll(
+      '[role="status"] > .toast:not(.is-leaving) .toast__text'
+    ),
+  ].map((note) => note.textContent);
 const card = (id: string): HTMLElement | undefined =>
   [...document.querySelectorAll<HTMLElement>(".wiki-change")].find(
     (c) => c.querySelector(".wiki-change__why")?.textContent === id
@@ -426,7 +426,7 @@ const standsAs = async (id: string): Promise<string | null | undefined> => {
 test.each([
   ["en", "applied", "That change was already decided: it was approved."],
   ["pt", "applied", "Essa mudança já foi decidida: ela foi aprovada."],
-  ["tr", "applied", "Bu değişikliğe zaten karar verildi: onaylandı."],
+  ["tr", "applied", "Bu değişiklik zaten karara bağlandı: onaylandı."],
   ["en", "undone", "That change was already decided: it was undone."],
 ] as const)(
   "in %s, rejecting one that is already %s says so, and shows it as it stands",
@@ -443,7 +443,7 @@ test.each([
 test.each([
   ["en", "That change was already decided: it was rejected."],
   ["pt", "Essa mudança já foi decidida: ela foi recusada."],
-  ["tr", "Bu değişikliğe zaten karar verildi: reddedildi."],
+  ["tr", "Bu değişiklik zaten karara bağlandı: reddedildi."],
 ] as const)(
   "in %s, approving one that is already rejected says so, and shows it as it stands",
   async (language, words) => {
@@ -463,6 +463,7 @@ test("a decision that holds says nothing more, whoever made it", async () => {
   expect(listed()).toStrictEqual(["w3"]);
   elsewhere("w3", "refused");
   await press("w3", L("ui.wiki.reject"));
+  expect(listed()).toStrictEqual([]);
   expect(notes()).toStrictEqual([]);
   expect(document.querySelector(".field__error")).toBeNull();
 });
@@ -485,18 +486,43 @@ test("one that is gone was decided, with no word on how", async () => {
   expect(listed()).toStrictEqual(["w3", "w2"]);
 });
 
-test("with no answer on how it stands, it says that alone, and the next press finds out", async () => {
+test("with no answer on how it stands, it says that alone, also once the card is gone", async () => {
   await openToDecide();
   elsewhere("w4", "applied");
-  readOne.mockRejectedValueOnce(new Error("Not confirmed"));
-  await press("w4", L("ui.wiki.reject"));
-  expect(card("w4")?.querySelector(".field__error")?.textContent).toBe(
-    "Not confirmed"
+  let lose: (why: Error) => void = noop;
+  readOne.mockReturnValueOnce(
+    new Promise((_resolve, reject) => {
+      lose = reject;
+    })
   );
-  expect(notes()).toStrictEqual([]);
   await press("w4", L("ui.wiki.reject"));
-  expect(notes()).toHaveLength(1);
+  // The news of the other's decision comes first, and takes the card.
+  await settled(() => {
+    emit({ type: "wiki" });
+  });
   expect(card("w4")).toBeUndefined();
+  await settled(() => {
+    lose(new NoAnswer("Not confirmed"));
+  });
+  expect(notes()).toStrictEqual(["Not confirmed"]);
+  expect(listed()).toStrictEqual(["w3", "w2"]);
+});
+
+test("one that waited behind many newer ones shows among those decided lately", async () => {
+  await openToDecide();
+  const newer = Array.from({ length: 12 }, (_, n) => ({
+    ...proposal(`n${n}`, "applied"),
+    at: 5,
+    decidedAt: 6,
+  }));
+  proposals = [
+    ...newer,
+    ...proposals.map((c) =>
+      c.id === "w4" ? { ...c, decidedAt: 7, state: "applied" as const } : c
+    ),
+  ];
+  await press("w4", L("ui.wiki.reject"));
+  await expect(standsAs("w4")).resolves.toBe(L("ui.wiki.applied"));
 });
 
 test("the keyboard goes on from the next one, and from the word that nothing waits after the last", async () => {
