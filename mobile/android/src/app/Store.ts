@@ -51,6 +51,7 @@ import { Elapsed } from '../core/Elapsed'
 import { InboxBook } from '../core/InboxBook'
 import { KeptFiles } from '../core/KeptFiles'
 import { inSession } from '../core/InSession'
+import { LostPictures } from '../core/LostPictures'
 import { refused, refusedAs } from '../core/InviteDesk'
 import { ReadingPlaces, placeName } from '../core/ReadingPlaces'
 import { Reread } from '../core/Reread'
@@ -247,6 +248,7 @@ export class Store {
     }
     if (previous !== v) this.changed()
     if (v === 'signedOut') {
+      this.lostPictures.pause()
       this.copying.drop()
       eraseOffline(this.server.id)
       this.offline.reset()
@@ -559,6 +561,7 @@ export class Store {
     this.stopIncoming?.()
     this.stopIncoming = null
     this.watchNetwork()
+    this.lostPictures.pause()
     this.timeInbox()
     this.link.stop()
     for (const desk of this.routineWebhooks) desk.forget()
@@ -620,6 +623,7 @@ export class Store {
     const away = this.pausedAt !== null ? (Date.now() - this.pausedAt) / 1000 : null
     this.pausedAt = null
     this.elapsed.back()
+    if (away !== null && this.phase !== 'signedOut') this.lostPictures.back()
     if (this.phase !== 'live') {
       this.lookAtInbox()
       this.comeBack(away)
@@ -653,6 +657,7 @@ export class Store {
   pause(): void {
     this.foreground = false
     this.watchNetwork()
+    this.lostPictures.pause()
     this.copying.now()
     if (Notifications.liveServer === this.server.id) Notifications.liveServer = null
     this.pausedAt = Date.now()
@@ -769,8 +774,10 @@ export class Store {
       this.s.revision++
       this.s.invitesRevision++
       this.loaded = true
+      const back = this.phase !== 'live'
       this.s.phase = 'live'
       this.changed()
+      if (back && this.foreground) this.lostPictures.back()
       this.computers.doubt()
       this.loadOpenReplies(snap.proposedIn)
       if (this.managesConnections) void this.readConnections()
@@ -1931,13 +1938,20 @@ export class Store {
   /** The pictures already drawn: scrolling back doesn't decode them again. */
   readonly pictures = new KeptFiles<Picture>(PICTURES, weightOf)
   /** A file of the server's, signed in; pictures are kept while the app runs. */
-  async fetch(path: string): Promise<Uint8Array> {
+  async fetch(path: string, signal?: AbortSignal): Promise<Uint8Array> {
     const kept = this.files.get(path)
     if (kept) return kept
-    const d = await this.link.fetch(path)
+    const d = await this.link.fetch(path, signal)
     if (d.length < 8_000_000) this.files.put(path, d)
     return d
   }
+  /** What came of it is no picture: asked for again, it comes from the server. */
+  spoiled(path: string): void {
+    this.files.drop(path)
+    this.pictures.drop(path)
+  }
+  /** The pictures on screen, asked for again when the network loses them. */
+  readonly lostPictures = new LostPictures<Picture>()
 
   /** A file that is open, to be saved: from the server each time, never from `files` (Link.bring). */
   bring(file: OpenFile, signal?: AbortSignal): Promise<Uint8Array> { return this.link.bring(file, signal) }

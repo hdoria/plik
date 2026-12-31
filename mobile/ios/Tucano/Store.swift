@@ -46,6 +46,7 @@ final class Store: PreferenceKeeper {
                 Offline.erase(server.id)
                 offline.reset()
                 places.left()
+                lostPictures.pause()
                 chatPins = []
                 favorites = []
                 muted = []
@@ -264,6 +265,7 @@ final class Store: PreferenceKeeper {
         let away = pausedAt.map { Date().timeIntervalSince($0) }
         pausedAt = nil
         watchNetwork()
+        if away != nil, phase != .signedOut { lostPictures.back() }
         if phase != .live || Link.stale(away: away ?? 0, quiet: 0) { return comeBack(away) }
         Task {
             if Link.stale(away: away ?? 0, quiet: await link.quiet()) { return comeBack(away) }
@@ -287,6 +289,7 @@ final class Store: PreferenceKeeper {
         pausedAt = Date()
         copying.now()
         leaveNetwork()
+        lostPictures.pause()
         Task { await link.viewing(nil) }
     }
     @ObservationIgnored private var pausedAt: Date?
@@ -321,6 +324,7 @@ final class Store: PreferenceKeeper {
         stopped = true
         copying.now()
         for shelf in webhooks.allObjects { shelf.forget() }
+        lostPictures.pause()
         pushTask?.cancel()
         pushTask = nil
         if PushCenter.shared.liveServer == server.id.uuidString { PushCenter.shared.liveServer = nil }
@@ -431,8 +435,10 @@ final class Store: PreferenceKeeper {
             replyNews += 1
             revision += 1
             invitesRevision += 1
+            let back = phase != .live
             loaded = true
             phase = .live
+            if back, pausedAt == nil { lostPictures.back() }
             loadOpenReplies(snap.proposedIn)
             if managesConnections { Task { await readConnections() } } else { forgetConnections() }
             followAi(again: true)
@@ -1499,6 +1505,10 @@ final class Store: PreferenceKeeper {
         if d.count < 8_000_000 { files.put(path, d) }
         return d
     }
+    /// What came of it is no picture: asked for again, it comes from the server.
+    func spoiled(_ path: String) { files.drop(path) }
+    /// The pictures on screen, asked for again when the network loses them.
+    let lostPictures = LostPictures<UIImage>()
 
     /// A file that is open, to be saved: from the server each time, never from `files` (Link.bring).
     func bring(_ file: OpenFile) async throws -> URL { try await link.bring(file) }

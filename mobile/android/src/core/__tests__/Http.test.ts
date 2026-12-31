@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from 'vitest'
+import { afterEach, describe, expect, test, vi } from 'vitest'
 import { phoneHttp, queryComponent, xhrHttp } from '../Http'
 
 /**
@@ -116,6 +116,34 @@ describe('xhrHttp', () => {
     x.status = 204
     x.done()
     expect((await r).status).toBe(204)
+  })
+
+  test('a request with a quiet limit goes on for as long as something comes, and is given up when nothing does', async () => {
+    vi.useFakeTimers()
+    try {
+      g.XMLHttpRequest = FakeXHR
+      const asked = { url: 'https://x/artifact/a/big.png', quiet: 15_000 }
+      const slow = xhrHttp.request(asked)
+      const x = FakeXHR.last!
+      x.headersIn(200)
+      for (let i = 0; i < 10; i++) {
+        vi.advanceTimersByTime(14_000)
+        x.more('x')
+      }
+      x.done()
+      expect((await slow).text).toBe('x'.repeat(10))
+      const stuck = expect(xhrHttp.request(asked)).rejects.toThrow('aborted')
+      const y = FakeXHR.last!
+      y.headersIn(200)
+      y.more('x')
+      vi.advanceTimersByTime(14_999)
+      expect(y.readyState).toBe(3)
+      vi.advanceTimersByTime(1)
+      await stuck
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   test("a query's value is written as OkHttp writes it", () => {

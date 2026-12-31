@@ -18,4 +18,6 @@ public struct KeptFiles: Sendable {
     public mutating func put(_ path: String, _ data: Data) {
         if here.contains(path) { kept[path] = data }
     }
+
+    public mutating func drop(_ path: String) { kept[path] = nil }
 }

@@ -168,6 +168,27 @@ struct OpenFileTests {
         #expect(left == [])
     }
 
+    @Test("what is shown and the server can't give just now was no refusal", arguments: [
+        (500, Link.Failure.offline), (502, .offline), (503, .offline), (504, .offline), (408, .offline), (425, .offline), (429, .offline),
+        (400, .refused("HTTP 400")), (403, .refused("HTTP 403")), (404, .refused("HTTP 404")), (410, .refused("HTTP 410")), (401, .signedOut),
+    ]) func passing(_ status: Int, _ why: Link.Failure) async throws {
+        let shelf = try await Shelf(.init(status: status, body: Data("no".utf8)))
+        defer { shelf.stop() }
+        await #expect(throws: why) { try await link(shelf.origin).fetch(file(shelf.origin).path) }
+    }
+
+    @Test("what the network doesn't bring whole is lost, and said at once with no way there") func lostOnTheWay() async throws {
+        let shelf = try await Shelf(.init(body: Data("half".utf8), length: 4000))
+        defer { shelf.stop() }
+        await #expect(throws: Link.Failure.offline) { try await link(shelf.origin).fetch(file(shelf.origin).path) }
+        // The system would keep these until there is a way, and say nothing meanwhile.
+        for origin in ["http://127.0.0.1:9", "http://nowhere.invalid"].compactMap(URL.init(string:)) {
+            let began = ContinuousClock.now
+            await #expect(throws: Link.Failure.offline) { try await Link(origin: origin, token: "k", opening: 60).fetch("artifact/a1/x.png") }
+            #expect(began.duration(to: .now) < .seconds(30))
+        }
+    }
+
     @Test("it says why, each in its own words") func words() {
         let said = [NotSaved.offline, .signedOut, .unavailable, .failed].map(\.why)
         #expect(Set(said).count == 4 && said[2] == "Este arquivo não está mais disponível para você.")
