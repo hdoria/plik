@@ -63,17 +63,13 @@ const showOlder = async (page: Page, pages: number): Promise<void> => {
 
 interface Read {
   list: string;
-  // The row being read, and how many the list has.
+  // The row being read.
   row: number;
-  rows: number;
 }
-// An entry on the third page.
-const AN_ENTRY: Read = {
-  list: ACTIVITY,
-  row: 2 * ACTIVITY_PAGE_SIZE + 20,
-  rows: 3 * ACTIVITY_PAGE_SIZE,
-};
-const SOMEONE: Read = { list: WHO_LEFT, row: 30, rows: 40 };
+// On the third page of the activity.
+const PAGES = 3;
+const AN_ENTRY: Read = { list: ACTIVITY, row: 2 * ACTIVITY_PAGE_SIZE + 20 };
+const SOMEONE = { list: WHO_LEFT, row: 30, rows: 40 };
 interface Place {
   onScreen: number;
   scrolled: number;
@@ -87,44 +83,68 @@ const placeOf = async (page: Page, { list, row }: Read): Promise<Place> => ({
     .evaluate((el) => Math.round(el.scrollTop)),
 });
 
-// Changes the team once the list is whole and was drawn. How many of its rows were on the move then, and it is marked:
-// the one that comes back is another.
-const changeTeam = async (
+// How many points the row being read is from where it was. The browser holds the page by whole ones, and may leave it one
+// off at each change.
+const strayed = async (
   page: Page,
-  { list, rows }: Read,
-  lost = 0
+  read: Read,
+  { onScreen, scrolled }: Place
 ): Promise<number> => {
-  const changed = await page.waitForFunction(
-    (of) => {
+  const now = await placeOf(page, read);
+  return Math.max(
+    Math.abs(now.onScreen - onScreen),
+    Math.abs(now.scrolled - scrolled)
+  );
+};
+
+// Once both lists are whole and were drawn: how many of their rows are on the move. With `change`, the team changes right
+// then, and they are marked: the ones that come back are others.
+const onceWhole = async (
+  page: Page,
+  entries: number,
+  change?: { lost: number }
+): Promise<number> => {
+  const seen = await page.waitForFunction(
+    ({ change: next, lists }) => {
       const here = [
         ...document.querySelectorAll<HTMLElement>('[role="list"]'),
-      ].find((el) => el.ariaLabel === of.list);
-      if (here?.children.length !== of.rows || "before" in here.dataset) {
+      ].filter(
+        (el) =>
+          lists.some(
+            ({ list, rows }) =>
+              el.ariaLabel === list && el.children.length === rows
+          ) && !("before" in el.dataset)
+      );
+      const drawn = here.every((el) => "drawn" in el.dataset);
+      for (const el of here) {
+        el.dataset.drawn = "";
+      }
+      if (here.length < lists.length || !drawn) {
         return null;
       }
-      if (!("drawn" in here.dataset)) {
-        here.dataset.drawn = "";
-        return null;
-      }
-      here.dataset.before = "";
       const moving = here
-        .getAnimations({ subtree: true })
+        .flatMap((el) => el.getAnimations({ subtree: true }))
         .filter((a) => a.playState === "running").length;
-      window.rows?.changeTeam(of.lost);
+      if (next) {
+        for (const el of here) {
+          el.dataset.before = "";
+        }
+        window.rows?.changeTeam(next.lost);
+      }
       return { moving };
     },
-    { list, lost, rows },
+    {
+      change,
+      lists: [
+        { list: ACTIVITY, rows: entries },
+        { list: WHO_LEFT, rows: SOMEONE.rows },
+      ],
+    },
     { polling: "raf" }
   );
-  const { moving } = (await changed.jsonValue()) ?? { moving: -1 };
-  return moving;
-};
-const isBack = async (page: Page, { list, rows }: Read): Promise<void> => {
-  await page
-    .locator(`[role="list"][aria-label="${list}"]:not([data-before])`)
-    .waitFor();
-  await thereAre(page, list, rows);
   await expect(page.getByRole("alert").count()).resolves.toBe(0);
+  const { moving } = (await seen.jsonValue()) ?? { moving: -1 };
+  return moving;
 };
 
 // The page with the first entries on it, for `look`.
@@ -215,12 +235,11 @@ describe.skipIf(!browser)("the team's history, read far down", () => {
     async ({ lost, options }) => {
       await opened(options, async (page) => {
         const before = await readFarDown(page, AN_ENTRY);
-        await changeTeam(page, AN_ENTRY, lost);
-        await isBack(page, AN_ENTRY);
-        // The browser makes up for what left the page above only as it draws the next frame.
+        await onceWhole(page, PAGES * ACTIVITY_PAGE_SIZE, { lost });
+        await onceWhole(page, PAGES * ACTIVITY_PAGE_SIZE);
         await expect
-          .poll(async () => await placeOf(page, AN_ENTRY))
-          .toStrictEqual(before);
+          .poll(async () => await strayed(page, AN_ENTRY, before))
+          .toBeLessThanOrEqual(1);
       });
     }
   );
@@ -235,14 +254,15 @@ describe.skipIf(!browser)("the team's history, read far down", () => {
     async ({ options, read }) => {
       await opened(options, async (page) => {
         const before = await readFarDown(page, read);
-        await changeTeam(page, read);
-        const moving = await changeTeam(page, read);
-        await isBack(page, read);
-        // Until all is back, its place is as tall as it was.
-        await thereAre(page, ACTIVITY, AN_ENTRY.rows);
+        await onceWhole(page, PAGES * ACTIVITY_PAGE_SIZE, { lost: 0 });
+        const moving = await onceWhole(page, PAGES * ACTIVITY_PAGE_SIZE, {
+          lost: 0,
+        });
+        await onceWhole(page, PAGES * ACTIVITY_PAGE_SIZE);
         await expect
-          .poll(async () => ({ ...(await placeOf(page, read)), moving }))
-          .toStrictEqual({ ...before, moving: 0 });
+          .poll(async () => await strayed(page, read, before))
+          .toBeLessThanOrEqual(2);
+        expect(moving).toBe(0);
       });
     }
   );
@@ -264,11 +284,10 @@ describe.skipIf(!browser)("the team's history, read far down", () => {
       await showOlder(page, 2);
       await rose(2 * ACTIVITY_PAGE_SIZE);
 
-      const two = { ...AN_ENTRY, rows: 2 * ACTIVITY_PAGE_SIZE };
       const now = Date.UTC(2026, 0, 2);
       await page.evaluate((at) => window.rows?.happens(at), now);
-      await changeTeam(page, two);
-      await isBack(page, two);
+      await onceWhole(page, 2 * ACTIVITY_PAGE_SIZE, { lost: 0 });
+      await onceWhole(page, 2 * ACTIVITY_PAGE_SIZE);
       // What the change itself brought comes with the others, as still as they are.
       await expect(
         listed(page, ACTIVITY).first().locator("time").getAttribute("datetime")
