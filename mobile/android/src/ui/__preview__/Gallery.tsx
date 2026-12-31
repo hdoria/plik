@@ -53,7 +53,7 @@ export function Gallery() {
         <QuietButton title="QuietButton" onClick={() => setConfirm(true)} />
         <View style={{ flexDirection: 'row', gap: 8 }}>
           <SoftButton title="SoftButton" icon={Icons.Link} onClick={() => setNotice(true)} />
-          <PillButton title="Parar" icon={Icons.Stop} fill={T.danger} text="#fff" onClick={() => {}} />
+          <PillButton title="Parar" icon={Icons.Stop} fill={T.dangerFill} text="#ffffff" onClick={() => {}} />
         </View>
         <Flow>
           {['Todos', 'Agentes', 'Canais', 'Pessoas'].map((c, i) => <Chip key={c} title={c} selected={chip === i} onClick={() => setChip(i)} />)}
@@ -65,8 +65,8 @@ export function Gallery() {
           <Icon name={Icons.AutoMirrored.Rounded.Send} size={22} color={T.accent} />
           <WorkingDots />
         </View>
-        <View style={[{ backgroundColor: T.action, paddingHorizontal: 16, paddingVertical: 12, alignSelf: 'flex-end' }, BubbleShape(true)]}>
-          <Text style={[body(16), { color: '#fff' }]}>Mine</Text>
+        <View style={[{ backgroundColor: T.actionFill, paddingHorizontal: 16, paddingVertical: 12, alignSelf: 'flex-end' }, BubbleShape(true)]}>
+          <Text style={[body(16), { color: '#ffffff' }]}>Mine</Text>
         </View>
         <View style={{ flexDirection: 'row', gap: 20, alignItems: 'center', padding: 8 }}>
           <AgentFace agent={lia} size={52} />

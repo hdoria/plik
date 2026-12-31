@@ -114,7 +114,7 @@ struct AnswerSheet: View {
                             .padding(12).background(Theme.panel, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.border))
                         Button { send() } label: { Text("Responder").frame(maxWidth: .infinity) }
-                            .buttonStyle(.borderedProminent).controlSize(.large)
+                            .buttonStyle(.borderedProminent).tint(Theme.tintFill).controlSize(.large)
                             .disabled(!open || busy || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
                     Button { dismissQuestion() } label: { Text("Dispensar").frame(maxWidth: .infinity) }

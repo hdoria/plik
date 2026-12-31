@@ -77,12 +77,6 @@ test.each([
   expect(read.filter(x => !(x.contrast >= 4.5))).toEqual([])
 })
 
-// `actionText` too: it's what an iPhone screen's `.tint` fills a button with.
-test('white words read on the red and on the oranges of the light palette', () => {
-  const read = (['danger', 'action', 'actionText'] as const).map(fill => ({ fill, contrast: contrast('#ffffff', Theme.light[fill]) }))
-  expect(read.filter(x => x.contrast < 4.5)).toEqual([])
-})
-
 function hue(hex: string) {
   const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16))
   return (Math.atan2(Math.sqrt(3) * (g - b), 2 * r - g - b) * 180) / Math.PI
@@ -96,8 +90,9 @@ test.each(['light', 'dark'] as const)('red, orange and amber stay apart in the %
 
 test.each(['light', 'dark'] as const)('the %s palette is the same on both phones', mode => {
   const android = Object.fromEntries(Object.entries(Theme[mode]).filter(([, value]) => typeof value === 'string'))
-  // `.tint` colors words on the light paper, and fills under white letters in the dark.
-  expect(iphone[mode]).toEqual({ ...android, tint: mode === 'light' ? android.actionText : android.accent })
+  // A screen's `.tint` colors its words, and its filled buttons take a deep shade of it.
+  const tints = mode === 'light' ? { tint: android.actionText, tintFill: android.actionText } : { tint: android.accent, tintFill: android.actionFill }
+  expect(iphone[mode]).toEqual({ ...android, ...tints })
 })
 
 function screens(folder: string) {
@@ -118,16 +113,30 @@ function block(text: string, at: number) {
   return text.slice(start, end + 1)
 }
 
-interface Written { what: string; fill: string }
+interface Written { what: string; fill: string; ink?: string }
 const found = (folder: string, way: RegExp): Written[] =>
-  screens(folder).flatMap(({ text }) => [...text.matchAll(way)].map(({ groups }) => ({ what: groups?.what ?? 'day', fill: groups?.fill ?? '' })))
+  screens(folder).flatMap(({ file, text }) => [...text.matchAll(way)].map(({ groups }) => ({ what: groups?.what ?? file, fill: groups?.fill ?? '', ink: groups?.ink })))
+
+/** A sign on a round color, or on one of two: another while it listens. When only what listens is in white, only that color counts. */
+const signs = (folder: string, way: RegExp): Written[] =>
+  screens(folder).flatMap(({ file, text }) => [...text.matchAll(way)].flatMap(({ groups }) => {
+    const fills = [...groups!.fill.matchAll(/\b(?:T|Theme)\.(\w+)/g)].map(([, fill]) => ({ what: file, fill }))
+    return groups!.ink.includes('listening') ? fills.slice(0, 1) : fills
+  }))
 
 // What each app writes in white on one of its colors. On the iPhone a swipe's word is the system's, and no color can be asked
 // for it, so it's the button that has to be deep. A button without a color of its own gets the system's red or gray: no `fill`.
 const inWhite = {
   Android: {
     swipes: found('android/src/screens', /(?:new YouSwipe\(|\btitle: )t\('(?<what>[^']+)'\), (?:icon: )?[\w.]+, (?:color: )?T\.(?<fill>\w+), (?:run:|\(\) =>)/g),
-    marks: found('android/src/screens', /backgroundColor: T\.(?<fill>\w+),[^\n]*\n(?:\s*>\n)?\s*<Icon name=\{Icons\.(?<what>\w+)\}[^\n]* color="#ffffff"/g),
+    marks: signs('android/src', /backgroundColor: (?<fill>(?:(?:dictation\.)?listening \? T\.\w+ : )?T\.\w+)\b(?!\()[^<]*>\s*(?:<Animated\.View [^>]*>\s*)?(?:\{\w+ \? (?:<\w+[^>]*\/> : )?)?<Icon name=[^\n]*? color=(?<ink>"#ffffff"|\{WHITE\}|\{listening \? '#ffffff')/g),
+    buttons: [
+      ...found('android/src', /\b(?:color|fill)=\{T\.(?<fill>\w+)\}\s+text=(?:"#ffffff"|\{WHITE\})/g),
+      ...found('android/src', /const fill = (?:color \?\?|prominent \?) T\.(?<fill>\w+)/g),
+      ...found('android/src', /<BigButton\b(?![^>]*\stext=)[^>]*\scolor=\{T\.(?<fill>\w+)\}/g),
+    ],
+    counts: found('android/src', /backgroundColor: T\.(?<fill>\w+),[^<]*>\s*<Text [^\n]*color: '#ffffff'/gi),
+    mine: found('android/src', /color="#ffffff"\s+links="#ffffff"\s+quiet="#ffffff"\s+style=\{\[\{ backgroundColor: T\.(?<fill>\w+),/g),
     day: found('android/src/screens', /backgroundColor: on \? T\.(?<fill>\w+) : T\.bg\b[^\n]*\n\s*>\n\s*<Text [^\n]*color: on \? '#ffffff'/g),
     // Before it's far enough to count, the row's color lets the paper through: this is how much of it stays.
     dragging: share(/backgroundColor: past \? shown\.color : alpha\(shown\.color, ([\d.]+)\)/.exec(source('android/src/screens/YouForms.tsx'))),
@@ -141,7 +150,16 @@ const inWhite = {
       return [...buttons.matchAll(/\bButton\("(?<what>[^"]+)"(?<rest>[^\n]*)/g)]
         .map(({ groups }) => ({ what: groups!.what, fill: /\.tint\(Theme\.(\w+)\)/.exec(groups!.rest)?.[1] ?? '' }))
     }))],
-    marks: found('ios/Tucano', /Image\(systemName: "(?<what>[\w.]+)"\)[^\n]*\.foregroundStyle\(\.white\)\s*\.frame\([^)]*\)\.background\(Theme\.(?<fill>\w+), in: Circle\(\)\)/g),
+    marks: signs('ios/Tucano', /\.foregroundStyle\((?<ink>\.white|dictation\.listening \? \.white : Theme\.text)\)\s*\.frame\([^)]*\)\s*\.background\((?<fill>[^\n]*?), in: Circle\(\)\)/g),
+    buttons: [
+      ...found('ios/Tucano', /SoftButtonStyle\(color: Theme\.(?<fill>\w+), text: \.white\)/g),
+      ...found('ios/Tucano', /var color: Color = Theme\.(?<fill>\w+)\n\s*var text: Color = \.white/g),
+      ...found('ios/Tucano', /BigButtonStyle\(color: Theme\.(?<fill>\w+)\)/g),
+      // The system fills these with the `.tint` they get, and writes in white unless the words have a color of their own.
+      ...found('ios/Tucano', /(?:\.foregroundStyle\([^\n]*\bTheme\.(?<ink>\w+)\) \}\s*)?\.buttonStyle\(\.borderedProminent\)(?:\.tint\(Theme\.(?<fill>\w+)\))?/g),
+    ],
+    counts: found('ios/Tucano', /\bText\([^\n]*\.foregroundStyle\(\.white\)[^\n]*\n[^\n]*\n\s*\.background\(Theme\.(?<fill>\w+), in: Capsule\(\)\)/g),
+    mine: found('ios/Tucano', /MarkdownView\(text: text, links: \.white, quiet: \.white\)\s*\.foregroundStyle\(\.white\)\s*\.padding[^\n]*\s*\.background\(Theme\.(?<fill>\w+), in: Bubble\(mine: true/g),
     day: found('ios/Tucano', /\.foregroundStyle\(on \? \.white : [^\n]*\n\s*\.background\(on \? Theme\.(?<fill>\w+) :/g),
     dragging: 1,
   },
@@ -149,20 +167,49 @@ const inWhite = {
 
 test.each([
   ['Android', 'light'], ['Android', 'dark'], ['iPhone', 'light'], ['iPhone', 'dark'],
-] as const)('on %s, what is white on a color of the %s palette reads: a swipe, a mark, the chosen day', (phone, mode) => {
-  const { swipes, marks, day, dragging } = inWhite[phone]
+] as const)('on %s, what is white on a color of the %s palette reads: a button, your message, a count, a swipe, a mark, the chosen day', (phone, mode) => {
+  const { swipes, marks, buttons, counts, mine, day, dragging } = inWhite[phone]
   const palette = phones[phone].colors[mode] as Record<string, string>
-  const read = ({ what, fill }: Written, least: number, under = palette[fill]) => ({ what, fill, least, contrast: under ? contrast('#ffffff', under) : 0 })
+  const read = ({ what, fill, ink }: Written, least: number, under = palette[fill]) =>
+    ({ what, fill, least, contrast: under ? contrast(ink ? palette[ink] : '#ffffff', under) : 0 })
   expect(swipes.length, 'swipes seen').toBeGreaterThan(5)
-  expect(marks.length, 'marks seen').toBeGreaterThan(2)
+  expect(marks.length, 'marks seen').toBeGreaterThan(10)
+  expect(buttons.length, 'filled buttons seen').toBeGreaterThan(8)
+  expect(counts, 'what waits in Today, and what wasn\'t read in a conversation').toHaveLength(2)
+  expect(mine, 'the message of who writes, all of it in white').toHaveLength(1)
   expect(day, 'the day of a routine').toHaveLength(1)
   expect(dragging, 'how much of its color a swipe has on the way').toBeGreaterThan(0)
   const all = [
-    ...[...swipes, ...day].map(one => read(one, 4.5)),
+    ...[...swipes, ...day, ...buttons, ...counts, ...mine].map(one => read(one, 4.5)),
     ...swipes.flatMap(one => ['panel', 'bg'].map(s => read(one, 4.5, palette[one.fill] && lerp(palette[s], palette[one.fill], dragging)))),
     ...marks.map(one => read(one, 3)),
   ]
   expect(all.filter(x => !(x.contrast >= x.least))).toEqual([])
+})
+
+// A quote and a list's marks are softer than the rest of a reply. In your own message they would be lost on its orange.
+test.each([
+  ['Android', source('android/src/screens/TalkText.tsx'), [/const q = quiet \?\? /, /const m = quiet \?\? /, /color: m \}\]\}>\{block\.number/, /color: q, /]],
+  ['iPhone', source('ios/Tucano/Components.swift'), [/"•"\)\.foregroundStyle\(quiet \?\? /, /case \.quote[^\n]*\n[^\n]*\.foregroundStyle\(quiet \?\? /]],
+] as const)('on %s, a quote and the marks of a list take the color their bubble asks for', (_phone, text, ways) => {
+  expect(ways.filter(way => !way.test(text))).toEqual([])
+})
+
+const agents = ['sky', 'indigo', 'violet', 'rose', 'amber', 'green', 'teal', 'graphite']
+test('a done sign reads on any color of an agent, and stays white where white reads', () => {
+  const steps = [0, 51, 102, 153, 204, 255].map(x => x.toString(16).padStart(2, '0'))
+  const own = steps.flatMap(r => steps.flatMap(g => steps.map(b => `#${r}${g}${b}`)))
+  const read = [...agents.map(name => Theme.agent(name)), ...own].map(on => ({ on, ink: Theme.ink(on), contrast: contrast(Theme.ink(on), on) }))
+  expect(read.filter(x => x.contrast < 3)).toEqual([])
+  expect(agents.filter(name => Theme.ink(Theme.agent(name)) !== '#ffffff')).toEqual(['sky', 'amber'])
+
+  // The iPhone's rule is `whiteReads`, tested in its Core.
+  expect(source('ios/Tucano/Theme.swift')).toContain(`return whiteReads(on: v) ? .white : Color(hex: 0x${Theme.light.text.slice(1).toUpperCase()})`)
+  const done = [
+    ...found('android/src', /backgroundColor: T\.(?<fill>agent\(plan\.color\)),[^<]*>\s*<Icon name=\{Icons\.Check\}[^\n]* color=\{T\.inkOn\(T\.agent\(plan\.color\)\)\}/g),
+    ...found('ios/Tucano', /"checkmark"\)[^\n]*\.foregroundStyle\(Theme\.ink\(on: Theme\.hex\(plan\.color\)\)\)\s*\.frame\([^)]*\)\.background\(Theme\.(?<fill>agent\(plan\.color\)), in: Circle\(\)\)/g),
+  ]
+  expect(done.map(({ what }) => what).sort()).toEqual(['FirstAgent.swift', 'screens/StartFirstAgent.tsx'])
 })
 
 test('a swipe has the same color on both phones', () => {

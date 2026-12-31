@@ -148,13 +148,13 @@ struct FirstAgentFlow: View {
                         Image(systemName: dictation.listening ? "stop.fill" : "mic").fixedSymbol(18, .semibold)
                             .foregroundStyle(dictation.listening ? .white : Theme.text)
                             .frame(width: 44, height: 44)
-                            .background(dictation.listening ? Theme.action : Theme.bg, in: Circle())
+                            .background(dictation.listening ? Theme.actionFill : Theme.bg, in: Circle())
                     }
                     .accessibilityLabel(dictation.listening ? "Parar de ditar" : "Ditar")
                 } else {
                     Button(action: sendText) {
                         Image(systemName: "arrow.up").fixedSymbol(18, .bold).foregroundStyle(.white)
-                            .frame(width: 44, height: 44).background(Theme.action, in: Circle())
+                            .frame(width: 44, height: 44).background(Theme.actionFill, in: Circle())
                     }
                     .accessibilityLabel("Escrever um rascunho")
                 }
@@ -333,7 +333,7 @@ private struct AgentBirth: View {
             VStack(alignment: .leading, spacing: 10) {
                 ForEach(t.does, id: \.self) { line in
                     HStack(spacing: 10) {
-                        Image(systemName: "checkmark").fixedSymbol(11, .heavy).foregroundStyle(.white)
+                        Image(systemName: "checkmark").fixedSymbol(11, .heavy).foregroundStyle(Theme.ink(on: Theme.hex(plan.color)))
                             .frame(width: 24, height: 24).background(Theme.agent(plan.color), in: Circle())
                             .accessibilityHidden(true)
                         Text(line).textStyle(.body).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
