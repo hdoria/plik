@@ -14,6 +14,8 @@ Read "Coding standard" in `CONTRIBUTING.md` before writing code. In short:
 - **Tests:** a bug gets a test that fails before the fix. A new operation covers success, invalid input, refused access and a failing dependency.
 - **Migrations** that reached `main` are never edited: write a new one.
 - **Commits** follow Conventional Commits, one logical change each.
+- **Pull requests** are in English, title and description, whatever language the person speaks with you. Fill in `.github/pull_request_template.md`, and quote the product's own text when it is in Portuguese. Check it with `npm run standard:pr -- "<title>" <file with the description>` before you open one. The `Pull request text` check refuses Portuguese, and a description without "Why", "What changes" and "How to verify".
+- **Repository health:** each pull request gets a comment with how much of the code follows the standard. Read yours. `npm run standard:health` prints the same before you push.
 
 ### What reviews keep sending back
 

@@ -112,7 +112,9 @@ No agent work runs in the window or the main process: everything goes through th
 
 1. Open an issue first for anything bigger than a fix, so we can agree on the approach.
 2. Branch from `main`, keep the change focused, and make sure typecheck and tests pass.
-3. Describe what changed and how you checked it.
+3. Describe why, what changes and how to verify it, in English, with the sections of `.github/pull_request_template.md`. The app's own text may be quoted in Portuguese. The first three sections are required. `npm run standard:pr -- "<title>" <file with the description>` checks it before you open the pull request, and the `Pull request text` check does on GitHub. Editing the description runs that check again by itself.
+
+Each pull request also gets a **Repository health** comment: how many files follow the whole standard, how many findings are still frozen and where the code is furthest from it, compared with `main`. It only informs, and `npm run standard:health` prints it. What refuses a step back is `Coding standard`.
 
 ## Reporting bugs
 
