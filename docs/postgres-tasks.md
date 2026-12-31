@@ -41,7 +41,7 @@ A board that still shows the deleted channel may clear its destination automatic
 
 ## Following the work
 
-The board follows the person's own requests in DMs and channels. A card opens the conversation and the thread of the reply. A reload includes pending work, open questions and approval requests even when newer messages filled the first page. Only requests the caller can still read and agents they can still see get cards. Finished work in the current message window stays under Done for the day. Under Needs you, the card that has waited longest is first, counted from the end of the answer that asks. One that comes while the page is open goes below the ones already there. Stopping a reply keeps the request in the chat. The provider may still charge for a call it already received.
+The board follows the person's own requests in DMs and channels. A card opens the conversation and the thread of the reply. A reload includes pending work, open questions and approval requests even when newer messages filled the first page. Only requests the caller can still read and agents they can still see get cards. Finished work in the current message window stays under Done for the day, and what ended last is first. Under Doing, what was asked last is first. Under Needs you, the card that has waited longest is first, counted from the end of the answer that asks. One that comes while the page is open goes below the ones already there. Stopping a reply keeps the request in the chat. The provider may still charge for a call it already received.
 
 ## Whose list it is
 

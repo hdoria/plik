@@ -332,15 +332,17 @@ describe.skipIf(!builtServerReady)("the page in each one's language", () => {
         "it was not the network that cut it: net::ERR_INTERNET_DISCONNECTED"
       );
       expect(asked.filter((code) => code === "en")).toStrictEqual(["en"]);
-      const notice = page.getByText(
-        words("pt", "ui.store.iCouldntBringTheLanguage").replace(
-          "{language}",
-          "English"
+      // The option can be anywhere in the window, even where the notice comes up,
+      // and the notice stays for as long as the mouse is on it. It is here on
+      // purpose, so that the next pick always finds it so.
+      await page
+        .getByText(
+          words("pt", "ui.store.iCouldntBringTheLanguage").replace(
+            "{language}",
+            "English"
+          )
         )
-      );
-      await notice.waitFor();
-      // On a narrow page the notice can open under the pointer and stay there.
-      await notice.hover();
+        .hover();
       await expect(
         picker(page, "Português").getAttribute("aria-checked")
       ).resolves.toBe("true");

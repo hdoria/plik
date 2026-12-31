@@ -157,7 +157,7 @@ const shown = async (): Promise<{ page: number; wide: number }> => ({
   wide: await page.locator(WIDE).count(),
 });
 // The search lists the pages that the answer to `wiki` brings, and neither the place of the map nor an open page waits for
-// that. Until it comes the search has no row: Tab would leave it, and Enter would close it with no page picked.
+// that. Until it comes the search has no row: Tab would leave it, and Enter would open nothing.
 const listed = async (): Promise<void> => {
   await page.locator(ROW).first().waitFor();
 };
@@ -331,6 +331,25 @@ const pickByEnter = async (): Promise<void> => {
   await hold("Enter");
   await page.keyboard.up("Enter");
 };
+// The answer with the pages is held, for the search to be open before it, however fast the machine is.
+const openBeforePages = async (): Promise<void> => {
+  await open("memory", WIKI_TAB);
+  await page.evaluate(() => {
+    window.heldEsc!.holds = "wiki";
+  });
+  await page.locator(WIKI_TAB).click();
+  await page.waitForFunction(() => window.heldEsc?.held.length);
+  await page.keyboard.press("/");
+  await page.locator(`${FIELD}:focus`).waitFor();
+};
+const pagesCome = async (): Promise<void> => {
+  await page.evaluate(() => {
+    delete window.heldEsc!.holds;
+    for (const answer of window.heldEsc!.held) {
+      answer();
+    }
+  });
+};
 
 describe.skipIf(!browser)("the keys of the wiki", () => {
   beforeAll(async () => {
@@ -466,36 +485,36 @@ describe.skipIf(!browser)("the keys of the wiki", () => {
     }
   );
 
-  // The answer with the pages is held, for the search to be open before it, however fast the machine is.
   it.each([
     { key: "Tab", there: `${ROW}:focus`, use: tabToList },
     { key: "an Enter held down", there: PAGE, use: pickByEnter },
   ])(
     "a search open before the pages come has them for $key",
     async ({ there, use }) => {
-      await open("memory", WIKI_TAB);
-      await page.evaluate(() => {
-        window.heldEsc!.holds = "wiki";
-      });
-      await page.locator(WIKI_TAB).click();
-      await page.waitForFunction(() => window.heldEsc?.held.length);
-      await page.keyboard.press("/");
-      await page.locator(`${FIELD}:focus`).waitFor();
+      await openBeforePages();
       await expect(page.locator(ROW).count()).resolves.toBe(0);
       const come = async (): Promise<void> => {
         // Time for a key that didn't wait for the list.
         await page.waitForTimeout(150);
-        await page.evaluate(() => {
-          delete window.heldEsc!.holds;
-          for (const answer of window.heldEsc!.held) {
-            answer();
-          }
-        });
+        await pagesCome();
       };
       await Promise.all([use(), come()]);
       await page.locator(there).waitFor();
     }
   );
+
+  it("a search open before the pages come stays for an Enter, and opens the first one with the next", async () => {
+    await openBeforePages();
+    await expect(press("Enter")).resolves.toBeTruthy();
+    await expect(opened()).resolves.toStrictEqual(SEARCH);
+    await expect(hasFocus(FIELD)).resolves.toBeTruthy();
+    await pagesCome();
+    await listed();
+    await expect(shown()).resolves.toStrictEqual({ page: 0, wide: 0 });
+    await page.keyboard.press("Enter");
+    await page.locator(PAGE).waitFor();
+    await expect(opened()).resolves.toStrictEqual(NOTHING);
+  });
 
   describe("the search, as it closes", () => {
     const PICKS = [
