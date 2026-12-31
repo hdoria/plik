@@ -27,11 +27,11 @@
   height: 450px;
   min-height: 0;
 }
-/* Room for the focus ring, which a scrolling box would cut. */
+/* Room for the focus ring, which a scrolling box would cut: around the color chosen, it goes 8px out. */
 .new-agent__fields {
   overflow-y: auto;
-  margin: -4px;
-  padding: 4px;
+  margin: -8px;
+  padding: 8px;
 }
 .new-agent__preview {
   align-self: start;
