@@ -1869,8 +1869,11 @@ export function ChangeCard({ change, compact, bare, ref, remember }: { change: W
   const [error, setError] = useState('')
   const who = useWho()
   const act = (p: Promise<unknown>): void => void p.then(() => setError(''), (e: Error) => setError(e.message))
+  const { button } = useRowFocus()
+  // What a screen reader says as the keyboard gets here: how it stands, and which one it is.
+  const said = [STATE_LABEL(change.state), change.reason, ...new Set(change.ops.map((op) => op.page))].filter(Boolean).join(', ')
   return (
-    <section className={`wiki-change wiki-change--${change.state}`} ref={ref} tabIndex={-1}>
+    <section className={`wiki-change wiki-change--${change.state}`} ref={ref} role="group" aria-label={said} tabIndex={-1}>
       {!bare && (
         <header>
           {change.state !== 'pending' && <span className={`wiki-change__state wiki-change__state--${change.state}`}>{STATE_LABEL(change.state)}</span>}
@@ -1905,7 +1908,7 @@ export function ChangeCard({ change, compact, bare, ref, remember }: { change: W
             </>
           )}
           {change.state === 'pending' && serves('wikiApplyChange') && (
-            <button className="btn btn--primary btn--sm" onClick={ownClick(() => act(decideChange(change.id, 'applied', remember)))}>
+            <button ref={button} className="btn btn--primary btn--sm" onClick={ownClick(() => act(decideChange(change.id, 'applied', remember)))}>
               <Icon name="check" size={13} /> {L('ui.wiki.approve')}
             </button>
           )}
@@ -1918,7 +1921,7 @@ export function ChangeCard({ change, compact, bare, ref, remember }: { change: W
       )}
       {change.state === 'applied' && !compact && serves('wikiUndoChange') && (
         <div className="wiki-change__actions">
-          <button className="btn btn--ghost btn--sm" onClick={() => act(call('wikiUndoChange', { id: change.id }))}>
+          <button ref={button} className="btn btn--ghost btn--sm" onClick={() => act(call('wikiUndoChange', { id: change.id }))}>
             {L('ui.wiki.undo')}
           </button>
         </div>
