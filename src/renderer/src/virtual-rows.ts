@@ -55,7 +55,7 @@ export function useVirtualRows(
     // Short rows can leave part of the initial spacer on screen. Fill it before paint.
     const short = start > 0 && el !== null && el.scrollHeight - el.clientHeight <= top
     // After a prepend, an arrival can precede the scroll event for the restored position.
-    const hold = !follow.current && id === undefined && tailCenter !== undefined
+    const hold = !follow.current && tailCenter !== undefined && id !== tailCenter
     if (jump || other || focus !== place.focus || short || hold || (!progressive && place.opening !== undefined)) {
       move({ focus, token, saved, id: hold ? tailCenter : id })
     }

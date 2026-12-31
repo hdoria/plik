@@ -68,22 +68,27 @@ it('opens at the latest rows, prepends in order, and keeps the place being read 
   expect(ids()).toEqual(messages.map(m => m.id))
 })
 
-test('keeps a short page in place when the next arrival beats the scroll event after a prepend', async () => {
+test.each([15, 21])('keeps a page of %i rows in place when an arrival beats the scroll event after a prepend', async (count) => {
   const older = Array.from({ length: 100 }, (_, i): Message => ({
     id: `old-${i}`, conversationId: 'channel', author: { kind: 'system' }, text: 'older', at: i - 100
   }))
-  const recent = messages.slice(0, 15)
+  const recent = messages.slice(0, count)
   await render(recent)
   const list = document.querySelector<HTMLElement>('.messages')
   if (!list) {
     throw new Error('Missing list')
   }
-  list.scrollTop = 300
+  list.scrollTop = spacer(list) + 150
   await act(async () => { list.dispatchEvent(new window.Event('scroll')) })
   await render([...older, ...recent])
   const reading = ids()
-  await render([...older, ...messages.slice(0, 16)])
-  expect(ids()).toStrictEqual([...reading, 'm15'])
+  const offset = () => list.querySelector('[data-id="m6"]')?.getBoundingClientRect().top
+  // Restore the row at the top as the page loader does, without delivering its scroll event yet.
+  list.scrollTop += offset() ?? 0
+  expect(offset()).toBe(0)
+  await render([...older, ...messages.slice(0, count + 1)])
+  expect(offset()).toBe(0)
+  expect(ids()).toStrictEqual([...reading, `m${count}`])
 })
 
 it('reveals and flashes a search hit outside the mounted batch, and keeps it when focus clears', async () => {
