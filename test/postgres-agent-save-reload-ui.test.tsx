@@ -161,6 +161,8 @@ const written = (was: Agent, to: Partial<Agent>): Agent => ({
   ...(to.instructions === undefined
     ? {}
     : { instructions: identityOf(to).instructions }),
+  // The search goes with the web.
+  ...(to.web === false ? { webSearch: undefined } : {}),
 });
 const elsewhere = (id: string, to: Partial<Agent>): void => {
   agents = agents.map((a) => (a.id === id ? written(a, to) : a));
@@ -426,10 +428,13 @@ const undone = async (
   await saveUnheard("desk", change);
   await edit("desk", before);
 };
+const heard = async (): Promise<void> => {
+  await hear({ agent: agents[0]!, type: "agent" });
+};
 // The server was still at the first save as the page came back.
 const writeLate = async (): Promise<void> => {
   save(asked[0]!);
-  await hear({ agent: agents[0]!, type: "agent" });
+  await heard();
 };
 const notes = (): (string | null)[] =>
   [...at.querySelectorAll(".toast:not(.is-leaving) .toast__text")].map(
@@ -745,6 +750,393 @@ describe("an agent's save as the page starts over", () => {
       expect(at.querySelector(".agent-page__changed")).toBeNull();
     }
   );
+
+  describe("with the web put back, which took the search with it", () => {
+    const both = { web: true, webSearch: true } as const;
+    beforeEach(async () => {
+      elsewhere("desk", both);
+      await heard();
+    });
+
+    it.each<[string, () => Promise<void>]>([
+      [
+        "before the page starts over, and the server writes it after",
+        async () => {
+          await undone({ web: false }, { web: true });
+          await startOver();
+          expect(editsOf()).toStrictEqual({});
+          await writeLate();
+        },
+      ],
+      [
+        "before the page starts over, and the server wrote it meanwhile",
+        async () => {
+          await undone({ web: false }, { web: true });
+          save(asked[0]!);
+          await startOver();
+        },
+      ],
+      [
+        "before it starts over twice, and the server wrote it in between",
+        async () => {
+          await undone({ web: false }, { web: true });
+          await startOver();
+          save(asked[0]!);
+          await startOver();
+        },
+      ],
+      [
+        "after the page started over",
+        async () => {
+          await saveUnheard("desk", { web: false });
+          await startOver();
+          await edit("desk", { web: true });
+          expect(editsOf()).toStrictEqual({});
+          await writeLate();
+        },
+      ],
+      [
+        "before the answer was lost, on the same page",
+        async () => {
+          verdicts = [{ transport: 0 }];
+          await undone({ web: false }, { web: true });
+          await arrive(late);
+          await writeLate();
+        },
+      ],
+      [
+        "with the search turned off and on too, before the answer was lost",
+        async () => {
+          verdicts = [{ transport: 0 }];
+          await undone({ web: false }, { web: true });
+          await edit("desk", { webSearch: false });
+          await edit("desk", { webSearch: true });
+          await arrive(late);
+          await writeLate();
+        },
+      ],
+      [
+        "with the search turned off before the server writes it, and on after",
+        async () => {
+          await undone({ web: false }, { web: true });
+          await startOver();
+          await edit("desk", { webSearch: false });
+          await writeLate();
+          await edit("desk", { webSearch: true });
+        },
+      ],
+      [
+        "once the answer was lost, on the same page",
+        async () => {
+          await saveHeard({ transport: 0 }, { web: false });
+          await edit("desk", { web: true });
+          expect(editsOf()).toStrictEqual({});
+          await writeLate();
+        },
+      ],
+      [
+        "once the page heard of the save whose answer was lost",
+        async () => {
+          await saveHeard({ transport: 0 }, { web: false });
+          await writeLate();
+          expect(editsOf()).toStrictEqual({ web: false });
+          await edit("desk", { web: true });
+        },
+      ],
+      [
+        "once the answer was lost, of a save that the page had heard of",
+        async () => {
+          verdicts = [{ transport: 0 }];
+          await saveUnheard("desk", { web: false });
+          await writeLate();
+          await arrive(late);
+          await edit("desk", { web: true });
+        },
+      ],
+      [
+        "before the server stopped halfway",
+        async () => {
+          verdicts = [{ code: FAILED, error: "It stopped" }];
+          await undone({ web: false }, { web: true });
+          await arrive(late);
+          expect(editsOf()).toStrictEqual({});
+          await writeLate();
+        },
+      ],
+    ])("shows both as not saved, %s", async (_when, goes) => {
+      await goes();
+      expect(editsOf()).toStrictEqual(both);
+      expect(bar()).toContain(L("ui.dialogs.save"));
+      expect(at.querySelector(".agent-page__changed")).toBeNull();
+      expect(asked).toHaveLength(1);
+      await click(L("ui.dialogs.save"));
+      expect(asked[1]?.params).toStrictEqual({
+        id: "desk",
+        was: { web: false, webSearch: false },
+        ...both,
+      });
+      expect(agents[0]).toMatchObject(both);
+      expect(bar()).toBeNull();
+      expect(tab.size).toBe(0);
+    });
+
+    it.each<[string, () => Promise<void>, AgentEdits]>([
+      [
+        "the web wasn't put back",
+        async () => {
+          await saveUnheard("desk", { web: false });
+          await startOver();
+          await writeLate();
+        },
+        {},
+      ],
+      [
+        "both were turned off by hand",
+        async () => {
+          await undone({ web: false, webSearch: false }, { web: true });
+          await startOver();
+          await writeLate();
+        },
+        { web: true },
+      ],
+      [
+        "both were turned off by hand, after a save that took the search",
+        async () => {
+          await saveHeard([], { web: false });
+          await heard();
+          await saveHeard([], both);
+          await heard();
+          asked = [];
+          await undone({ web: false, webSearch: false }, { web: true });
+          await startOver();
+          await writeLate();
+        },
+        { web: true },
+      ],
+      [
+        "the search was turned off before the page started over",
+        async () => {
+          await undone({ web: false }, { web: true });
+          await edit("desk", { webSearch: false });
+          await startOver();
+          await writeLate();
+        },
+        { web: true, webSearch: false },
+      ],
+      [
+        "the search was turned off after it",
+        async () => {
+          await undone({ web: false }, { web: true });
+          await startOver();
+          await edit("desk", { webSearch: false });
+          await writeLate();
+        },
+        { web: true, webSearch: false },
+      ],
+      [
+        "it was turned off between two times that the page started over",
+        async () => {
+          await undone(
+            { web: false, "service:mail": "read" },
+            { web: true, "service:mail": "none" }
+          );
+          save(asked[0]!);
+          lists = [];
+          await startOver();
+          expect(editsOf()).toMatchObject(both);
+          await edit("desk", { webSearch: false });
+          await startOver();
+        },
+        { "service:mail": "none", web: true },
+      ],
+      [
+        "all of it was discarded once the answer was lost",
+        async () => {
+          verdicts = [{ transport: 0 }];
+          await undone({ web: false }, { web: true });
+          await arrive(late);
+          await settle(() => {
+            page.edits.discardEdits("desk");
+          });
+          await writeLate();
+        },
+        {},
+      ],
+      [
+        "a lost save had turned off only the search, which was put back",
+        async () => {
+          await saveHeard({ transport: 0 }, { webSearch: false });
+          await edit("desk", { webSearch: true });
+          expect(editsOf()).toStrictEqual({});
+          await saveUnheard("desk", { web: false });
+          save(asked[1]!);
+          await heard();
+          await arrive(late);
+        },
+        {},
+      ],
+      [
+        "someone else turned both on and off again after the save",
+        async () => {
+          await saveHeard({ transport: 0 }, { web: false });
+          await writeLate();
+          elsewhere("desk", both);
+          await heard();
+          elsewhere("desk", { web: false });
+          await heard();
+          await edit("desk", { web: true });
+        },
+        { web: true },
+      ],
+      [
+        "someone else turned the search off meanwhile",
+        async () => {
+          await undone({ web: false }, { web: true });
+          elsewhere("desk", { webSearch: undefined });
+          await startOver();
+          expect(editsOf()).toStrictEqual({});
+          await writeLate();
+        },
+        { web: true },
+      ],
+      [
+        "someone else turned the search off after it",
+        async () => {
+          await undone({ web: false }, { web: true });
+          await startOver();
+          elsewhere("desk", { webSearch: undefined });
+          await heard();
+          expect(editsOf()).toStrictEqual({});
+          await writeLate();
+        },
+        { web: true },
+      ],
+      [
+        "a page from before this one left the save",
+        async () => {
+          await undone({ web: false }, { web: true });
+          await leave();
+          const { searched: _new, ...older } = kept();
+          tab.set(KEY, JSON.stringify(older));
+          await start();
+          await writeLate();
+        },
+        { web: true },
+      ],
+    ])("has no search to turn on when %s", async (_when, goes, left) => {
+      await goes();
+      expect(editsOf()).toStrictEqual(left);
+      expect(at.querySelector(".agent-page__changed")).toBeNull();
+    });
+
+    it("waits as long as for the web, from when the answer was lost", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        verdicts = [{ transport: 0 }];
+        await undone({ web: false }, { web: true });
+        vi.setSystemTime(Date.now() + 100_000);
+        await arrive(late);
+        vi.setSystemTime(Date.now() + 100_000);
+        await writeLate();
+        expect(editsOf()).toStrictEqual(both);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it.each([
+      ["of a save that could still come", 0, both],
+      ["but not of one from long before", 121_000, { web: true }],
+    ])("and from when the server is back, %s", async (_what, before, left) => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        verdicts = [{ transport: 0 }];
+        await undone({ web: false }, { web: true });
+        await arrive(late);
+        vi.setSystemTime(Date.now() + before);
+        await settle(() => {
+          window.dispatchEvent(new window.Event("tucano:reloading"));
+        });
+        vi.setSystemTime(Date.now() + 600_000);
+        save(asked[0]!);
+        await startOver();
+        expect(editsOf()).toStrictEqual(left);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("doesn't wait longer for a save of the web on that was lost too", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        verdicts = [{ transport: 0 }, { transport: 0 }];
+        await undone({ web: false }, { web: true });
+        await arrive(late);
+        vi.setSystemTime(Date.now() + 100_000);
+        await click(L("ui.dialogs.save"));
+        expect(asked).toHaveLength(2);
+        vi.setSystemTime(Date.now() + 100_000);
+        elsewhere("desk", { web: false });
+        await heard();
+        expect(editsOf()).toStrictEqual({ web: true });
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("still shows off a search whose lost save turned it on, with the web saved off after", async () => {
+      elsewhere("desk", { webSearch: undefined });
+      await heard();
+      await saveHeard({ transport: 0 }, { webSearch: true });
+      await edit("desk", { webSearch: false });
+      expect(editsOf()).toStrictEqual({});
+      await saveUnheard("desk", { web: false });
+      await writeLate();
+      expect(editsOf()).toStrictEqual({ web: false, webSearch: false });
+    });
+
+    it("doesn't take it so either when the web is put back only then", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        await saveHeard({ transport: 0 }, { web: false });
+        vi.setSystemTime(Date.now() + 121_000);
+        elsewhere("desk", { web: false });
+        await heard();
+        await edit("desk", { web: true });
+        expect(editsOf()).toStrictEqual({ web: true });
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    // The web was put back before its answer was lost, so it is still to save.
+    it.each(["an elapsed timer", "a sleeping tab"] as const)(
+      "doesn't take someone else's change for its own save long after, with %s",
+      async (pause) => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        try {
+          verdicts = [{ transport: 0 }];
+          await undone({ web: false }, { web: true });
+          await arrive(late);
+          expect(editsOf()).toStrictEqual({ web: true });
+          if (pause === "an elapsed timer") {
+            await vi.advanceTimersByTimeAsync(121_000);
+          } else {
+            vi.setSystemTime(Date.now() + 121_000);
+          }
+          elsewhere("desk", { web: false });
+          await heard();
+          expect(editsOf()).toStrictEqual({ web: true });
+          // Nor with the web turned off and on once more.
+          await edit("desk", { web: false });
+          await edit("desk", { web: true });
+          expect(editsOf()).toStrictEqual({ web: true });
+        } finally {
+          vi.useRealTimers();
+        }
+      }
+    );
+  });
 
   it("says nothing of a change put back while the server never writes the save", async () => {
     await undone({ name: "Reception" }, { name: "Front desk" });
