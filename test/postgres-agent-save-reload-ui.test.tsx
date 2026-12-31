@@ -418,6 +418,19 @@ const saveHeard = async (
   }
   await arrive(late);
 };
+// Saves it, and puts it back before the answer, which never comes.
+const undone = async (
+  change: AgentEdits,
+  before: AgentEdits
+): Promise<void> => {
+  await saveUnheard("desk", change);
+  await edit("desk", before);
+};
+// The server was still at the first save as the page came back.
+const writeLate = async (): Promise<void> => {
+  save(asked[0]!);
+  await hear({ agent: agents[0]!, type: "agent" });
+};
 const notes = (): (string | null)[] =>
   [...at.querySelectorAll(".toast:not(.is-leaving) .toast__text")].map(
     (t) => t.textContent
@@ -655,6 +668,417 @@ describe("an agent's save as the page starts over", () => {
       expect(editsOf()).toStrictEqual(left);
     }
   );
+
+  it("shows a change put back as not saved once the server writes the save late", async () => {
+    await undone({ name: "Reception" }, { name: "Front desk" });
+    await startOver();
+    // Nothing differs yet.
+    expect(editsOf()).toStrictEqual({});
+    expect(bar()).toBeNull();
+    await writeLate();
+    expect(editsOf()).toStrictEqual({ name: "Front desk" });
+    expect(bar()).toContain(L("ui.agentPage.unsaved"));
+    expect(reason()).toBeNull();
+    // It was their own save, and no one else's.
+    expect(at.querySelector(".agent-page__changed")).toBeNull();
+    // Only the person sends it again, over what they were shown.
+    expect(asked).toHaveLength(1);
+    await click(L("ui.dialogs.save"));
+    expect(asked[1]?.params).toStrictEqual({
+      id: "desk",
+      name: "Front desk",
+      was: { name: "Reception" },
+    });
+    expect(bar()).toBeNull();
+    expect(tab.size).toBe(0);
+  });
+
+  it.each<[string, AgentEdits, AgentEdits]>([
+    [
+      "a model",
+      { ai: { model: "claude-opus-5-6", provider: "anthropic" } },
+      { ai: null },
+    ],
+    ["a switch", { wiki: "read" }, { wiki: "none" }],
+    [
+      "words the server writes its own way",
+      { instructions: "Be brief \n" },
+      { instructions: "" },
+    ],
+  ])("does so with %s", async (_what, change, before) => {
+    await undone(change, before);
+    await startOver();
+    expect(editsOf()).toStrictEqual({});
+    await writeLate();
+    expect(editsOf()).toStrictEqual(before);
+    expect(at.querySelector(".agent-page__changed")).toBeNull();
+  });
+
+  it("does so when the page starts over once more, and the server wrote it meanwhile", async () => {
+    await undone({ name: "Reception" }, { name: "Front desk" });
+    await startOver();
+    await startOver();
+    expect(editsOf()).toStrictEqual({});
+    save(asked[0]!);
+    await startOver();
+    expect(editsOf()).toStrictEqual({ name: "Front desk" });
+    expect(at.querySelector(".agent-page__changed")).toBeNull();
+    expect(notes()).toStrictEqual([]);
+  });
+
+  it.each([
+    ["before the page starts over", false],
+    ["after it", true],
+  ])(
+    "does so with one put back once its answer was lost, %s",
+    async (_when, isAfter) => {
+      await saveHeard({ transport: 0 }, { name: "Reception" });
+      if (isAfter) {
+        await startOver();
+      }
+      expect(reason()?.textContent).toBe(UNSURE);
+      await edit("desk", { name: "Front desk" });
+      expect(bar()).toBeNull();
+      save(asked[0]!);
+      await startOver();
+      expect(editsOf()).toStrictEqual({ name: "Front desk" });
+      expect(at.querySelector(".agent-page__changed")).toBeNull();
+    }
+  );
+
+  it("says nothing of a change put back while the server never writes the save", async () => {
+    await undone({ name: "Reception" }, { name: "Front desk" });
+    await startOver();
+    elsewhere("desk", { role: "Greets" });
+    await hear({ agent: agents[0]!, type: "agent" });
+    await startOver();
+    expect(editsOf()).toStrictEqual({});
+    expect(bar()).toBeNull();
+    expect(notes()).toStrictEqual([]);
+    expect(asked).toHaveLength(1);
+  });
+
+  it.each<[string, number, AgentEdits]>([
+    ["still their own save", 110_000, { wiki: "none" }],
+    ["someone else's", 121_000, {}],
+  ])(
+    "takes the same value for %s, by how late it comes to a page that is back",
+    async (_whose, ms, left) => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        await undone({ wiki: "read" }, { wiki: "none" });
+        await startOver();
+        await vi.advanceTimersByTimeAsync(ms);
+        expect(tab.size).toBe(Object.keys(left).length);
+        await writeLate();
+        expect(editsOf()).toStrictEqual(left);
+      } finally {
+        vi.useRealTimers();
+      }
+    }
+  );
+
+  it.each<[string, number, AgentEdits, number]>([
+    ["still their own save", 110_000, { wiki: "none" }, 0],
+    ["someone else's", 121_000, {}, 1],
+  ])(
+    "takes the same value for %s, by how late it comes to a page that never went",
+    async (_whose, ms, left, changed) => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        await saveHeard(
+          { transport: 504 },
+          { name: "Reception", wiki: "read" }
+        );
+        await edit("desk", { name: "Front desk", wiki: "none" });
+        expect(bar()).toBeNull();
+        await vi.advanceTimersByTimeAsync(ms);
+        // Typed again, over what they may know or not.
+        await edit("desk", { name: "Lobby" });
+        await writeLate();
+        expect(editsOf()).toStrictEqual({ ...left, name: "Lobby" });
+        expect(at.querySelectorAll(".agent-page__changed li")).toHaveLength(
+          changed
+        );
+      } finally {
+        vi.useRealTimers();
+      }
+    }
+  );
+
+  it.each(["elapsed timer", "sleeping tab"] as const)(
+    "doesn't renew a live save after expiry and reload: %s",
+    async (clock) => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        await saveHeard({ transport: 504 }, { wiki: "read" });
+        await edit("desk", { wiki: "none" });
+        expect(tab.size).toBe(1);
+        if (clock === "sleeping tab") {
+          // The elapsed time is visible before a suspended timer can clean up.
+          vi.setSystemTime(Date.now() + 121_000);
+        } else {
+          await vi.advanceTimersByTimeAsync(121_000);
+        }
+        await startOver();
+        elsewhere("desk", { wiki: "read" });
+        await hear({ agent: agents[0]!, type: "agent" });
+        expect(editsOf()).toStrictEqual({});
+        expect(bar()).toBeNull();
+        expect(tab.size).toBe(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    }
+  );
+
+  it("waits for a save lost later as long as for the first", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await undone({ wiki: "read" }, { wiki: "none" });
+      await startOver();
+      await vi.advanceTimersByTimeAsync(100_000);
+      await saveHeard({ transport: 0 }, { name: "Reception" });
+      await edit("desk", { name: "Front desk" });
+      // The bridge can wait for the server for a long time before reloading.
+      await settle(() => {
+        window.dispatchEvent(new window.Event("tucano:reloading"));
+      });
+      await vi.advanceTimersByTimeAsync(600_000);
+      save(asked[1]!);
+      await startOver();
+      expect(editsOf()).toStrictEqual({ name: "Front desk" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    ["before the answer", true, false],
+    ["after it", false, false],
+    ["before the answer, with the page starting over", true, true],
+    ["after it, with the page starting over", false, true],
+  ])(
+    "does so with one put back %s, when the server stopped halfway",
+    async (_when, isBefore, isGone) => {
+      const stopped = { code: FAILED, error: "It went wrong" };
+      if (isBefore) {
+        verdicts = [stopped];
+        await undone({ name: "Reception" }, { name: "Front desk" });
+        await arrive(late);
+      } else {
+        await saveHeard(stopped, { name: "Reception" });
+        await edit("desk", { name: "Front desk" });
+      }
+      if (isGone) {
+        await startOver();
+      }
+      expect(editsOf()).toStrictEqual({});
+      await writeLate();
+      expect(editsOf()).toStrictEqual({ name: "Front desk" });
+      expect(at.querySelector(".agent-page__changed")).toBeNull();
+    }
+  );
+
+  it("does so with one put back while the page asks what is connected", async () => {
+    await saveUnheard("desk", { name: "Reception", "service:mail": "write" });
+    lists = [];
+    await startOver();
+    await edit("desk", { name: "Front desk" });
+    await arrive(lists);
+    expect(editsOf()).toStrictEqual({ "service:mail": "write" });
+    await writeLate();
+    expect(editsOf()).toStrictEqual({
+      name: "Front desk",
+      "service:mail": "write",
+    });
+    expect(reason()?.textContent).toBe(UNSURE);
+  });
+
+  it("goes on with what is missing of a save that also had a change put back", async () => {
+    await undone(
+      { "channel:money": true, name: "Reception", role: "Greets" },
+      { name: "Front desk" }
+    );
+    await startOver();
+    expect(editsOf()).toStrictEqual({ "channel:money": true, role: "Greets" });
+    expect(reason()?.textContent).toBe(UNSURE);
+    await writeLate();
+    expect(editsOf()).toStrictEqual({
+      "channel:money": true,
+      name: "Front desk",
+    });
+    expect(reason()?.textContent).toBe(UNSURE);
+    await startOver();
+    expect(editsOf()).toStrictEqual({
+      "channel:money": true,
+      name: "Front desk",
+    });
+    expect(reason()?.textContent).toBe(UNSURE);
+  });
+
+  it("keeps what was typed again over a change put back, and knows the save for their own", async () => {
+    await undone({ name: "Reception" }, { name: "Front desk" });
+    await startOver();
+    await edit("desk", { name: "Lobby" });
+    await writeLate();
+    expect(editsOf()).toStrictEqual({ name: "Lobby" });
+    expect(at.querySelector(".agent-page__changed")).toBeNull();
+    // Settled by now: the next one is not that save.
+    await edit("desk", { name: "Reception" });
+    expect(editsOf()).toStrictEqual({});
+    await hear({ agent: DESK, type: "agent" });
+    await writeLate();
+    expect(editsOf()).toStrictEqual({});
+  });
+
+  it("still knows one typed again and put back once more", async () => {
+    await undone({ name: "Reception" }, { name: "Front desk" });
+    await startOver();
+    await edit("desk", { name: "Lobby" });
+    await edit("desk", { name: "Front desk" });
+    expect(bar()).toBeNull();
+    await writeLate();
+    expect(editsOf()).toStrictEqual({ name: "Front desk" });
+  });
+
+  it("lets go of a change put back when the rest of the save is discarded", async () => {
+    await undone({ name: "Reception", role: "Greets" }, { name: "Front desk" });
+    await startOver();
+    await click(L("ui.teams.discard"));
+    expect(tab.size).toBe(0);
+    await writeLate();
+    expect(editsOf()).toStrictEqual({});
+    expect(bar()).toBeNull();
+  });
+
+  it("lets go of a change put back once someone else changed the field", async () => {
+    await undone({ name: "Reception" }, { name: "Front desk" });
+    await startOver();
+    await hear({ agent: { ...DESK, name: "Lobby" }, type: "agent" });
+    expect(tab.size).toBe(0);
+    await writeLate();
+    expect(editsOf()).toStrictEqual({});
+  });
+
+  it("doesn't wait for a save that was refused as going over someone else's change", async () => {
+    elsewhere("desk", { name: "Lobby" });
+    await saveHeard(
+      { code: "changed", error: "Someone changed it" },
+      { name: "Reception" }
+    );
+    await startOver();
+    // As they left it, typed back over what was refused.
+    await edit("desk", { name: "Lobby" });
+    expect(editsOf()).toStrictEqual({});
+    expect(tab.size).toBe(0);
+    await writeLate();
+    expect(editsOf()).toStrictEqual({});
+  });
+
+  it("doesn't bring back what someone else had made of a field, once it was kept", async () => {
+    await saveUnheard("desk", { name: "Reception" });
+    elsewhere("desk", { name: "Lobby" });
+    await startOver();
+    expect(at.querySelector(".agent-page__changed")).not.toBeNull();
+    await settle(() => {
+      page.edits.dropEdit("desk", "name");
+    });
+    expect(tab.size).toBe(0);
+    await writeLate();
+    expect(editsOf()).toStrictEqual({});
+  });
+
+  it("doesn't bring back what was there before a save that went at the second try", async () => {
+    await saveUnheard("desk", { name: "Reception" });
+    await startOver();
+    late = [];
+    await click(L("ui.dialogs.save"));
+    await arrive(late);
+    await hear({ agent: agents[0]!, type: "agent" });
+    expect(agents[0]?.name).toBe("Reception");
+    expect(editsOf()).toStrictEqual({});
+    expect(tab.size).toBe(0);
+  });
+
+  it.each<[string, () => void, () => void]>([
+    [
+      "left them",
+      () => {
+        agents = [BOOKS];
+      },
+      () => {
+        agents = [DESK, BOOKS];
+      },
+    ],
+    [
+      "was no longer theirs to manage",
+      () => {
+        manage = false;
+      },
+      () => {
+        manage = true;
+      },
+    ],
+  ])(
+    "keeps no name put back of an agent that %s",
+    async (_how, lose, regain) => {
+      await undone({ name: "Reception" }, { name: "Front desk" });
+      await startOver();
+      expect(tab.get(KEY)).toContain("Front desk");
+      lose();
+      await startOver();
+      expect(tab.size).toBe(0);
+      regain();
+      await startOver();
+      await writeLate();
+      expect(editsOf()).toStrictEqual({});
+    }
+  );
+
+  it.each<[string, () => Promise<void>]>([
+    [
+      "on the same page",
+      async () => {
+        await comes("oak");
+      },
+    ],
+    [
+      "in this tab",
+      async () => {
+        you = "oak";
+        await startOver();
+      },
+    ],
+  ])(
+    "leaves nothing of a change put back to the next person %s",
+    async (_where, takesOver) => {
+      await undone({ name: "Reception" }, { name: "Front desk" });
+      await startOver();
+      expect(tab.size).toBe(1);
+      await takesOver();
+      expect(tab.size).toBe(0);
+      await writeLate();
+      expect(editsOf()).toStrictEqual({});
+      expect(bar()).toBeNull();
+      // Nor is it back for who had it.
+      you = "fern";
+      await startOver();
+      expect(editsOf()).toStrictEqual({});
+    }
+  );
+
+  it("keeps nothing of a change put back once this device was signed out", async () => {
+    await undone({ name: "Reception" }, { name: "Front desk" });
+    await startOver();
+    await settle(() => {
+      page.edits.forgetAgentEdits();
+    });
+    expect(tab.size).toBe(0);
+    await writeLate();
+    expect(tab.size).toBe(0);
+    expect(bar()).toBeNull();
+  });
 
   it("lets go of a field given up while it was on its way", async () => {
     await saveUnheard("desk", { name: "Reception" });
@@ -1088,10 +1512,14 @@ describe("an agent's save as the page starts over", () => {
   });
 
   it.each([
-    ["of another kind", { refusals: 3, sent: "desk", untold: { desk: true } }],
+    [
+      "of another kind",
+      { awaited: "desk", refusals: 3, sent: "desk", untold: { desk: true } },
+    ],
     [
       "of nothing it knows",
       {
+        awaited: { books: 5, desk: { sent: [], was: { name: "Lobby" } } },
         refusals: {
           books: null,
           desk: { changed: 1, each: 2, lost: [], why: 4 },
