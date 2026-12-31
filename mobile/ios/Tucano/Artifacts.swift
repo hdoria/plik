@@ -12,9 +12,8 @@ struct ArtifactStrip: View {
         VStack(alignment: .leading, spacing: 8) {
             ForEach(artifacts) { a in
                 if a.kind == "image" {
-                    RemoteImage(path: a.path).frame(maxWidth: 280, maxHeight: 280, alignment: .leading)
+                    RemoteImage(path: a.path, most: 280) { viewing = a }
                         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                        .onTapGesture { viewing = a }
                 } else {
                     Button { store.page = URL(string: a.path, relativeTo: store.server.origin.appendingPathComponent(""))?.absoluteURL } label: { card(a) }.buttonStyle(.plain)
                 }
@@ -46,22 +45,112 @@ struct ArtifactStrip: View {
     }
 }
 
-/// A picture of the server's, fetched signed in.
+/// A picture of the server's, fetched signed in. One that the network loses is asked for again (LostPictures.swift); one that
+/// doesn't come leaves a place that says so, with a button for whoever doesn't want to wait.
 struct RemoteImage: View {
     let path: String
+    var most: CGFloat? // how wide and how tall it may be
+    var open: (() -> Void)? // a tap on it, once it is there
     @Environment(Store.self) private var store
-    @State private var image: UIImage?
-    @State private var failed = false
+    @State private var image: (of: String, drawn: UIImage)?
+    @State private var missing = false
+    @State private var asked = false // the person asked for it again, and it hasn't come since
+    @State private var picture: LostPictures<UIImage>.Picture?
+
+    private var key: String { "\(store.server.id)|\(path)" }
 
     var body: some View {
         Group {
-            if let image { Image(uiImage: image).resizable().scaledToFit() }
-            else if failed { Image(systemName: "photo").font(.title).foregroundStyle(Theme.text3).frame(width: 120, height: 90).background(Theme.panel) }
-            else { ProgressView().frame(width: 160, height: 120).background(Theme.panel) }
+            if let image, image.of == key {
+                drawn(image.drawn).frame(maxWidth: most, maxHeight: most, alignment: .leading)
+            } else {
+                NoPicture(missing: missing, asked: asked, again: again)
+            }
         }
-        .task(id: path) {
-            do { image = UIImage(data: try await store.fetch(path)) ; failed = image == nil } catch { failed = true }
+        .task(id: key) { await watch() }
+    }
+
+    @ViewBuilder private func drawn(_ image: UIImage) -> some View {
+        if let open {
+            Image(uiImage: image).resizable().scaledToFit().onTapGesture(perform: open)
+        } else {
+            Image(uiImage: image).resizable().scaledToFit()
         }
+    }
+
+    /// For as long as it is on screen.
+    private func watch() async {
+        let mine = key
+        if image?.of == mine { return }
+        image = nil
+        missing = false
+        asked = false
+        let watched = store.lostPictures.watch { [store, path] in
+            guard let came = UIImage(data: try await store.fetch(path)) else {
+                store.spoiled(path)
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            return came
+        }
+        picture = watched
+        for await news in watched.news {
+            switch news {
+            case .here(let came):
+                image = (of: mine, drawn: came)
+                missing = false
+                asked = false
+            case .missing:
+                missing = true
+            }
+        }
+        watched.forget()
+    }
+
+    private func again() {
+        asked = true
+        missing = false
+        picture?.ask()
+    }
+}
+
+/// Where a picture isn't yet, or didn't come. It takes the same room either way, words and button hidden: asking again moves
+/// nothing around it.
+private struct NoPicture: View {
+    let missing: Bool
+    let asked: Bool
+    let again: () -> Void
+
+    /// Whoever pressed the button still has it, waiting.
+    private var button: Bool { missing || asked }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Text("Não consegui abrir este arquivo.")
+                .textStyle(.note)
+                .foregroundStyle(Theme.text2)
+                .multilineTextAlignment(.center)
+                .opacity(missing ? 1 : 0)
+                .accessibilityHidden(!missing)
+                .overlay { if asked, !missing { ProgressView() } }
+            Button(action: again) {
+                Text("Tentar de novo")
+                    .textStyle(.note, .semibold)
+                    .foregroundStyle(Theme.actionText)
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!missing)
+            .opacity(button ? 1 : 0)
+            .accessibilityHidden(!button)
+        }
+        .padding(12)
+        .frame(minWidth: 160, idealWidth: 280, minHeight: 120)
+        .background(Theme.panel)
+        .overlay { if !button { ProgressView() } }
+        // Only to whoever asked: many may be lost at once.
+        .announces(missing && asked ? String(localized: "Não consegui abrir este arquivo.") : nil)
     }
 }
 

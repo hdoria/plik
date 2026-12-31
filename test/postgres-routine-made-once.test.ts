@@ -112,6 +112,9 @@ const create = async (
     ...(clientId === undefined ? {} : { clientId }),
   });
 
+const madeBy = async (page: Page, clientId: string): Promise<string | null> =>
+  await page.call<string | null>("routineMade", { clientId });
+
 test("reads what was asked also once its date passed, and refuses that date only in what is to be made", () => {
   expect(routineAsked(dated)).toStrictEqual(dated);
   expect(cleanRoutine(dated, at(8))).toStrictEqual(dated);
@@ -410,6 +413,44 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
       await expect(listed()).resolves.toStrictEqual([]);
       await expect(create(mine, "two")).resolves.toMatchObject(digest);
+    });
+
+    it("is told by its id to whoever asked for it, and asking makes none", async () => {
+      await expect(madeBy(mine, "one")).resolves.toBeNull();
+      const made = await create(mine, "one");
+      const twin = await create(theirs, "one");
+      const other = await create(theirs, "two");
+      await expect(madeBy(mine, "one")).resolves.toBe(made.id);
+      await expect(madeBy(theirs, "one")).resolves.toBe(twin.id);
+      await expect(madeBy(theirs, "two")).resolves.toBe(other.id);
+      await expect(madeBy(mine, "two")).resolves.toBeNull();
+      // The same id names another request in another method.
+      await sql.query(
+        "UPDATE made_receipts SET method = 'saveTask' WHERE client_id = 'two'"
+      );
+      await expect(madeBy(theirs, "two")).resolves.toBeNull();
+      await expect(refusal(madeBy(mine, "with space"))).resolves.toStrictEqual({
+        message: L("shared.rpcShapes.invalidRequestField", {
+          field: "clientId",
+        }),
+      });
+      await expect(listed()).resolves.toHaveLength(3);
+      await theirs.call("removeRoutine", { id: made.id });
+      await expect(madeBy(mine, "one")).resolves.toBeNull();
+      await expect(listed()).resolves.toHaveLength(2);
+    });
+
+    it("isn't told of to someone who can't see it any more", async () => {
+      const made = await create(theirs, "one", {
+        ...digest,
+        conversationId: FIXTURE.closed,
+      });
+      await expect(madeBy(theirs, "one")).resolves.toBe(made.id);
+      await sql.query(
+        "DELETE FROM conversation_people WHERE conversation_id = $1 AND person_id = $2",
+        [FIXTURE.closed, admin.id]
+      );
+      await expect(madeBy(theirs, "one")).resolves.toBeNull();
     });
 
     it("says nothing to someone who may no longer make it", async () => {

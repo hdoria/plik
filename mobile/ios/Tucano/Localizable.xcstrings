@@ -1480,6 +1480,7 @@
     "Nenhum outro resultado.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "No other results."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Nenhum outro resultado."}}}},
     "Nenhuma atividade nesse filtro.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "No activity matches this filter."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Nenhuma atividade nesse filtro."}}}},
     "Não consegui abrir as configurações.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Couldn’t open settings."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Não consegui abrir as configurações."}}}},
+    "Não consegui abrir este arquivo.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "I couldn't open this file."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Não consegui abrir este arquivo."}}}},
     "Não consegui buscar na wiki.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Couldn’t search the wiki."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Não consegui buscar na wiki."}}}},
     "Não consegui carregar o resumo. %@": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Couldn’t load the summary. %@"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Não consegui carregar o resumo. %@"}}}},
     "Não consegui carregar as versões. Tentar novamente": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Couldn’t load versions. Try again"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Não consegui carregar as versões. Tentar novamente"}}}},
@@ -3460,6 +3461,46 @@
           "stringUnit": {
             "state": "translated",
             "value": "%lld mudanças"
+          }
+        }
+      }
+    },
+    "%lld mudanças esperando aprovação": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld change waiting for approval"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld changes waiting for approval"
+                }
+              }
+            }
+          }
+        },
+        "pt-BR": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld mudança esperando aprovação"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld mudanças esperando aprovação"
+                }
+              }
+            }
           }
         }
       }
@@ -11843,6 +11884,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Quando acontecer"
+          }
+        }
+      }
+    },
+    "Quando o curador quiser guardar algo novo na wiki, aparece aqui.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When the curator wants to keep something new in the wiki, it shows up here."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quando o curador quiser guardar algo novo na wiki, aparece aqui."
           }
         }
       }
