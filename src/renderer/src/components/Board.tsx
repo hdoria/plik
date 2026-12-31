@@ -984,14 +984,15 @@ function Pop({ x, y, asks, onClose, children }: { x: number; y: number; asks: Qu
     }
   }, [from, onClose])
   useEffect(() => {
-    const moved = (event: FocusEvent): void => {
+    const tabbed = (event: KeyboardEvent): void => {
       const menu = ref.current
-      if (isQuestion && event.target instanceof Node && menu !== null && !menu.contains(event.target)) {
+      // A mouse-opened question leaves focus on the board. Tab moves on from there, but the title can still be edited.
+      if (isQuestion && event.key === 'Tab' && event.target instanceof Node && menu !== null && !menu.contains(event.target)) {
         onClose()
       }
     }
-    document.addEventListener('focusin', moved)
-    return () => { document.removeEventListener('focusin', moved) }
+    document.addEventListener('keydown', tabbed, true)
+    return () => { document.removeEventListener('keydown', tabbed, true) }
   }, [isQuestion, onClose])
   return (
     <div className="bd-pop" ref={ref} style={at} {...(asks && {
