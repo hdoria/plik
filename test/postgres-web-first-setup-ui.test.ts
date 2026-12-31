@@ -224,9 +224,12 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
     await exited;
   };
 
-  const open = async (viewport: typeof PHONE): Promise<Page> => {
+  const open = async (
+    viewport: typeof PHONE,
+    locale = "pt-BR"
+  ): Promise<Page> => {
     const context = await browser.newContext({
-      locale: "pt-BR",
+      locale,
       reducedMotion: "reduce",
       serviceWorkers: "block",
       viewport,
@@ -242,8 +245,11 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
     return page;
   };
   // The one-time link the server prints, opened on a device.
-  const signIn = async (viewport: typeof PHONE): Promise<Page> => {
-    const page = await open(viewport);
+  const signIn = async (
+    viewport: typeof PHONE,
+    locale?: string
+  ): Promise<Page> => {
+    const page = await open(viewport, locale);
     const code =
       /\?code=(?<code>[\w-]+)/u.exec(cli("pair"))?.groups?.code ?? "";
     await firstNavigation(page, `${url()}/?code=${code}`);
@@ -651,7 +657,8 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
   }, 120_000);
 
   it("says that it didn't open when a file of the app never comes", async () => {
-    const page = await signIn(DESKTOP);
+    // The page is in Portuguese, and the browser isn't.
+    const page = await signIn(DESKTOP, "en-US");
     await page.locator(".sidebar").waitFor();
     const bringBack = await lose(page, APP_PART);
     // It has already tried as many times as it does.

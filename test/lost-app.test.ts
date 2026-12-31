@@ -20,6 +20,28 @@ const PART = `${SITE}assets/part-a1.js`;
 const OTHER_PART = `${SITE}assets/other-a1.js`;
 const LOST = "Part of it didn't arrive.";
 const WAITING = "Waiting for the server to answer.";
+// Whole, in each language the app has.
+const SAID = {
+  en: {
+    button: "Reload",
+    lost: `${LOST} Check your connection and reload the page.`,
+    title: "The page didn't open.",
+    waiting: `${WAITING} The page reloads on its own.`,
+  },
+  pt: {
+    button: "Recarregar",
+    lost: "Uma parte dela não chegou. Confira sua conexão e recarregue a página.",
+    title: "Não deu pra abrir a página.",
+    waiting: "Esperando o servidor responder. A página recarrega sozinha.",
+  },
+  tr: {
+    button: "Yenile",
+    lost: "Bir kısmı gelmedi. Bağlantını kontrol et ve sayfayı yenile.",
+    title: "Sayfa açılmadı.",
+    waiting:
+      "Sunucunun yanıt vermesi bekleniyor. Sayfa kendiliğinden yenilenecek.",
+  },
+} as const;
 
 class FakeScript {
   src: string;
@@ -43,6 +65,8 @@ let loads = 0;
 let answer: () => Answer = () => ({ ok: true });
 let asked = 0;
 let ahead: string[] = [];
+// The language the server gives the page in. Without one, it speaks English.
+let language: string | undefined;
 // What the network does with a file the page asks for again.
 let bring: (file: string, signal: AbortSignal) => Promise<void> = async () => {
   await Promise.resolve();
@@ -73,7 +97,7 @@ const load = (): void => {
   order.push("load");
   told = {};
   page = parseHTML(
-    `<html><head>${ahead.map((href) => `<link rel="modulepreload" href="${href}">`).join("")}</head><body><div id=root></div></body></html>`
+    `<html${language === undefined ? "" : ` lang="${language}"`}><head>${ahead.map((href) => `<link rel="modulepreload" href="${href}">`).join("")}</head><body><div id=root></div></body></html>`
   ).document;
   Object.defineProperty(page, "readyState", {
     configurable: true,
@@ -100,6 +124,13 @@ const networkBack = (): void => {
 };
 const said = (): string =>
   page.querySelector("[role=alert]")?.textContent ?? "";
+const messages = () =>
+  [...page.querySelectorAll("[role=alert]")].map((message) => ({
+    button: message.querySelector("button")?.textContent,
+    lang: message.getAttribute("lang"),
+    text: message.querySelector("p")?.textContent,
+    title: message.querySelector("h1")?.textContent,
+  }));
 const reloadButton = (): HTMLButtonElement | null =>
   page.querySelector<HTMLButtonElement>("[role=alert] button");
 // Loses the same file each time the page loads, until it stops asking.
@@ -171,6 +202,7 @@ beforeEach(() => {
   lasted = [];
   asked = 0;
   ahead = [];
+  language = undefined;
   order = [];
   bring = async () => {
     await Promise.resolve();
@@ -552,20 +584,45 @@ describe("the message", () => {
     kept.set("tucano:opening-tries", "5");
   });
 
-  it.each([
-    ["pt-BR", "pt", "Não deu pra abrir a página.", "Recarregar"],
-    ["pt-PT", "pt", "Não deu pra abrir a página.", "Recarregar"],
-    ["en-GB", "en", "The page didn't open.", "Reload"],
-    ["tr", "tr", "Sayfa açılmadı.", "Yenile"],
-    ["de-DE", "en", "The page didn't open.", "Reload"],
-  ])("speaks to a browser in %s", (language, lang, title, button) => {
-    vi.stubGlobal("navigator", { language });
-    tell("error", APP);
-    const message = page.querySelector("[role=alert]");
-    expect(message?.getAttribute("lang")).toBe(lang);
-    expect(message?.querySelector("h1")?.textContent).toBe(title);
-    expect(reloadButton()?.textContent).toBe(button);
-    expect(page.querySelectorAll("[role=alert]")).toHaveLength(1);
+  // The browser is always in another language, which the message never takes.
+  describe.each([
+    ["pt-BR", "en-US", "pt"],
+    ["pt-PT", "tr-TR", "pt"],
+    ["en", "pt-BR", "en"],
+    ["tr", "pt-BR", "tr"],
+    // The pseudo-language, one that the app doesn't have, and none.
+    ["qps", "pt-BR", "en"],
+    ["de-DE", "tr-TR", "en"],
+    ["", "pt-BR", "en"],
+    [undefined, "tr-TR", "en"],
+  ] as const)("on a page in %j, with the browser in %s", (given, own, lang) => {
+    const { button, lost, title, waiting } = SAID[lang];
+
+    beforeEach(() => {
+      language = given;
+      vi.stubGlobal("navigator", { language: own });
+      load();
+    });
+
+    it("asks to reload in the page's language", () => {
+      tell("error", APP);
+      expect(messages()).toStrictEqual([{ button, lang, text: lost, title }]);
+      answer = () => "none";
+      reloadButton()?.click();
+      expect(messages()).toStrictEqual([
+        { button, lang, text: waiting, title },
+      ]);
+    });
+
+    it("says that it waits in the page's language", async () => {
+      kept.clear();
+      answer = () => "none";
+      tell("error", APP);
+      await vi.advanceTimersByTimeAsync(8000);
+      expect(messages()).toStrictEqual([
+        { button, lang, text: waiting, title },
+      ]);
+    });
   });
 
   it("loads the page when asked, once the server answers", async () => {
