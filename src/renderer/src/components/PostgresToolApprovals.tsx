@@ -629,7 +629,8 @@ function isOver(reply: AgentReplyView, at: number, listed: AgentReplyView[]): bo
   return !decidedOf(reply).has(reply.proposal?.id ?? '') || (newest !== undefined && listed.some((r) => hasEnded(r) && askedAt(r) > newest))
 }
 
-// With each list, newest first. Only what is still on it is remembered.
+// With each list, newest first. Only what is still on it is remembered, and those they decided stay in the order they
+// decided them, the last one first: only the first go through a reload (proposal-cards.ts).
 function leaveBehind(replies: AgentReplyView[]): void {
   const [latest] = replies
   // Not read yet, or being read again.
@@ -639,10 +640,9 @@ function leaveBehind(replies: AgentReplyView[]): void {
   const listed = replies.filter((r) => r.proposal)
   const past = listed.filter(isOver)
   const newest = newestOf(listed.toSorted((a, b) => askedAt(b) - askedAt(a)).at(0))
-  const decided = decidedOf(latest)
-  const kept = listed.flatMap((r): [string, Newest | undefined][] => {
-    const id = r.proposal?.id ?? ''
-    return decided.has(id) && !past.includes(r) ? [[id, newestThen(r, listed) ?? (hasEnded(r) ? newest : undefined)]] : []
+  const kept = [...decidedOf(latest).keys()].flatMap((id): [string, Newest | undefined][] => {
+    const r = listed.find((one) => one.proposal?.id === id)
+    return r && !past.includes(r) ? [[id, newestThen(r, listed) ?? (hasEnded(r) ? newest : undefined)]] : []
   })
   keepCards(latest.conversationId, { decided: new Map(kept), past: new Set(past.flatMap((r) => r.proposal?.id ?? [])) })
 }
