@@ -10,6 +10,8 @@ struct RootView: View {
     @State private var store: Store
     @State private var tab = 0
     @State private var paths: [[Route]] = [[], [], [], []]
+    @State private var screenChanges = [0, 0, 0, 0] // each time another screen of a tab may be under the finger is one more (Standing.swift)
+    @Environment(\.screenChanges) private var covers // and each time of what covers all the app (Home.swift)
     @State private var scenePausedAt: Date?
     @State private var keyboard = false
     @State private var bottomSafe: CGFloat = 34
@@ -119,7 +121,10 @@ struct RootView: View {
     }
 
     /// Whatever sheet or cover is up, closed: what comes next has to be seen.
-    private func closeCovers() { presented?.presentingViewController?.dismiss(animated: false) }
+    private func closeCovers() {
+        presented?.presentingViewController?.dismiss(animated: false)
+        screenChanges[tab] += 1
+    }
 
     /// A screen pushed while a sheet goes away is dropped by SwiftUI: wait for it to be gone, and
     /// close one that stays (the screen was asked for from inside it).
@@ -248,6 +253,7 @@ struct RootView: View {
     private func place<Content: View>(_ i: Int, @ViewBuilder content: () -> Content) -> some View {
         content()
             .environment(\.tabShown, tab == i)
+            .environment(\.screenChanges, ScreenChanges(count: covers.count + screenChanges[i], inTab: $screenChanges[i]))
             .opacity(tab == i ? 1 : 0)
             .allowsHitTesting(tab == i)
             .accessibilityHidden(tab != i)
@@ -262,11 +268,13 @@ struct RootView: View {
                 // over a List loses them to the rows under it). Away on pushed screens (a
                 // conversation's composer sits there) and while typing.
                 .safeAreaInset(edge: .bottom, spacing: 0) { bar(shown: !keyboard) }
+                .countsAsScreen()
                 .navigationDestination(for: Route.self) { route in
                     // On pushed screens too, so another tab (or this one's top) is a tap away, from
                     // anywhere; not on a conversation, where the composer sits.
                     destination(route)
                         .safeAreaInset(edge: .bottom, spacing: 0) { bar(shown: !keyboard && !route.isConversation) }
+                        .countsAsScreen()
                 }
         }
         // [[Wiki]] links, in a reply or a page, open that page in this tab.
