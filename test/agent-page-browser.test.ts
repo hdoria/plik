@@ -302,8 +302,25 @@ const rename = async (page: Page, name: string): Promise<void> => {
 };
 // Hides the sidebar, or brings it back, with no press of the mouse, which would close what is open.
 const flipSidebar = async (page: Page): Promise<void> => {
+  const hidden = page.locator(".app.is-collapsed");
+  const was = await hidden.count();
   await page.keyboard.press("Control+Shift+B");
+  await hidden.waitFor({ state: was === 0 ? "attached" : "detached" });
   await untilStill(page);
+};
+// Once the page has taken in what changed, all of what the "?" says shows. The page draws that a frame later, or more on
+// a busy machine.
+const isInside = async (page: Page): Promise<void> => {
+  await untilStill(page);
+  await expect
+    .poll(async () => await bubbleOf(helped(page)), { timeout: 10_000 })
+    .toMatchObject({ faults: [] });
+};
+const isBeside = async (page: Page): Promise<void> => {
+  await untilStill(page);
+  await expect
+    .poll(async () => await bubbleOf(helped(page)), { timeout: 10_000 })
+    .toStrictEqual({ at: [24, -9], faults: [] });
 };
 const ENDS = [
   { ends: "saved", tabs: 2, with: "ui.dialogs.save" },
@@ -661,42 +678,30 @@ describe.skipIf(!browser)("an agent's page longer than the window", () => {
     });
   });
 
-  it('keeps what the "?" says inside the page as that gets narrower and wider', async () => {
+  it('keeps what the "?" says inside the page as its name, the window and the sidebar change', async () => {
     expect(LONGEST).toHaveLength(AGENT_LIMITS.name);
-    await visit(1280, async (page) => {
-      const isInside = async (): Promise<void> => {
-        await untilStill(page);
-        const { faults } = await bubbleOf(helped(page));
-        expect(faults).toStrictEqual([]);
-      };
-      const isBeside = async (): Promise<void> => {
-        await untilStill(page);
-        await expect(bubbleOf(helped(page))).resolves.toStrictEqual({
-          at: [24, -9],
-          faults: [],
-        });
-      };
-      await flipSidebar(page);
-      await rename(page, LONGEST);
+    await visit(1100, async (page) => {
       await helped(page).locator("summary").click();
-      await isBeside();
-      // The window.
-      await page.setViewportSize({ height: 800, width: 800 });
-      await isInside();
+      await isBeside(page);
+      // Someone else gives the agent a long name.
+      await rename(page, LONGEST);
+      await isInside(page);
+      await flipSidebar(page);
       await page.setViewportSize({ height: 800, width: 1280 });
-      await isBeside();
-      // The sidebar.
+      await isBeside(page);
+      await page.setViewportSize({ height: 800, width: 800 });
+      await isInside(page);
       await page.setViewportSize({ height: 800, width: 1100 });
       await flipSidebar(page);
-      await isInside();
+      await isInside(page);
       await flipSidebar(page);
       await page.setViewportSize({ height: 800, width: 1280 });
-      await isBeside();
+      await isBeside(page);
       // What takes room at the right of the page, as its scrollbar does.
       await page.addStyleTag({
         content: ".page__scroll { border-right: 480px solid }",
       });
-      await isInside();
+      await isInside(page);
     });
   });
 

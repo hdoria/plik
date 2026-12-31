@@ -299,11 +299,12 @@ export function Help({ about, children }: { about: string; children: ReactNode }
   const box = useRef<HTMLDetailsElement>(null)
   const [open, setOpen] = useState(false)
   // A section's title, with a long name in it, and the sidebar may leave no room beside the "?": what it says goes below.
-  // Asked as it opens, and again while the page gets wider or narrower.
+  // Asked as it opens, and again when the page gets wider or narrower, or the title does: someone else may change the name.
   const [below, setBelow] = useState(false)
   useLayoutEffect(() => {
     const ask = box.current?.querySelector('summary')
     const words = box.current?.querySelector<HTMLElement>('.help-tip__pop')
+    const title = box.current?.previousElementSibling
     let sized: ResizeObserver | undefined
     if (open && ask && words) {
       const page = ask.closest('.page__scroll') ?? document.documentElement
@@ -315,6 +316,9 @@ export function Help({ about, children }: { about: string; children: ReactNode }
       place()
       sized = new ResizeObserver(place)
       sized.observe(page)
+      if (title) {
+        sized.observe(title)
+      }
     }
     return () => {
       sized?.disconnect()
