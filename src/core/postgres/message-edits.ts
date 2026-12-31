@@ -492,9 +492,6 @@ export class PostgresMessageEdits {
     },
     now: number
   ): Promise<number | undefined> {
-    if (p.text.includes("\0")) {
-      throw new Refusal(L("core.postgresTasks.invalid"));
-    }
     const text = withoutGoal(keepable(p.text).trim());
     if (p.answerAgain === true && !text) {
       throw new Refusal(L("core.messageEdits.empty"));
