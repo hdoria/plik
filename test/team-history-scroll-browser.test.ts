@@ -142,9 +142,34 @@ const onceWhole = async (
     },
     { polling: "raf" }
   );
-  await expect(page.getByRole("alert").count()).resolves.toBe(0);
+  if (!change) {
+    await expect(page.getByRole("alert").count()).resolves.toBe(0);
+  }
   const { moving } = (await seen.jsonValue()) ?? { moving: -1 };
   return moving;
+};
+
+// The team changes, and again the moment the history, back whole, is no longer kept as tall as it was: before the page is
+// drawn. The lists that were here by then are marked, as above.
+const changeAsItIsLetGo = async (page: Page): Promise<void> => {
+  await page.locator(".people-roles__history").evaluate(async (history) => {
+    await new Promise<void>((resolve) => {
+      const letGo = new MutationObserver(() => {
+        if (history.style.minHeight === "") {
+          letGo.disconnect();
+          for (const el of history.querySelectorAll<HTMLElement>(
+            '[role="list"]'
+          )) {
+            el.dataset.before = "";
+          }
+          window.rows?.changeTeamAtOnce();
+          resolve();
+        }
+      });
+      letGo.observe(history, { attributeFilter: ["style"] });
+      window.rows?.changeTeam(0);
+    });
+  });
 };
 
 // The page with the first entries on it, for `look`.
@@ -263,6 +288,23 @@ describe.skipIf(!browser)("the team's history, read far down", () => {
           .poll(async () => await strayed(page, read, before))
           .toBeLessThanOrEqual(2);
         expect(moving).toBe(0);
+      });
+    }
+  );
+
+  it.each([
+    { options: WIDE, where: "a computer" },
+    { options: PHONE, where: "a phone" },
+  ])(
+    "is where it was when the team changes again before the page is drawn, on $where",
+    async ({ options }) => {
+      await opened(options, async (page) => {
+        const before = await readFarDown(page, AN_ENTRY);
+        await changeAsItIsLetGo(page);
+        await onceWhole(page, PAGES * ACTIVITY_PAGE_SIZE);
+        await expect
+          .poll(async () => await strayed(page, AN_ENTRY, before))
+          .toBeLessThanOrEqual(2);
       });
     }
   );

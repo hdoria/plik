@@ -67,12 +67,13 @@ const named = (params: unknown, key: string): string =>
 const tell = (event: CoreEvent): void => {
   port2.postMessage({ event });
 };
+const peopleNow = (): CoreEvent => ({
+  former: suspended.map(({ id, name }) => ({ id, name })),
+  people: people.map(profile),
+  type: "people",
+});
 const tellPeople = (): void => {
-  tell({
-    former: suspended.map(({ id, name }) => ({ id, name })),
-    people: people.map(profile),
-    type: "people",
-  });
+  tell(peopleNow());
 };
 const invite = {
   about: "",
@@ -335,12 +336,26 @@ port2.addEventListener("message", ({ data }: MessageEvent<Request>) => {
 });
 port2.start();
 
+// The page's end of the port. What it is told by itself comes at once, and what the port brings may come only once the page
+// was drawn.
+let pagesPort: MessagePort | undefined;
+window.addEventListener("message", ({ data, ports }: MessageEvent<unknown>) => {
+  if (data === "core:port") {
+    [pagesPort] = ports;
+  }
+});
+
 const rows = {
   asked,
   // As any change of someone, it has the page ask again who is here.
   changeTeam: (lost: number): void => {
     losing = lost;
     tellPeople();
+  },
+  changeTeamAtOnce: (): void => {
+    pagesPort?.dispatchEvent(
+      new MessageEvent("message", { data: { event: peopleNow() } })
+    );
   },
   // One more entry on top of the activity, for the next time it is read.
   happens: (at: number): void => {
