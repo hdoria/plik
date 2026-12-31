@@ -301,7 +301,8 @@ struct LimitsNearCard: View {
     }
 
     private func dismiss(_ near: NearLimit) {
-        guard !busy, standing.takes(store) else { return }
+        guard !busy else { return }
+        guard standing.takes(store) else { return }
         busy = true
         Task {
             defer { busy = false }
