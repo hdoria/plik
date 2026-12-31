@@ -229,6 +229,8 @@ const refusals = new Map<string, Refusal>();
 // What was on its way, or lost, as the last page went, until this one knows what
 // the server has of it.
 const back = new Map<string, AgentEdits>();
+// The old page still had these calls in flight, as distinct from saved refusal notices.
+const sentAtReload = new Set<string>();
 let cameBack = false;
 // What this page said that the server didn't confirm: it may only have been late.
 const missed = new Map<string, AgentEdits>();
@@ -248,6 +250,7 @@ const AWAITED_MS = 120_000;
 const mayCome = ({ since }: Awaited): boolean =>
   Date.now() - since < AWAITED_MS;
 let expiry: ReturnType<typeof setTimeout> | undefined;
+let reconnecting = false;
 // The agents whose save stopped with nobody told yet, and the notes on screen
 // that say so: one is told once its note was there long enough to be read.
 const untold = new Set<string>();
@@ -309,15 +312,24 @@ function restoreSaves(kept: Record<string, unknown>): void {
   for (const [id, sent] of entriesOf(kept.sent)) {
     if (isObject(sent)) {
       back.set(id, readEdits(sent));
+      sentAtReload.add(id);
     }
   }
   for (const [id, v] of entriesOf(kept.awaited)) {
-    if (isObject(v)) {
-      awaited.set(id, {
-        sent: readEdits(v.sent),
-        since: Date.now(),
-        was: readEdits(v.was),
-      });
+    if (
+      !isObject(v) ||
+      typeof v.since !== "number" ||
+      !Number.isFinite(v.since)
+    ) {
+      continue;
+    }
+    const late = {
+      sent: readEdits(v.sent),
+      since: kept.reconnecting === true ? Date.now() : v.since,
+      was: readEdits(v.was),
+    };
+    if (mayCome(late)) {
+      awaited.set(id, late);
     }
   }
   const ids: unknown[] = Array.isArray(kept.untold) ? kept.untold : [];
@@ -375,6 +387,7 @@ const keepInTab = (): void => {
           awaited: Object.fromEntries(awaited),
           edits: Object.fromEntries(edits),
           known: Object.fromEntries(known),
+          ...(reconnecting ? { reconnecting: true } : {}),
           refusals: Object.fromEntries(refusals),
           sent: Object.fromEntries(sent),
           untold: [...untold],
@@ -419,9 +432,11 @@ function forgetSaves(): void {
   refusals.clear();
   answers.clear();
   back.clear();
+  sentAtReload.clear();
   missed.clear();
   awaited.clear();
   clearTimeout(expiry);
+  reconnecting = false;
   untold.clear();
   notes.clear();
   cameBack = false;
@@ -491,6 +506,9 @@ function put(id: string, next: AgentEdits, knows: Known = knownOf(id)): void {
 // This device was signed out: nothing they changed stays in it.
 export const forgetAgentEdits = (): void => {
   signedOut = true;
+  if (typeof window !== "undefined") {
+    window.removeEventListener("tucano:reloading", keepWhileOffline);
+  }
   edits.clear();
   known.clear();
   forgetSaves();
@@ -732,13 +750,16 @@ const awaitSave = (id: string, sent: AgentEdits, agent: Agent): void => {
     (key, value) => isOpen(key) && !hasField(agent, key, value)
   );
   if (Object.keys(late).length > 0) {
-    const before = awaited.get(id);
+    const previous = awaited.get(id);
+    const before =
+      previous !== undefined && mayCome(previous) ? previous : undefined;
     const was = editsWhere(serverHas(agent), (key) => Object.hasOwn(late, key));
     awaited.set(id, {
       sent: { ...before?.sent, ...late },
       since: Date.now(),
       was: { ...before?.was, ...was },
     });
+    expireAwaited();
   }
 };
 
@@ -1069,18 +1090,45 @@ const asksServices = ([, sent]: Saves[number]): boolean =>
   Object.keys(sent).some(isService);
 
 const expireAwaited = (): void => {
-  const from = Date.now();
   clearTimeout(expiry);
-  expiry = setTimeout(() => {
-    for (const [id, { since }] of awaited) {
-      // Not one lost by this page since then.
-      if (since <= from) {
-        awaited.delete(id);
+  if (reconnecting || awaited.size === 0) {
+    return;
+  }
+  const first = Math.min(...[...awaited.values()].map(({ since }) => since));
+  expiry = setTimeout(
+    () => {
+      // The first deadline elapsed even if the clock was set back meanwhile.
+      const through = Math.max(first, Date.now() - AWAITED_MS);
+      for (const [id, { since }] of awaited) {
+        if (since <= through) {
+          awaited.delete(id);
+        }
       }
-    }
-    keepInTab();
-  }, AWAITED_MS);
+      keepInTab();
+      expireAwaited();
+    },
+    Math.max(0, first + AWAITED_MS - Date.now())
+  );
 };
+
+// The bridge may spend longer than a save's window waiting for the server.
+const keepWhileOffline = (): void => {
+  if (signedOut || account !== accountNow()) {
+    return;
+  }
+  for (const [id, late] of awaited) {
+    if (!mayCome(late)) {
+      awaited.delete(id);
+    }
+  }
+  reconnecting = true;
+  clearTimeout(expiry);
+  keepInTab();
+};
+
+if (typeof window !== "undefined") {
+  window.addEventListener("tucano:reloading", keepWhileOffline);
+}
 
 // Once, with the first state this page gets.
 const comeBack = (): void => {
@@ -1094,12 +1142,14 @@ const comeBack = (): void => {
   for (const [id, sent] of saves) {
     const agent = agentById(getState(), id);
     const isRefused = refusals.get(id)?.changed !== undefined;
-    if (!isRefused && opensAgent(readAccess(), agent)) {
+    if (sentAtReload.has(id) && !isRefused && opensAgent(readAccess(), agent)) {
       awaitSave(id, sent, agent);
     }
   }
+  sentAtReload.clear();
   expireAwaited();
   if (saves.length === 0 && untold.size === 0) {
+    keepInTab();
     return;
   }
   const first = getState();

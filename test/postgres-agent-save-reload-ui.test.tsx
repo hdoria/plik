@@ -806,6 +806,32 @@ describe("an agent's save as the page starts over", () => {
     }
   );
 
+  it.each(["elapsed timer", "sleeping tab"] as const)(
+    "doesn't renew a live save after expiry and reload: %s",
+    async (clock) => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        await saveHeard({ transport: 504 }, { wiki: "read" });
+        await edit("desk", { wiki: "none" });
+        expect(tab.size).toBe(1);
+        if (clock === "sleeping tab") {
+          // The elapsed time is visible before a suspended timer can clean up.
+          vi.setSystemTime(Date.now() + 121_000);
+        } else {
+          await vi.advanceTimersByTimeAsync(121_000);
+        }
+        await startOver();
+        elsewhere("desk", { wiki: "read" });
+        await hear({ agent: agents[0]!, type: "agent" });
+        expect(editsOf()).toStrictEqual({});
+        expect(bar()).toBeNull();
+        expect(tab.size).toBe(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    }
+  );
+
   it("waits for a save lost later as long as for the first", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
@@ -814,7 +840,10 @@ describe("an agent's save as the page starts over", () => {
       await vi.advanceTimersByTimeAsync(100_000);
       await saveHeard({ transport: 0 }, { name: "Reception" });
       await edit("desk", { name: "Front desk" });
-      // The line may be down for long now, until the page starts over.
+      // The bridge can wait for the server for a long time before reloading.
+      await settle(() => {
+        window.dispatchEvent(new window.Event("tucano:reloading"));
+      });
       await vi.advanceTimersByTimeAsync(600_000);
       save(asked[1]!);
       await startOver();
