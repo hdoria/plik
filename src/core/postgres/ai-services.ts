@@ -52,6 +52,8 @@ const LIMITS: Record<LimitOf, string> = {
 export interface AiServices {
   // Whether any AI service is set up here, without asking the database.
   state: () => AgentServiceState;
+  // An authoritative check while the caller holds the administration lock.
+  hasConnectedService?: (db: Tx) => Promise<boolean>;
   // Its calls count for the first of `askedBy`, who set it going, and for the
   // agent that answers. Undefined: no agent does.
   resolve: (

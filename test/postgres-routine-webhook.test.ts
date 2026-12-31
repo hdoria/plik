@@ -100,6 +100,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     let providerFails = false;
     let serviceOffline = false;
     let disconnectOnResolve = false;
+    let disconnectBeforeSend = false;
+    let restoreBeforeUnsent = false;
+    let serviceCacheStale = false;
     let proposesTask = false;
     let serviceGate: Promise<boolean> | undefined;
     const requests: ReplyRequest[] = [];
@@ -109,6 +112,17 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const stable = aiServices({
         model: "fake",
         reply: async (request) => {
+          if (disconnectBeforeSend) {
+            disconnectBeforeSend = false;
+            serviceOffline = true;
+            if ((await request.still?.()) !== true) {
+              if (restoreBeforeUnsent) {
+                serviceOffline = false;
+                pages.aiChanged();
+              }
+              return { ok: false, reason: "unavailable", unsent: true };
+            }
+          }
           requests.push(request);
           await (serviceGate ?? Promise.resolve());
           if (proposesTask) {
@@ -147,7 +161,12 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
                 ? "not-configured"
                 : await stable.resolve(...args);
             },
-            state: () => (serviceOffline ? "unavailable" : "available"),
+            hasConnectedService: async () =>
+              await Promise.resolve(!serviceOffline),
+            state: () =>
+              serviceOffline && !serviceCacheStale
+                ? "unavailable"
+                : "available",
           },
         },
         installation: { name: "Proof" },
@@ -243,6 +262,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
 
     afterEach(async () => {
       await pages.replies.stop();
+      await pool.query(
+        "UPDATE routines SET enabled = false, next_at = NULL WHERE agent_id = 'scribe'"
+      );
     });
 
     afterAll(async () => {
@@ -492,7 +514,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(send(hook, secret, event(366))).resolves.toBe(429);
     });
 
-    it.each(["at delivery", "after claiming"] as const)(
+    it.each([
+      "at delivery",
+      "after claiming",
+      "before sending to the provider",
+    ] as const)(
       "keeps an issue queued when AI disconnects %s",
       async (when) => {
         const { hook, id, secret } = await setup();
@@ -500,6 +526,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         const raw = event(380);
         serviceOffline = when === "at delivery";
         disconnectOnResolve = when === "after claiming";
+        disconnectBeforeSend = when === "before sending to the provider";
+        serviceCacheStale = when !== "at delivery";
         try {
           await expect(send(hook, secret, raw, delivery)).resolves.toBe(202);
           await pages.replies.idle();
@@ -508,6 +536,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
               { execution: "pending", id: delivery, status: "accepted" },
             ],
           });
+          serviceCacheStale = false;
           await pages.stop();
           pages = worker();
           await pages.replies.start();
@@ -522,6 +551,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         } finally {
           serviceOffline = false;
           disconnectOnResolve = false;
+          disconnectBeforeSend = false;
+          serviceCacheStale = false;
         }
         pages.aiChanged();
         await pages.replies.idle();
@@ -531,6 +562,27 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         });
       }
     );
+
+    it("resumes a known-unsent issue if AI returns before the refusal arrives", async () => {
+      const { hook, id, secret } = await setup();
+      const delivery = randomUUID();
+      disconnectBeforeSend = true;
+      restoreBeforeUnsent = true;
+      try {
+        await expect(send(hook, secret, event(390), delivery)).resolves.toBe(
+          202
+        );
+        await pages.replies.idle();
+      } finally {
+        restoreBeforeUnsent = false;
+        disconnectBeforeSend = false;
+        serviceOffline = false;
+      }
+      expect(requests).toHaveLength(1);
+      await expect(hooks.view(owner, id)).resolves.toMatchObject({
+        deliveries: [{ execution: "done", id: delivery, status: "accepted" }],
+      });
+    });
 
     it("revokes a rotated credential and discards queued work on pause or changed access", async () => {
       const { hook, id, secret } = await setup();
