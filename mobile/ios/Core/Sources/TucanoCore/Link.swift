@@ -372,7 +372,7 @@ public actor Link {
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         if status == 200 { return data }
         if status == 401 { throw Failure.signedOut }
-        throw status >= 500 || Self.PASSING.contains(status) ? Failure.offline : Failure.refused("HTTP \(status)")
+        throw status >= 500 || Self.PASSING.contains(status) ? Failure.offline : Failure.refused("HTTP \(status)", code: String(status))
     }
     /// Refusals that end by themselves, as the server's own mistakes do.
     private static let PASSING: Set = [408, 425, 429]
