@@ -496,6 +496,72 @@ const noOneOn = async (page: Page, conversationId = ""): Promise<void> => {
   await page.locator(`${WATER} .nm`).getByText("No agent").waitFor();
 };
 
+// The to-do's own Start, open beside the board.
+const OWN_START = ".bd-side-foot .ink";
+const isAsked = async (page: Page, whether: "no" | "yes"): Promise<void> => {
+  await page
+    .locator(".bd-pop")
+    .getByText("Who does it?")
+    .waitFor({ state: whether === "yes" ? "visible" : "detached" });
+};
+// The keyboard is on this answer to the question.
+const isOnAnswer = async (page: Page, name: string): Promise<void> => {
+  await isAsked(page, "yes");
+  const answer = page.locator(".bd-pop button", { hasText: name });
+  await expect
+    .poll(
+      async () =>
+        await answer.evaluate((button) => button === document.activeElement)
+    )
+    .toBe(true);
+};
+const isOnPlace = async (page: Page, place: string): Promise<void> => {
+  await expect
+    .poll(
+      async () =>
+        await page.evaluate((is) => document.activeElement?.matches(is), place)
+    )
+    .toBe(true);
+};
+const onCard = async (page: Page): Promise<void> => {
+  await tabTo(page, "t:water");
+};
+const onStart = async (page: Page): Promise<void> => {
+  await tabTo(page, "t:water");
+  await press(page, "Tab");
+};
+const onOwnStart = async (page: Page): Promise<void> => {
+  await page.locator(`${WATER} .bd-c-title`).click();
+  await expect.poll(async () => await panel(page)).toBe("To do: water");
+  await page.locator(OWN_START).focus();
+};
+// The ways to ask who does a to-do with the keyboard: with what is pressed, where, what has the keyboard again after that,
+// and what is pressed there to start it.
+const ASKED = [
+  { again: "s", back: WATER, key: "s", place: onCard, where: "the card" },
+  ...["Enter", "Space"].flatMap((key) => [
+    {
+      again: key,
+      back: `${WATER} .bd-go`,
+      key,
+      place: onStart,
+      where: "Start",
+    },
+    { again: key, back: OWN_START, key, place: onOwnStart, where: "its own" },
+  ]),
+].map((asked) => ({
+  ...asked,
+  ask: async (page: Page): Promise<void> => {
+    await asked.place(page);
+    await press(page, asked.key);
+  },
+  how: `${asked.key} on ${asked.where}`,
+}));
+const WATER_AS_IT_IS = { agentId: "", position: 1, title: "To do: water" };
+const PICKED = ["save To do: water", "start water"];
+// What acts on the cards, or goes to one or to a field, with nothing over the board.
+const BOARD_KEYS = ["s", "a", "1", "j", "ArrowLeft", "ArrowRight", "n", "/"];
+
 // What the open to-do lets be picked, and who is on it then.
 const PICKS = [
   {
@@ -1644,17 +1710,40 @@ describe.skipIf(!browser)("the keys of the board", () => {
       });
     });
 
-    it("leaves the keyboard on the Start of the to-do itself when it asks who does it", async () => {
+    it("starts once with Enter held down on the Start of the to-do itself, also past the refusal", async () => {
+      await visit("pg", async (page) => {
+        await page.evaluate(() => {
+          window.board?.refuse("Not now");
+        });
+        await onOwnStart(page);
+        await page.keyboard.down("Enter");
+        await saysWhy(page);
+        await startIs(page, "on");
+        await page.keyboard.down("Enter");
+        await page.keyboard.down("Enter");
+        await settle(page);
+        await page.keyboard.up("Enter");
+        await settle(page);
+        await expect(told(page)).resolves.toStrictEqual(["start water"]);
+        // Let go, it is a key like any other.
+        await isOnPlace(page, OWN_START);
+        await press(page, "Enter");
+        await expect
+          .poll(async () => await told(page))
+          .toStrictEqual(["start water", "start water"]);
+      });
+    });
+
+    it("has the keyboard on the Start of the to-do itself again after it asked who does it", async () => {
       await visit("pg", async (page) => {
         await noOneOn(page);
         await write(page, "water", WORDS);
-        const start = page.locator(".bd-side-foot .ink");
-        await start.press("Enter");
-        await page.locator(".bd-pop").getByText("Who does it?").waitFor();
-        await settle(page);
-        await expect(
-          start.evaluate((button) => button === document.activeElement)
-        ).resolves.toBeTruthy();
+        await page.locator(OWN_START).press("Enter");
+        await isOnAnswer(page, "Cedar");
+        await press(page, "Escape");
+        await isAsked(page, "no");
+        await isOnPlace(page, OWN_START);
+        await expect(panel(page)).resolves.toBe(WORDS);
         await expect(told(page)).resolves.toStrictEqual([`save ${WORDS}`]);
       });
     });
@@ -1681,6 +1770,375 @@ describe.skipIf(!browser)("the keys of the board", () => {
           `save ${WORDS}, twice`,
           "start water",
         ]);
+      });
+    });
+  });
+
+  describe("the question of who does it", () => {
+    const WORDS = "Water it all";
+
+    describe.each(ASKED)("asked with $how", ({ ask, back, again }) => {
+      it.each(["Enter", "Space"])(
+        "has the keyboard, and %s picks who it is on, once",
+        async (key) => {
+          await visit("", async (page) => {
+            await noOneOn(page);
+            await ask(page);
+            await isOnAnswer(page, "Cedar");
+            await press(page, "ArrowDown");
+            await isOnAnswer(page, "Rowan");
+            await page.evaluate(() => {
+              window.board?.refuse("Not now", "startTask");
+            });
+            await press(page, key);
+            await saysWhy(page);
+            await isAsked(page, "no");
+            await isKept(page, { ...WATER_AS_IT_IS, agentId: "rowan" });
+            await expect(told(page)).resolves.toStrictEqual(PICKED);
+            // From there it is tried again, and nobody is asked for this time.
+            await isOnPlace(page, back);
+            await startIs(page, "on");
+            await press(page, again);
+            await expect
+              .poll(async () => await told(page))
+              .toStrictEqual([...PICKED, "start water"]);
+            await isAsked(page, "no");
+          });
+        }
+      );
+
+      it("gives the keyboard back with Esc, which closes nothing else", async () => {
+        await visit("pg", async (page) => {
+          await noOneOn(page);
+          await ask(page);
+          await isOnAnswer(page, "Cedar");
+          const open = await panel(page);
+          // The card it is about is still the one with the mark.
+          await expect(marked(page)).resolves.toStrictEqual(["t:water"]);
+          await press(page, "Escape");
+          await isAsked(page, "no");
+          await isOnPlace(page, back);
+          await expect(marked(page)).resolves.toStrictEqual(["t:water"]);
+          await expect(panel(page)).resolves.toBe(open);
+          await expect(told(page)).resolves.toStrictEqual([]);
+        });
+      });
+
+      it("does nothing on the cards behind it", async () => {
+        await visit("pg", async (page) => {
+          await noOneOn(page);
+          await ask(page);
+          await isOnAnswer(page, "Cedar");
+          const open = await panel(page);
+          await press(page, ...BOARD_KEYS);
+          await settle(page);
+          await isOnAnswer(page, "Cedar");
+          await isAsked(page, "yes");
+          await expect(panel(page)).resolves.toBe(open);
+          await expect(told(page)).resolves.toStrictEqual([]);
+        });
+      });
+    });
+
+    it.each(ASKED.filter(({ key }) => key !== "Space"))(
+      "picks nobody with the key that asked still held down, $how",
+      async ({ key, place }) => {
+        await visit("pg", async (page) => {
+          await noOneOn(page);
+          await place(page);
+          await page.keyboard.down(key);
+          await isOnAnswer(page, "Cedar");
+          await page.keyboard.down(key);
+          await page.keyboard.down(key);
+          await settle(page);
+          await page.keyboard.up(key);
+          await settle(page);
+          await isOnAnswer(page, "Cedar");
+          await expect(told(page)).resolves.toStrictEqual([]);
+          // Let go, it is a key like any other.
+          await press(page, "Enter");
+          await isInConversation(page);
+          await expect(told(page)).resolves.toStrictEqual(PICKED);
+        });
+      }
+    );
+
+    it("picks nobody with Space held down as it comes, which acts as it is let go", async () => {
+      await visit("pg", async (page) => {
+        await noOneOn(page);
+        await hold(page, "saveTask");
+        await write(page, "water", WORDS);
+        await page.locator(OWN_START).press("Enter");
+        await isWaiting(page, 1);
+        await page.keyboard.down("Space");
+        await letGo(page);
+        await isOnAnswer(page, "Cedar");
+        await page.keyboard.down("Space");
+        await page.keyboard.down("Space");
+        await page.keyboard.up("Space");
+        await settle(page);
+        await isOnAnswer(page, "Cedar");
+        await expect(told(page)).resolves.toStrictEqual([`save ${WORDS}`]);
+        await press(page, "Space");
+        await isInConversation(page);
+      });
+    });
+
+    it("starts once with Enter held down on who is picked, also past the refusal", async () => {
+      await visit("pg", async (page) => {
+        await noOneOn(page);
+        await page.evaluate(() => {
+          window.board?.refuse("Not now", "startTask");
+        });
+        await onOwnStart(page);
+        await press(page, "Enter");
+        await isOnAnswer(page, "Cedar");
+        await page.keyboard.down("Enter");
+        await saysWhy(page);
+        await isOnPlace(page, OWN_START);
+        await page.keyboard.down("Enter");
+        await page.keyboard.down("Enter");
+        await settle(page);
+        await page.keyboard.up("Enter");
+        await settle(page);
+        await expect(told(page)).resolves.toStrictEqual(PICKED);
+      });
+    });
+
+    it("goes through who can do it with the arrows, Home and End", async () => {
+      await visit("", async (page) => {
+        await noOneOn(page);
+        await onCard(page);
+        await press(page, "s");
+        await isOnAnswer(page, "Cedar");
+        for (const [key, name] of [
+          ["ArrowUp", "Rowan"],
+          ["ArrowDown", "Cedar"],
+          ["End", "Rowan"],
+          ["Home", "Cedar"],
+        ] as const) {
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one key after the other
+          await press(page, key);
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one key after the other
+          await isOnAnswer(page, name);
+        }
+        await expect(told(page)).resolves.toStrictEqual([]);
+        // What a screen reader is told it is.
+        await expect(
+          page
+            .getByRole("menu", { name: "Who does it?" })
+            .getByRole("menuitem")
+            .allTextContents()
+        ).resolves.toStrictEqual([
+          expect.stringContaining("Cedar"),
+          expect.stringContaining("Rowan"),
+        ]);
+      });
+    });
+
+    it("shows who the keyboard is on, with more of them than the window has room for", async () => {
+      await visit("", async (page) => {
+        await page.setViewportSize({ height: 110, width: 1400 });
+        await noOneOn(page);
+        await onCard(page);
+        await press(page, "s");
+        await isOnAnswer(page, "Cedar");
+        await press(page, "End");
+        await isOnAnswer(page, "Rowan");
+        const box = await page
+          .locator(".bd-pop button", { hasText: "Rowan" })
+          .boundingBox();
+        expect(box?.y).toBeGreaterThanOrEqual(0);
+        expect((box?.y ?? 0) + (box?.height ?? 0)).toBeLessThanOrEqual(110);
+      });
+    });
+
+    it("closes with Tab, which goes on from the card", async () => {
+      await visit("pg", async (page) => {
+        await noOneOn(page);
+        await onCard(page);
+        await press(page, "s");
+        await isOnAnswer(page, "Cedar");
+        await press(page, "Tab");
+        await isAsked(page, "no");
+        await isOnStart(page);
+        await expect(told(page)).resolves.toStrictEqual([]);
+      });
+    });
+
+    it("leaves the keyboard where the person went while the words were being saved", async () => {
+      await visit("pg", async (page) => {
+        await noOneOn(page);
+        await hold(page, "saveTask");
+        await write(page, "water", WORDS);
+        await page.locator(OWN_START).press("Enter");
+        await isWaiting(page, 1);
+        await page.locator(NOTES).focus();
+        await letGo(page);
+        await isAsked(page, "yes");
+        await settle(page);
+        await isOnPlace(page, NOTES);
+        await expect(told(page)).resolves.toStrictEqual([`save ${WORDS}`]);
+      });
+    });
+
+    it("leaves the keyboard on no card when its own is gone from the board", async () => {
+      await visit("pg", async (page) => {
+        await noOneOn(page);
+        await onCard(page);
+        await press(page, "s");
+        await isOnAnswer(page, "Cedar");
+        await page.evaluate(() => {
+          window.board?.dropTask("water");
+        });
+        await page.locator(WATER).waitFor({ state: "detached" });
+        await press(page, "Escape");
+        await isAsked(page, "no");
+        await settle(page);
+        await isNowhere(page);
+        await doNothing(page);
+        await expect(told(page)).resolves.toStrictEqual([]);
+      });
+    });
+
+    it.each([
+      { open: null, with: "none open" },
+      { open: "To do: buy", with: "another open beside the board" },
+    ])(
+      "goes with the card to the lane of who was picked, once refused, with $with",
+      async ({ open }) => {
+        await visit("", async (page) => {
+          await noOneOn(page);
+          await page.getByRole("button", { name: "By agent" }).click();
+          if (open !== null) {
+            await page.locator(`${BUY} .bd-c-title`).click();
+          }
+          await expect.poll(async () => await panel(page)).toBe(open);
+          await tabTo(page, "t:water");
+          await press(page, "Tab", "Enter");
+          await isOnAnswer(page, "Cedar");
+          await page.evaluate(() => {
+            window.board?.refuse("Not now", "startTask");
+          });
+          await press(page, "Enter");
+          await saysWhy(page);
+          await startIs(page, "on");
+          await isOnPlace(page, WATER);
+          await expect(panel(page)).resolves.toBe(open);
+          await expect(told(page)).resolves.toStrictEqual(PICKED);
+        });
+      }
+    );
+
+    describe("asked with the mouse", () => {
+      it("closes when Tab moves from Start to another card", async () => {
+        await visit("pg", async (page) => {
+          await noOneOn(page);
+          await page.locator(`${WATER} .bd-go`).click();
+          await isAsked(page, "yes");
+          await isOnStart(page);
+          await press(page, "Tab");
+          await isAsked(page, "no");
+          await expect(told(page)).resolves.toStrictEqual([]);
+        });
+      });
+
+      it("leaves the keyboard on Start, and is gone with Esc", async () => {
+        await visit("pg", async (page) => {
+          await noOneOn(page);
+          await page.locator(`${WATER} .bd-go`).click();
+          await isAsked(page, "yes");
+          await settle(page);
+          await isOnStart(page);
+          await press(page, "Escape");
+          await isAsked(page, "no");
+          await isOnStart(page);
+          await isOn(page, "t:water");
+          await expect(told(page)).resolves.toStrictEqual([]);
+        });
+      });
+
+      it("leaves the keyboard on the card once who is picked is refused, to try again", async () => {
+        await visit("pg", async (page) => {
+          await noOneOn(page);
+          await page.evaluate(() => {
+            window.board?.refuse("Not now", "startTask");
+          });
+          await page.locator(`${WATER} .bd-go`).click();
+          await page.locator(".bd-pop button", { hasText: "Cedar" }).click();
+          await saysWhy(page);
+          await startIs(page, "on");
+          await isOn(page, "t:water");
+          await press(page, "s");
+          await expect
+            .poll(async () => await told(page))
+            .toStrictEqual([...PICKED, "start water"]);
+        });
+      });
+
+      it("has the keyboard once Enter asks again on Start", async () => {
+        await visit("pg", async (page) => {
+          await noOneOn(page);
+          await page.locator(`${WATER} .bd-go`).click();
+          await isAsked(page, "yes");
+          await page.keyboard.down("Enter");
+          await isOnAnswer(page, "Cedar");
+          await page.keyboard.down("Enter");
+          await settle(page);
+          await page.keyboard.up("Enter");
+          await isOnAnswer(page, "Cedar");
+          await expect(told(page)).resolves.toStrictEqual([]);
+        });
+      });
+
+      it.each([
+        {
+          ask: async (page: Page): Promise<void> => {
+            await page.locator(`${WATER} .bd-go`).click();
+          },
+          how: "a click",
+          keys: BOARD_KEYS,
+        },
+        {
+          ask: dragToDoing,
+          how: "a drag to Doing",
+          keys: ["Enter", "Space", ...BOARD_KEYS],
+        },
+      ])(
+        "does nothing on the cards behind it, with $how",
+        async ({ ask, keys }) => {
+          await visit("pg", async (page) => {
+            await noOneOn(page);
+            await ask(page);
+            await isAsked(page, "yes");
+            await isOn(page, "t:water");
+            await press(page, ...keys);
+            await settle(page);
+            await isAsked(page, "yes");
+            await isOn(page, "t:water");
+            await expect(panel(page)).resolves.toBeNull();
+            await expect(told(page)).resolves.toStrictEqual([]);
+          });
+        }
+      );
+
+      it("leaves the keyboard on the title with a drag of a finger", async () => {
+        await visit(
+          "pg",
+          async (page) => {
+            await noOneOn(page);
+            await page.locator(`${WATER} .bd-c-title`).click();
+            await expect
+              .poll(async () => await panel(page))
+              .toBe("To do: water");
+            await page.locator(TITLE).focus();
+            await dragTo(page, '[data-col="doing"]', { by: "finger" });
+            await isAsked(page, "yes");
+            await settle(page);
+            await isOnPlace(page, TITLE);
+          },
+          { ...COMPUTER, hasTouch: true }
+        );
       });
     });
   });

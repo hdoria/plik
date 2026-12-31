@@ -78,8 +78,9 @@ const follow = (
 // and the wiki's).
 export const followEnter = (): (() => void) => follow("Enter", enterGoesOn);
 
-// For a window. A button opens one as Space is let go, but a list picks (Select),
-// and a card opens, as it goes down.
+// For a window, and for the question of who does a to-do on the board. A button
+// opens one as Space is let go, but a list picks (Select), and a card opens, as it
+// goes down.
 export const followSpace = (): (() => void) => follow(" ", spaceGoesOn);
 
 // Whether a key in the field of a list isn't for the list: any while a character
