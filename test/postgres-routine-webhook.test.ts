@@ -419,6 +419,50 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(tasks.rows).toHaveLength(0);
     });
 
+    it("keeps a delivery needed by a fresh approval after a long AI outage", async () => {
+      const { hook, secret } = await setup();
+      const delivery = randomUUID();
+      serviceOffline = true;
+      try {
+        await expect(send(hook, secret, event(186), delivery)).resolves.toBe(
+          202
+        );
+        await pool.query(
+          "UPDATE routine_github_deliveries SET at = $2 WHERE delivery_id = $1",
+          [delivery, Date.now() - 8 * 86_400_000]
+        );
+        serviceOffline = false;
+        proposesTask = true;
+        pages.aiChanged();
+        await pages.replies.idle();
+      } finally {
+        serviceOffline = false;
+        proposesTask = false;
+      }
+      const {
+        rows: [approval],
+      } = await pool.query<{ id: string }>(
+        `SELECT p.id FROM tool_approvals p JOIN agent_replies r ON r.id = p.reply_id
+         JOIN routine_github_deliveries d ON d.request_id = r.request_id
+         WHERE d.delivery_id = $1 AND p.status = 'pending'`,
+        [delivery]
+      );
+      if (!approval) {
+        throw new Error("Missing pending approval");
+      }
+      await pruneGithubDeliveries(pool, Date.now());
+      await expect(
+        pages.tools.decide(owner, approval.id, "approved")
+      ).resolves.toMatchObject({ status: "done" });
+      await pruneGithubDeliveries(pool, Date.now());
+      await expect(
+        pool.query(
+          "SELECT 1 FROM routine_github_deliveries WHERE delivery_id = $1",
+          [delivery]
+        )
+      ).resolves.toMatchObject({ rowCount: 0 });
+    });
+
     it("honors installation pause and rejects replay after a signed issue expires", async () => {
       const { hook, id, secret } = await setup();
       const before = requests.length;
@@ -697,6 +741,44 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         deliveries: [{ execution: "done", id: delivery, status: "accepted" }],
       });
     });
+
+    it.each(["rotation", "removal"] as const)(
+      "settles the revoked generation on %s while AI is offline",
+      async (change) => {
+        const { hook, id, secret } = await setup();
+        const other = await setup();
+        const delivery = randomUUID();
+        const unaffected = randomUUID();
+        serviceOffline = true;
+        try {
+          await expect(
+            Promise.all([
+              send(hook, secret, event(391), delivery),
+              send(other.hook, other.secret, event(392), unaffected),
+            ])
+          ).resolves.toStrictEqual([202, 202]);
+          await expect(hooks.view(owner, id)).resolves.toMatchObject({
+            deliveries: [{ execution: "pending", id: delivery }],
+          });
+          await (change === "rotation"
+            ? hooks.configure(owner, id, repository, hook.id)
+            : hooks.remove(owner, id, hook.id));
+          await expect(hooks.view(owner, id)).resolves.toMatchObject({
+            deliveries: [
+              { execution: "refused", id: delivery, status: "accepted" },
+            ],
+          });
+          await expect(hooks.view(owner, other.id)).resolves.toMatchObject({
+            deliveries: [{ execution: "pending", id: unaffected }],
+          });
+          expect(requests).toHaveLength(0);
+        } finally {
+          serviceOffline = false;
+          pages.aiChanged();
+          await pages.replies.idle();
+        }
+      }
+    );
 
     it("revokes a rotated credential and discards queued work on pause or changed access", async () => {
       const { hook, id, secret } = await setup();

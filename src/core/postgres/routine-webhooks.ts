@@ -220,6 +220,16 @@ export class RoutineWebhooks {
       if (hook?.id !== expected) {
         throw invalid();
       }
+      if (hook) {
+        // Queued replies must show the revocation even when no AI can claim them.
+        await c.query(
+          `UPDATE agent_replies r SET status = 'refused', reason = 'revoked', finished_at = $3
+           FROM routine_github_deliveries d
+           WHERE d.routine_id = $1 AND d.generation = $2
+             AND r.request_id = d.request_id AND r.status = 'pending'`,
+          [id, hook.id, Date.now()]
+        );
+      }
       return await change(c, row.revision);
     });
   }
@@ -320,8 +330,14 @@ export async function pruneGithubDeliveries(
     await c.query("SET LOCAL statement_timeout = '3s'");
     await c.query(
       `DELETE FROM routine_github_deliveries d WHERE at < $1
-       AND NOT EXISTS (SELECT 1 FROM agent_replies r WHERE r.request_id = d.request_id AND r.status IN ('pending','running'))`,
-      [now - GITHUB_HISTORY_MS - MAX_CLOCK_SKEW]
+       AND NOT EXISTS (
+         SELECT 1 FROM agent_replies r LEFT JOIN tool_approvals p ON p.reply_id = r.id
+         WHERE r.request_id = d.request_id AND (
+           r.status IN ('pending', 'running') OR p.status = 'running'
+           OR (p.status = 'pending' AND p.expires_at > $2)
+         )
+       )`,
+      [now - GITHUB_HISTORY_MS - MAX_CLOCK_SKEW, now]
     );
   });
 }
