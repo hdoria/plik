@@ -212,6 +212,7 @@ public struct Message: Decodable, Identifiable, Hashable, Sendable {
     public var threadSummary: String? // on a thread's first message: what the thread covered
     public var threadSummaryAt: Double = 0 // when that was written: what a change of it sends back (Summaries.swift); 0: none yet
     public var deleted: Bool // whoever wrote it took it back: only its place in the conversation is left
+    public let filesRemoved: Int? // how many of its files whoever runs the installation took away to make room; nil: none
     public var conversationId: String
     public var author: Author
     private var written: String // the words it came with; `text` is what shows
@@ -223,7 +224,7 @@ public struct Message: Decodable, Identifiable, Hashable, Sendable {
     public let attachments: [Artifact]
     public var noNews: Bool // a routine's request whose run found nothing new and ended without a message
 
-    enum K: String, CodingKey { case id, conversationId, author, text, at, threadId, threadArchivedAt, threadSummary, deletedAt, failed, asked, noNews, result, attachments }
+    enum K: String, CodingKey { case id, conversationId, author, text, at, threadId, threadArchivedAt, threadSummary, deletedAt, filesRemoved, failed, asked, noNews, result, attachments }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
         id = try c.decode(String.self, forKey: .id)
@@ -233,6 +234,8 @@ public struct Message: Decodable, Identifiable, Hashable, Sendable {
             if case .number(let at)? = t["at"] { threadSummaryAt = at }
         }
         deleted = c.maybe(.deletedAt) as Double? != nil
+        let taken: Int = deleted ? 0 : c.value(.filesRemoved, 0)
+        filesRemoved = taken > 0 ? taken : nil
         conversationId = c.value(.conversationId, "")
         author = c.value(.author, .system)
         written = c.value(.text, "")
@@ -269,7 +272,7 @@ public struct Message: Decodable, Identifiable, Hashable, Sendable {
         }
         return ["id": id, "at": at, "conversationId": conversationId,
                 "text": deleted ? "" : written, "author": from, "threadId": threadId as Any, "threadArchivedAt": threadArchivedAt as Any,
-                "failed": failed, "asked": asked, "noNews": noNews,
+                "failed": failed, "asked": asked, "noNews": noNews, "filesRemoved": filesRemoved as Any,
                 "deletedAt": (deleted ? at : nil) as Any] // when doesn't matter: that it was
     }
 }

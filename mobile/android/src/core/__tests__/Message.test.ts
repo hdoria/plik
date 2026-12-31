@@ -37,6 +37,18 @@ it("only an agent's delivered answer carries a result and opens a web page", () 
   }
 });
 
+it("knows how many of its files were taken away to make room, and nothing of it once it is taken back", () => {
+  const taken = (more: object): number | null => Message.decode({ id: "m", text: "Here it is", ...more }).filesRemoved;
+  expect([taken({ filesRemoved: 1 }), taken({ filesRemoved: 12 })]).toEqual([1, 12]);
+  // A server that doesn't say it, or says something else, took none.
+  for (const more of [{}, { filesRemoved: null }, { filesRemoved: 0 }, { filesRemoved: -1 }, { filesRemoved: "2" }]) {
+    expect(taken(more)).toBeNull();
+  }
+  expect(taken({ filesRemoved: 2, deletedAt: 5 })).toBeNull();
+  const message = Message.decode({ id: "m", filesRemoved: 2 });
+  expect([message.copy({ at: 9 }).filesRemoved, message.copy({ deleted: true }).filesRemoved]).toEqual([2, null]);
+});
+
 it("keeps only the files of this answer while it can still be read", () => {
   const file = { id: "i", name: "Sales.png", kind: "image", messageId: "a", conversationId: "c" };
   const json = {

@@ -833,15 +833,16 @@ export class Store {
       }
       case 'messageChanged': {
         const m = e.message
+        // Its files went with it, or an administrator took them away to make room: only the ones it still brings stay.
+        if (m.deleted || m.filesRemoved !== null) this.artifacts = this.artifacts.filter((a) => a.messageId !== m.id || m.attachments.some((f) => f.id === a.id))
         // What an agent asked for on a message taken back is nobody's to decide any more.
-        if (m.deleted) {
-          this.artifacts = this.artifacts.filter((a) => a.messageId !== m.id)
-          void this.readInbox()
-        }
-        const archiveChanged = this.messageById(m.id)?.threadArchivedAt !== m.threadArchivedAt
+        if (m.deleted) void this.readInbox()
+        const before = this.messageById(m.id)
+        const archiveChanged = before?.threadArchivedAt !== m.threadArchivedAt
+        const filesTaken = before?.filesRemoved !== m.filesRemoved
         if (this.history.changed(m)) {
           this.bump()
-          if (m.deleted || archiveChanged) this.copying.soon()
+          if (m.deleted || archiveChanged || filesTaken) this.copying.soon()
         }
         break
       }

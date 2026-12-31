@@ -485,15 +485,18 @@ final class Store: PreferenceKeeper {
                 Task { await refreshReplies(m.conversationId) }
             }
         case .messageChanged(let m):
-            // What an agent asked for on a message taken back is nobody's to decide any more.
-            if m.deleted {
-                artifacts.removeAll { $0.messageId == m.id }
-                readInboxAgain()
+            // Its files went with it, or an administrator took them away to make room: only the ones it still brings stay.
+            if m.deleted || m.filesRemoved != nil {
+                artifacts.removeAll { file in file.messageId == m.id && !m.attachments.contains { $0.id == file.id } }
             }
-            let archiveChanged = messageById(m.id)?.threadArchivedAt != m.threadArchivedAt
+            // What an agent asked for on a message taken back is nobody's to decide any more.
+            if m.deleted { readInboxAgain() }
+            let before = messageById(m.id)
+            let archiveChanged = before?.threadArchivedAt != m.threadArchivedAt
+            let filesTaken = before?.filesRemoved != m.filesRemoved
             if history.changed(m) {
                 bump()
-                if m.deleted || archiveChanged { copying.soon() }
+                if m.deleted || archiveChanged || filesTaken { copying.soon() }
             }
         case .threadSummary(let id, let text, let at):
             if history.summed(id, text, at: at) { bump() }

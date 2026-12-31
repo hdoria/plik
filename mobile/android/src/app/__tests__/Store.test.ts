@@ -1439,6 +1439,46 @@ describe('the messages', () => {
     expect(asked('inbox')).toHaveLength(1)
   })
 
+  describe('whose files an administrator took away to make room', () => {
+    const file = (id: string, messageId: string): Json => ({ id, messageId, conversationId: 'c', name: `${id}.pdf` })
+    const files = (): string[] => store.artifacts.map((a) => a.id)
+    const answer = (more: Record<string, Json>): Record<string, Json> => message('m1', { author: { kind: 'agent', id: 'a' }, ...more })
+
+    test('lose them at once, in every list, and keep their words and how many went', async () => {
+      server.snapshot = { messages: [message('m1'), message('m2')], artifacts: [file('f1', 'm1'), file('f2', 'm1'), file('f3', 'm2')] }
+      await store.reload()
+      expect(store.artifactsOf('m1')).toHaveLength(2)
+      server.calls = []
+      await news({ type: 'message_changed', message: message('m1', { filesRemoved: 2 }) })
+      await settled()
+      expect([store.artifactsOf('m1'), files()]).toEqual([[], ['f3']])
+      expect([store.messageById('m1')?.text, store.messageById('m1')?.filesRemoved]).toEqual(['m1', 2])
+      // Nothing that waits for the person was on those files.
+      expect(asked('inbox')).toHaveLength(0)
+    })
+
+    test('lose them from the lists when the message is not here', async () => {
+      server.snapshot = { artifacts: [file('f1', 'far'), file('f2', 'm2')] }
+      await store.reload()
+      await news({ type: 'message_changed', message: message('far', { filesRemoved: 1 }) })
+      expect([store.messageById('far'), files()]).toEqual([null, ['f2']])
+    })
+
+    test('keep the ones the server still sends with it', async () => {
+      server.snapshot = { messages: [answer({ attachments: [file('f1', 'm1'), file('f2', 'm1')] })], artifacts: [file('f1', 'm1'), file('f2', 'm1')] }
+      await store.reload()
+      await news({ type: 'message_changed', message: answer({ attachments: [file('f2', 'm1')], filesRemoved: 1 }) })
+      expect([store.artifactsOf('m1').map((a) => a.id), files()]).toEqual([['f2'], ['f2']])
+    })
+
+    test('and one that only changed, on a server that does not say it, keeps them all', async () => {
+      server.snapshot = { messages: [message('m1')], artifacts: [file('f1', 'm1')] }
+      await store.reload()
+      await news({ type: 'message_changed', message: message('m1', { text: 'better' }) })
+      expect([store.artifactsOf('m1').map((a) => a.id), store.messageById('m1')?.filesRemoved]).toEqual([['f1'], null])
+    })
+  })
+
   test("a thread's summary is replaced by a newer one only", async () => {
     await news({ type: 'message', message: message('m1', { threadSummary: { text: 'first', until: 1, at: 10 } }) })
     await news({ type: 'thread_summary', conversationId: 'c', rootId: 'm1', summary: { text: 'late', until: 1, at: 9 } })
