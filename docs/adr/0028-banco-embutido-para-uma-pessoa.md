@@ -10,7 +10,7 @@ O produto fica com um banco só. As migrações, as consultas e as regras são a
 - As conexões do servidor entregam o que escreveriam na rede a uma thread com o PGlite. Nenhuma porta é aberta para o banco.
 - O PGlite tem uma sessão só. As conexões se revezam: cada uma fica com o banco por uma consulta ou por uma transação inteira. Quem espera mais de 60 segundos recebe uma recusa. O que uma deixasse na sessão (um `SET` sem `LOCAL`, um `LISTEN`, uma trava de sessão, uma consulta com nome) valeria para as outras, então o código do servidor não usa nada disso.
 - A pasta é de um processo por vez. O sistema guarda a trava, que acaba com o processo, também quando ele é morto. O PGlite não confere isso, e dois processos na mesma pasta estragariam o banco. No Linux a trava vale para o computador, e não entre dois contêineres com a mesma pasta.
-- Cada gravação confirmada espera o disco (`fsync`). De fábrica, o PGlite não espera.
+- Cada gravação confirmada espera o disco (`fsync`). De fábrica, o PGlite não espera. Quando o disco recusa uma gravação, a thread termina, quem gravava fica sem saber se valeu, e o próximo lê o que está no disco, como num PostgreSQL que cai.
 - O banco nasce ao lado do lugar dele e só é movido para lá quando está inteiro. Só o dono do computador entra na pasta. A pasta escrita por outra versão do PostgreSQL é recusada sem ser tocada.
 - O servidor faz o que os processos auxiliares do PostgreSQL fariam: checkpoint quando o registro de mudanças cresce, e limpeza e estatísticas das tabelas que mudaram.
 

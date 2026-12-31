@@ -6,7 +6,8 @@ import path from "node:path";
 import { Worker } from "node:worker_threads";
 
 import type { Answer, Ask, ThreadData } from "./thread";
-import { coded } from "./wire";
+import { coded, statusOf } from "./wire";
+import type { Status } from "./wire";
 
 // Beside this file in the tests, and beside the server in a build (electron.vite.config.ts).
 const THREAD = import.meta.filename.endsWith(".ts")
@@ -41,6 +42,8 @@ export class Engine {
   // Closed: the folder may be someone else's by now, so no other thread goes in.
   private ended = false;
   private running: Promise<Worker> | undefined;
+  // Whoever asked went away before the thread was there to be asked.
+  private unwanted = false;
   // The one of `running`, once it is open.
   private thread: Worker | undefined;
 
@@ -53,13 +56,26 @@ export class Engine {
   }
 
   // `limitMs`: 0 is no limit, as in PostgreSQL.
-  async raw(bytes: Buffer, limitMs = 0): Promise<Buffer> {
-    const answer = await this.ask({ bytes, kind: "raw" }, limitMs);
-    if (answer.kind !== "raw") {
-      throw new Error(`the database answered ${answer.kind}`);
+  async raw(
+    bytes: Buffer,
+    limitMs = 0
+  ): Promise<{ answer: Buffer; status: Status }> {
+    const said = await this.ask({ bytes, kind: "raw" }, limitMs);
+    if (said.kind !== "raw") {
+      throw new Error(`the database answered ${said.kind}`);
     }
-    const { buffer, byteLength, byteOffset } = answer.bytes;
-    return Buffer.from(buffer, byteOffset, byteLength);
+    const { buffer, byteLength, byteOffset } = said.bytes;
+    const answer = Buffer.from(buffer, byteOffset, byteLength);
+    const status = statusOf(answer);
+    if (status === undefined) {
+      // PGlite says nothing of its own of what broke it, and PostgreSQL stops there: what it was doing may be kept or not.
+      const error = coded(CRASHED, "the embedded database stopped answering");
+      if (this.thread !== undefined) {
+        await this.lose(this.thread, error);
+      }
+      throw error;
+    }
+    return { answer, status };
   }
 
   async rows(sql: string): Promise<Record<string, unknown>[]> {
@@ -103,6 +119,7 @@ export class Engine {
   abandon(ms: number): void {
     const { asked, thread } = this;
     if (asked === undefined || thread === undefined) {
+      this.unwanted = true;
       return;
     }
     setTimeout(() => {
@@ -183,9 +200,13 @@ export class Engine {
   }
 
   private async ask(question: Ask, limitMs = 0): Promise<Answer> {
+    this.unwanted = false;
     const thread = await this.ready();
     if (this.over.has(thread)) {
       throw closed();
+    }
+    if (this.unwanted) {
+      throw coded(QUERY_CANCELED, CANCELED);
     }
     if (this.asked !== undefined) {
       throw new Error("the embedded database takes one question at a time");

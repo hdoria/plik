@@ -403,6 +403,62 @@ describe("the folder of an embedded database", () => {
   });
 });
 
+describe("a database that breaks under a query", () => {
+  it("is over when the disk refuses a write, and never says it was kept", async () => {
+    const failing = `
+      import fs from "node:fs";
+      import { syncBuiltinESMExports } from "node:module";
+      import { workerData } from "node:worker_threads";
+      const { fsyncSync } = fs;
+      const full = new Int32Array(workerData.shared);
+      fs.fsyncSync = (fd) => {
+        if (Atomics.exchange(full, 0, 0) === 1) throw new Error("the disk is gone");
+        fsyncSync(fd);
+      };
+      syncBuiltinESMExports();`;
+    const shared = new SharedArrayBuffer(4);
+    const thread = new Worker(path.join(EMBEDDED, "thread.ts"), {
+      execArgv: [
+        "--import",
+        `data:text/javascript,${encodeURIComponent(failing)}`,
+      ],
+      workerData: { folder: folder(), shared, sync: true },
+    });
+    try {
+      await once(thread, "message");
+      Atomics.store(new Int32Array(shared), 0, 1);
+      const sql = "INSERT INTO notes VALUES ('lost')\0";
+      const bytes = Buffer.concat([
+        Buffer.from("Q\0\0\0"),
+        Buffer.from([sql.length + 4]),
+        Buffer.from(sql),
+      ]);
+      // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a thread has no origin
+      thread.postMessage({ bytes, kind: "raw" });
+      await expect(once(thread, "message")).resolves.toStrictEqual([
+        { kind: "failed", message: "the disk is gone" },
+      ]);
+    } finally {
+      await thread.terminate();
+    }
+  });
+
+  it("is over when its answer is cut short, and the next one starts again", async () => {
+    const { database, pool } = await open();
+    await pool.query("INSERT INTO notes VALUES ('kept')");
+    const { session } = database;
+    const me = {};
+    await session.take(me);
+    // A flush, which PostgreSQL answers without saying it is ready for more.
+    await expect(
+      session.run(Buffer.from("H\0\0\0\u0004"))
+    ).rejects.toMatchObject({ code: "57P02" });
+    session.give(me);
+    await expect(notes(pool)).resolves.toStrictEqual(["kept"]);
+    expect(session.epoch).toBe(1);
+  });
+});
+
 describe("the connections of an embedded database", () => {
   it("have their transactions one after the other", async () => {
     const { pool } = await open();
@@ -474,6 +530,22 @@ describe("the connections of an embedded database", () => {
     database.session.give(holder);
     await expect(notes(pool)).resolves.toStrictEqual([]);
   });
+
+  it("don't run what someone asked who left while the database was starting again", async () => {
+    const { database, pool } = await open(folder(), { turnMs: 3000 });
+    const client = await pool.connect();
+    await stopThread(database);
+    const leave = async (): Promise<void> => {
+      // Much less than a thread takes to start.
+      await setTimeout(20);
+      client.release(new Error("left"));
+    };
+    await Promise.all([
+      expect(client.query(SLOW)).rejects.toThrow("terminated"),
+      leave(),
+    ]);
+    await expect(notes(pool)).resolves.toStrictEqual([]);
+  }, 20_000);
 
   // They share one session, so what one leaves there would be the next one's (docs/adr/0028).
   it("have nothing in the server's code that would stay in their session", () => {

@@ -1,7 +1,7 @@
 // PGlite is one session of PostgreSQL. Every connection of the server shares it, one at a time: for one batch, or for
 // as long as its transaction lasts.
 import type { Engine } from "./engine";
-import { coded, endsIt, statusOf } from "./wire";
+import { coded, endsIt } from "./wire";
 import type { Status } from "./wire";
 
 // Someone who waits longer than this waits for whoever is waiting for them.
@@ -85,16 +85,16 @@ export class Session {
 
   // One batch of whoever has the turn.
   async run(batch: Buffer): Promise<{ answer: Buffer; status: Status }> {
-    let answer: Buffer;
+    let said: { answer: Buffer; status: Status };
     try {
       // As in PostgreSQL, the end of a transaction is never cut in the middle: nobody would know if it was kept.
-      answer = await this.engine.raw(batch, endsIt(batch) ? 0 : this.limitMs);
+      said = await this.engine.raw(batch, endsIt(batch) ? 0 : this.limitMs);
     } catch (error) {
       // The transaction ended with it, and its limit too.
       this.limitMs = 0;
       throw error;
     }
-    const status = statusOf(answer);
+    const { status } = said;
     // PGlite never looks at `statement_timeout`, so the server keeps it (engine.ts).
     const maySet = batch.includes("statement_timeout");
     if (status !== "E" && (maySet || (this.limitMs > 0 && status === "I"))) {
@@ -106,7 +106,7 @@ export class Session {
     if (status === "I") {
       this.used?.();
     }
-    return { answer, status };
+    return said;
   }
 
   // The end of a transaction whose connection left it open.

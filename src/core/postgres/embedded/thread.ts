@@ -54,6 +54,9 @@ function syncFolder(at: string): void {
 type Emscripten = Awaited<ReturnType<NodeFS["init"]>>["emscriptenOpts"];
 type BeforeRun = NonNullable<Emscripten["preRun"]>[number];
 
+// What the disk refused. PGlite tells nobody of what is thrown under a query.
+let refused: Error | undefined;
+
 // PGlite answers PostgreSQL's "is it on the disk?" without asking the disk.
 const askTheDisk: BeforeRun = (engine: { NODEFS?: Files }) => {
   const files = engine.NODEFS;
@@ -61,10 +64,15 @@ const askTheDisk: BeforeRun = (engine: { NODEFS?: Files }) => {
     throw new Error("PGlite has no files of the system to sync");
   }
   files.stream_ops.fsync = (file) => {
-    if (file.nfd === undefined) {
-      syncFolder(files.realPath(file.node));
-    } else {
-      fsyncSync(file.nfd);
+    try {
+      if (file.nfd === undefined) {
+        syncFolder(files.realPath(file.node));
+      } else {
+        fsyncSync(file.nfd);
+      }
+    } catch (error) {
+      refused = error instanceof Error ? error : new Error(String(error));
+      throw error;
     }
     return 0;
   };
@@ -127,7 +135,12 @@ async function answerTo(asked: Ask): Promise<Answer> {
 
 async function take(asked: Ask): Promise<void> {
   try {
-    say(await answerTo(asked));
+    const answer = await answerTo(asked);
+    if (refused !== undefined) {
+      // As in PostgreSQL, nobody trusts what is in memory after it. The next start reads what is on the disk.
+      throw refused;
+    }
+    say(answer);
   } catch (error) {
     say({
       kind: "failed",

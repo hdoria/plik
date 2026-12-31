@@ -46,15 +46,12 @@ export const endsIt = (batch: Buffer): boolean =>
     batch.toString("latin1", 0, 64)
   );
 
-// The status an answer ends with. It is always the last message of a whole one.
-export function statusOf(answer: Buffer): Status {
-  return (
-    (["T", "E"] as const).find((status) => {
-      const end = ready(status);
-      return answer.subarray(-end.length).equals(end);
-    }) ?? "I"
-  );
-}
+// The status an answer ends with. It is always the last message of a whole one, so one without it was cut short.
+export const statusOf = (answer: Buffer): Status | undefined =>
+  (["I", "T", "E"] as const).find((status) => {
+    const end = ready(status);
+    return answer.subarray(-end.length).equals(end);
+  });
 
 // An error `pg` would tell by its code.
 export const coded = (code: string, said: string, cause?: unknown): Error =>
