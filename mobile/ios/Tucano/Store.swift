@@ -37,6 +37,11 @@ final class Store: PreferenceKeeper {
 
     var phase: Phase = .connecting {
         didSet {
+            if phase != oldValue, phase != .live {
+                for shelf in webhooks.allObjects {
+                    if phase == .signedOut { shelf.forget() } else { shelf.disconnected() }
+                }
+            }
             if phase == .signedOut {
                 Offline.erase(server.id)
                 offline.reset()
@@ -129,6 +134,7 @@ final class Store: PreferenceKeeper {
     private var asking = Turns() // the routines with a request to run on its way, in this session
     @ObservationIgnored private let shelves = NSHashTable<MemoryShelf>.weakObjects() // on the screens that show memories
     @ObservationIgnored private let sources = NSHashTable<SourcesShelf>.weakObjects() // on the screen of a routine
+    @ObservationIgnored private let webhooks = NSHashTable<RoutineWebhookShelf>.weakObjects()
     @ObservationIgnored private var lives: [String: (conversationId: String, words: LiveText)] = [:] // by reply
     @ObservationIgnored private var inboxBook = InboxBook()
     @ObservationIgnored private var inboxTimer: Task<Void, Never>?
@@ -318,6 +324,7 @@ final class Store: PreferenceKeeper {
     func stop() {
         stopped = true
         copying.now()
+        for shelf in webhooks.allObjects { shelf.forget() }
         lostPictures.pause()
         pushTask?.cancel()
         pushTask = nil
@@ -437,6 +444,7 @@ final class Store: PreferenceKeeper {
             if managesConnections { Task { await readConnections() } } else { forgetConnections() }
             followAi(again: true)
             for shelf in sources.allObjects { Task { await shelf.load() } }
+            for shelf in webhooks.allObjects { Task { await shelf.load() } }
             if newsMeanwhile {
                 Task { await readInbox() }
                 Task { await readRoutines() }
@@ -461,7 +469,9 @@ final class Store: PreferenceKeeper {
         if history.gone(e.content) { return }
         if case .agent(let a) = e, onPostgres, Access.revives(agent(a.id), a) { return }
         skillBook.heard(e, before: agents)
-        for shelf in sources.allObjects { if case .conversation(let c) = e { shelf.heard(e, before: conversation(c.id)) } else { shelf.heard(e, before: nil) } }
+        let priorConversation: Conversation? = if case .conversation(let c) = e { conversation(c.id) } else { nil }
+        for shelf in sources.allObjects { shelf.heard(e, before: priorConversation) }
+        for shelf in webhooks.allObjects { shelf.heard(e, before: priorConversation) }
         // Whether what waits can be approved is asked again, wherever it waits.
         let moved = e.movesApprovals(agents, conversations) ? replyBook.waitingIn : []
         for id in moved { Task { await refreshReplies(id) } }
@@ -695,6 +705,7 @@ final class Store: PreferenceKeeper {
 
     /// It says what a routine can look up. An older server lists nothing, and refuses to say.
     var servesSources: Bool { onPostgres && serves("routineSources") }
+    var servesRoutineWebhooks: Bool { !stopped && onPostgres && serves("routineWebhook", "configureRoutineWebhook", "removeRoutineWebhook") }
     var isLive: Bool { phase == .live }
 
     /// Written by this phone's person.
@@ -1327,6 +1338,7 @@ final class Store: PreferenceKeeper {
     var typedWords: [String: [String: String]] = [:]
 
     @ObservationIgnored private var visit = 0 // goes up when this phone is signed out
+    var sessionVisit: Int { visit }
     /// The ids of what Today asks and of what a new conversation suggests: after a doubt, each goes again as the same message.
     @ObservationIgnored let todaySends = SameSend()
     @ObservationIgnored let suggestedSends = SameSend()
@@ -1349,6 +1361,18 @@ final class Store: PreferenceKeeper {
     /// Its screen closed.
     func hides(_ shelf: SourcesShelf) {
         sources.remove(shelf)
+        shelf.stop()
+    }
+
+    func webhookShelf(_ routine: Routine) -> RoutineWebhookShelf {
+        let shelf = RoutineWebhookShelf(self, routine)
+        webhooks.add(shelf)
+        if phase == .live { Task { await shelf.load() } }
+        return shelf
+    }
+
+    func hides(_ shelf: RoutineWebhookShelf) {
+        webhooks.remove(shelf)
         shelf.stop()
     }
 
@@ -1605,9 +1629,13 @@ final class Store: PreferenceKeeper {
     }
     func applyWikiChange(_ id: String) async throws -> WikiChange { try await request(.wikiApplyChange(id), as: WikiChange.self) }
     /// What it is then, since the server says nothing when somebody had decided it first. nil: it is gone.
-    func refuseWikiChange(_ id: String) async throws -> WikiChange? {
+    func refuseWikiChange(_ id: String, current: () -> Bool = { true }) async throws -> WikiChange? {
         try await request(.wikiRefuseChange(id))
-        return try await wikiChange(id)
+        return current() ? try await wikiChange(id) : nil
+    }
+    func undoWikiChange(_ id: String, current: () -> Bool) async {
+        let call = ServerCall.wikiUndoChange(id)
+        await act(call.method, call.params, failed: String(localized: "Não consegui desfazer."), current: current) { false }
     }
     func saveWikiPage(title: String, body: String, kind: String?, expectedHash: String?) async throws -> WikiPage {
         try await request(.wikiSave(title, body: body, kind: kind, expectedHash: expectedHash), as: WikiPage.self)
@@ -2116,14 +2144,14 @@ final class Store: PreferenceKeeper {
     }
 
     /// With no answer, `went` finds out whether it was done; when that can't be told, it says so, and nothing goes up again.
-    private func act(_ method: String, _ params: [String: JSON], failed: String, went: () async -> Bool) async {
+    private func act(_ method: String, _ params: [String: JSON], failed: String, current: () -> Bool = { true }, went: () async -> Bool) async {
         let visit = visit
         do { try await link.call(method, params) } catch {
             // Whoever signs in next asked for nothing.
-            guard visit == self.visit else { return }
+            guard visit == self.visit, current() else { return }
             if refused(error), case Link.Failure.refused(let why, _) = error { return problem = "\(failed) \(why)" }
             let done = await went()
-            guard visit == self.visit, !done else { return }
+            guard visit == self.visit, current(), !done else { return }
             problem = String(localized: "Não deu para saber se deu certo. Confira antes de tentar de novo.")
         }
     }

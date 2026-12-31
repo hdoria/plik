@@ -548,14 +548,14 @@ struct RoutineSourcesAppTests {
         #expect(store.contains(#"var servesSources: Bool { onPostgres && serves("routineSources") }"#))
         #expect(inOrder(store, "var phase", "didSet", "for shelf in sources.allObjects { shelf.forget() }", "conversations = []"))
         #expect(inOrder(store, "phase = .live", "for shelf in sources.allObjects { Task { await shelf.load() } }", "keepCopy()"))
-        #expect(inOrder(store, "private func apply(_ e: Event) {", "for shelf in sources.allObjects { if case .conversation(let c) = e { shelf.heard(e, before: conversation(c.id)) } else { shelf.heard(e, before: nil) } }", "switch e {"))
+        #expect(inOrder(store, "private func apply(_ e: Event) {", "if case .conversation(let c) = e { conversation(c.id) } else { nil }", "for shelf in sources.allObjects { shelf.heard(e, before: priorConversation) }", "switch e {"))
         #expect(inOrder(store, "func sourcesShelf(", "sources.add(shelf)", "if phase == .live { Task { await shelf.load() } }", "return shelf"))
     }
 
     @Test("the screen says a failure before anything else, and only whoever may change a routine gets its form")
     func screens() throws {
         let part = try source("RoutineSources.swift")
-        #expect(part.contains("func opens(_ r: Routine) -> Bool { canEdit(r) || servesSources }"))
+        #expect(part.contains("func opens(_ r: Routine) -> Bool { canEdit(r) || servesSources || servesRoutineWebhooks }"))
         #expect(inOrder(part, "if let shelf, store.servesSources {", "switch shelf.shown(choice) {", "case .unsaved:", "Text(unsavedWords)", "case .failed:", "Não consegui carregar esta parte.", "case .sources(let sources):"))
         #expect(part.contains("if edits ?? store.canEdit(routine) { RoutineEditor(existing: routine) } else { RoutineSourcesSheet(routine: routine) }"))
         #expect(part.contains("shelf = store.sourcesShelf(routine)"))

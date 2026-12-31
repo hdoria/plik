@@ -4,6 +4,10 @@ import { and, eq } from 'drizzle-orm'
 import type { Pool, PoolClient } from 'pg'
 import { L } from '../../shared/lang'
 import type { Conversation, Person, RoutineRun } from '../../shared/types'
+import { agentsPaused } from './agent-pause'
+import { isAdmin } from '../policy-people'
+import { receiveGithubDelivery } from './routine-webhook-deliveries'
+import type { GithubHookOutcome, GithubRoutineDelivery } from './routine-webhook-deliveries'
 import { drizzleOn } from './drizzle'
 import { Refusal } from './refusal'
 import { lastDue, scheduleNext } from './routine-rules'
@@ -44,4 +48,25 @@ export async function takeRoutine(c: PoolClient, person: Person, conv: Conversat
   }
   // Taking its turn changes the routine's row but not its revision: a run ends no other, nor itself.
   return { agentId: row.agentId, prompt: row.prompt, shared: row.scope === 'channel', run, revision: row.revision }
+}
+
+export async function takeGithubRoutine(
+  c: PoolClient,
+  at: { person?: Person | undefined; conversation?: Conversation | undefined; ownerId: string },
+  delivery: GithubRoutineDelivery,
+  now: number
+): Promise<{ outcome: GithubHookOutcome; next?: NonNullable<Awaited<ReturnType<typeof takeRoutine>>> }> {
+  const { routineId, conversationId } = delivery
+  const { person, conversation, ownerId } = at
+  const [row] = await drizzleOn(c).select().from(routines)
+    .where(and(eq(routines.id, routineId), eq(routines.conversationId, conversationId))).for('update')
+  if (!row || row.owner !== delivery.owner) { return { outcome: 'gone' } }
+  const allowed = !!(delivery.context !== undefined && row.enabled && row.revision === delivery.revision
+    && person && isAdmin(person) && conversation && conversation.archived !== true
+    && await canManageRoutine(c, person, ownerId, conversation, row) && !(await agentsPaused(c)))
+  const { outcome, fresh } = await receiveGithubDelivery(c, delivery, conversationId, now, allowed)
+  if (!person || !conversation || fresh !== true || outcome !== 'accepted') { return { outcome } }
+  const next = await takeRoutine(c, person, conversation, ownerId, routineId, now)
+  if (!next) { return gone() }
+  return { next, outcome }
 }

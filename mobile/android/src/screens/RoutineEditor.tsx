@@ -10,6 +10,7 @@ import { Over } from '../ui/Over';
 import { Confirm } from '../ui/Scaffolds';
 import { alpha, body, display, useTheme } from '../ui/Theme';
 import { RoutineSources } from './RoutineSources';
+import { RoutineWebhook } from './RoutineWebhook';
 import {
   FormButton,
   FormColumn,
@@ -169,6 +170,7 @@ export function RoutineEditor({ existing, onDismiss }: { existing: Routine | nul
             </View>}
           </FormSection>}
           {existing != null ? <RoutineSources key={existing.id} routine={existing} choice={start != null ? form.chosen(fields(), isChannel) : null} /> : null}
+          {existing != null ? <RoutineWebhook key={`webhook:${existing.id}`} routine={existing} /> : null}
           <FormSection>
             <FormToggle title={t('Ligada')} checked={enabled} onChange={setEnabled} />
           </FormSection>

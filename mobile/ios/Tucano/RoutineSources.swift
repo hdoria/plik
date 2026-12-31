@@ -8,8 +8,8 @@ extension Store: SourcesServer {}
 extension Store: RoutineServer {}
 
 extension Store {
-    /// A routine opens to be changed, or, for whoever can't, to say what it can look up.
-    func opens(_ r: Routine) -> Bool { canEdit(r) || servesSources }
+    /// A routine opens for editing or to show its sources or webhook deliveries.
+    func opens(_ r: Routine) -> Bool { canEdit(r) || servesSources || servesRoutineWebhooks }
 }
 
 extension View {
@@ -90,7 +90,7 @@ struct RoutineSourcesSection: View {
     }
 }
 
-/// A routine, opened: its form for whoever may change it, or only what it can look up.
+/// A routine, opened for editing or for reading its sources and webhook deliveries.
 struct OpenRoutine: View {
     let routine: Routine
     @Environment(Store.self) private var store
@@ -104,21 +104,24 @@ struct OpenRoutine: View {
     }
 }
 
-/// For whoever sees a routine and can't change it: what it can look up, and nothing to save.
+/// The routine’s sources and webhook deliveries for people with read access.
 private struct RoutineSourcesSheet: View {
     let routine: Routine
     @Environment(\.dismiss) private var dismiss
     @State private var shelf: SourcesShelf?
+    @State private var webhook: RoutineWebhookShelf?
 
     var body: some View {
         NavigationStack {
             Form {
                 WholeTitle()
                 RoutineSourcesSection(shelf: shelf)
+                RoutineWebhookSection(shelf: webhook)
             }
             .scrollContentBackground(.hidden).background(Theme.bg)
             .formTitle(routine.name)
             .routineSources($shelf, of: routine)
+            .routineWebhook($webhook, of: routine)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fechar") { dismiss() } } }
         }
         .tint(Theme.tint)

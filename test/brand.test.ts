@@ -8,7 +8,7 @@ import { deflateSync } from 'node:zlib'
 import { parseHTML } from 'linkedom'
 import { describe, expect, it } from 'vitest'
 import product from '../config/product.json' with { type: 'json' }
-import { brandCss, brandPageCss, brandVars, checkBrandFile, contrast, defaultBrand, isBrandFile, readableOn, readPublicBrand, SURFACES, TEXT_CONTRAST, withoutMissingFiles } from '../src/shared/brand'
+import { brandCss, brandPageCss, brandVars, checkBrandFile, contrast, defaultBrand, ICON_CONTRAST, isBrandFile, readableOn, readPublicBrand, SURFACES, TEXT_CONTRAST, withoutMissingFiles } from '../src/shared/brand'
 import { SKINS } from '../src/shared/skins'
 import { IDENTITY } from '../src/shared/identity'
 import { parseProduct, PRODUCT } from '../src/shared/product'
@@ -253,7 +253,7 @@ describe('brand.json', () => {
     const css = brandCss(checkBrandFile(ACME).brand!.theme!)
     expect(css).toContain(`@media (prefers-color-scheme: light){html:root[data-brand]${plain}:not([data-theme='dark']),html:root[data-brand]${plain}:not([data-theme='dark']) .conversation .ask{--accent:#1f5fbf;`)
     expect(css).toContain(
-      `html:root[data-brand]${plain}[data-theme='dark'],html:root[data-brand]${plain}[data-theme='dark'] .conversation .ask{--accent:#7fb2ff;--accent-soft:rgba(127, 178, 255, 0.14);--accent-text:#0b1320;--notice:#7fb2ff;--on-notice:#0b1320;--toast-ink:#7fb2ff;--link-ink:#7fb2ff;--primary:#e6edf3;--primary-text:#0b1320}`
+      `html:root[data-brand]${plain}[data-theme='dark'],html:root[data-brand]${plain}[data-theme='dark'] .conversation .ask{--accent:#7fb2ff;--accent-soft:rgba(127, 178, 255, 0.14);--accent-text:#0b1320;--notice:#7fb2ff;--on-notice:#0b1320;--toast-ink:#7fb2ff;--brand-warn-ink:#7fb2ff;--link-ink:#7fb2ff;--icon-ink:#7fb2ff;--primary:#e6edf3;--primary-text:#0b1320}`
     )
     expect(css).toContain('.lv{--lv-go:#1f5fbf;--lv-mark:#1f5fbf;--lv-link:#1f5fbf}')
     expect(brandCss({})).toBe('')
@@ -272,6 +272,7 @@ describe('brand.json', () => {
       // The message bubble and the same bubble under a hovered wiki link's translucent fill.
       const bubble = side === 'light' ? ['#f1ece4', '#f3e9c9'] : ['#2a2724', '#27282e']
       for (const bg of bubble) expect(contrast(vars['--link-ink']!, bg), `link in message on ${bg}`).toBeGreaterThanOrEqual(TEXT_CONTRAST)
+      for (const bg of [...SURFACES[side].app, ...bubble]) { expect(contrast(vars['--icon-ink']!, bg), `icon on ${bg}`).toBeGreaterThanOrEqual(ICON_CONTRAST) }
       for (const bg of SURFACES[side].leve) expect(contrast(vars['--lv-link']!, bg), `link on ${bg}`).toBeGreaterThanOrEqual(TEXT_CONTRAST)
       // The fill keeps the company's color: only the text made from it moves.
       expect(vars['--accent']).toBe(theme[side]!.accent)
@@ -282,8 +283,21 @@ describe('brand.json', () => {
       for (const bg of bgs) expect(contrast(block[1]!, bg), `invite link on ${bg}`).toBeGreaterThanOrEqual(TEXT_CONTRAST)
       expect(contrast(block[2]!, '#f7f3ec'), 'panel text over the glow').toBeGreaterThanOrEqual(TEXT_CONTRAST)
     }
-    // A color that already reads stays as the company chose it.
+    // A color that already reads stays as the company chose it, and one that is only seen stays on an icon, not in a text.
     expect(readableOn('#1f5fbf', SURFACES.light.leve, '#000000')).toBe('#1f5fbf')
+    expect(brandVars({ light: { accent: '#d14e10', accentText: '#ffffff' } }, 'light')).toMatchObject({ '--accent': '#d14e10', '--icon-ink': '#d14e10', '--link-ink': '#a73e0d', '--toast-ink': '#b2420e' })
+  })
+
+  it('keeps small warning labels readable on their own tint', () => {
+    const vars = brandVars({ light: { accent: '#eeeefc', accentText: '#000000' } }, 'light')
+    const bg = '#fffefb'
+    const warning = vars['--toast-ink'] ?? ''
+    const channels = [1, 3, 5].map((index) => {
+      const fill = Number.parseInt(bg.slice(index, index + 2), 16)
+      const ink = Number.parseInt(warning.slice(index, index + 2), 16)
+      return Math.round(fill * 0.88 + ink * 0.12).toString(16).padStart(2, '0')
+    }).join('')
+    expect(contrast(vars['--brand-warn-ink'] ?? '', `#${channels}`)).toBeGreaterThanOrEqual(TEXT_CONTRAST)
   })
 
   it('keeps the brand on the question card at Christmas, and in Leve on links and the main button', () => {
