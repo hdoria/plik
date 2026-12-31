@@ -426,8 +426,8 @@ describe("the folder of an embedded database", () => {
   });
 });
 
-// What a new process says while it opens a database, told to free compiled code at once and to say so. Told after its
-// imports: Node reads TypeScript with WebAssembly of its own, and that isn't what is asked.
+// What a new process says while it opens a database, told to free compiled code at once and to say so. It says so only
+// once the opening has begun: Node reads TypeScript with WebAssembly of its own, and that isn't what is asked.
 const opening = (how: string): SpawnSyncReturns<string> => {
   const program = `
     import { once } from "node:events";
@@ -439,8 +439,11 @@ const opening = (how: string): SpawnSyncReturns<string> => {
     });
     const { Engine } = await import(${url("engine.ts")});
     const data = { folder: process.argv[1], sync: false };
-    for (const flag of ["--stress-wasm-code-gc", "--trace-wasm-code-gc"]) setFlagsFromString(flag);
-    ${how}
+    setFlagsFromString("--stress-wasm-code-gc");
+    const opened = ${how};
+    await new Promise(setImmediate);
+    setFlagsFromString("--trace-wasm-code-gc");
+    await opened;
     console.log("open");
     process.exit();`;
   return spawnSync(process.execPath, ["--eval", program, folder()], {
@@ -454,12 +457,12 @@ const opening = (how: string): SpawnSyncReturns<string> => {
 // test, so this one asks whether V8 still does what goes wrong there.
 describe("the process an embedded database runs in", () => {
   it("frees no compiled code that another of its threads may use", () => {
-    expect(opening("await new Engine(data).start();")).toMatchObject({
+    expect(opening("new Engine(data).start()")).toMatchObject({
       status: 0,
       stdout: "open\n",
     });
     // The same thread, without what the engine asks of V8 first.
-    const alone = `await once(new Worker(new URL(${url("thread.ts")}), { workerData: data }), "message");`;
+    const alone = `once(new Worker(new URL(${url("thread.ts")}), { workerData: data }), "message")`;
     expect(opening(alone).stdout).toContain("[wasm-gc] Triggering GC");
   }, 90_000);
 });
