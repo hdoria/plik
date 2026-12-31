@@ -1160,7 +1160,7 @@ it.each([
 // And on its page, where only since when it is there counts. Android's is run (AgentPage.test.ts).
 it.each([
   ['the page has the one that asks, made anew when the notice comes back', 'Screens.swift', /struct AgentScreen: View \{(?:(?!\n\}\n)[^])*\n {24}if a\.shownInTest \{ AgentInTestOnPage\(agent: a\) \}\n/],
-  ['which asks of a tap since when the button is on screen, and not where', 'AgentTest.swift', /struct AgentInTestOnPage: View \{(?:(?!\n\}\n)[^])*\n {8}AgentInTest\(agent: agent\) \{ standing\.takes\(store\) \}\n {12}\.stands\(\$standing, among: "\\\(shows\) \\\(tabShown\) \\\(store\.releases\(agent\)\)"\)\n {12}\.onAppear \{ shows \+= 1 \}\n {4}\}\n/],
+  ['which asks of a tap since when the button is on screen, and not where', 'AgentTest.swift', /struct AgentInTestOnPage: View \{(?:(?!\n\}\n)[^])*\n {8}AgentInTest\(agent: agent\) \{ standing\.takes\(store\) \}\n {12}\.stands\(\$standing, among: "\\\(store\.releases\(agent\)\)"\)\n {4}\}\n/],
 ])('an agent in test on its page, on the iPhone: %s', (_, file, code) => {
   expect(readFileSync(join(mobile, 'ios/Tucano', file), 'utf8')).toMatch(code)
 })

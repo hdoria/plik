@@ -14,6 +14,18 @@ func standing() {
     #expect([2.024, 2.59, 2.6].map(card.takes(at:)) == [false, false, true])
 }
 
+@Test("nor when what was over it has just gone, with the same ones around it")
+func uncovered() {
+    var card = Standing()
+    card.seen("p1,p2", at: 1)
+    card.uncovered(at: 5)
+    #expect([5.1, 5.59, 5.61].map(card.takes(at:)) == [false, false, true])
+    // One that never was on screen takes none, whatever goes from over it.
+    var unseen = Standing()
+    unseen.uncovered(at: 1)
+    #expect(!unseen.takes(at: 9))
+}
+
 @Test("nor when it has just been moved with the same ones around it")
 func moved() {
     var card = Standing(), place = Standing()
