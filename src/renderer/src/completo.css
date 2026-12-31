@@ -296,7 +296,7 @@
 }
 :root[data-skin] .bd {
   --bd-warn-ink: var(--toast-ink);
-  background: var(--panel);
+  --bd-page: var(--panel);
 }
 :root[data-skin] .bd-card {
   border-radius: 14px;
