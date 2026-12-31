@@ -295,6 +295,8 @@ struct WikiSchemaScreen: View {
 
     private var changed: Bool { text != original || unsure }
     private var shown: WikiModelShown { WikiModelShown(store.noWikiUpkeep, changed: changed) }
+    /// What the person writes. While it is saved nothing moves: what isn't sent would be lost when the screen closes.
+    private var written: Binding<String> { Binding(get: { text }, set: { if !busy { text = $0 } }) }
 
     var body: some View {
         Group {
@@ -303,7 +305,8 @@ struct WikiSchemaScreen: View {
             } else if original != nil, shown != .write {
                 toRead
             } else if original != nil {
-                TextEditor(text: $text).textStyle(.body, design: .monospaced).scrollContentBackground(.hidden).padding(.horizontal, 12)
+                TextEditor(text: written).textStyle(.body, design: .monospaced).scrollContentBackground(.hidden).padding(.horizontal, 12)
+                    .disabled(busy)
                     .safeAreaInset(edge: .top) { if let said { Text(said).font(.footnote).foregroundStyle(Theme.danger).padding(8) } }
             } else if let failed {
                 ContentUnavailableView {
@@ -404,7 +407,7 @@ struct WikiSchemaScreen: View {
     /// that was on its way when the upkeep stopped being this person's asks nothing of the server.
     private func save() async {
         let visit = store.sessionVisit
-        guard store.keepsWikiVisit(visit), store.noWikiUpkeep == nil else { return }
+        guard store.keepsWikiVisit(visit), store.noWikiUpkeep == nil, !busy else { return }
         busy = true
         defer { if store.keepsWikiVisit(visit) { busy = false } }
         error = nil
