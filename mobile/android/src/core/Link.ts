@@ -540,7 +540,7 @@ export class Link {
     }
     if (r.status === 200) return r.bytes
     if (r.status === 401) throw new Link.Failure.SignedOut()
-    throw r.status >= 500 || PASSING.has(r.status) ? new Link.Failure.Offline() : new Link.Failure.Refused(`HTTP ${r.status}`)
+    throw r.status >= 500 || PASSING.has(r.status) ? new Link.Failure.Offline() : new Link.Failure.Refused(`HTTP ${r.status}`, String(r.status))
   }
 
   /**

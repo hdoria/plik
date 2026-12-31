@@ -170,7 +170,8 @@ struct OpenFileTests {
 
     @Test("what is shown and the server can't give just now was no refusal", arguments: [
         (500, Link.Failure.offline), (502, .offline), (503, .offline), (504, .offline), (408, .offline), (425, .offline), (429, .offline),
-        (400, .refused("HTTP 400")), (403, .refused("HTTP 403")), (404, .refused("HTTP 404")), (410, .refused("HTTP 410")), (401, .signedOut),
+        (400, .refused("HTTP 400", code: "400")), (403, .refused("HTTP 403", code: "403")), (404, .refused("HTTP 404", code: "404")),
+        (410, .refused("HTTP 410", code: "410")), (401, .signedOut),
     ]) func passing(_ status: Int, _ why: Link.Failure) async throws {
         let shelf = try await Shelf(.init(status: status, body: Data("no".utf8)))
         defer { shelf.stop() }
@@ -187,6 +188,31 @@ struct OpenFileTests {
             await #expect(throws: Link.Failure.offline) { try await Link(origin: origin, token: "k", opening: 60).fetch("artifact/a1/x.png") }
             #expect(began.duration(to: .now) < .seconds(30))
         }
+    }
+
+    /// As a file on its page says, but for what the server can't give just now: that one is asked for again by itself.
+    @Test("a picture that was refused says why in the words of a file", arguments: [
+        (401, NotSaved.signedOut), (403, .unavailable), (404, .unavailable), (410, .unavailable), (400, .failed), (204, .failed), (429, .offline), (503, .offline),
+    ]) func picture(_ status: Int, _ why: NotSaved) async throws {
+        let shelf = try await Shelf(.init(status: status))
+        defer { shelf.stop() }
+        let no = try #require(await #expect(throws: Link.Failure.self) { try await link(shelf.origin).fetch(file(shelf.origin).path) })
+        #expect(NotSaved(no) == why)
+    }
+
+    @Test("a picture the network loses is offline, and what is no picture failed") func lostPicture() async throws {
+        let shelf = try await Shelf(.init(body: Data("half".utf8), length: 4000))
+        defer { shelf.stop() }
+        let no = try #require(await #expect(throws: Link.Failure.self) { try await link(shelf.origin).fetch(file(shelf.origin).path) })
+        #expect(NotSaved(no) == .offline)
+        #expect(NotSaved(CocoaError(.fileReadCorruptFile)) == .failed)
+    }
+
+    @Test("it goes by its title, or by the file's name with none", arguments: [
+        (#""Sales of the month""#, "Sales of the month"), ("null", "chart.png"), (#""""#, "chart.png"), (#"" ""#, "chart.png"),
+    ]) func called(_ title: String, _ called: String) throws {
+        let artifact = try JSONDecoder().decode(Artifact.self, from: Data(#"{"id":"a","name":"chart.png","title":\#(title)}"#.utf8))
+        #expect(artifact.called == called)
     }
 
     @Test("it says why, each in its own words") func words() {

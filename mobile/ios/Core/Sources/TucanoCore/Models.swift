@@ -828,6 +828,8 @@ public struct Artifact: Decodable, Identifiable, Hashable, Sendable {
     public var size: Double?
     public var createdAt: Double?
     public var path: String { "artifact/\(id)/\(name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? name)" }
+    /// What it goes by on screen: its title, or the file's name when it has none.
+    public var called: String { title.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 } ?? name }
 }
 
 // MARK: usage
