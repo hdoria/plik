@@ -2,8 +2,23 @@
   "name": "tucano",
   "version": "0.9.3",
   "private": true,
-  "description": "Tucano: your team of AI agents on your computer, with scopes, approvals and budgets.",
-  "homepage": "https://tucano.sh",
+  "description": "Plik: the chat where your team and AI agents work together, and other systems change only after a person says yes.",
+  "homepage": "https://plik.chat",
+  "bugs": "https://github.com/hdoria/plik/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/hdoria/plik.git"
+  },
+  "author": {
+    "name": "Hugo Doria",
+    "url": "https://github.com/hdoria"
+  },
+  "contributors": [
+    {
+      "name": "Eduardo Machado and the Tucano contributors",
+      "url": "https://github.com/eduwxyz/tucano"
+    }
+  ],
   "license": "Apache-2.0",
   "type": "module",
   "main": "out/main/index.js",
