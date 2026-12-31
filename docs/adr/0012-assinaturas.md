@@ -136,6 +136,21 @@ Em volta disso:
 
 A imagem passou para o Debian 13 (trixie), o primeiro cujo `setpriv` tem Landlock.
 
+### Num Mac
+
+**Decisão de 31/12/2026.** Num Mac com chip Apple, o Claude Code e o Codex respondem sem Docker, presos pelo sandbox do próprio macOS (`seatbelt.ts`), aplicado pelo `sandbox-exec`. O alcance é o mesmo: os arquivos do sistema, o programa, a pasta da conta e a da chamada. O resto é recusado, inclusive abrir outro programa ou a si mesmo de novo, mandar sinal a outro processo, mudar a permissão de um arquivo do servidor, ler com que ambiente outro processo começou e trocar a própria pasta por um atalho, que levaria a chamada seguinte a outro lugar. Antes da primeira chamada, o servidor confere que um processo preso lê um arquivo do sistema, e que não lê o `server.key`, não muda uma permissão, não acha outro processo, não manda sinal a ele nem abre outro programa, nem a si mesmo. Onde não é assim, a conta não responde.
+
+- **A Apple marca o `sandbox-exec` como obsoleto** e não oferece outro para prender um programa que ela não assinou. Ele continua no macOS 26, e os próprios serviços do sistema usam as mesmas regras. Se um dia sair, as contas param de responder no Mac, e nada roda solto.
+- **O Claude Code pode chamar o `/usr/bin/security`.** Ele só guarda a entrada na pasta da conta depois que esse programa lhe diz que o cofre de senhas não está disponível. O cofre continua fechado para os dois: nem o que é do Claude Code do dia a dia se lê. Como para isso ele precisa poder abrir um processo, o servidor procura e encerra o que ele deixar, ao encerrá-lo e depois que ele termina. Cada processo é reconhecido por uma marca no ambiente com que começou. Por isso o programa não abre a si mesmo de novo: aberto sem a marca, o segundo continuaria rodando depois do primeiro, e nada diria de quem ele é. Ainda escapariam um processo que apagasse a marca da própria memória e um `security` que ficasse sem pai, ou que o programa abrisse já ao ser encerrado, porque o macOS não diz com que ambiente os programas dele começaram. Também o que estivesse rodando se o próprio servidor fosse morto sem poder encerrar nada. Todos continuariam presos ao mesmo alcance.
+- **O Codex pode ler as preferências dele no macOS** (`com.openai.codex`), porque sem isso não abre. Quem administra os Macs de uma empresa pode mandar configuração por ali. O servidor recusa a conta quando o Codex diz que algo além das opções dele está valendo ([abaixo](#no-chatgpt)). Isso não foi provado num Mac administrado.
+- **O Grok não responde num Mac.** Ele não foi provado preso ali, então não há versão dele fixada.
+- **A memória de cada chamada não é conferida**, porque o servidor a lê de `/proc`, que só o Linux tem. O prazo continua valendo.
+- **Um programa preso ainda vê algumas coisas da máquina**: o tamanho e as datas de um arquivo cujo caminho ele saiba, e as conexões de rede abertas. O conteúdo, não.
+- **Um programa preso alcança o que escuta neste Mac**, porque a lista de ferramentas do servidor está nele. No contêiner do servidor nada mais escuta. Num Mac pode haver o banco da instalação, que por isso precisa pedir senha também a quem chega da própria máquina.
+- **Um programa preso pode escutar numa porta.** O Claude Code precisa disso para entrar, e o sandbox não separa a porta que só esta máquina alcança da que a rede alcança.
+
+A prova roda num Mac com os programas publicados (`test/official-programs-mac.test.ts`), que entram, respondem e saem com um provedor de mentira, e com comandos do sistema que tentam cada porta (`test/seatbelt.test.ts`).
+
 ## O que o workspace da conta manda
 
 O workspace de uma conta de empresa pode mandar configuração ao programa. Ela vence as opções do servidor. No ChatGPT, a conta cujo workspace manda algo é recusada. No Claude, contas de empresa são aceitas, com ou sem configuração. No Grok, a configuração do time não é buscada ([acima](#o-isolamento)), e o que o serviço da xAI diz não leva o programa a um endereço de fora ([No Grok](#no-grok)).
@@ -231,7 +246,7 @@ O custo é um processo por rodada. Manter um processo vivo durante a resposta se
 | A Anthropic ou a xAI falhou ao renovar a entrada | O agente diz que não houve resposta. A conta não muda, e a pergunta seguinte tenta de novo |
 | O workspace da conta ChatGPT define como o programa roda | O agente diz que a conta não pode ser usada aqui. Quem administra escolhe outra |
 | O programa foi encerrado antes de dizer se a conta está conectada | O agente diz que não houve resposta. A conta não muda |
-| Programa ausente ou host sem Landlock | O agente diz que o servidor não consegue executar o programa |
+| Programa ausente ou host que não o prende | O agente diz que o servidor não consegue executar o programa |
 | Conta removida | A escolha do agente fica, e ele para |
 | Conta que não atende quem pediu | O agente recusa, sem dizer de quem ela é |
 
@@ -267,7 +282,7 @@ As pastas das contas e o programa ficam fora da cópia. As contas voltam como "P
 
 ## Consequências
 
-- O host precisa de Linux com kernel 6.2 ou mais novo e Landlock ligado. Num Mac, sem Docker, as assinaturas não respondem.
+- O host precisa de Linux com kernel 6.2 ou mais novo e Landlock ligado, ou de um Mac com chip Apple, só com Claude e ChatGPT ([Num Mac](#num-mac)).
 - Uma chamada usa cerca de 150 MB no Claude Code e no Codex, e 105 MB no Grok. Duas ao mesmo tempo cabem em 1 GB com o servidor. As outras esperam a vez.
 - A primeira conexão baixa cerca de 330 MB no Claude, 92 MB no ChatGPT, que ocupam 320 MB depois de abertos, e 186 MB (ARM) ou 218 MB (x64) no Grok.
 - O Grok só entra por assinatura. Uma chave da xAI continua possível pelo OpenRouter.

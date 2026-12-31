@@ -5,11 +5,11 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-const settings = (names: readonly string[]): string => `[req]
+const settings = (subject: string, names: readonly string[]): string => `[req]
 distinguished_name = dn
 prompt = no
 [dn]
-CN = popos test
+CN = ${subject}
 [ca]
 basicConstraints = critical, CA:TRUE
 keyUsage = critical, keyCertSign, cRLSign
@@ -24,11 +24,16 @@ export function certificates(dir: string, names: readonly string[]): void {
   const ssl = (args: string): void => {
     execFileSync("openssl", args.split(" "), { cwd: dir, stdio: "pipe" });
   };
-  writeFileSync(path.join(dir, "x.cnf"), settings(names));
-  // Another name than the leaf's, which would be read as signed by itself.
+  const as = (subject: string): void => {
+    writeFileSync(path.join(dir, "x.cnf"), settings(subject, names));
+  };
+  // Another name than the leaf's, which would be read as signed by itself. Not
+  // by `-subj`: a Mac's own `openssl` goes by the file.
+  as("popos-authority");
   ssl(
-    "req -x509 -newkey rsa:2048 -nodes -days 2 -config x.cnf -extensions ca -subj /CN=popos-authority -keyout ca.key -out ca.pem"
+    "req -x509 -newkey rsa:2048 -nodes -days 2 -config x.cnf -extensions ca -keyout ca.key -out ca.pem"
   );
+  as("popos test");
   ssl(
     "req -new -newkey rsa:2048 -nodes -config x.cnf -keyout leaf.key -out leaf.csr"
   );

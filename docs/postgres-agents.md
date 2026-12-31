@@ -808,7 +808,7 @@ npx vitest run test/ai-providers.test.ts
 POSTGRES_PROOF=1 npx vitest run test/postgres-ai-providers.test.ts test/postgres-web-ai-providers-ui.test.ts
 ```
 
-Subscriptions have theirs, with stand-ins for Claude Code, Codex and Grok Build. The second needs Docker on Linux with Landlock, and also runs the published programs when `CLAUDE_PROGRAM`, `CODEX_PROGRAM` and `GROK_PROGRAM` point at them. `test/helpers/plan-program.ts` fetches one. `test/claude-official-docker.test.ts`, `test/codex-official-docker.test.ts` and `test/grok-official-docker.test.ts` need the published program: they run with no network, and a stand-in answers for the provider. They need `openssl` too, because the stand-in answers at the provider's own names. The last one runs the built server in its image's own base, with the limits of `deploy/compose.yaml`.
+Subscriptions have theirs, with stand-ins for Claude Code, Codex and Grok Build. The second needs Docker on Linux with Landlock, and also runs the published programs when `CLAUDE_PROGRAM`, `CODEX_PROGRAM` and `GROK_PROGRAM` point at them. `test/helpers/plan-program.ts` fetches one. On a Mac, `test/seatbelt.test.ts` tries the same doors, and `test/official-programs-mac.test.ts` runs the published Claude Code and Codex. `test/claude-official-docker.test.ts`, `test/codex-official-docker.test.ts` and `test/grok-official-docker.test.ts` need the published program: they run with no network, and a stand-in answers for the provider. They need `openssl` too, because the stand-in answers at the provider's own names. The last one runs the built server in its image's own base, with the limits of `deploy/compose.yaml`.
 
 ```sh
 npx vitest run test/claude-accounts.test.ts test/codex-accounts.test.ts test/grok-accounts.test.ts
