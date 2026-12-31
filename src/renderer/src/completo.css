@@ -168,7 +168,7 @@
   border-color: transparent;
   border-radius: 7px;
   background: var(--ticket);
-  color: var(--accent);
+  color: var(--toast-ink);
 }
 :root[data-skin] .ticket .ask-option.is-on .ask-option__key {
   background: var(--accent);
@@ -1218,7 +1218,7 @@ button.agent-hero__face {
   padding: 9px;
   border-radius: 11px;
   background: color-mix(in srgb, var(--accent) 12%, transparent);
-  color: var(--accent);
+  color: var(--icon-ink, var(--accent));
 }
 :root[data-skin] .vault-drawer__head h3 {
   font-size: 17px;
@@ -1231,7 +1231,7 @@ button.agent-hero__face {
    to a subject, its name is enough. */
 :root[data-skin] .settings-tile {
   background: color-mix(in srgb, var(--accent) 13%, transparent) !important;
-  color: var(--accent);
+  color: var(--icon-ink, var(--accent));
 }
 :root[data-skin] .settings-tile--md {
   width: 34px;
@@ -1705,7 +1705,7 @@ button.agent-hero__face {
   border: 0;
   border-radius: 12px;
   background: none;
-  color: var(--accent);
+  color: var(--link-ink, var(--toast-ink));
   font: inherit;
   font-size: 13px;
   font-weight: 580;
@@ -1743,7 +1743,7 @@ button.agent-hero__face {
 .notice__file .notice__save {
   flex: none;
   background: none;
-  color: var(--accent);
+  color: var(--toast-ink);
   font-weight: 580;
 }
 .notices > footer {
@@ -1904,7 +1904,7 @@ button.agent-hero__face {
   height: 46px;
   border-radius: 15px;
   background: linear-gradient(120deg, var(--ticket-pale), var(--ticket));
-  color: var(--accent);
+  color: var(--icon-ink, var(--accent));
 }
 .looks__way strong {
   display: block;
@@ -2058,7 +2058,7 @@ button.agent-hero__face {
   display: flex;
   align-items: center;
   gap: 6px;
-  color: var(--accent);
+  color: var(--toast-ink);
   font-size: 12px;
   font-style: normal;
   font-weight: 620;
