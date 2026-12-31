@@ -452,7 +452,7 @@ const show = async (width: number, lang: Lang, shown: Shown): Promise<void> => {
       main.innerHTML = inside;
     },
     (shown.leve ?? false)
-      ? `<div class="lv"><div class="lv-inside">${html}</div></div>`
+      ? `<div class="lv" style="--lv-font: var(--font)"><div class="lv-inside">${html}</div></div>`
       : html
   );
   if (shown.large ?? false) {
@@ -645,7 +645,7 @@ describe.skipIf(!browser)("the panes of the wiki", () => {
     }
   );
 
-  // A finding to write a page for, and a change to make again: no card has a longer button.
+  // A finding to write a page for, and a change to make again: at rest, no card has a longer button.
   const cards = across([320, 360, 390]).flatMap(([width, lang]) =>
     (["pending", "review"] as const).flatMap((tab) =>
       [false, true].map((leve) => [width, lang, tab, leve] as const)
