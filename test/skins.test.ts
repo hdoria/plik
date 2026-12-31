@@ -163,6 +163,8 @@ const LABELS = DRESSED.filter(({ look }) => look).map(({ of, vars }) => {
   const rows = [['the bar', 'none', color!], ['the pointer', declared(['styles.css', '.nav-item:hover']).background!, color!], ['the agent that is open', declared(['styles.css', '.sidebar .nav-item.is-active']).background!, own?.set.color ?? color!]] as const
   return { of, rows: rows.map(([where, background, ink]) => ({ box: shownOver(background, under, bar), ink: colorOf(ink, bar), where })), was: colorOf('var(--toast-ink)', vars) }
 })
+// What shows through a color is a level off on some screens, as they round it.
+const aLevelOff = (color: string): string[] => [-1, 0, 1].map((by) => color.replaceAll(/[0-9a-f]{2}/gu, (level) => Math.min(255, Math.max(0, Number.parseInt(level, 16) + by)).toString(16).padStart(2, '0')))
 // What is written in color on a dark plate: the store's banner and the balloons of the tour.
 const ON_A_PLATE: Rule[] = [['store.css', '.lj-t-ink .lj-cover__eyebrow'], ['styles.css', '.coach__kicker'], ['styles.css', '.coach__skip']]
 
@@ -361,7 +363,7 @@ describe('the looks', () => {
   })
 
   it('say in the bar that an agent is studying or in test so that it reads, also under the pointer and when it is open', () => {
-    const weak = LABELS.flatMap(({ of, rows }) => rows.map(({ box, ink, where }) => ({ got: contrast(ink, box), of: `${of}: over ${where}` }))).filter(({ got }) => !(got >= 4.5))
+    const weak = LABELS.flatMap(({ of, rows }) => rows.map(({ box, ink, where }) => ({ got: Math.min(...(where === 'the pointer' ? aLevelOff(box) : [box]).map((behind) => contrast(ink, behind))), of: `${of}: over ${where}` }))).filter(({ got }) => !(got >= 4.5))
     expect(weak.map(({ got, of }) => `${of} ${got.toFixed(2)}`)).toStrictEqual([])
   })
 

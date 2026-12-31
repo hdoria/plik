@@ -273,8 +273,9 @@ export const SURFACES = {
   dark: { app: ['#2c2a27', '#2a2724', '#1a1917', '#121110'], leve: ['#141312', '#1e1d1b', '#2a2928'], page: ['#141312', '#22201e', '#1a1917'] }
 } as const
 // The bar of the look a company dresses, that bar under the pointer and the row that is open in it; and that look's dark
-// plates (skins.css, papel: --bar, --bar-hover over it, --bar-on and --ink).
-const BAR = { light: ['#f1ede5', '#e6e2db', '#ffffff'], dark: ['#171614', '#2a2927', '#2f2d29'] } as const
+// plates (skins.css, papel: --bar, --bar-hover over it, --bar-on and --ink). Some screens paint what shows
+// through --bar-hover a level darker than the sum gives, so the light side has that one, which is harder to read on.
+const BAR = { light: ['#f1ede5', '#e5e1da', '#ffffff'], dark: ['#171614', '#2a2927', '#2f2d29'] } as const
 const PLATE = { light: '#26221d', dark: '#2a2723' } as const
 // The invite's dark panel and its text, over the brand's glow.
 const PANEL = { fill: '#1d1a16', ink: '#f7f3ec' }
