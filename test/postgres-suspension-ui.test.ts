@@ -12,7 +12,7 @@ import { type Browser, type BrowserContext, chromium, type Page } from 'playwrig
 import pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PostgresPeople } from '../src/core/postgres/people'
-import { firstNavigation, reloadToPrepare } from './helpers/first-navigation'
+import { firstNavigation, joinByInvite, reloadToPrepare } from './helpers/first-navigation'
 import { skipFirstSetup } from './helpers/first-setup'
 import { pageErrors } from './helpers/page-errors'
 import { pastTheEdge } from './helpers/past-the-edge'
@@ -127,9 +127,7 @@ describe.skipIf(!ready)('suspending an account in the browser on PostgreSQL', ()
     const people = new PostgresPeople(admin)
     const invite = await people.createInvite((await people.people()).find((p) => p.role === 'owner')!, { role: 'member' })
     const member = await context()
-    await firstNavigation(member, `${url()}/?invite=${invite.code}`)
-    await member.locator('#name').fill('Bruno Ficticio')
-    await Promise.all([member.waitForURL(`${url()}/`), member.locator('form[action="./join"] button').click()])
+    await joinByInvite(member, `${url()}/?invite=${invite.code}`, 'Bruno Ficticio')
     await member.locator(FIELD).waitFor()
     const second = await member.context().newPage()
     await firstNavigation(second, `${url()}/`)

@@ -30,7 +30,7 @@ import {
 import { PostgresPeople } from "../src/core/postgres/people";
 import { builtServer, builtServerReady } from "./helpers/built-server";
 import type { BuiltServer } from "./helpers/built-server";
-import { firstNavigation } from "./helpers/first-navigation";
+import { firstNavigation, joinByInvite } from "./helpers/first-navigation";
 import { skipFirstSetup } from "./helpers/first-setup";
 import { makeAgent } from "./helpers/make-agent";
 import { errorsByCase } from "./helpers/page-errors";
@@ -155,9 +155,11 @@ describe.skipIf(!builtServerReady || !existsSync(chromium.executablePath()))(
       }
       const invite = await people.createInvite(owner, { role: "admin" });
       bruno = await pageOf(COMPUTER);
-      await firstNavigation(bruno, `${server.url}/?invite=${invite.code}`);
-      await bruno.locator("#name").fill("Bruno Fictício");
-      await bruno.locator('form[action="./join"] button').click();
+      await joinByInvite(
+        bruno,
+        `${server.url}/?invite=${invite.code}`,
+        "Bruno Fictício"
+      );
       await bruno.locator(FIELD).waitFor();
 
       await makeAgent(ana, "Lia", {
