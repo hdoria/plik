@@ -10,7 +10,9 @@ const ESTIMATE = 112
 export function rowRange(count: number, start: number, center: number) {
   if (count - start <= 64) return { from: start, to: count }
   const from = Math.max(start, Math.min(count - SIZE, center < 0 ? count : center - SIZE / 2))
-  return { from, to: from + SIZE }
+  // Keep a small tail mounted until it is worth replacing with a spacer.
+  const to = from + SIZE
+  return { from, to: count - to <= BUFFER ? count : to }
 }
 
 export function useVirtualRows(
@@ -79,7 +81,15 @@ export function useVirtualRows(
       return
     }
     const remaining = el.scrollHeight - el.scrollTop - el.clientHeight
-    if (el.scrollTop > top + 1100 && (remaining > bottom + 1100 || !bottom)) return
+    if (el.scrollTop > top + 1100 && (remaining > bottom + 1100 || !bottom)) {
+      // Reading near the tail, including just after a short page grew: keep the
+      // window on these rows. A new arrival must not evict the first measured row.
+      const middle = from + SIZE / 2
+      if (start === 0 && bottom === 0 && from > 0 && center !== middle) {
+        move({ focus, token, saved, id: keys[middle] })
+      }
+      return
+    }
     const rows = Array.from(el.querySelectorAll<HTMLElement>(':scope > [data-id]'))
     const boundary = el.getBoundingClientRect().top
     const boxes = rows.map((r) => r.getBoundingClientRect())

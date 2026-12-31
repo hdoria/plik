@@ -10,4 +10,8 @@ it('bounds the DOM in either direction while keeping a focus target and the tail
     expect(to).toBeGreaterThan(center)
   }
   expect(rowRange(10000, 0, -1).to).toBe(10000)
+  // While reading a newly expanded page, keep the first row and a few arrivals together.
+  expect(rowRange(121, 0, 97)).toStrictEqual({ from: 73, to: 121 })
+  expect(rowRange(122, 0, 97)).toStrictEqual({ from: 73, to: 122 })
+  expect(rowRange(150, 0, 97)).toStrictEqual({ from: 73, to: 121 })
 })
