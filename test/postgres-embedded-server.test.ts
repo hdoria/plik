@@ -183,7 +183,7 @@ describe.skipIf(!RUNS)("the built server on an embedded database", () => {
       await expect(done(...command)).resolves.toMatchObject({
         code: 1,
         said: expect.stringContaining(
-          `already open in process ${child.pid}`
+          "already open in another process"
         ) as unknown,
       });
     }

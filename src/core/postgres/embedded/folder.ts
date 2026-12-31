@@ -7,8 +7,8 @@ import {
   closeSync,
   constants,
   existsSync,
-  ftruncateSync,
   mkdirSync,
+  mkdtempSync,
   openSync,
   readdirSync,
   readFileSync,
@@ -16,7 +16,6 @@ import {
   renameSync,
   rmdirSync,
   rmSync,
-  writeSync,
 } from "node:fs";
 import { open } from "node:fs/promises";
 import { createServer } from "node:net";
@@ -54,17 +53,10 @@ const isCode = (error: unknown, codes: readonly string[]): boolean =>
   "code" in error &&
   codes.includes(String(error.code));
 
-function inUse(file: string): FolderError {
-  let who = "another process";
-  try {
-    const pid = readFileSync(file, "utf-8").trim();
-    who = /^\d+$/u.test(pid) ? `process ${pid}` : who;
-  } catch {
-    // Windows lets nobody else read it.
-  }
+function inUse(): FolderError {
   return new FolderError(
     "in-use",
-    `The database folder is already open in ${who}. Close it first`
+    "The database folder is already open in another process. Close it first"
   );
 }
 
@@ -77,41 +69,33 @@ const EXCLUSIVE: Partial<Record<NodeJS.Platform, number>> = {
 };
 
 // The folder for this process alone, until it gives it back or ends, however it ends: the system itself keeps the
-// lock. It is beside the folder, since what is inside it is PostgreSQL's.
+// lock. A file used for it is beside PostgreSQL's folder, and its contents are never changed.
 export async function lockFolder(folder: string): Promise<() => void> {
-  const file = `${folder}.lock`;
   const exclusive = EXCLUSIVE[process.platform];
-  // oxlint-disable-next-line eslint/no-bitwise -- flags of a file are bits
-  const flags = constants.O_RDWR | constants.O_CREAT;
-  let fd: number;
-  try {
+  if (exclusive !== undefined) {
     // oxlint-disable-next-line eslint/no-bitwise -- flags of a file are bits
-    fd = openSync(file, flags | (exclusive ?? 0), 0o600);
-  } catch (error) {
-    throw isCode(error, ["EAGAIN", "EBUSY"]) ? inUse(file) : error;
-  }
-  let unlock = (): void => {
-    closeSync(fd);
-  };
-  if (exclusive === undefined) {
-    // Linux has no such flag. A name in its own list of sockets, which is no file, goes with the process as well.
-    const name = createHash("sha256").update(folder).digest("hex");
-    const taken = createServer().unref();
+    const flags = constants.O_RDWR | constants.O_CREAT | exclusive;
     try {
-      taken.listen(`\0plik-database-${name}`);
-      await once(taken, "listening");
+      const fd = openSync(`${folder}.lock`, flags, 0o600);
+      return () => {
+        closeSync(fd);
+      };
     } catch (error) {
-      closeSync(fd);
-      throw isCode(error, ["EADDRINUSE"]) ? inUse(file) : error;
+      throw isCode(error, ["EAGAIN", "EBUSY"]) ? inUse() : error;
     }
-    unlock = () => {
-      taken.close();
-      closeSync(fd);
-    };
   }
-  ftruncateSync(fd);
-  writeSync(fd, `${process.pid}\n`, 0);
-  return unlock;
+  // Linux has no such flag. A name in its own list of sockets, which is no file, goes with the process as well.
+  const name = createHash("sha256").update(folder).digest("hex");
+  const taken = createServer().unref();
+  try {
+    taken.listen(`\0plik-database-${name}`);
+    await once(taken, "listening");
+  } catch (error) {
+    throw isCode(error, ["EADDRINUSE"]) ? inUse() : error;
+  }
+  return () => {
+    taken.close();
+  };
 }
 
 // Whether there is a database in the folder. Refuses another version's before anything opens it.
@@ -164,14 +148,13 @@ async function syncAll(folder: string): Promise<void> {
   await syncPath(folder, true);
 }
 
-// What `make` leaves in the folder it is given takes the place of `folder`. The lock is held, so an unfinished one from
-// before is nobody's.
+// What `make` leaves in its private staging directory takes the place of `folder`. The lock covers only `folder`,
+// so even a neighbor that looks like a staging directory may be someone else's.
 export async function putInPlace(
   folder: string,
   make: (making: string) => Promise<void>,
   sync = true
 ): Promise<void> {
-  const making = `${folder}.making`;
   if (existsSync(folder)) {
     // An empty one is in the way. Anything else in it is someone's, and `rmdir` refuses it.
     try {
@@ -184,13 +167,21 @@ export async function putInPlace(
       );
     }
   }
-  rmSync(making, { force: true, recursive: true });
-  mkdirSync(making, { mode: 0o700 });
-  await make(making);
-  if (sync) {
-    await syncAll(making);
+  const making = mkdtempSync(path.join(path.dirname(folder), ".plik-making-"));
+  try {
+    await make(making);
+    if (sync) {
+      await syncAll(making);
+    }
+    renameSync(making, folder);
+  } catch (error) {
+    try {
+      rmSync(making, { force: true, recursive: true });
+    } catch {
+      // Report what prevented the database from being made.
+    }
+    throw error;
   }
-  renameSync(making, folder);
   if (sync) {
     await syncPath(path.dirname(folder), true);
   }

@@ -132,7 +132,7 @@ node out/main/server.js
 ```
 
 - Set `TUCANO_DATABASE_DIR` or `TUCANO_DATABASE_URL`, never both. The server makes the folder the first time. It refuses a folder with anything else in it, or one another PostgreSQL version wrote.
-- One process has the folder at a time, and `<folder>.lock` beside it says which. The system lets it go when the process ends, also when it is killed. Two containers don't see each other's, so never give them the same folder. `owner`, `pair` and `agents` open the folder too, so run them while the server is stopped.
+- One process has the folder at a time. macOS and Windows hold a lock on `<folder>.lock` without changing the file's contents. Linux uses a local socket name. The system lets go of the lock when the process ends, also when it is killed. Two containers don't see each other's locks, so never give them the same folder. `owner`, `pair` and `agents` open the folder too, so run them while the server is stopped.
 - What the server confirmed is on the disk, as with PostgreSQL. To copy the folder, stop the server first.
 - [`reconcile`](backup.md) is refused: it belongs to the restore of a company's server.
 

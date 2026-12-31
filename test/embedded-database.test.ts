@@ -6,7 +6,6 @@ import { once } from "node:events";
 import {
   chmodSync,
   cpSync,
-  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -54,11 +53,7 @@ const busyFor = (ms: number): string =>
 const url = (file: string): string =>
   JSON.stringify(pathToFileURL(path.join(EMBEDDED, file)).href);
 
-// Windows lets nobody read the file that says who.
-const openIn = (pid: number | undefined): string =>
-  process.platform === "win32"
-    ? "already open in another process"
-    : `already open in process ${pid}`;
+const LOCKED = "already open in another process";
 
 const source = (file: string): string =>
   readFileSync(path.join(import.meta.dirname, "..", file), "utf-8");
@@ -180,16 +175,44 @@ describe("the folder of an embedded database", () => {
     expect(readdirSync(at)).toStrictEqual(["beach.jpg"]);
   });
 
-  it("has a whole database or none: what an interrupted first start left is thrown away", async () => {
-    const at = path.join(root, "interrupted");
-    mkdirSync(at);
-    mkdirSync(`${at}.making`);
-    writeFileSync(path.join(`${at}.making`, "PG_VERSION"), "18\n");
+  it("leaves a populated sibling alone when it makes a database", async () => {
+    const at = path.join(root, "beside");
+    const sibling = `${at}.making`;
+    mkdirSync(sibling);
+    writeFileSync(path.join(sibling, "beach.jpg"), "picture");
     const { pool } = await open(at);
     await expect(pool.query("SELECT 1 AS one")).resolves.toMatchObject({
       rows: [{ one: 1 }],
     });
-    expect(existsSync(`${at}.making`)).toBeFalsy();
+    expect(readFileSync(path.join(sibling, "beach.jpg"), "utf-8")).toBe(
+      "picture"
+    );
+  });
+
+  it("takes away its incomplete work when making a database fails", async () => {
+    const parent = mkdtempSync(path.join(root, "interrupted-"));
+    const at = path.join(parent, "database");
+    await expect(
+      putInPlace(
+        at,
+        async (making) => {
+          writeFileSync(path.join(making, "PG_VERSION"), "18\n");
+          await Promise.reject(new Error("could not make the database"));
+        },
+        false
+      )
+    ).rejects.toThrow("could not make the database");
+    expect(readdirSync(parent)).toStrictEqual([]);
+    await expect(open(at)).resolves.toBeDefined();
+  });
+
+  it("keeps existing contents of the file beside the database", async () => {
+    const at = folder();
+    const lock = `${at}.lock`;
+    writeFileSync(lock, "someone's file\n");
+    const database = await EmbeddedDatabase.open(at, { sync: false });
+    await database.close();
+    expect(readFileSync(lock, "utf-8")).toBe("someone's file\n");
   });
 
   it("is one process's at a time, by any of its names, and free again when it closes", async () => {
@@ -199,9 +222,7 @@ describe("the folder of an embedded database", () => {
     const first = await EmbeddedDatabase.open(at, { sync: false });
     for (const name of [at, link, path.relative(process.cwd(), at)]) {
       // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
-      await expect(EmbeddedDatabase.open(name)).rejects.toThrow(
-        openIn(process.pid)
-      );
+      await expect(EmbeddedDatabase.open(name)).rejects.toThrow(LOCKED);
     }
     await first.close();
     await expect(open(link)).resolves.toBeDefined();
@@ -262,9 +283,7 @@ describe("the folder of an embedded database", () => {
     await Promise.all([before.close(), before.close()]);
     const now = await EmbeddedDatabase.open(at, { sync: false });
     await before.close();
-    await expect(EmbeddedDatabase.open(at)).rejects.toThrow(
-      openIn(process.pid)
-    );
+    await expect(EmbeddedDatabase.open(at)).rejects.toThrow(LOCKED);
     await expect(now.close()).resolves.toBeUndefined();
   }, 20_000);
 
@@ -292,6 +311,7 @@ describe("the folder of an embedded database", () => {
       import path from "node:path";
       const { promises: { open }, renameSync } = fs;
       const root = process.argv[1], done = [];
+      let staged;
       const named = (at) => path.relative(root, String(at)).replaceAll(path.sep, "/");
       fs.promises.open = async (at, ...rest) => {
         const file = await open(at, ...rest), sync = file.sync.bind(file);
@@ -302,11 +322,12 @@ describe("the folder of an embedded database", () => {
       syncBuiltinESMExports();
       const { putInPlace } = await import(${url("folder.ts")});
       await putInPlace(path.join(root, "db"), async (making) => {
+        staged = named(making);
         fs.mkdirSync(path.join(making, "base", "1"), { recursive: true });
         fs.writeFileSync(path.join(making, "PG_VERSION"), "18");
         fs.writeFileSync(path.join(making, "base", "1", "2"), "rows");
       });
-      console.log(JSON.stringify(done));`;
+      console.log(JSON.stringify({ done, staged }));`;
     const at = path.join(root, "synced");
     mkdirSync(at);
     const said = execFileSync(
@@ -315,9 +336,12 @@ describe("the folder of an embedded database", () => {
       { encoding: "utf-8", timeout: 20_000 }
     );
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- what the program above says
-    const done = JSON.parse(said) as string[];
-    const files = ["db.making/PG_VERSION", "db.making/base/1/2"];
-    const folders = ["db.making", "db.making/base", "db.making/base/1"];
+    const { done, staged } = JSON.parse(said) as {
+      done: string[];
+      staged: string;
+    };
+    const files = [`${staged}/PG_VERSION`, `${staged}/base/1/2`];
+    const folders = [staged, `${staged}/base`, `${staged}/base/1`];
     const windows = process.platform === "win32";
     const moved = done.indexOf("in place");
     expect(done.slice(0, moved).toSorted()).toStrictEqual(
@@ -354,9 +378,7 @@ describe("the folder of an embedded database", () => {
         signal: AbortSignal.timeout(20_000),
       });
       expect(String(said[0])).toBe("written\n");
-      await expect(EmbeddedDatabase.open(at)).rejects.toThrow(
-        openIn(other.pid)
-      );
+      await expect(EmbeddedDatabase.open(at)).rejects.toThrow(LOCKED);
     } finally {
       other.kill("SIGKILL");
     }
