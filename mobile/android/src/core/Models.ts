@@ -997,6 +997,7 @@ export class SkillVersion {
 }
 
 export type WikiChangeInit = Init<WikiChange, 'id', 'pages'>
+export type WikiDecision = 'apply' | 'refuse' | 'undo' | 'redo'
 
 /** One change the wiki's curator (or the person) wants to make: pages to write, sections to add, passages to swap. */
 export class WikiChange {
@@ -1033,6 +1034,18 @@ export class WikiChange {
   static waiting(pending: readonly WikiChange[], conflict: readonly WikiChange[]): WikiChange[] {
     const moved = new Set(conflict.map((c) => c.id))
     return [...pending.filter((c) => !moved.has(c.id)), ...conflict].sort((a, b) => b.at - a.at)
+  }
+
+  /**
+   * What this person may do with it in `list`, the list of the ones that wait (`pending`) or one of the others. Only
+   * who administers decides anything, as on the server. One in conflict can't be applied as it is: among the ones that
+   * wait it is refused, and in its own list suggested again.
+   */
+  decisions(admin: boolean, list = 'pending'): WikiDecision[] {
+    if (!admin) return []
+    if (list === 'applied') return ['undo']
+    if (list === 'conflict') return ['redo']
+    return this.state === 'pending' ? ['apply', 'refuse'] : this.state === 'conflict' ? ['refuse'] : []
   }
 
   copy(p: Partial<WikiChangeInit> = {}): WikiChange {
