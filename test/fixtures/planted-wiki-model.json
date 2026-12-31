@@ -71,6 +71,17 @@
       ]
     },
     {
+      "name": "android: still held if answered while not administering",
+      "file": "mobile/android/src/screens/Wiki.tsx",
+      "test": "src/screens/__tests__/WikiUpkeep.test.ts",
+      "edits": [
+        {
+          "was": "                  if (current()) {\n                    sending.current = false;",
+          "now": "                  if (current() && keptFromUpkeep(store) === null) {\n                    sending.current = false;"
+        }
+      ]
+    },
+    {
       "name": "android: two taps save twice",
       "file": "mobile/android/src/screens/Wiki.tsx",
       "test": "src/screens/__tests__/WikiUpkeep.test.ts",
