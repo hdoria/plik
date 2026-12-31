@@ -10,8 +10,22 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 
 import { chromium } from "playwright";
-import type { Browser, BrowserContextOptions, Locator, Page } from "playwright";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import type {
+  Browser,
+  BrowserContextOptions,
+  Locator,
+  Page,
+  Route,
+} from "playwright";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+} from "vitest";
 
 import { PostgresPeople } from "../src/core/postgres/people";
 import { builtServer, builtServerReady } from "./helpers/built-server";
@@ -58,18 +72,17 @@ const saved = async (page: Page): Promise<void> => {
   await bar(page).waitFor({ state: "detached" });
 };
 
-// The next save stays on its way until the page goes, and never gets there.
-const holdSave = async (page: Page): Promise<() => boolean> => {
-  let held = false;
-  await page.route("**/rpc*", async (route) => {
-    const body = route.request().postData() ?? "";
-    if (held || !body.includes('"updateAgent"')) {
-      await route.fallback();
-      return;
-    }
-    held = true;
-  });
-  return () => held;
+// What comes of a save.
+type Fate = (route: Route) => Promise<void>;
+const goesOn: Fate = async (route) => {
+  await route.continue();
+};
+// It stays on its way until the page goes, and never gets there.
+const staysOnItsWay: Fate = async () => {};
+// It gets there, and the page is told that the network failed.
+const losesItsAnswer: Fate = async (route) => {
+  await route.fetch();
+  await route.abort("connectionreset");
 };
 const UNSURE = "O servidor não confirmou a mudança.";
 
@@ -81,12 +94,31 @@ describe.skipIf(!builtServerReady || !existsSync(chromium.executablePath()))(
     let ana: Page;
     let bruno: Page;
     const errors = errorsByCase();
+    // What the pages ask for passes by here from before they open until they
+    // close, and a case only changes what comes of the next save. An interceptor
+    // put in place in the middle of a case may miss the very next request.
+    const fate = { save: goesOn };
+    // Says whether it came: a save that went past this would prove nothing.
+    const onNextSave = (comes: Fate): (() => boolean) => {
+      let came = false;
+      fate.save = async (route) => {
+        fate.save = goesOn;
+        came = true;
+        await comes(route);
+      };
+      return () => came;
+    };
 
     const pageOf = async (options: BrowserContextOptions): Promise<Page> => {
       const context = await browser.newContext({ locale: "pt-BR", ...options });
       const page = await context.newPage();
       page.setDefaultTimeout(30_000);
       errors.watch(page);
+      await page.route("**/rpc*", async (route) => {
+        const isSave =
+          route.request().postData()?.includes('"updateAgent"') === true;
+        await (isSave ? fate.save : goesOn)(route);
+      });
       return page;
     };
     const roleKept = async (): Promise<string> => {
@@ -144,6 +176,11 @@ describe.skipIf(!builtServerReady || !existsSync(chromium.executablePath()))(
         })
       );
     }, 300_000);
+
+    // A case that stopped halfway leaves no save of the next one to be lost.
+    beforeEach(() => {
+      fate.save = goesOn;
+    });
 
     afterEach(() => {
       errors.check();
@@ -249,18 +286,7 @@ describe.skipIf(!builtServerReady || !existsSync(chromium.executablePath()))(
 
     it("takes a save whose answer was lost for this person's own", async () => {
       await role(bruno).fill("Escreve cartas");
-      let lost = false;
-      // It gets there, and the page is told that the network failed.
-      await bruno.route("**/rpc*", async (route) => {
-        const body = route.request().postData() ?? "";
-        if (lost || !body.includes('"updateAgent"')) {
-          await route.continue();
-          return;
-        }
-        lost = true;
-        await route.fetch();
-        await route.abort("connectionreset");
-      });
+      const isLost = onNextSave(losesItsAnswer);
       await press(bruno, "Salvar");
       await expect.poll(roleKept).toBe("Escreve cartas");
       await expect
@@ -272,7 +298,7 @@ describe.skipIf(!builtServerReady || !existsSync(chromium.executablePath()))(
       await press(bruno, "Salvar");
       await saved(bruno);
       await expect(roleKept()).resolves.toBe("Escreve cartas e avisos");
-      expect(lost).toBeTruthy();
+      expect(isLost()).toBeTruthy();
     }, 180_000);
 
     // Down and up again, which starts every open page over by itself.
@@ -291,7 +317,7 @@ describe.skipIf(!builtServerReady || !existsSync(chromium.executablePath()))(
 
     it("says that a save may be lost when the server goes down with it on its way, and leads back", async () => {
       await role(bruno).fill("Guarda livros");
-      const isHeld = await holdSave(bruno);
+      const isHeld = onNextSave(staysOnItsWay);
       await press(bruno, "Salvar");
       await expect.poll(isHeld).toBeTruthy();
       await bruno.locator(".sidebar").getByText("Lia").first().click();
@@ -319,7 +345,7 @@ describe.skipIf(!builtServerReady || !existsSync(chromium.executablePath()))(
 
     it("says nothing of a save that got there before the server went down", async () => {
       await role(bruno).fill("Conta histórias");
-      const isHeld = await holdSave(bruno);
+      const isHeld = onNextSave(staysOnItsWay);
       await press(bruno, "Salvar");
       await expect.poll(isHeld).toBeTruthy();
       await restart(
