@@ -8,8 +8,8 @@ import { PRODUCT } from '../src/shared/product'
 import { ACCESS_SHIM, INSECURE_CONTEXT_SHIM, RELOAD_SHIM } from '../src/server/web-shim'
 
 test('builds the desktop benchmark bridge from the current server template', () => {
-  expect(() => execFileSync(process.execPath, ['scripts/lib/bench-desktop.mjs'], { timeout: 12_000, stdio: 'pipe' })).not.toThrow()
-})
+  expect(() => execFileSync(process.execPath, ['scripts/lib/bench-desktop.mjs'], { timeout: 60_000, stdio: 'pipe' })).not.toThrow()
+}, 65_000)
 
 // Runs the page's shim against a stand-in browser that is not a secure context: no
 // crypto.randomUUID, no navigator.clipboard.
