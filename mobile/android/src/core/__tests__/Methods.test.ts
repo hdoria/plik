@@ -412,7 +412,8 @@ const PAGE_OPENED: Record<string, RegExp> = {
   "the fields of the company's own app are there only when the core asks for them": /\n {16}if service\.asksApp \{\n[^\n]*\n {20}OwnApp\(/,
   'and it is missed only when the core says so': /var error: String\? \{ failed \?\? \(service\.missingApp \? String\(localized: "Preencha o Client ID do aplicativo para continuar\."\) : nil\) \}/,
   'how one signs in is picked in the form itself': /Picker\("Como entrar", selection: Binding\(get: [^\n]*, set: \{ typed\["auth"\] = \$0 \}\)\)/,
-  'the tap asks once, before anything waits': /SavingButton\("Conectar", busy: busy\) \{ connect\(target\) \}[\s\S]*func connect\([^{]*\{\s+guard let turn = opening\.ask\(\) else \{ return \}\s+failed = nil\s+Task \{ await go\(target, turn\) \}\s+\}/,
+  'the tap asks once, before anything waits': /SavingButton\(edit == nil \? "Conectar" : "Testar e salvar", busy: busy, disabled: !confirmed \|\| service\.missingRecoveryFields\) \{ connect\(target\) \}[\s\S]*func connect\([^{]*\{\s+guard !service\.missingRecoveryFields, let turn = opening\.ask\(\) else \{ return \}\s+failed = nil\s+Task \{ await go\(target, turn\) \}\s+\}/,
+  'editing confirms only the current origin': /private var move: String\? \{ edit\?\.changedOrigin\(service\.typed\) \}\s+private var confirmed: Bool \{ move == nil \|\| service\.typed\["confirmedOrigin"\] == move \}[\s\S]*?\.onChange\(of: service\.typed\["url"\]\) \{ service\.typed\["confirmedOrigin"\] = nil \}/,
   'the answer opens only what the core says, and a failure is said only there':
     /let out = try await store\.connect\(target, service\.typed\)\s+guard let answer = opening\.answered\(turn, out, manages: store\.managesConnections\) else \{ return \}\s+now = Date\(\)\s+service\.answered\(answer\.out, now: now\)\s+if answer\.out == \.connected \{ close\(\) \}[\s\S]*?guard let page = answer\.opens else \{ return \}\s+SignInsUnderWay\.here\.begin\([^\n]*\s+await show\(page\)\s+\} catch \{ if opening\.failed\(turn\) \{ failed = error\.localizedDescription \} \}/,
   'it opens in the browser, and the form hears whether it did': /let opened = await UIApplication\.shared\.open\(page\.url\)\s+service\.shown\(page\.page, opened\)/,
@@ -776,7 +777,7 @@ const KEPT: Record<string, [string, RegExp][]> = {
     ['Store.swift', /do \{ try await request\("decideApproval", decision\) \} catch \{ failed = error \}(?:(?!\n {4}\}\n)[\s\S])*\n {12}let lost = \(failed as\? Refusal\)\.map \{ !refused\(\$0\) \} \?\? false\n/],
     ['Store.swift', /let id = try await agentDesk\.make\(sent, first: first\)\n[^\n]*\n[^\n]*\n {8}\} catch let r as Refusal where !refused\(r\) \{\n {12}if visit == self\.visit \{ lostCreation = /],
     ['Store.swift', /as: Connections\.self\) \}\n[^\n]*\n {8}catch \{ no = refused\(error\) \}\n[^\n]*\n {8}connectionsUnread = now == nil\n {8}if now != nil \|\| no \{ connections = now \}\n {8}return \(now, no\)\n/],
-    ['Store.swift', /catch let lost as Refusal where !refused\(lost\) && session == connectionWork\.session \{\n {12}let has = await askConnections\(\)\n/],
+    ['Store.swift', /catch let lost as Refusal where !refused\(lost\) && session == connectionWork\.session \{(?:(?!\n {8}\} catch)[\s\S])*?\n {12}let has = await askConnections\(\)\n {12}guard connectionWork\.changed\(key, in: session\), !has\.refused else \{ return nil \}/],
     ['Store.swift', /link\.call\("myAiAccounts"\)[^\n]*\n {8}\} catch \{ no = refused\(error\) \}\n(?:[^\n]*\n){2} {8}aiUnread = read == nil\n {8}if read != nil \|\| no \{ ai = read \}\n/],
     ['Store.swift', /catch let lost as Refusal where !refused\(lost\) && session == aiWork\.session \{\n {12}let has = await askAi\(\)\n {12}guard aiWork\.changed\(id, in: session\), !has\.refused else \{ return false \}\n {12}if has\.here\?\.shows\(what\) == true \{ return true \}\n {12}throw Refusal\(lost\.why == late \?/],
     // An answer too late, empty or that can't be read is no refusal, and still says its own words.
@@ -927,6 +928,10 @@ const KEPT: Record<string, [string, RegExp][]> = {
     ['Chat.swift', /Button \{ goToEnd\(proxy, animated: true\) \} label: \{(?:(?!\n {4}\}\n)[\s\S])*\.accessibilityLabel\("Ir para o fim da conversa"\)/],
   ],
   // One at a time for each is the Core's to say (Turns, ProposalsTests.swift).
+  'a connector edit reads its own receipt and ignores an answer after leaving the session': [
+    ['Store.swift', /if case \.edit\(let c\) = target \{\s+let clientId = UUID\(\)\.uuidString\n[^\n]*\n\s+return try await changeConnection\(c\.id, what, went: \.connected, doubt: unconfirmed, receipt: clientId\) \{\s+try await request\("editConnection", p\.merging\(\["clientId": \.string\(clientId\)\]/],
+    ['Store.swift', /catch let lost as Refusal where !refused\(lost\) && session == connectionWork\.session \{\s+if let receipt \{\s+let done = try\? await request\("connectionEditDone", \["clientId": \.string\(receipt\)\], as: Bool\.self\)\s+if done == true \{ return connectionWork\.changed\(key, in: session\) \? went : nil \}\s+guard session == connectionWork\.session else \{ return nil \}\s+\}\s+let has = await askConnections\(\)/],
+  ],
   'a routine asked to run is off until the answer comes, and only that one': [
     ['Store.swift', /func isAsking\(_ r: Routine\) -> Bool \{ asking\.has\(r\.id\) \}/],
     ['Store.swift', /\n {16}asking = Turns\(\)\n {16}todaySends\.clear\(\)\n/],

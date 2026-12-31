@@ -1595,7 +1595,9 @@ export class AgentReplies implements ChatAgents {
       // A lead that may end without a word shows none, and nobody waits for a routine's.
       const draft = untouched && state.sentOlder !== true && state.refused === undefined && row.picked === null && a.routine === undefined ? this.draft(row, call, state) : undefined
       const response = this.ask(service, { instructions: request.instructions + instructions + (beyond ? reachRule(beyond) : ''), input, tools, effort: state.effort, ...(state.exchanges.length ? { reads: [...state.exchanges] } : {}), ...(a.routine ? {} : { asker: a.person.name }), still: async () => await this.still(row, call, state), ...(draft === undefined ? {} : { wrote: draft.wrote }) }, call, state)
-      return { response, draft, tools, offered, asks, dm, webhook: a.routine?.webhook === true, routine: a.routine?.name, wiki: a.agent.wiki === 'read', reads, runs, services: services.tools, connected: services.names, files, web: webTools }
+      // A reply to this round may name a service whose address or sign-in has moved.
+      const serviceRevisions = new Map(connected.map(({ row: { id, signedInAt } }) => [id, signedInAt]))
+      return { response, draft, tools, offered, asks, dm, webhook: a.routine?.webhook === true, routine: a.routine?.name, wiki: a.agent.wiki === 'read', reads, runs, services: services.tools, connected: services.names, serviceRevisions, files, web: webTools }
     })
   }
 
@@ -1767,7 +1769,7 @@ export class AgentReplies implements ChatAgents {
   }
 
   // Runs one call to a connected service between two rounds, in the longer time of an answer that looks things up.
-  private async serve(row: ReplyRow, call: AbortController, state: Reading, asked: ServiceCall, signal: AbortSignal): Promise<Served | 'revoked' | 'timeout'> {
+  private async serve(row: ReplyRow, call: AbortController, state: Reading, asked: ServiceCall, signal: AbortSignal, revisions: ReadonlyMap<string, number>): Promise<Served | 'revoked' | 'timeout'> {
     const left = this.left(state, true)
     if (left <= 0) {
       return 'timeout'
@@ -1775,6 +1777,8 @@ export class AgentReplies implements ChatAgents {
     const only = readFrom(state.uses)
     const served = await this.options.services?.serve(asked, {
       thread: row.thread_id,
+      revisions,
+      used: state.uses,
       permit: async (c) => await this.permitted(c, row, call, state),
       signal: AbortSignal.any([signal, AbortSignal.timeout(left)]),
       ...(state.asking?.may === 'waits' ? { reads: true } : {}),
@@ -1785,7 +1789,7 @@ export class AgentReplies implements ChatAgents {
 
   // What one round asks the connected services, a few at a time. An answer that may go no further ends the ones under
   // way with it.
-  private async serveAll(row: ReplyRow, call: AbortController, state: Reading, round: Round): Promise<ServiceUse[] | { proposal: ServiceAction } | 'revoked' | 'timeout'> {
+  private async serveAll(row: ReplyRow, call: AbortController, state: Reading, round: Round, revisions: ReadonlyMap<string, number>): Promise<ServiceUse[] | { proposal: ServiceAction } | 'revoked' | 'timeout'> {
     const waiting = madeIn(round).filter(l => asksService(l.ask))
     const uses = new Map<string, ServiceUse>()
     const stop = new AbortController()
@@ -1804,7 +1808,7 @@ export class AgentReplies implements ChatAgents {
         }
         begun = true
         // oxlint-disable-next-line eslint/no-await-in-loop -- each worker asks one at a time
-        const served = await this.serve(row, call, state, ask, signal)
+        const served = await this.serve(row, call, state, ask, signal, revisions)
         if (typeof served === 'string' || 'proposal' in served) {
           ended ??= served
           stop.abort()
@@ -1976,7 +1980,7 @@ export class AgentReplies implements ChatAgents {
   }
 
   // What one answer asked for, before the next call to the model: true to go on, or the reply ended here.
-  private async look(row: ReplyRow, call: AbortController, state: Reading, round: Round, { connected, dm }: { connected: readonly string[]; dm: boolean }): Promise<boolean> {
+  private async look(row: ReplyRow, call: AbortController, state: Reading, round: Round, { connected, dm, serviceRevisions }: { connected: readonly string[]; dm: boolean; serviceRevisions: ReadonlyMap<string, number> }): Promise<boolean> {
     const [first] = madeIn(round)
     if (first?.ask === undefined) {
       // All of it goes alone or makes no sense, and it was told so before, or nobody is left to hear it.
@@ -1991,7 +1995,7 @@ export class AgentReplies implements ChatAgents {
     const steps = madeIn(round).flatMap(({ ask }) => ask ? stepOf(ask, connected) ?? [] : [])
     if (!await this.progress(row, state, steps)) { return false }
     await this.runAll(state, round)
-    const served = await this.openAll(row, call, state, round) ? await this.serveAll(row, call, state, round) : 'revoked'
+    const served = await this.openAll(row, call, state, round) ? await this.serveAll(row, call, state, round, serviceRevisions) : 'revoked'
     if (this.stopped || this.cancelled.has(row.id)) {
       return false
     }
