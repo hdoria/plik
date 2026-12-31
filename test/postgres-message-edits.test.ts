@@ -1331,6 +1331,70 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         await expect(visibleWords(dm)).resolves.not.toContain("late sunflower");
       }, 60_000);
 
+      it.each([
+        { after: "keep", change: "a correction", status: "done" },
+        {
+          after: "switch",
+          change: "a correction followed by a version switch",
+          status: "refused",
+        },
+        {
+          after: "delete",
+          change: "a correction followed by deleting an unversioned message",
+          status: "refused",
+        },
+      ])(
+        "checks a reply's generated summary after $change",
+        async ({ after, status }) => {
+          const { dm } = await desk();
+          const original = "first request";
+          const revised = "request with a typo";
+          const id = await send(boss, dm, original);
+          await finish(1, "first answer");
+          if (after !== "delete") {
+            await askForVersion(id, revised);
+            await finish(2, "second answer");
+          }
+          const summaries = new DmSummaries(s.pool, s.pages.chat, model);
+          await summed(
+            summaries.generate(owner.id, dm),
+            "recap of the request"
+          );
+          await sql.query(
+            `INSERT INTO messages (id, conversation_id, author_kind, author_id, text, at)
+           SELECT gen_random_uuid(), $1, 'person', $2, 'intervening', $3 FROM generate_series(1, $4)`,
+            [dm, owner.id, Date.now(), AGENT_LIMITS.contextMessages]
+          );
+          const request = await send(boss, dm, "follow-up request");
+          const later = await called(after === "delete" ? 2 : 3);
+          expect(later.sent).toContain("recap of the request");
+          expect(later.sent).not.toContain(
+            after === "delete" ? original : revised
+          );
+          const messages = await read(boss, dm);
+          const checked = messages.find((m) => m.id === id);
+          await boss.call("editMessage", {
+            answerAgain: false,
+            expectedAt: checked?.editedAt,
+            messageId: id,
+            text: "request corrected",
+          });
+          await expect(recap(boss, dm)).resolves.toBeUndefined();
+          if (after === "switch") {
+            await show(id, 1);
+          }
+          if (after === "delete") {
+            await remove(boss, id);
+          }
+          later.answer(text("unrelated reply"));
+          await s.settle();
+          await expect(replyTo(request)).resolves.toMatchObject({
+            status,
+          });
+        },
+        60_000
+      );
+
       it("summaries follow message versions and discard a draft when the author switches", async () => {
         const { dm } = await desk();
         const id = await send(boss, dm, "cedar");

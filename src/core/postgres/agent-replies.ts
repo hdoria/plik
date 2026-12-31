@@ -287,6 +287,7 @@ interface Reading {
   // The private summary it first read. One that went with a message of the conversation is left out like its words.
   summary?: string
   generatedSummaryAt?: number
+  summarySources?: string[]
   // How much of the above the last round left out. More went while a call waited for its turn, or it is the first one
   // and words changed: it is made up again.
   left?: number
@@ -388,10 +389,11 @@ const weigh = (state: Reading, round: Round): void => {
 // could use up another's month.
 const askedBy = (a: Asked): AskedBy => a.routine ? [a.person.id, a.routine.owner] : [a.person.id]
 
-// A generated summary can be the only part of an older version that fit
-// in the model's context. Its source messages may have left that window.
+// A correction can clear the stored recap while its sources remain readable.
+// versionsStand also checks the sources of a generated recap.
 const summaryStands = (a: Asked, state?: Reading): boolean =>
-  state?.generatedSummaryAt === undefined || (a.conversation.summaryAt === state.generatedSummaryAt && a.conversation.summary === state.summary)
+  state?.generatedSummaryAt === undefined || a.conversation.summaryAt === undefined
+    || (a.conversation.summaryAt === state.generatedSummaryAt && a.conversation.summary === state.summary)
 
 // A correction changes the text in the same version. Switching away ends the old read,
 // including when the author switches back before a tool or an answer can go out.
@@ -402,13 +404,14 @@ async function versionsStand(c: PoolClient, state?: Reading): Promise<boolean> {
   }
   const invisible = await c.query(
     `SELECT 1 FROM unnest($1::text[], $2::bigint[]) seen(id, generation)
-       JOIN messages m ON m.id = seen.id
+       LEFT JOIN messages m ON m.id = seen.id
       WHERE m.saved_answer IS NOT NULL OR m.version_generation <> seen.generation
+         OR (seen.id = ANY($3::text[]) AND (m.id IS NULL OR m.deleted_at IS NOT NULL))
          OR (m.deleted_at IS NOT NULL AND (m.author_kind = 'agent' OR EXISTS (
            SELECT 1 FROM agent_replies r WHERE r.request_id = m.id AND r.stored_version = 0
          )))
       LIMIT 1`,
-    [[...seen.keys()], [...seen.values()]]
+    [[...seen.keys()], [...seen.values()], state?.summarySources ?? []]
   )
   return invisible.rows.length === 0
 }
@@ -2753,10 +2756,31 @@ export class AgentReplies implements ChatAgents {
       // A newer recap can contain other work that was still open at this send.
       state.summary = (conv.summaryAt ?? Infinity) < Number(row.created_at) ? conv.summary : undefined
       state.generatedSummaryAt = undefined
+      state.summarySources = undefined
       if (notes && state.summary !== undefined && state.summary !== '') {
-        const generated = await c.query('SELECT 1 FROM conversations WHERE id = $1 AND summary_through IS NOT NULL', [conv.id])
-        if (generated.rows.length > 0) {
+        // Use the recap's own window, including older turns outside the live context.
+        // A retry can change which requests are open without changing the recap's sources.
+        const { rows: sources } = await c.query<{ id: string | null; version_generation: string | null }>(
+          `SELECT source.id, source.version_generation
+             FROM conversations d
+             LEFT JOIN LATERAL (
+               SELECT m.id, m.version_generation FROM messages m
+                WHERE m.conversation_id = d.id AND m.seq <= d.summary_through
+                  AND m.thread_id IS NULL AND m.steer_reply_id IS NULL AND m.author_kind <> 'system' AND m.text <> ''
+                ORDER BY m.seq DESC LIMIT $2
+             ) source ON TRUE
+            WHERE d.id = $1 AND d.summary_through IS NOT NULL`,
+          [conv.id, AGENT_LIMITS.contextMessages]
+        )
+        if (sources.length > 0) {
           state.generatedSummaryAt = conv.summaryAt
+          state.summarySources = []
+          for (const { id, version_generation: generation } of sources) {
+            if (id !== null && generation !== null) {
+              state.summarySources.push(id)
+              state.versions.set(id, generation)
+            }
+          }
         }
       }
     }
