@@ -252,8 +252,8 @@ interface Marked extends Place {
   from?: number;
   /** Where its mark is, and where it no longer is: how far out, or in when below zero. */
   mark: { at: number; off: number; sides?: (keyof Sides)[] };
-  /** With the keyboard on it, it is no longer faded, and the mark with it. */
-  unfaded?: boolean;
+  /** With the keyboard on it, its mark is no longer see-through, and has a color of its own. */
+  solid?: boolean;
 }
 const swatches = (chosen: number): string =>
   `${BEFORE}<div class="new-agent__fields"><div class="swatches">${buttons(3, chosen, (is, n) => `<button class="swatch c-${["teal", "rose", "green"][n]} ${is}"></button>`, "is-active")}<label class="swatch swatch--custom ${chosen === 3 ? "is-active" : ""}" ${chosen === 3 ? 'style="--agent: #a33"' : ""}><input type="color" value="#aa3333"></label></div></div>`;
@@ -293,6 +293,13 @@ const MARKED: Marked[] = [
     near: [0, 2],
   },
   {
+    chosen: 0,
+    html: `${BEFORE}<div class="look-pop"><div class="looks">${buttons(3, 0, (is) => `<button class="look ${is}"></button>`, "is-active")}</div></div>`,
+    mark: { at: -1, off: -3 },
+    name: "the first face, in a box that scrolls",
+    near: [1],
+  },
+  {
     chosen: 1,
     from: 2,
     html: calendar("is-selected"),
@@ -321,7 +328,15 @@ const MARKED: Marked[] = [
     mark: STRIPE,
     name: "a routine that is off",
     near: [0, 2],
-    unfaded: true,
+    solid: true,
+  },
+  {
+    chosen: 1,
+    html: calendar("is-off is-selected"),
+    mark: STRIPE,
+    name: "one that is off, open in the calendar",
+    near: [0, 2],
+    solid: true,
   },
   {
     chosen: 1,
@@ -329,11 +344,11 @@ const MARKED: Marked[] = [
     mark: STRIPE,
     name: "a routine of another agent than the one picked",
     near: [0, 2],
-    unfaded: true,
+    solid: true,
   },
   {
     chosen: 0,
-    html: `${BEFORE}<div class="note-pill-row"><button class="note-pill" aria-expanded="true">Kept one thing</button></div>`,
+    html: `${BEFORE}<div class="note-pill-row" style="background: var(--panel)"><button class="note-pill" aria-expanded="true">Kept one thing</button></div>`,
     mark: { at: -0.5, off: -2 },
     name: "the open note under a reply",
     round: true,
@@ -353,6 +368,7 @@ const MARKED: Marked[] = [
     mark: { at: 2, off: -1 },
     name: "the open mark of a picture",
     round: true,
+    solid: true,
   },
 ];
 // Its mark goes and comes back by itself.
@@ -780,7 +796,7 @@ describe.skipIf(!browser)("what is chosen", () => {
         name,
         near = [],
         round = false,
-        unfaded = false,
+        solid = false,
         ...look
       }) => {
         const { before, option } = await open(name, look);
@@ -815,7 +831,7 @@ describe.skipIf(!browser)("what is chosen", () => {
         const sides =
           mark.sides ?? (["bottom", "left", "right", "top"] as const);
         for (const side of sides) {
-          if (!unfaded && kept[side] !== marked[side]) {
+          if (!solid && kept[side] !== marked[side]) {
             wrong.push(`the mark, ${side}: ${kept[side]}, not ${marked[side]}`);
           }
           if (apart(kept[side], off[side]) < SEEN) {

@@ -10275,6 +10275,7 @@ div.usage-receipt {
 .cal__ev.is-off {
   background: var(--hover);
   color: var(--text-3);
+  --focus-from: 0px;
   box-shadow: inset 2.5px 0 0 var(--border-strong), var(--focus-ring, 0 0 transparent);
   filter: grayscale(1);
   opacity: 0.6;
@@ -20423,8 +20424,11 @@ button.agent-card__now:hover {
   gap: 8px;
   padding: 14px;
 }
+/* Room for the focus ring, which a scrolling box would cut. */
 .look-pop .looks {
-  max-height: 230px;
+  max-height: 238px;
+  margin: -4px -4px 4px;
+  padding: 4px;
   overflow-y: auto;
 }
 /* The finishes are one row: nothing to scroll. */
