@@ -118,9 +118,6 @@ const cookieAgain = ({ session, expires, domain, ...c }: Cookie): Record<string,
   ...(session ? {} : { expires })
 })
 const cookieKey = (c: Cookie): string => JSON.stringify([c.name, c.domain, c.path, c.partitionKey])
-// What goes from one Chrome of a lane to its next. `whole`: the first was killed before it had written its cookies, so
-// these are all it had, and what the profile says otherwise is from before (a site signed out of since, for one).
-interface Kept { cookies: Cookie[]; whole: boolean }
 
 type Pending = { resolve: (v: Record<string, unknown>) => void; reject: (e: Error) => void }
 // A new frame of the screen; says whether the app wants frames at full speed now.
@@ -422,7 +419,7 @@ export class ChromeBrowsers {
   private gated = new Set<string>() // the lanes whose Chrome is started behind the exits' proxy
   private relaunching = new Map<string, Promise<BrowserReply>>() // one switch to a window at a time, shared
   private procs = new Map<ChildProcess, string | undefined>() // every Chrome started and its temporary junction, if any
-  private kept = new Map<string, Kept>() // the cookies a lane's next Chrome won't find in its profile
+  private kept = new Map<string, Cookie[]>() // what a lane's last Chrome was signed in to, for its next
   private quits = 0 // a switch to a window under way when the app quits opens nothing more
 
   constructor(
@@ -585,9 +582,10 @@ export class ChromeBrowsers {
       if (gate) await Promise.race([tab.signIn(gate.username, gate.password), failed])
       await this.watchDownloads(tab, downloads)
       // One at a time: a cookie Chrome won't take back is no reason to lose the others.
-      await Promise.all((kept?.cookies ?? []).map((c) => tab.send('Storage.setCookies', { cookies: [cookieAgain(c)] }).catch(() => {})))
-      if (kept?.whole) {
-        const had = new Set(kept.cookies.map(cookieKey))
+      await Promise.all((kept ?? []).map((c) => tab.send('Storage.setCookies', { cookies: [cookieAgain(c)] }).catch(() => {})))
+      if (kept) {
+        // What the profile has beyond them is from before: a site signed out of since, for one.
+        const had = new Set(kept.map(cookieKey))
         const now = await tab.cookies()
         await Promise.all(
           now.map(async (c) => {
@@ -667,8 +665,9 @@ export class ChromeBrowsers {
   }
 
   // Asked to close, Chrome writes its cookies first. Killed, it loses what the last 30 s or so
-  // held: a login just made wouldn't be there when this profile opens again.
-  // So they are read before it is asked, and all go to the next one when this one didn't get to leave by itself.
+  // held: a login just made wouldn't be there when this profile opens again. One that left by itself, with no
+  // error, was seen to lose it too (GitHub's macos-latest, gone in 0.3 s). So how it went isn't asked: they are
+  // read before it closes, and its next one gets them from here.
   // `goesOn`: the lane goes on in another Chrome, with what its sites keep only until this one closes.
   private async shutDown(t: Tab, agentId: string, goesOn = true): Promise<void> {
     t.closedAll = undefined // this is the app closing it, not the person handing it back
@@ -679,10 +678,9 @@ export class ChromeBrowsers {
     await exited(t.proc, 15_000)
     t.close()
     await gone(t.proc)
-    const whole = t.proc.exitCode !== 0
-    const cookies = (await read)?.filter((c) => (c.session ? goesOn : whole))
-    if (cookies && (whole || cookies.length)) {
-      this.kept.set(agentId, { cookies, whole })
+    const cookies = (await read)?.filter((c) => goesOn || !c.session)
+    if (cookies) {
+      this.kept.set(agentId, cookies)
     } else {
       this.kept.delete(agentId)
     }
@@ -882,8 +880,8 @@ export class ChromeBrowsers {
         await closing
       }
       const kept = this.kept.get(agentId)
-      if (op === 'close' && kept?.whole) {
-        kept.cookies = kept.cookies.filter((c) => !c.session)
+      if (op === 'close' && kept) {
+        this.kept.set(agentId, kept.filter((c) => !c.session))
       } else {
         this.kept.delete(agentId)
       }

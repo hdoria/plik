@@ -1,5 +1,5 @@
 import { createServer, type Server } from 'node:http'
-import { mkdtempSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -34,6 +34,7 @@ const killedOnClosing = (browsers: ChromeBrowsers, id: string): void => {
 
 describe.skipIf(!hasChrome())('closing an agent’s Chrome', () => {
   let server: Server
+  let profiles = ''
   let url = ''
   let chrome: ChromeBrowsers
 
@@ -48,13 +49,18 @@ describe.skipIf(!hasChrome())('closing an agent’s Chrome', () => {
         res.writeHead(200, { 'set-cookie': 'visit=ok; Path=/', 'content-type': 'text/html' }).end('<title>in</title>')
         return
       }
+      if (req.url === '/logout') {
+        res.writeHead(200, { 'set-cookie': 'session=; Max-Age=0; Path=/', 'content-type': 'text/html' }).end('<title>out</title>')
+        return
+      }
       if (req.url === '/login') return void res.writeHead(200, { 'set-cookie': 'session=ok; Max-Age=3600; Path=/', 'content-type': 'text/html' }).end('<title>in</title>')
       const visiting = req.headers.cookie?.includes('visit=ok') === true
       res.writeHead(200, { 'content-type': 'text/html' }).end(`<title>${/session=ok/.test(req.headers.cookie ?? '') ? 'signed in' : 'anonymous'}${visiting ? ', visiting' : ''}</title>`)
     })
     await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
     url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`
-    chrome = new ChromeBrowsers(mkdtempSync(join(tmpdir(), 'tucano-chrome-')), () => {})
+    profiles = mkdtempSync(join(tmpdir(), 'tucano-chrome-'))
+    chrome = new ChromeBrowsers(profiles, () => {})
   })
 
   afterAll(() => {
@@ -83,6 +89,16 @@ describe.skipIf(!hasChrome())('closing an agent’s Chrome', () => {
     expect(`${title}. ${how()}`).toMatch(/^signed in\./u)
   }, 60_000)
 
+  it('keeps that login when Chrome leaves by itself and the profile does not have it', async () => {
+    await chrome.run('fay', 'open', { url: `${url}login` })
+    await chrome.run('fay', 'close')
+    // As it was found on a loaded computer: gone with no error, and the login nowhere.
+    const files = [join(profiles, 'fay', 'Default', 'Cookies'), join(profiles, 'fay', 'Default', 'Network', 'Cookies')].filter((f) => existsSync(f))
+    expect(files).toHaveLength(1)
+    rmSync(files[0]!, { maxRetries: 10, retryDelay: 200 })
+    await expect(titleOf('fay')).resolves.toBe('signed in')
+  }, 60_000)
+
   it('goes on with both after one closed for idling was killed, until it is asked to close', async () => {
     const idle = new ChromeBrowsers(mkdtempSync(join(tmpdir(), 'tucano-chrome-')), () => {}, undefined, undefined, false, 600)
     const killedIdling = async (): Promise<void> => {
@@ -105,16 +121,19 @@ describe.skipIf(!hasChrome())('closing an agent’s Chrome', () => {
     }
   }, 60_000)
 
-  it('keeps a site forgotten when Chrome is killed before writing that', async () => {
-    await chrome.run('dora', 'open', { url: `${url}login` })
+  it.each([
+    ['signed out of', 'dora', async () => await chrome.run('dora', 'open', { url: `${url}logout` })],
+    ['forgotten', 'gil', async () => await chrome.run('gil', 'forget', { site: '127.0.0.1' })]
+  ] as const)('keeps a site %s when Chrome is killed before writing that', async (_, lane, leave) => {
+    await chrome.run(lane, 'open', { url: `${url}login` })
     // Closed, this login is in the profile.
-    await chrome.run('dora', 'close')
-    await expect(titleOf('dora')).resolves.toBe('signed in')
-    await chrome.run('dora', 'forget', { site: '127.0.0.1' })
-    killedOnClosing(chrome, 'dora')
-    const how = leaving(chrome, 'dora')
-    await chrome.run('dora', 'close')
-    const title = await titleOf('dora')
+    await chrome.run(lane, 'close')
+    await expect(titleOf(lane)).resolves.toBe('signed in')
+    await leave()
+    killedOnClosing(chrome, lane)
+    const how = leaving(chrome, lane)
+    await chrome.run(lane, 'close')
+    const title = await titleOf(lane)
     expect(`${title}. ${how()}`).toMatch(/^anonymous\./u)
   }, 60_000)
 
