@@ -1288,6 +1288,39 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       60_000
     );
 
+    it("uses a shared subscription on a plan limit and stops when it becomes private", async () => {
+      const s = await server();
+      const main = await s.connect("Main");
+      const other = await s.connect("Reserve");
+      const agent = await s.agent(through(main));
+      const [, another] = AI_CATALOG.anthropic.models;
+      await s.ai.setFallbacks(owner, [
+        { ...through(main), model: another?.id },
+        through(other),
+      ]);
+      // Neither subscription gives a renewal date. A later answer can use the second again.
+      respond = () => ({ error: "rate_limit" });
+      await expect(s.ask(agent.id)).resolves.toMatchObject({
+        reason: "plan-limit",
+      });
+      expect(claude.calls).toHaveLength(2);
+      respond = ({ account }) =>
+        account.endsWith("Main")
+          ? { error: "rate_limit" }
+          : { text: "Second account" };
+      await expect(s.ask(agent.id)).resolves.toMatchObject({
+        status: "done",
+        said: "Second account",
+      });
+      await s.ai.accounts.setAudience(owner, { audience: "owner", id: other });
+      await expect(s.ai.setFallbacks(owner, [through(other)])).rejects.toThrow(
+        L("core.ai.notConnected")
+      );
+      await expect(s.ask(agent.id)).resolves.toMatchObject({
+        reason: "plan-limit",
+      });
+    }, 60_000);
+
     it("says a plan's limit and its renewal, and a sign-out, by their kind", async () => {
       const s = await server();
       const id = await s.connect("Claude Hugo");

@@ -201,6 +201,7 @@ export const AUDIT_KINDS = [
   'ai.checked',
   'ai.removed',
   'ai.default',
+  'ai.fallbacks',
   'ai.limit',
   'ai.account_connected',
   'ai.account_signed_in',

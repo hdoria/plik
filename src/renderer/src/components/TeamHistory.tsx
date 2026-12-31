@@ -265,6 +265,9 @@ function change(e: ActivityEntry, names: Map<string, string>): string {
     case 'ai.default': {
       return L('ui.teamHistory.changedDefaultAi')
     }
+    case 'ai.fallbacks': {
+      return L('ui.aiFallbacks.changed')
+    }
     case 'ai.limit': {
       const { tokens: limit, was } = e.detail ?? {}
       if (typeof limit !== 'number') {
