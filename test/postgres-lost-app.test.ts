@@ -22,6 +22,8 @@ import {
 } from "vitest";
 
 import { appFile, versionOf } from "../src/server/app-files";
+import { pageIn } from "../src/server/page-language";
+import type { Lang } from "../src/shared/lang";
 import { firstNavigation } from "./helpers/first-navigation";
 
 const RENDERER = path.join(import.meta.dirname, "../src/renderer");
@@ -34,6 +36,8 @@ const INDEX = readFileSync(path.join(RENDERER, "index.html"), "utf-8");
 // The version of the app the server is in, and the one its page still names.
 let version = "a";
 let pageVersion = (): string => version;
+// The language of whoever opens the page, which the server gives it in.
+let language: Lang = "en";
 // What the network loses, and how many times each address was asked for.
 let lost = (_path: string): boolean => false;
 let asked = new Map<string, number>();
@@ -52,7 +56,8 @@ const fileAt = (at: string): [string, string] | undefined => {
     const app = `<script type="module" crossorigin src="./assets/index-${pageVersion()}.js"></script>${["part", "more"].map((name) => `<link rel="modulepreload" crossorigin href="./assets/${name}-${pageVersion()}.js">`).join("")}`;
     return [
       "text/html; charset=utf-8",
-      INDEX.replace('<script type="module" src="/src/main.tsx"></script>', "")
+      pageIn(INDEX, language)
+        .replace('<script type="module" src="/src/main.tsx"></script>', "")
         .replace("/lost-app.js", `./lost-app.js?v=${versionOf(LOST_APP) ?? ""}`)
         .replace(
           "<title>",
@@ -132,6 +137,7 @@ beforeAll(async () => {
 beforeEach(() => {
   version = "a";
   pageVersion = () => version;
+  language = "en";
   lost = () => false;
   asked = new Map();
   order = [];
@@ -333,7 +339,8 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
 
     it("stops after five more loads, says so, and opens when asked", async () => {
       lost = (at) => at === "/assets/part-a.js";
-      const page = await open();
+      // The message is in the page's language, whatever the browser's is.
+      const page = await open({ locale: "pt-BR" });
       await firstNavigation(page, origin);
       await message(page).waitFor({ timeout: 60_000 });
       expect(timesOf("/")).toBe(6);
@@ -364,7 +371,8 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
 
     it("never loads by itself in a browser that keeps nothing", async () => {
       lost = (at) => at === "/assets/part-a.js";
-      const page = await open({ locale: "tr-TR" });
+      language = "tr";
+      const page = await open();
       await page.addInitScript(() => {
         Object.defineProperty(window, "sessionStorage", {
           get: () => {
@@ -388,7 +396,8 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
         gone ||= at === "/assets/part-a.js";
         return gone && at !== "/lost-app.js";
       };
-      const page = await open({ locale: "pt-BR" });
+      language = "pt";
+      const page = await open();
       await firstNavigation(page, origin);
       await message(page)
         .getByText("Esperando o servidor responder.")
