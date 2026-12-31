@@ -269,13 +269,13 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('two disposable PostgreSQ
     }
   }, 60_000)
 
-  it('upgrades a wiki capture database to message versions without rewriting its data', async () => {
+  it('upgrades from reply directions to message versions without rewriting wiki data', async () => {
     const [alpha] = loadProof(root)
     const admin = new Pool(connection(alpha!, 'admin'))
     const { pool: scratch, drop } = await scratchDatabase(alpha!, admin)
     try {
       const migrations = loadMigrations()
-      await migrate(scratch, migrations.filter(({ version }) => version <= 117))
+      await migrate(scratch, migrations.filter(({ version }) => version <= 120))
       await scratch.query(`
         INSERT INTO people (id, name, role, created_at) VALUES ('ana', 'Ana', 'owner', 1);
         INSERT INTO conversations (id, kind, name, created_at) VALUES ('garden', 'channel', 'Garden', 1);
@@ -284,8 +284,8 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('two disposable PostgreSQ
         INSERT INTO wiki_captures (conversation_id, authorized_by) VALUES ('garden', 'ana');
         INSERT INTO wiki_readings (message_id, conversation_id, queued_at) VALUES ('ask', 'garden', 2);
       `)
-      const throughVersions = migrations.filter(({ version }) => version <= 118)
-      await expect(migrate(scratch, throughVersions)).resolves.toStrictEqual([118])
+      const throughVersions = migrations.filter(({ version }) => version <= 121)
+      await expect(migrate(scratch, throughVersions)).resolves.toStrictEqual([121])
       const current = await scratch.query(`
         SELECT m.text, m.version_n, m.version_texts, m.version_handles, m.saved_answer, c.authorized_by
           FROM messages m JOIN wiki_readings w ON w.message_id = m.id
