@@ -30,6 +30,7 @@ process.stdout.on("error", () => {
 
 // The steps the database takes by itself, seen from what it asks of its thread (engine.ts).
 process.on("worker", (thread) => {
+  say("a thread of the database is opening");
   const post = thread.postMessage.bind(thread);
   const terminate = thread.terminate.bind(thread);
   thread.postMessage = (asked: unknown): void => {

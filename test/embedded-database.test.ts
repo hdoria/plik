@@ -560,8 +560,12 @@ describe("the process of an embedded database behind a port", () => {
       "did not start. Its process ended with code 7. The last it said: nothing yet."
     );
     await expect(
-      startWith('process.kill(process.pid, "SIGKILL");')
-    ).rejects.toThrow(`did not start. Its process ${killed}.`);
+      startWith(
+        'process.on("worker", () => { setImmediate(() => { process.kill(process.pid, "SIGKILL"); }); });'
+      )
+    ).rejects.toThrow(
+      `did not start. Its process ${killed}. The last it said: a thread of the database is opening.`
+    );
     await expect(startWith(`await ${NEVER};`, folder(), 1000)).rejects.toThrow(
       "did not start in 1000 ms, and its process was ended. The last it said: nothing yet."
     );
@@ -586,6 +590,15 @@ describe("the process of an embedded database behind a port", () => {
       await expect(startEmbedded(at, port)).rejects.toThrow(gone);
     }, 20_000);
     await expect(stopEmbedded(port)).rejects.toThrow(gone);
+  }, 60_000);
+
+  it("says how it ended when it broke on its way out", async () => {
+    const port = await startWith(
+      'Worker.prototype.terminate = () => { process.kill(process.pid, "SIGKILL"); };'
+    );
+    await expect(stopEmbedded(port)).rejects.toThrow(
+      `did not end well. Its process ${killed}. The last it said: the thread of the database is ending.`
+    );
   }, 60_000);
 
   it("has the connections named that nobody gives back", async () => {

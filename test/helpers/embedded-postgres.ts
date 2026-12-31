@@ -15,8 +15,9 @@ export const EMBEDDED = process.env.POSTGRES_EMBEDDED === "1";
 const DOOR = path.join(import.meta.dirname, "embedded-door.ts");
 const START_MS = 60_000;
 // More than it gives itself: 12 s for its turn (embedded-door.ts) and 30 s to put the database away (engine.ts). Less
-// than the 60 s or more of the hooks that wait for it, which end without saying what they were waiting for.
-const STOP_MS = 50_000;
+// than the 60 s or more of the hooks and tests that wait for it, some of it already spent: they end without saying what
+// they were waiting for.
+const STOP_MS = 45_000;
 
 interface Door {
   readonly child: ChildProcess;
