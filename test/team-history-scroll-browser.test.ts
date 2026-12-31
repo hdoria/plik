@@ -238,6 +238,8 @@ describe.skipIf(!browser)("the team's history, read far down", () => {
         await changeTeam(page, read);
         const moving = await changeTeam(page, read);
         await isBack(page, read);
+        // Until all is back, its place is as tall as it was.
+        await thereAre(page, ACTIVITY, AN_ENTRY.rows);
         await expect
           .poll(async () => ({ ...(await placeOf(page, read)), moving }))
           .toStrictEqual({ ...before, moving: 0 });
@@ -263,8 +265,14 @@ describe.skipIf(!browser)("the team's history, read far down", () => {
       await rose(2 * ACTIVITY_PAGE_SIZE);
 
       const two = { ...AN_ENTRY, rows: 2 * ACTIVITY_PAGE_SIZE };
+      const now = Date.UTC(2026, 0, 2);
+      await page.evaluate((at) => window.rows?.happens(at), now);
       await changeTeam(page, two);
       await isBack(page, two);
+      // What the change itself brought comes with the others, as still as they are.
+      await expect(
+        listed(page, ACTIVITY).first().locator("time").getAttribute("datetime")
+      ).resolves.toBe(new Date(now).toISOString());
       // The oldest page comes with the others just back, which stay as they are.
       await showOlder(page, 3);
       await rose(3 * ACTIVITY_PAGE_SIZE);

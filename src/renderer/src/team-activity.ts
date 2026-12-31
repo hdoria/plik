@@ -13,7 +13,7 @@ export interface ActivityChoice {
 }
 
 export interface ActivityShown {
-  // The ids of the entries that were here before, back again. They stay so, whatever comes after them.
+  // The ids of the entries that came back, with what is new among them. They stay so, whatever comes after them.
   back: ReadonlySet<string>;
   entries: ActivityEntry[];
   // No answer came, for the pages or for the news.

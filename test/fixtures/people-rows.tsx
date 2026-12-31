@@ -342,6 +342,10 @@ const rows = {
     losing = lost;
     tellPeople();
   },
+  // One more entry on top of the activity, for the next time it is read.
+  happens: (at: number): void => {
+    log.unshift({ at, id: "new", kind: "invite.revoked", personId: "sam" });
+  },
 };
 export type Rows = typeof rows;
 Object.assign(window, {

@@ -31,7 +31,7 @@ Any change of the people may be the loss of the reader’s own access. Both card
 
 Until they are back, their place stays empty and as tall as it was, so the page doesn’t scroll. What comes back is how far down the page was, not the entry that was being read: with news on top, another one may be there. Whoever was past the tenth page of entries is left at the end of the ten. When an answer is lost, the page asks who reads again by itself, 1, 3 and 9 seconds after the first, second and third failure, and the place waits for it. The fourth failure lets it go, 13 seconds after the first when each one fails at once. A refusal lets it go right away.
 
-Rows rise into place the first time they show. Those that come back don’t, nor what the change itself put on top of them: the team may change again right then, and a browser can’t hold the page where it was by rows that move.
+Rows rise into place as they come. After a change of the people, those that come back don’t, nor what the change itself put on top of them: the people may change again right then, and a browser can’t hold the page where it was by rows that move.
 
 An invite, an agent or a deletion that changes the activity puts what is new on top. It has a request of its own, at most one at a time and one second after the last, so a page of older entries on its way still arrives. When ten pages of news don’t reach the entries that were there, those are among the older ones again.
 
