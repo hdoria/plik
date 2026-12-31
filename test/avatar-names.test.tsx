@@ -100,6 +100,7 @@ const SAID_ELSEWHERE = new Map([
   ["Logins LeveLogins", "a line names all who use the login"],
   ["MeButton MeButton", "with my name, on the button and over its menu"],
   ["Numbers Day", "in a picture of the day, with its own words"],
+  ["PanelCard Face", "a drawing over a notice, of nobody in the app"],
   ["PersonPicture MyAvatar", "with my name, on the org chart's card"],
   ["RequestRows Face", "in an aria-hidden, before the two names"],
   ["Wiki Who", "with who wrote the page, or the version"],
