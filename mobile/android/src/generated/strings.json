@@ -445,6 +445,7 @@
 "Nenhum outro resultado.":{"other":"No other results."},
 "Nenhuma atividade nesse filtro.":{"other":"No activity matches this filter."},
 "Não consegui abrir as configurações.":{"other":"Couldn’t open settings."},
+"Não consegui abrir este arquivo.":{"other":"I couldn't open this file."},
 "Não consegui buscar na wiki.":{"other":"Couldn’t search the wiki."},
 "Não consegui carregar o resumo. %@":{"other":"Couldn’t load the summary. %@"},
 "Não consegui carregar as versões. Tentar novamente":{"other":"Couldn’t load versions. Try again"},

@@ -51,6 +51,7 @@ import { onPostgres, serves } from './served'
 import { dropOthersEdits } from './agent-edits'
 import { dropOthersAsked } from './asked-email'
 import { keepForReload } from './composer-drafts'
+import { restoreFormDrafts, stashFormDrafts } from './form-drafts'
 import { restoreUnsavedEdits } from './own-messages'
 import { restoreProposalCards, stashProposalCards } from './proposal-cards'
 import { restoreProposalDrafts, stashProposalDrafts } from './proposal-drafts'
@@ -117,6 +118,7 @@ export function App(): ReactNode {
   useEffect(() => {
     const keep = (): void => {
       keepForReload()
+      stashFormDrafts()
       stashProposalCards()
       stashProposalDrafts()
     }
@@ -130,6 +132,7 @@ export function App(): ReactNode {
   const you = useStore((s) => s.you)
   useEffect(dropOthersEdits, [you])
   useEffect(dropOthersAsked, [you])
+  useEffect(restoreFormDrafts, [you])
   useEffect(restoreProposalCards, [you])
   useEffect(restoreProposalDrafts, [you])
   useEffect(restoreUnsavedEdits, [you])

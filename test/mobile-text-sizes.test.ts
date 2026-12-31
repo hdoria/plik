@@ -160,8 +160,6 @@ describe("text sizes in the iPhone app", () => {
 
     // Each has room for the largest it gets, seen on a phone.
     expect(held).toStrictEqual([
-      // In place of a picture.
-      `Artifacts.swift: Image(systemName: "photo")`,
       // Taken off the favorites.
       `Chat.swift: Image(systemName: "xmark")`,
       // Clears a search, in a field whose text stops growing.
@@ -244,7 +242,7 @@ describe("text sizes in the iPhone app", () => {
 
     expect(stopped).toStrictEqual([
       // A picture.
-      "Artifacts.swift: 280, alignment: .leading",
+      "Artifacts.swift: most, alignment: .leading",
       "Forms.swift: height / 3",
       // The messages not sent yet. With larger text it leaves room for what can be done with one.
       "Offline.swift: max(items.count == 1 ? 80 : 150, size.isAccessibilitySize ? one + line : one)",
