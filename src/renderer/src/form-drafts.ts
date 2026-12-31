@@ -17,8 +17,10 @@ import { TAB_TEXTS } from "../../shared/tab-texts";
 import { cleanTimes, timesOf } from "../../shared/types";
 import type {
   Conversation,
+  Routine,
   RoutineInput,
   Schedule,
+  Skill,
   SkillInput,
 } from "../../shared/types";
 import { callWithTimeout } from "./rpc";
@@ -38,11 +40,19 @@ import type { State } from "./store";
 // and the server makes nothing twice. With other words it is another one.
 type Sent = Map<string, string | undefined>;
 
+let windows = 0;
+const nextKey = (): number => {
+  windows += 1;
+  return windows;
+};
 interface Draft<Input> {
   // Someone changed it on the server since the window opened: the form says so,
   // as saving goes over that.
   changed?: boolean;
   input: Input;
+  // Of this opening of the window, whatever is typed or saved in it: its form is
+  // one for as long, and the answer to a save finds the window it came from.
+  key: number;
   sent: Sent;
   // Its words as the window opened.
   was: string;
@@ -59,7 +69,7 @@ export interface RoutineDraft extends Draft<RoutineAsked> {
   // The source of an edit or a copy, even after the form is pointed elsewhere.
   origin?: RoutineOrigin;
   // Of the words in `sent`, the ones that may have been saved: each goes in as
-  // it is sent, and only a no from the server takes it out.
+  // it is sent, and only an answer from the server takes it out.
   unanswered: Set<string>;
   // Whether they want to be told of the runs of a new one.
   watch?: boolean;
@@ -135,6 +145,7 @@ export const openedSkill = (
 ): SkillDraft => ({
   expectedAt,
   input,
+  key: nextKey(),
   sent: new Map(),
   was: wordsOfSkill(input),
 });
@@ -147,6 +158,7 @@ const originOf = ({
 });
 export const openedRoutine = (input: RoutineAsked): RoutineDraft => ({
   input,
+  key: nextKey(),
   ...(input.id !== undefined || input.copiedFrom !== undefined
     ? { origin: originOf(input) }
     : {}),
@@ -235,6 +247,9 @@ const routineNow = ({ input, sent, was }: RoutineDraft): string => {
   const dm = dmWithAgent(conversations, input.agentId, you);
   return wordsOfRoutine({ ...input, conversationId: dm?.id ?? "" });
 };
+// The form knows by this one being the same object that nobody touched it.
+const scheduleOver = (typed: Schedule, saved: Schedule): Schedule =>
+  scheduleWords(typed) === scheduleWords(saved) ? saved : typed;
 
 function settledRoutine(draft: RoutineDraft, made: Made): RoutineDraft | null {
   const { routines, you } = getState();
@@ -273,22 +288,65 @@ function settledRoutine(draft: RoutineDraft, made: Made): RoutineDraft | null {
     return left;
   }
   const { wasEnabled = input.enabled, wasSchedule = there.schedule } = input;
-  // The form knows by this one being the same object that nobody touched it.
-  const schedule =
-    scheduleWords(input.schedule) === scheduleWords(wasSchedule)
-      ? wasSchedule
-      : input.schedule;
   return {
     ...left,
     input: {
       ...input,
       id: there.id,
-      schedule,
+      schedule: scheduleOver(input.schedule, wasSchedule),
       wasEnabled,
       wasSchedule,
     },
   };
 }
+
+// What an open window has left once the save of `sent` is answered: nothing, and
+// it closes, unless something else is written in it by `now`. That is a change to
+// what was saved, as if the window had opened on it.
+export const leftOfSkill = (
+  now: SkillDraft,
+  sent: SkillInput,
+  saved: Skill
+): SkillDraft | null =>
+  wordsOfSkill(now.input) === wordsOfSkill(sent)
+    ? null
+    : {
+        ...now,
+        changed: false,
+        ...(onPostgres() ? { expectedAt: saved.updatedAt } : {}),
+        input: { ...now.input, id: saved.id },
+      };
+
+export const leftOfRoutine = (
+  now: RoutineDraft,
+  sent: RoutineAsked,
+  saved: Routine
+): RoutineDraft | null => {
+  if (wordsOfRoutine(now.input) === wordsOfRoutine(sent)) {
+    return null;
+  }
+  const { agentId, conversationId, name, prompt, schedule, trigger } =
+    now.input;
+  const { trigger: savedTrigger, ...rest } = saved;
+  const startsOn = trigger === sent.trigger ? savedTrigger : trigger;
+  return {
+    ...now,
+    changed: false,
+    input: {
+      ...rest,
+      agentId,
+      conversationId,
+      name,
+      prompt,
+      schedule: scheduleOver(schedule, saved.schedule),
+      ...(now.input.scope === undefined ? {} : { scope: now.input.scope }),
+      ...(startsOn === undefined ? {} : { trigger: startsOn }),
+      wasEnabled: saved.enabled,
+      wasSchedule: saved.schedule,
+    },
+    origin: originOf(saved),
+  };
+};
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
@@ -311,6 +369,7 @@ const readRest = (
     }
   }
   return {
+    key: nextKey(),
     sent,
     was: typeof v.was === "string" ? v.was : "",
   };
@@ -605,15 +664,15 @@ function mine(): Held {
 }
 
 // Whether both are of the same opening of a window. What is typed makes another
-// draft, and `sent` goes from each to the next.
+// draft.
 const isSameWindow = (
   one: Draft<unknown> | null,
   other: Draft<unknown> | null
-): boolean => one?.sent === other?.sent;
+): boolean => one?.key === other?.key;
 
 // The draft of a page's window, kept while that window is open, and how to
-// change it: null closes it, and never another one, as the answer to a save may
-// come once its window is closed and the next one open.
+// change it: null closes it. The answer to a save may come once its window is
+// closed, or the next one open: it opens nothing, and changes only its own.
 export function useFormDraft<Form extends keyof FormDrafts>(
   form: Form
 ): [FormDrafts[Form], (draft: FormDrafts[Form]) => void] {
@@ -662,9 +721,8 @@ export function useFormDraft<Form extends keyof FormDrafts>(
       if (next === null && held[form] === draft) {
         held[form] = null;
       }
-      setDraft((now) =>
-        next === null && !isSameWindow(now, draft) ? now : next
-      );
+      const isOpening = next !== null && !isSameWindow(next, draft);
+      setDraft((now) => (isOpening || isSameWindow(now, draft) ? next : now));
     },
   ];
 }
