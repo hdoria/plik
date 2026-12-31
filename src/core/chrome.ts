@@ -597,12 +597,12 @@ export class ChromeBrowsers {
           })
         )
       }
-      this.kept.delete(agentId)
       if (offscreen && !screen) await this.placeWindow(tab, OFF_SCREEN) // the flag alone doesn't hold on macOS
       if (later) {
         await tab.cmd('Page.navigate', { url: first })
         if (!/^https?:/.test(tab.url)) tab.url = first // told a moment later, and a lane handed back right away goes on from here
       }
+      this.kept.delete(agentId)
     } catch (e) {
       if (proc.pid) proc.kill()
       else this.release(proc) // a failed spawn never emits exit
@@ -895,8 +895,9 @@ export class ChromeBrowsers {
       if (op === 'clear') {
         const profile = this.profile(agentId)
         checkProfile(profile)
-        // Windows can keep individual files open briefly after Chrome releases the profile.
-        rmSync(profile, { recursive: true, force: true, maxRetries: isWin ? 5 : 0 })
+        // Windows can keep individual files open briefly after Chrome releases the profile, and anywhere what
+        // is left of one that was killed can still be writing there.
+        rmSync(profile, { recursive: true, force: true, maxRetries: 5 })
       }
       return { url: '', title: '' }
     }
@@ -944,9 +945,17 @@ export class ChromeBrowsers {
       const url = current?.url
       if (current) {
         this.tabs.delete(agentId)
-        await this.shutDown(current, agentId)
       }
-      const tab = await this.launch(agentId, true, url)
+      // In `starting` as in `headful`: a profile cleared during the switch would get its cookies back.
+      const p: Promise<Tab> = (current ? this.shutDown(current, agentId) : Promise.resolve())
+        .then(async () => await this.launch(agentId, true, url))
+        .finally(() => {
+          if (this.starting.get(agentId) === p) {
+            this.starting.delete(agentId)
+          }
+        })
+      this.starting.set(agentId, p)
+      const tab = await p
       this.onShown(agentId, true)
       return { url: tab.url, title: '', shown: true }
     }
