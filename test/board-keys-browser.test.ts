@@ -10,6 +10,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import type { BoardKeys } from "./fixtures/board-keys";
 import { FIXTURE_PAGE, fixturePage, untilReady } from "./helpers/fixture-page";
+import { untilStill } from "./helpers/still-page";
 
 declare global {
   interface Window {
@@ -196,6 +197,24 @@ const isOnStart = async (page: Page): Promise<void> => {
           .evaluate((button) => button === document.activeElement)
     )
     .toBe(true);
+};
+// What a person sees of the start button of the to-do, once it is done coming or going: the button, and the line around it
+// that says the keyboard is there.
+const startLook = async (
+  page: Page
+): Promise<{ line: string; opacity: string }> => {
+  await untilStill(page);
+  return await page.locator(`${WATER} .bd-go`).evaluate((button) => {
+    const { opacity, outlineStyle } = getComputedStyle(button);
+    return { line: outlineStyle, opacity };
+  });
+};
+const HIDDEN = { line: "none", opacity: "0" };
+const SHOWN = { line: "none", opacity: "1" };
+const SHOWN_WITH_LINE = { line: "solid", opacity: "1" };
+// Over a card, the pointer shows its button.
+const pointAway = async (page: Page): Promise<void> => {
+  await page.mouse.move(0, 0);
 };
 // Whether what is around the to-do has further down to go, for Space to take it there.
 const canScroll = async (page: Page): Promise<boolean> =>
@@ -1341,6 +1360,83 @@ describe.skipIf(!browser)("the keys of the board", () => {
         await isOn(page, "t:buy");
         await expect(told(page)).resolves.toStrictEqual(["start water"]);
       });
+    });
+
+    it("shows with the keyboard on it, also with another to-do open beside the board", async () => {
+      await visit("pg", async (page) => {
+        await page.locator('[data-card="t:buy"] .bd-c-title').click();
+        await expect.poll(async () => await panel(page)).toBe("To do: buy");
+        await pointAway(page);
+        await expect(startLook(page)).resolves.toStrictEqual(HIDDEN);
+        await tabTo(page, "t:water");
+        await expect(startLook(page)).resolves.toStrictEqual(SHOWN);
+        await press(page, "Tab");
+        await isOnStart(page);
+        await expect(startLook(page)).resolves.toStrictEqual(SHOWN_WITH_LINE);
+        // The mark stays on the one that is open.
+        await expect(marked(page)).resolves.toStrictEqual(["t:buy"]);
+        await press(page, "Tab");
+        await expect(startLook(page)).resolves.toStrictEqual(HIDDEN);
+        await press(page, "Shift+Tab");
+        await isOnStart(page);
+        await expect(startLook(page)).resolves.toStrictEqual(SHOWN_WITH_LINE);
+      });
+    });
+
+    it("goes with the pointer after a click, with another to-do open beside the board", async () => {
+      await visit("pg", async (page) => {
+        await page.evaluate(() => {
+          window.board?.refuse("Not now");
+        });
+        await page.locator('[data-card="t:buy"] .bd-c-title').click();
+        await expect.poll(async () => await panel(page)).toBe("To do: buy");
+        await page.locator(`${WATER} .bd-go`).click();
+        await saysWhy(page);
+        await startIs(page, "on");
+        await expect(startLook(page)).resolves.toStrictEqual(SHOWN);
+        await pointAway(page);
+        // The click left the keyboard on it, which nobody is using.
+        await isOnStart(page);
+        await expect(startLook(page)).resolves.toStrictEqual(HIDDEN);
+      });
+    });
+
+    it("shows with the pointer or the keyboard on its card, and with none open", async () => {
+      await visit("pg", async (page) => {
+        await pointAway(page);
+        await expect(startLook(page)).resolves.toStrictEqual(HIDDEN);
+        await page.locator(`${WATER} .bd-c-title`).hover();
+        await expect(startLook(page)).resolves.toStrictEqual(SHOWN);
+        await pointAway(page);
+        await expect(startLook(page)).resolves.toStrictEqual(HIDDEN);
+        await tabTo(page, "t:water");
+        await expect(startLook(page)).resolves.toStrictEqual(SHOWN);
+        await press(page, "Tab");
+        await isOnStart(page);
+        await expect(startLook(page)).resolves.toStrictEqual(SHOWN_WITH_LINE);
+        await press(page, "Tab");
+        await expect(startLook(page)).resolves.toStrictEqual(HIDDEN);
+      });
+    });
+
+    it("shows with its own card open, which has the mark", async () => {
+      await visit("pg", async (page) => {
+        await page.locator(`${WATER} .bd-c-title`).click();
+        await expect.poll(async () => await panel(page)).toBe("To do: water");
+        await pointAway(page);
+        await expect(marked(page)).resolves.toStrictEqual(["t:water"]);
+        await expect(startLook(page)).resolves.toStrictEqual(SHOWN);
+      });
+    });
+
+    it("always shows on a touch screen", async () => {
+      await visit(
+        "pg",
+        async (page) => {
+          await expect(startLook(page)).resolves.toStrictEqual(SHOWN);
+        },
+        PHONE
+      );
     });
 
     it("leaves the keyboard on no card once the to-do started", async () => {
