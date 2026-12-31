@@ -512,7 +512,7 @@ export function ConversationView({ id }: { id: string }): ReactNode {
           </>
         )}
       </section>
-      {thread ? <ThreadPanel rootId={thread} focusId={target?.focus} focusKey={target?.token} conv={conv} title={conv.kind === 'channel' ? `#${title}` : title} members={members} onJump={onJump} {...(jump && jump.rootId === thread ? { focusId: jump.id, focusKey: jump.n } : {})} /> : <SidePanel />}
+      {thread ? <ThreadPanel rootId={thread} focusId={target?.focus} focusKey={target?.token} quiet={target?.quiet} conv={conv} title={conv.kind === 'channel' ? `#${title}` : title} members={members} onJump={onJump} {...(jump && jump.rootId === thread ? { focusId: jump.id, focusKey: jump.n } : {})} /> : <SidePanel />}
       {who.open && !layout?.focus && <WhoColumn conv={conv} agents={members} onClose={who.close} />}
     </div>
   )
@@ -2698,7 +2698,7 @@ function ThreadLink({ message, replies, noReply }: { message: Message; replies: 
 // Something open over a thread that Esc closes first: a menu, a window, a popover (a reply's pill).
 export const escTakenAbove = (): boolean => document.querySelector('.modal, .menu, .mention-menu, .lightbox, .popover__panel') != null
 
-function ThreadPanel({ rootId, conv, title, members, focusId, focusKey, onJump }: { rootId: string; conv: Conversation; title: string; members: Agent[]; focusId?: string; focusKey?: number; onJump?: (messageId: string, threadId?: string) => void }): ReactNode {
+function ThreadPanel({ rootId, conv, title, members, focusId, focusKey, quiet, onJump }: { rootId: string; conv: Conversation; title: string; members: Agent[]; focusId?: string; focusKey?: number; quiet?: boolean; onJump?: (messageId: string, threadId?: string) => void }): ReactNode {
   const root = useStore((s) => messageById(s, rootId, conv.id))
   const offersSummary = useStore((s) => !!root && (!onPostgres() || (serves('editThreadSummary') && canReadThreadSummary(s, conv, root))))
   const replies = useStore((s) => repliesOf(s, conv.id, rootId))
@@ -2815,7 +2815,7 @@ function ThreadPanel({ rootId, conv, title, members, focusId, focusKey, onJump }
           {offersSummary && showSummary && <ThreadSummaryPanel key={`summary-${root.id}`} conv={conv} root={root} replies={replies} onClose={() => setShowSummary(false)} />}
           <MessageList rootId={rootId} key={rootId} messages={replies} conversationId={conv.id} lead={lead} {...(focusId ? { focus: focusId } : {})} {...(focusKey ? { focusKey } : {})} />
           {!(onPostgres() && conv.kind === 'dm' && members[0]?.archived) && (
-            <Composer conversationId={conv.id} threadId={rootId} members={members} {...(onJump ? { onJump } : {})} placeholder={L('ui.conversation.replyInThread2')} />
+            <Composer conversationId={conv.id} threadId={rootId} members={members} {...(onJump ? { onJump } : {})} placeholder={L('ui.conversation.replyInThread2')} quiet={quiet === true} />
           )}
         </>
       ) : looked === rootId || root ? (
@@ -4900,7 +4900,8 @@ function filesHint(reach: ReturnType<typeof filesReach>, usual: string, zip: boo
 // `tools`: a screen's own control in the bar (the Tuca's model, on his builder screen), in place of the hint.
 // notice: one quiet line tucked above the field (a computer its agent uses is off).
 // plain: Leve's field, one line with the send button at its end: no work drawer and no hint under it.
-export function Composer({ conversationId, threadId, members, placeholder, tools, notice, onJump, plain = false }: { conversationId: string; threadId?: string; members: Agent[]; placeholder: string; tools?: ReactNode; notice?: ReactNode; onJump?: (messageId: string, threadId?: string) => void; plain?: boolean }): ReactNode {
+// quiet: it came by itself, and leaves the keyboard where it is.
+export function Composer({ conversationId, threadId, members, placeholder, tools, notice, onJump, plain = false, quiet = false }: { conversationId: string; threadId?: string; members: Agent[]; placeholder: string; tools?: ReactNode; notice?: ReactNode; onJump?: (messageId: string, threadId?: string) => void; plain?: boolean; quiet?: boolean }): ReactNode {
   const key = threadId ?? conversationId // the draft's
   const draft = draftFor(key)
   const [mention, setMention] = useState<{ query: string; start: number } | null>(null)
@@ -4987,8 +4988,8 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
     [draft, key]
   )
   useEffect(() => {
-    if (!touchScreen()) ref.current?.focus()
-  }, [key])
+    if (!touchScreen() && !quiet) ref.current?.focus()
+  }, [key, quiet])
 
   // A file dropped anywhere in the window comes here (and never opens in place of the app).
   // With a thread open there are two fields: a drop on the thread goes to its own.
