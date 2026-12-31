@@ -273,8 +273,8 @@ const ended = async (): Promise<void> => {
   outbox = sender();
 };
 
-// One more try, now, of whatever waits for its time. That time is written first:
-// written after, it would put the message off again.
+// One more try, now, of the message that waits for its time. The server has
+// written that time by then: written later, it would put the message off again.
 const tryAgain = async (): Promise<void> => {
   await ended();
   await pool.query("UPDATE email_outbox SET next_at = 0");
@@ -449,8 +449,8 @@ describe.skipIf(!PROOF)("signing in by email on PostgreSQL", () => {
     mine = new PostgresMyEmail(pool, { kick, secrets });
   }, 300_000);
 
-  // One that fell leaves its messages, its limits and its mail server's error,
-  // which would fail every one after it.
+  // A case that fails leaves its messages, its limits and its mail server's
+  // error, which would fail every one after it.
   beforeEach(async () => {
     await ended();
     await pool.query("DELETE FROM email_outbox");
@@ -2143,6 +2143,7 @@ describe.skipIf(!PROOF)("signing in by email on PostgreSQL", () => {
           await c.query("COMMIT");
           await removing;
         } finally {
+          await c.query("ROLLBACK");
           c.release();
         }
         await expect(rowsOf(beside.person)).resolves.toBe(0);
@@ -2318,6 +2319,10 @@ describe.skipIf(!PROOF)("signing in by email on PostgreSQL", () => {
         await signIn.ask(request(email), undefined);
         await ended();
         for (let n = 1; n <= 5; n += 1) {
+          // Woken before its time, it still waits.
+          outbox.kick();
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+          await ended();
           expect(log).toHaveLength(n);
           // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
           await tryAgain();
