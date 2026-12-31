@@ -49,7 +49,7 @@
   /* What waits on the person is said in the look's own color, or in a company's as it reads (src/shared/brand.ts). */
   --warn: var(--toast-ink);
   /* And on a tint of that color, as the small labels are made. */
-  --warn-ink: var(--link-ink, var(--warn));
+  --warn-ink: var(--brand-warn-ink, var(--warn));
   --warn-soft: var(--ticket);
   --code-bg: var(--bubble);
   --toast-bg: var(--field);

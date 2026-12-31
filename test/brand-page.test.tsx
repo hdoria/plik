@@ -69,6 +69,7 @@ describe('the brand on the page', () => {
       '--notice': '#7fb2ff',
       '--on-notice': '#0b1320',
       '--toast-ink': '#7fb2ff',
+      '--brand-warn-ink': '#7fb2ff',
       '--link-ink': '#7fb2ff',
       '--icon-ink': '#7fb2ff',
       '--lv-go': '#7fb2ff',

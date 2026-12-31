@@ -12789,7 +12789,7 @@ button.wk-pill.is-on { box-shadow: 0 0 0 1.5px var(--k); background: color-mix(i
 .tone-off { --tone: var(--text-2); }
 .tone-read { --tone: #3a78d8; }
 .tone-write { --tone: var(--ok); }
-.tone-ask { --tone: var(--warn-ink, var(--warn)); }
+.tone-ask { --tone: var(--warn-ink, var(--warn)); --tone-fill: var(--warn); }
 .tone-never { --tone: var(--danger); }
 .pill-pick__btn {
   display: inline-flex;
@@ -12802,7 +12802,7 @@ button.wk-pill.is-on { box-shadow: 0 0 0 1.5px var(--k); background: color-mix(i
   font-weight: 600;
   white-space: nowrap;
   color: var(--tone);
-  background: color-mix(in srgb, var(--tone) 12%, transparent);
+  background: color-mix(in srgb, var(--tone-fill, var(--tone)) 12%, transparent);
   transition: border-color var(--dur-fast) var(--ease-out);
 }
 .pill-pick__btn.tone-off {

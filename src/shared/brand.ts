@@ -262,7 +262,7 @@ export function readPublicBrand(raw: unknown, product: ProductManifest = PRODUCT
 // accent's text on light surfaces, --toast-ink, and its icons and lines, --icon-ink) and the simple face's (--lv-go, --lv-link). Values are
 // the checked #rrggbb colors and colors made from them: a tint for the soft accent, and the accent
 // darkened (light side) or lightened (dark side) until it reads on the surfaces it is drawn over.
-export const BRAND_VARS = ['--accent', '--accent-soft', '--accent-text', '--notice', '--on-notice', '--toast-ink', '--link-ink', '--icon-ink', '--primary', '--primary-text', '--lv-go', '--lv-mark', '--lv-link'] as const
+export const BRAND_VARS = ['--accent', '--accent-soft', '--accent-text', '--notice', '--on-notice', '--toast-ink', '--brand-warn-ink', '--link-ink', '--icon-ink', '--primary', '--primary-text', '--lv-go', '--lv-mark', '--lv-link'] as const
 type BrandVars = Partial<Record<(typeof BRAND_VARS)[number], string>>
 
 // The surfaces each side draws text in the accent's color over (styles.css, leve.css and the
@@ -309,7 +309,12 @@ export function brandVars(theme: BrandTheme, sideName: 'light' | 'dark'): BrandV
     out['--notice'] = side.accent
     out['--on-notice'] = side.accentText
     const backgrounds = SURFACES[sideName].app
-    out['--toast-ink'] = readableOn(side.accent, backgrounds, towardFor(sideName))
+    const towards = towardFor(sideName)
+    const warning = readableOn(side.accent, backgrounds, towards)
+    out['--toast-ink'] = warning
+    // The small warning labels tint their surface with 12% of the readable warning color.
+    const warningSurfaces = backgrounds.map((bg) => mix(bg, warning, 0.12))
+    out['--brand-warn-ink'] = readableOn(side.accent, [...backgrounds, ...warningSurfaces], towards)
     // A hovered wiki link adds --accent-soft over the page or the person's message bubble.
     const hovered = backgrounds.map((bg) => mix(bg, side.accent!, alpha))
     out['--link-ink'] = readableOn(side.accent, [...backgrounds, ...hovered], towardFor(sideName))
