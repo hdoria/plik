@@ -240,6 +240,21 @@ describe.skipIf(!browser)("the board, with a column scrolled", () => {
     }
   );
 
+  it("asks who does a to-do inside the window, with its card far above it", async () => {
+    await visit("long", async (page) => {
+      await free(page, ["water"]);
+      await click(page, "t:water");
+      await isOpen(page, "t:water");
+      await wheel(page, "todo", END);
+      await expect(topOf(page, "t:water")).resolves.toBeLessThan(-200);
+      await page.locator(".bd-side-foot .ink").press("Enter");
+      const answer = page.locator(".bd-pop [role=menuitem]:focus");
+      await answer.waitFor();
+      const box = await answer.boundingBox();
+      expect(box?.y).toBeGreaterThanOrEqual(0);
+    });
+  });
+
   it.each(["long", "long&pg"])(
     "opens a card with the first tap on a phone (%s)",
     async (search) => {
@@ -625,6 +640,30 @@ describe.skipIf(!browser)("the card that the person is on", () => {
         await page.mouse.up();
         await page.locator(".bd-pop").waitFor();
         await expect(page.locator(".bd-side").count()).resolves.toBe(0);
+      },
+      TALL
+    );
+  });
+
+  it("stays in its place as the keyboard goes to the question asked about it, and back", async () => {
+    await visit(
+      "pg",
+      async (page) => {
+        await free(page, ["water"]);
+        await group(page, "By agent");
+        await page.locator(cardOf("t:water")).focus();
+        await page.keyboard.press("Shift");
+        await add(page, NEWS);
+        await expect(lanesAt(page)).resolves.toBeGreaterThan(100);
+        await expect(
+          farthest(page, "t:water", async () => {
+            await page.keyboard.press("s");
+            await page.locator(".bd-pop [role=menuitem]:focus").waitFor();
+            await add(page, ["n6", "n7"]);
+            await page.keyboard.press("Escape");
+            await page.locator(`${cardOf("t:water")}:focus`).waitFor();
+          })
+        ).resolves.toBeLessThan(STILL);
       },
       TALL
     );
