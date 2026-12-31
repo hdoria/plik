@@ -1,4 +1,5 @@
 import SwiftUI
+import TucanoCore
 import UIKit
 
 /// Tucano's own colors, as the desktop draws them (styles.css): a warm paper and ink, the toucan's orange.
@@ -32,7 +33,7 @@ enum Theme {
     /// The orange for text and links on the paper, also inside a tag or a small button.
     static let actionText = dynamic(light: 0x9A390A, dark: 0xFF9A55)
     /// A screen's `.tint`: the words of its plain buttons, so in the dark it's pale. It also fills the screen's `.borderedProminent`
-    /// buttons, where the system writes in white: each of those takes `tintFill`.
+    /// buttons, where the system writes in white: each of those takes `tintFill`, or `ink` with its words in `onInk`.
     static let tint = dynamic(light: 0x9A390A, dark: 0xFF8A3D)
     static let tintFill = dynamic(light: 0x9A390A, dark: 0xC84E12)
     // Under white, words or a sign: a filled button, your own message, a count, a swipe's button, a done step, a routine's chosen day.

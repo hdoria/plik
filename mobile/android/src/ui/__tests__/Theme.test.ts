@@ -133,6 +133,7 @@ const inWhite = {
     buttons: [
       ...found('android/src', /\b(?:color|fill)=\{T\.(?<fill>\w+)\}\s+text=(?:"#ffffff"|\{WHITE\})/g),
       ...found('android/src', /const fill = (?:color \?\?|prominent \?) T\.(?<fill>\w+)/g),
+      ...found('android/src', /<BigButton\b(?![^>]*\stext=)[^>]*\scolor=\{T\.(?<fill>\w+)\}/g),
     ],
     counts: found('android/src', /backgroundColor: T\.(?<fill>\w+),[^<]*>\s*<Text [^\n]*color: '#ffffff'/gi),
     mine: found('android/src', /color="#ffffff"\s+links="#ffffff"\s+quiet="#ffffff"\s+style=\{\[\{ backgroundColor: T\.(?<fill>\w+),/g),
@@ -153,6 +154,7 @@ const inWhite = {
     buttons: [
       ...found('ios/Tucano', /SoftButtonStyle\(color: Theme\.(?<fill>\w+), text: \.white\)/g),
       ...found('ios/Tucano', /var color: Color = Theme\.(?<fill>\w+)\n\s*var text: Color = \.white/g),
+      ...found('ios/Tucano', /BigButtonStyle\(color: Theme\.(?<fill>\w+)\)/g),
       // The system fills these with the `.tint` they get, and writes in white unless the words have a color of their own.
       ...found('ios/Tucano', /(?:\.foregroundStyle\([^\n]*\bTheme\.(?<ink>\w+)\) \}\s*)?\.buttonStyle\(\.borderedProminent\)(?:\.tint\(Theme\.(?<fill>\w+)\))?/g),
     ],
