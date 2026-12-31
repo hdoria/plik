@@ -122,6 +122,10 @@ export const editsWhere = (
 const differing = (edits: AgentEdits, from: AgentEdits): AgentEdits =>
   editsWhere(edits, (field, value) => !same(value, Reflect.get(from, field)));
 
+// All that a save changes: the server takes the search away with the web.
+const reachOf = (sent: AgentEdits): AgentEdits =>
+  sent.web === false ? { webSearch: false, ...sent } : sent;
+
 const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
@@ -244,10 +248,19 @@ interface Awaited {
   was: AgentEdits;
 }
 const awaited = new Map<string, Awaited>();
+// The agents that searched as this person sent the web off, which takes the search
+// too, though they didn't choose that. Until it is known what came of the save.
+interface Searched {
+  // As in Awaited.
+  since: number;
+  // The server did it, with the web still off among what is to save.
+  took: boolean;
+}
+const searched = new Map<string, Searched>();
 // As long as a page waits for an answer (src/server/index.ts). The same value
 // after that is someone else's.
 const AWAITED_MS = 120_000;
-const mayCome = ({ since }: Awaited): boolean =>
+const mayCome = ({ since }: { since: number }): boolean =>
   Date.now() - since < AWAITED_MS;
 let expiry: ReturnType<typeof setTimeout> | undefined;
 let reconnecting = false;
@@ -297,6 +310,15 @@ function readRefusal(v: unknown): Refusal | undefined {
   };
 }
 
+function restoreSearched(kept: Record<string, unknown>): void {
+  for (const [id, v] of entriesOf(kept.searched)) {
+    if (isObject(v) && typeof v.since === "number") {
+      const since = kept.reconnecting === true ? Date.now() : v.since;
+      searched.set(id, { since, took: v.took === true });
+    }
+  }
+}
+
 // The saves of the page before this one. An older page left none of this.
 function restoreSaves(kept: Record<string, unknown>): void {
   for (const [id, v] of entriesOf(kept.refusals)) {
@@ -332,6 +354,7 @@ function restoreSaves(kept: Record<string, unknown>): void {
       awaited.set(id, late);
     }
   }
+  restoreSearched(kept);
   const ids: unknown[] = Array.isArray(kept.untold) ? kept.untold : [];
   for (const id of ids) {
     if (typeof id === "string") {
@@ -389,6 +412,7 @@ const keepInTab = (): void => {
           known: Object.fromEntries(known),
           ...(reconnecting ? { reconnecting: true } : {}),
           refusals: Object.fromEntries(refusals),
+          searched: Object.fromEntries(searched),
           sent: Object.fromEntries(sent),
           untold: [...untold],
         })
@@ -435,6 +459,7 @@ function forgetSaves(): void {
   sentAtReload.clear();
   missed.clear();
   awaited.clear();
+  searched.clear();
   clearTimeout(expiry);
   reconnecting = false;
   untold.clear();
@@ -478,6 +503,10 @@ const dropReason = (id: string): void => {
 // `knows`: of the fields in `next`, and nothing of any other is kept.
 function keepEdits(id: string, next: AgentEdits, knows: Known): void {
   const all = mine();
+  // Nothing is left to put back: the web on again is another change.
+  if (!Object.hasOwn(next, "web") && searched.get(id)?.took === true) {
+    searched.delete(id);
+  }
   if (Object.keys(next).length === 0) {
     all.delete(id);
     known.delete(id);
@@ -527,7 +556,7 @@ export const unansweredPicks = (id: string): Picks => unanswered.get(id) ?? {};
 
 // Whether a save is about to change the field on the server, or may have.
 const unsure = (id: string, field: string): boolean =>
-  [sending.get(id) ?? NONE, unansweredPicks(id)].some((sent) =>
+  [reachOf(sending.get(id) ?? NONE), unansweredPicks(id)].some((sent) =>
     Object.hasOwn(sent, field)
   );
 
@@ -540,16 +569,62 @@ const standing = (id: string, some: AgentEdits, from: AgentEdits): AgentEdits =>
       unsure(id, field) || !same(value, Reflect.get(from, field))
   );
 
+// What the server answered of the last save, until the page hears of anything
+// newer.
+const answeredOf = (id: string): Partial<AgentFields> => {
+  const last = answers.get(id);
+  return last?.shown === agentById(getState(), id) ? (last?.fields ?? {}) : {};
+};
+
+// Whoever wants the web back has the search that went with it to save again too,
+// unless they chose about it meanwhile.
+const searchBack = (id: string): void => {
+  const typed = editsOf(id);
+  if (
+    searched.has(id) &&
+    typed.web === true &&
+    !Object.hasOwn(typed, "webSearch")
+  ) {
+    keepEdits(
+      id,
+      { ...typed, webSearch: true },
+      { ...knownOf(id), webSearch: [true, false] }
+    );
+  }
+};
+
+// The server turned the web off by this person's save. While it is still off among
+// what is to save, they may yet put it back.
+const searchTaken = (id: string): void => {
+  const typed = editsOf(id);
+  const mark = searched.get(id);
+  if (mark === undefined) {
+    return;
+  }
+  if (typed.web === false && !Object.hasOwn(typed, "webSearch")) {
+    searched.set(id, { ...mark, took: true });
+  } else {
+    searchBack(id);
+    searched.delete(id);
+  }
+  keepInTab();
+};
+
 export const editAgent = (agent: Agent, change: AgentEdits): void => {
   const typed = editsOf(agent.id);
   const next = { ...typed, ...change };
   const fields = fieldsOf(agent);
-  const last = answers.get(agent.id);
   const late = awaited.get(agent.id);
+  const sent = sending.get(agent.id) ?? NONE;
+  // Off again, as it was sent: the search is still the one that save takes.
+  if (sent.web === false && change.web === false && typed.webSearch === true) {
+    Reflect.deleteProperty(next, "webSearch");
+  }
   // What this person sent, and the page may still hear of.
   const unheard: AgentEdits = {
-    ...(late !== undefined && mayCome(late) ? late.sent : {}),
-    ...(last?.shown === agentById(getState(), agent.id) ? last?.fields : {}),
+    ...(late !== undefined && mayCome(late) ? reachOf(late.sent) : {}),
+    ...answeredOf(agent.id),
+    ...reachOf(sent),
   };
   const knows: Known = { ...knownOf(agent.id) };
   for (const field of FIELDS) {
@@ -560,6 +635,11 @@ export const editAgent = (agent: Agent, change: AgentEdits): void => {
     }
   }
   put(agent.id, standing(agent.id, next, serverHas(agent)), knows);
+  if (sent.web === false && !fields.web) {
+    searchBack(agent.id);
+  } else if (typed.web === false && searched.get(agent.id)?.took === true) {
+    searchTaken(agent.id);
+  }
 };
 
 // A field this person is changing that is no longer as they know it.
@@ -721,9 +801,25 @@ export const savingEdits = (id: string, sent: AgentEdits): void => {
   mine();
   dropReason(id);
   back.delete(id);
-  stopAwaiting(id, (field) => Object.hasOwn(sent, field));
+  const late = awaited.get(id)?.sent;
+  // Off with the web, the search may have been turned off by the lost save too.
+  const isSearchOff = sent.web === false && late?.webSearch === false;
+  stopAwaiting(
+    id,
+    (field) =>
+      Object.hasOwn(sent, field) || (isSearchOff && field === "webSearch")
+  );
+  const shown = agentById(getState(), id);
+  if (Object.hasOwn(sent, "webSearch")) {
+    searched.delete(id);
+  } else if (
+    sent.web === false &&
+    (answeredOf(id).webSearch ?? shown?.webSearch) === true
+  ) {
+    searched.set(id, { since: Date.now(), took: false });
+  }
   sending.set(id, sent);
-  answers.set(id, { shown: agentById(getState(), id) });
+  answers.set(id, { shown });
   known.set(id, withSent(knownOf(id), sent));
   keepInTab();
   tell();
@@ -741,6 +837,15 @@ const withSent = (knows: Known, sent: AgentEdits): Known => {
 
 // Of the fields of `sent` that are still to save: one given up meanwhile stays so.
 const awaitSave = (id: string, sent: AgentEdits, agent: Agent): void => {
+  const mark = searched.get(id);
+  if (sent.web === false && !fieldsOf(agent).web) {
+    searchTaken(id);
+  } else if (
+    mark !== undefined &&
+    (sent.web === false || (sent.web === undefined && mayCome(mark)))
+  ) {
+    searched.set(id, { ...mark, since: Date.now() });
+  }
   const typed = editsOf(id);
   const isOpen = (key: string): boolean =>
     !isPick(key) && Object.hasOwn(sent, key) && Object.hasOwn(typed, key);
@@ -797,6 +902,16 @@ const settleDoubt = (id: string, done: AgentEdits): void => {
   );
 };
 
+// The web was saved, off or on.
+const settleSearch = (id: string, done: AgentEdits): void => {
+  if (done.web === false) {
+    searchBack(id);
+  }
+  if (Object.hasOwn(done, "web")) {
+    searched.delete(id);
+  }
+};
+
 // The three ways a save ends say whether it was of who is here now: if not,
 // nobody is told how.
 
@@ -808,18 +923,15 @@ export const editsSaved = (
   done: AgentEdits = sent
 ): boolean => {
   const ours = answered(saved.id, sent);
-  const isDone = (field: string): boolean => Object.hasOwn(done, field);
+  const all = reachOf(done);
+  const isDone = (field: string): boolean => Object.hasOwn(all, field);
   if (ours) {
-    const { webSearch, ...fields } = fieldsOf(saved);
     answers.set(saved.id, {
       ...answers.get(saved.id),
-      fields: {
-        ...editsWhere(fields, isDone),
-        // The web takes the search away with it.
-        ...(isDone("webSearch") || done.web === false ? { webSearch } : {}),
-      },
+      fields: editsWhere({ ...fieldsOf(saved) }, isDone),
     });
     settleDoubt(saved.id, done);
+    settleSearch(saved.id, done);
     const typed = differing(editsOf(saved.id), done);
     const now = { ...serverHas(saved), ...asPicks(picksOf(done)) };
     // The page may hear of it only after this, and shows what was there till then.
@@ -842,10 +954,23 @@ export const editsRefused = (
     if (stopped) {
       awaitSave(agent.id, sent, now);
     }
+    // Never written, it took no search away: one that is on again changes nothing,
+    // and one that is off by now was turned off by someone else.
+    const isUndone =
+      !stopped && sent.web === false && searched.get(agent.id)?.took === false;
+    if (isUndone) {
+      searched.delete(agent.id);
+    }
+    const typed = editsWhere(
+      editsOf(agent.id),
+      (field, value) => !(isUndone && field === "webSearch" && value === true)
+    );
     put(
       agent.id,
-      standing(agent.id, editsOf(agent.id), serverHas(now)),
-      stopped ? knownOf(agent.id) : withoutSent(knownOf(agent.id), sent)
+      standing(agent.id, typed, serverHas(now)),
+      stopped
+        ? knownOf(agent.id)
+        : withoutSent(knownOf(agent.id), reachOf(sent))
     );
   }
   return ours;
@@ -863,6 +988,7 @@ export const editsUnanswered = (
   const ours = answered(agent.id, sent);
   if (ours) {
     settleDoubt(agent.id, done);
+    settleSearch(agent.id, done);
     const shown = agentById(getState(), agent.id) ?? agent;
     awaitSave(agent.id, differing(sent, done), shown);
     const now = picksNow(shown);
@@ -1121,6 +1247,11 @@ const keepWhileOffline = (): void => {
       awaited.delete(id);
     }
   }
+  for (const [id, mark] of searched) {
+    if (!mark.took && !mayCome(mark) && sending.get(id)?.web !== false) {
+      searched.delete(id);
+    }
+  }
   reconnecting = true;
   clearTimeout(expiry);
   keepInTab();
@@ -1250,6 +1381,29 @@ onStore(() => {
         }
       }
       keepEdits(id, { ...typed, ...undone }, knows);
+    }
+  }
+});
+
+// Once the web that was put back is to save again (above), so is the search that went
+// with it. Not one that someone else turned off, nor with a web that they did.
+onStore(() => {
+  if (signedOut || account !== accountNow()) {
+    return;
+  }
+  for (const [id, mark] of searched) {
+    const agent = agentById(getState(), id);
+    if (agent === undefined) {
+      continue;
+    }
+    const { web, webSearch } = fieldsOf(agent);
+    if (!web && sending.get(id)?.web === false) {
+      searchBack(id);
+    } else if (!web && !mark.took && mayCome(mark)) {
+      searchTaken(id);
+    } else if (web ? mark.took || !webSearch : !mark.took) {
+      searched.delete(id);
+      keepInTab();
     }
   }
 });
