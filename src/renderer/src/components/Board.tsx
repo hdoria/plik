@@ -971,7 +971,7 @@ function Pop({ x, y, asks, onClose, children }: { x: number; y: number; asks: Qu
     if (!el) return
     const w = el.offsetWidth
     const h = el.offsetHeight
-    setAt({ left: Math.max(12, Math.min(x, innerWidth - w - 12)), top: y + h > innerHeight - 12 ? Math.max(12, y - h - 16) : y })
+    setAt({ left: Math.max(12, Math.min(x, innerWidth - w - 12)), top: y + h > innerHeight - 12 ? Math.max(12, Math.min(y - h - 16, innerHeight - h - 12)) : y })
   }, [x, y])
   useEffect(() => {
     const away = (e: PointerEvent): void => {
