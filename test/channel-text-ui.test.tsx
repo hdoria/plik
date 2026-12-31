@@ -76,7 +76,8 @@ const timed = vi.mocked(rpcModule.callWithTimeout);
 const { RpcRejection } = await import("../src/renderer/src/rpc-errors");
 const store = await import("../src/renderer/src/store");
 const { setServed } = await import("../src/renderer/src/served");
-const { confirmDialog } = await import("../src/renderer/src/confirm");
+const { answerQuestion, confirmDialog, questionNow } =
+  await import("../src/renderer/src/confirm");
 const { Dialogs } = await import("../src/renderer/src/components/Dialogs");
 const { GroupTalk } =
   await import("../src/renderer/src/components/leve/team/Group");
@@ -279,6 +280,10 @@ const begin = async (methods?: Method[]): Promise<void> => {
 };
 const close = async (): Promise<void> => {
   await settle(() => {
+    const asked = questionNow();
+    if (asked !== null) {
+      answerQuestion(asked, false);
+    }
     store.openDialog(null);
     root.unmount();
   });
@@ -901,7 +906,7 @@ describe("the automatic wiki notice beside the field", () => {
           emit({ people: [{ ...ana, role: "member" }, bruno], type: "people" });
         });
       },
-      what: "who asked no longer manages the installation",
+      what: "whoever asked no longer manages the installation",
     },
     {
       goes: async () => {
@@ -923,8 +928,7 @@ describe("the automatic wiki notice beside the field", () => {
     expect(waits()).toBeFalsy();
     expect(timed).not.toHaveBeenCalled();
     await click(L("ui.wiki.enable"));
-    await click(L("ui.dialogs.cancel"));
-    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
   });
 
   it("leaves what something else asks open as the button goes", async () => {
@@ -940,7 +944,6 @@ describe("the automatic wiki notice beside the field", () => {
     expect(
       document.querySelector('[role="dialog"]')?.getAttribute("aria-label")
     ).toBe("Another");
-    await click(L("ui.dialogs.cancel"));
   });
 
   it("doesn't ask to turn it on again with the Enter that turned it off", async () => {

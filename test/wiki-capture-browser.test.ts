@@ -132,7 +132,7 @@ const goesOnFromThePage = async (page: Page): Promise<void> => {
 };
 
 describe.skipIf(!browser)(
-  "the keyboard, once who had it on the button of the wiki's proposals no longer manages",
+  "the keyboard, once whoever had it on the button of the wiki's proposals no longer manages",
   () => {
     beforeAll(async () => {
       serve = await fixturePage(

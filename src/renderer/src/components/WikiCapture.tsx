@@ -59,8 +59,9 @@ export function WikiCapture({ id }: { id: string }): ReactNode {
     !conv.people &&
     conv.archived !== true;
   const hasButton = isOpenChannel && admin;
-  // Someone else may take the button away, and what it was asking goes with it. After it:
-  // the window has the keyboard until then, for `goesByItself` to know that it was here.
+  // The channel may stay and the button go, as when someone else changes the role of
+  // whoever is here: what it was asking closes too. After it, since the window has the
+  // keyboard until then, and `goesByItself` has to know that it was here.
   useLayoutEffect(() => {
     if (!hasButton && questionRef.current !== null) {
       answerQuestion(questionRef.current, false);
