@@ -48,6 +48,28 @@ async function previewed(server = new Server(), once = false) {
   return { server, desk }
 }
 
+const prompt = 'Some os pedidos de ontem.\nNada além disso.'
+const team: Record<'channels' | 'routines' | 'stays', Record<string, JSON>[]> = {
+  channels: [
+    { agents: ['Ana', 'Bento'], answers: 'lead', closed: true, label: 'Vendas', lead: 'Ana', name: 'vendas-2', threads: true, topic: 'Pedidos e preços', was: 'vendas' },
+    { agents: [], answers: 'auto', label: '', name: 'geral', threads: false, topic: '' },
+  ],
+  routines: [
+    { agent: 'Ana', channel: 'vendas-2', name: 'Relatório', prompt, schedule: { days: [1, 2, 3, 4, 5], time: '09:00' }, shared: true },
+    { agent: 'Bento', name: 'Só uma', prompt: 'Avise.', schedule: { days: [1], time: '08:00', once: true }, shared: false },
+  ],
+  stays: [{ names: ['#caixa', 'Fechar o caixa'], why: 'no-channels' }],
+}
+
+async function withTeam(server: Server, more: Record<string, JSON> = {}) {
+  const desk = new ImportDesk(server)
+  const reading = desk.pick(source('{"a":1}'))
+  await settled()
+  server.last.ok({ ...(preview('Faro', undefined, true) as Record<string, JSON>), ...team, ...more })
+  await reading
+  return desk
+}
+
 describe('AgentExportTests', () => {
   test('starts with the agent of the page, and two taps ask for the file once', async () => {
     const server = new Server()
@@ -117,6 +139,54 @@ describe('AgentExportTests', () => {
     expect([desk.file, desk.preparing]).toEqual([null, false])
   })
 
+  test('the routines and the channels go only when asked, each by its own box', async () => {
+    const server = new Server()
+    const desk = new ExportDesk(server, 'a1')
+    expect([desk.takes('routines'), desk.takes('channels')]).toEqual([false, false])
+    const asked = async (...boxes: ('channels' | 'routines')[]) => {
+      for (const box of boxes) desk.take(box)
+      void desk.prepare()
+      await settled()
+      return server.last.params
+    }
+    expect(await asked()).toEqual({ agentIds: ['a1'] })
+    expect(await asked('routines')).toEqual({ agentIds: ['a1'], routines: true })
+    expect(await asked('channels')).toEqual({ agentIds: ['a1'], channels: true, routines: true })
+    expect(await asked('routines')).toEqual({ agentIds: ['a1'], channels: true })
+    expect([desk.takes('routines'), desk.takes('channels')]).toEqual([false, true])
+  })
+
+  test('another box drops the file, and the answer to the one before', async () => {
+    const server = new Server()
+    const desk = new ExportDesk(server, 'a1')
+    const old = desk.prepare()
+    desk.take('routines')
+    expect(desk.preparing).toBe(false)
+    server.asked[0].ok(written)
+    await old
+    expect(desk.file).toBeNull()
+    const made = desk.prepare()
+    server.asked[1].ok({ ...written, ...team })
+    await made
+    expect([desk.file?.asked, desk.file?.team?.routines.length]).toEqual([true, 2])
+    desk.take('routines')
+    expect(desk.file).toBeNull()
+  })
+
+  test('a server from before them says nothing of the routines and the channels it was asked for', async () => {
+    const server = new Server()
+    const desk = new ExportDesk(server, 'a1')
+    const plain = desk.prepare()
+    server.last.ok(written)
+    await plain
+    expect([desk.file?.asked, desk.file?.team]).toEqual([false, null])
+    desk.take('channels')
+    const made = desk.prepare()
+    server.last.ok(written)
+    await made
+    expect([desk.file?.asked, desk.file?.team, desk.file?.agents]).toEqual([true, null, ['Ana']])
+  })
+
   test('the name follows the page, and never brings a path', () => {
     expect([exportName(['ana']), exportName(['ana', 'bento']), exportName(['../x']), exportName([''])]).toEqual(['agent-ana.json', 'agents.json', 'agents.json', 'agents.json'])
   })
@@ -125,11 +195,87 @@ describe('AgentExportTests', () => {
 describe('AgentImportTests', () => {
   test('shows all that comes and what stays out, and saves nothing by itself', async () => {
     const { server, desk } = await previewed()
-    expect(server.asked.map((a) => [a.method, a.params])).toEqual([['previewAgentFile', { text: '{"a":1}' }]])
+    expect(server.asked.map((a) => [a.method, a.params])).toEqual([['previewAgentFile', { text: '{"a":1}', whole: true }]])
     const a = desk.preview!.agents[0]
     expect([a.name, a.handle, a.role, a.effort, a.instructions, a.skills, a.was, a.face.color]).toEqual(['Faro', 'faro', 'Suporte', 'low', 'Responda.', ['contas'], 'Fado', 'teal'])
     expect(desk.preview!.skills.map((s) => [s.name, s.description, s.body, s.was])).toEqual([['contas', 'Quando pedirem.', '1. Some.', null]])
     expect(desk.preview!.left).toEqual(['models', 'skills'])
+  })
+
+  test('shows every channel, every routine with its whole request, and why some stay out', async () => {
+    const server = new Server()
+    const { channels, routines, stays } = (await withTeam(server)).preview!.team!
+    expect(channels.map((c) => [c.name, c.label, c.topic, c.agents, c.lead, c.auto, c.threads, c.closed, c.was])).toEqual([
+      ['vendas-2', 'Vendas', 'Pedidos e preços', ['Ana', 'Bento'], 'Ana', false, true, true, 'vendas'],
+      ['geral', '', '', [], null, true, false, false, null],
+    ])
+    expect(routines.map((r) => [r.name, r.agent, r.channel, r.prompt, r.times, r.shared])).toEqual([
+      ['Relatório', 'Ana', 'vendas-2', prompt, { on: { kind: 'weekdays' }, at: ['09:00'] }, true],
+      ['Só uma', 'Bento', null, 'Avise.', { on: { kind: 'next', days: [1] }, at: ['08:00'] }, false],
+    ])
+    expect(stays).toEqual([{ names: ['#caixa', 'Fechar o caixa'], why: 'no-channels' }])
+  })
+
+  test('as many as a file holds all show, and one that no one can read stops the preview', async () => {
+    const server = new Server()
+    const many = {
+      channels: Array.from({ length: 100 }, (_, i) => ({ ...team.channels[1], name: `c${i}` })),
+      routines: Array.from({ length: 200 }, (_, i) => ({ ...team.routines[0], name: `R${i}`, prompt: 'x'.repeat(3000) + i })),
+      stays: [],
+    }
+    const shown = (await withTeam(server, many)).preview!.team!
+    expect([shown.channels.length, shown.routines.length, shown.stays]).toEqual([100, 200, []])
+    expect(shown.routines[199].prompt).toBe('x'.repeat(3000) + '199')
+    const odd: Record<string, JSON>[] = [{ routines: [{ ...team.routines[0], prompt: 3 }] }, { channels: [{ ...team.channels[0], topic: 1 }] }, { stays: [{ names: 'x', why: 'unfit' }] }]
+    for (const bad of odd) {
+      const desk = new ImportDesk(server)
+      const reading = desk.pick(source('{"a":1}'))
+      await settled()
+      server.last.ok({ ...(preview('Faro') as Record<string, JSON>), ...team, ...bad })
+      await expect(reading).rejects.toThrow()
+      expect(desk.preview).toBeNull()
+    }
+  })
+
+  test('the import asks for the routines and the channels only when they were shown, and says how many came', async () => {
+    const server = new Server()
+    const desk = await withTeam(server)
+    const sent = desk.confirm()
+    expect(server.last.params).toEqual({ clientId: expect.any(String), text: '{"a":1}', whole: true })
+    server.last.ok({ agents: [{ id: 'n1', name: 'Faro' }], channels: 2, routines: 1, skills: 0 })
+    await sent
+    expect([desk.done, desk.brought]).toEqual([[{ id: 'n1', name: 'Faro' }], { channels: 2, routines: 1 }])
+    // Not shown, by a server that may have been updated since: they don't come in unseen.
+    const before = await previewed()
+    expect(before.desk.preview?.team).toBeNull()
+    const plain = before.desk.confirm()
+    expect(Object.keys(before.server.last.params).sort()).toEqual(['clientId', 'text'])
+    before.server.last.ok({ agents: [{ id: 'n1', name: 'Faro' }], skills: 1 })
+    await plain
+    expect(before.desk.brought).toEqual({ channels: 0, routines: 0 })
+  })
+
+  test('asked again, the import is the same in all of it; shown with more than before, it is another', async () => {
+    const server = new Server()
+    const desk = await withTeam(server)
+    const first = desk.confirm()
+    const { params } = server.last
+    server.last.fail(no(true))
+    await first
+    void desk.confirm()
+    expect(server.last.params).toEqual(params)
+    const old = await previewed(new Server(), true)
+    const lost = old.desk.confirm()
+    const { clientId } = old.server.last.params
+    old.server.last.fail(no(true))
+    await lost
+    const again = old.desk.recheck()
+    await settled()
+    old.server.last.ok({ ...(preview('Faro', undefined, true) as Record<string, JSON>), ...team })
+    await again
+    void old.desk.confirm()
+    expect(old.server.last.params).toMatchObject({ whole: true })
+    expect(old.server.last.params.clientId).not.toBe(clientId)
   })
 
   test('two taps import the same text once, and it says who came', async () => {
@@ -222,7 +368,7 @@ describe('AgentImportTests', () => {
     const desk = new ImportDesk(server)
     const bad = desk.pick(source('\uFEFFcorrompido'))
     await settled()
-    expect(server.last.params).toEqual({ text: 'corrompido' })
+    expect(server.last.params).toEqual({ text: 'corrompido', whole: true })
     server.last.fail(no(false))
     await expect(bad).rejects.toThrow('não')
     expect([desk.preview, desk.reading]).toEqual([null, false])
