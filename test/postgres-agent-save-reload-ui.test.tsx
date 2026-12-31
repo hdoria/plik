@@ -135,6 +135,8 @@ let members = new Set<string>();
 let followers: string[] = [];
 let level = "none";
 let manage = true;
+// What the one who starts on the page is in the team.
+let role: Person["role"] = "admin";
 let you = "fern";
 let isListLost = false;
 let areSkillsLost = false;
@@ -145,6 +147,7 @@ interface Asked {
   params: {
     add?: string[];
     level?: string;
+    remove?: string[];
     skill?: Skill;
     was?: unknown;
   } & Partial<Agent>;
@@ -178,7 +181,11 @@ const save = ({ method, params }: Asked): unknown => {
     return { ...REPORT, agents: followers, updatedAt: 11 };
   }
   if (method === "setChannelMembers") {
-    members.add(params.id ?? "");
+    if (params.remove === undefined) {
+      members.add(params.id ?? "");
+    } else {
+      members.delete(params.id ?? "");
+    }
   }
   if (method === "setConnectionAccess") {
     level = params.level ?? "none";
@@ -208,7 +215,7 @@ const read = (method: string): unknown => {
         conversations: [channel("money"), channel("sales")],
         memories: [],
         messages: [],
-        people: [person("fern", "admin"), person("oak", "owner")],
+        people: [person("fern", role), person("oak", "owner")],
         postgres: {
           agents: { manage, service: "available" },
           methods: METHODS,
@@ -227,6 +234,8 @@ let verdicts: Verdict[] = [];
 // The answers that wait for the test: to a save, and to what is connected.
 let late: (() => void)[] | undefined;
 let lists: (() => void)[] | undefined;
+// How many times the page asked what is connected.
+let listed = 0;
 const port = {
   onmessage: (_message: { data: object }): void => undefined,
   postMessage: (ask: Asked): void => {
@@ -239,7 +248,9 @@ const port = {
       isList || ask.method === "listSkills" || ask.method === "snapshot";
     const verdict = isRead ? undefined : verdicts.shift();
     const answer = (): void => {
-      if (isRead) {
+      if (isList && you === "fern" && role === "member") {
+        say({ error: NO });
+      } else if (isRead) {
         const isLost =
           (isList && isListLost) ||
           (ask.method === "listSkills" && areSkillsLost);
@@ -248,6 +259,9 @@ const port = {
         say(verdict ?? { result: save(ask) });
       }
     };
+    if (isList) {
+      listed += 1;
+    }
     if (!isRead) {
       asked.push(ask);
     }
@@ -436,6 +450,16 @@ const writeLate = async (): Promise<void> => {
   save(asked[0]!);
   await heard();
 };
+// Every channel, skill and connector, as the server has them by now.
+const hearPicks = async (): Promise<void> => {
+  await hear({ conversation: channel("money"), type: "conversation" });
+  await hear({ type: "skills_changed" });
+  await hear({ type: "connections" });
+};
+const writePickLate = async (): Promise<void> => {
+  save(asked[0]!);
+  await hearPicks();
+};
 const notes = (): (string | null)[] =>
   [...at.querySelectorAll(".toast:not(.is-leaving) .toast__text")].map(
     (t) => t.textContent
@@ -468,6 +492,7 @@ describe("an agent's save as the page starts over", () => {
     followers = ["books"];
     level = "none";
     manage = true;
+    role = "admin";
     you = "fern";
     isListLost = false;
     areSkillsLost = false;
@@ -476,6 +501,7 @@ describe("an agent's save as the page starts over", () => {
     lists = undefined;
     verdicts = [];
     asked = [];
+    listed = 0;
     visibility = "visible";
     location.hash = "#/people";
     tab.clear();
@@ -1134,6 +1160,390 @@ describe("an agent's save as the page starts over", () => {
         } finally {
           vi.useRealTimers();
         }
+      }
+    );
+  });
+
+  describe("with a channel, a skill or a connector put back", () => {
+    const CHANNEL = "channel:money";
+    const SKILL = "skill:report";
+    const MAIL = "service:mail";
+    const PICKS: [string, AgentEdits, AgentEdits][] = [
+      ["a channel", { [CHANNEL]: true }, { [CHANNEL]: false }],
+      ["a skill", { [SKILL]: true }, { [SKILL]: false }],
+      ["a connector", { [MAIL]: "write" }, { [MAIL]: "none" }],
+    ];
+    const STOPPED = { code: FAILED, error: "It went wrong" };
+    // The other way around: the agent has them, and the save takes one away.
+    const givesAll = async (): Promise<void> => {
+      members = new Set(["money"]);
+      followers = ["books", "desk"];
+      level = "write";
+      await startOver();
+    };
+
+    it.each(PICKS)(
+      "shows %s as not saved once the server writes the save late",
+      async (_what, change, before) => {
+        await undone(change, before);
+        await startOver();
+        // Nothing differs yet.
+        expect(editsOf()).toStrictEqual({});
+        expect(bar()).toBeNull();
+        await writePickLate();
+        expect(editsOf()).toStrictEqual(before);
+        expect(bar()).toContain(L("ui.agentPage.unsaved"));
+        expect(reason()).toBeNull();
+        expect(notes()).toStrictEqual([]);
+        // Only the person sends it again.
+        expect(asked).toHaveLength(1);
+        await click(L("ui.dialogs.save"));
+        expect(asked).toHaveLength(2);
+        expect([...members, ...followers, level]).toStrictEqual([
+          "books",
+          "none",
+        ]);
+        expect(bar()).toBeNull();
+        expect(tab.size).toBe(0);
+      }
+    );
+
+    it.each<[string, AgentEdits, AgentEdits]>([
+      ["a channel", { [CHANNEL]: false }, { [CHANNEL]: true }],
+      ["a skill", { [SKILL]: false }, { [SKILL]: true }],
+      ["a connector", { [MAIL]: "read" }, { [MAIL]: "write" }],
+    ])(
+      "does so with %s that the save took away",
+      async (_what, change, before) => {
+        await givesAll();
+        await undone(change, before);
+        await startOver();
+        expect(editsOf()).toStrictEqual({});
+        await writePickLate();
+        expect(editsOf()).toStrictEqual(before);
+      }
+    );
+
+    it.each(PICKS)(
+      "does so with %s when the page starts over once more, and the server wrote it meanwhile",
+      async (_what, change, before) => {
+        await undone(change, before);
+        await startOver();
+        await startOver();
+        expect(editsOf()).toStrictEqual({});
+        save(asked[0]!);
+        await startOver();
+        expect(editsOf()).toStrictEqual(before);
+        expect(notes()).toStrictEqual([]);
+      }
+    );
+
+    describe.each<[string, Verdict]>([
+      ["got no answer", { transport: 0 }],
+      ["stopped halfway", STOPPED],
+    ])("after the save %s", (_how, verdict) => {
+      it.each(PICKS)(
+        "does so with %s put back before the page starts over",
+        async (_what, change, before) => {
+          await saveHeard(verdict, change);
+          await edit("desk", before);
+          await startOver();
+          expect(editsOf()).toStrictEqual({});
+          await writePickLate();
+          expect(editsOf()).toStrictEqual(before);
+        }
+      );
+
+      it.each(PICKS)(
+        "does so with %s put back once the page is there again",
+        async (_what, change, before) => {
+          await saveHeard(verdict, change);
+          await startOver();
+          expect(editsOf()).toStrictEqual(change);
+          expect(reason()).not.toBeNull();
+          await edit("desk", before);
+          expect(editsOf()).toStrictEqual({});
+          await writePickLate();
+          expect(editsOf()).toStrictEqual(before);
+        }
+      );
+    });
+
+    it.each(PICKS)(
+      "does so with %s on a page that never went, when the server stopped halfway",
+      async (_what, change, before) => {
+        verdicts = [STOPPED];
+        await undone(change, before);
+        await arrive(late);
+        expect(editsOf()).toStrictEqual({});
+        await writePickLate();
+        expect(editsOf()).toStrictEqual(before);
+      }
+    );
+
+    it("does so with one that stopped halfway before the network went with another", async () => {
+      verdicts = [STOPPED, { transport: 0 }];
+      late = [];
+      await open("desk");
+      await edit("desk", { [CHANNEL]: true, "channel:sales": true });
+      await click(L("ui.dialogs.save"));
+      await edit("desk", { [CHANNEL]: false, "channel:sales": false });
+      const first = late;
+      late = [];
+      await settle(() => {
+        for (const answer of first) {
+          answer();
+        }
+      });
+      await arrive(late);
+      await startOver();
+      expect(editsOf()).toStrictEqual({});
+      await writePickLate();
+      expect(editsOf()).toStrictEqual({ [CHANNEL]: false });
+    });
+
+    it.each([
+      ["was lost too", false],
+      ["was on its way", true],
+    ])(
+      "does so though the save that put it back %s",
+      async (_how, isOnItsWay) => {
+        await saveHeard({ transport: 0 }, { [CHANNEL]: true });
+        await edit("desk", { [CHANNEL]: false });
+        verdicts = [{ transport: 0 }];
+        late = isOnItsWay ? [] : undefined;
+        await click(L("ui.dialogs.save"));
+        expect(asked).toHaveLength(2);
+        await startOver();
+        expect(editsOf()).toStrictEqual({});
+        await writePickLate();
+        expect(editsOf()).toStrictEqual({ [CHANNEL]: false });
+      }
+    );
+
+    it("does so with a connector on another screen, where nothing else asks for it", async () => {
+      await undone({ [MAIL]: "write" }, { [MAIL]: "none" });
+      await startOver();
+      await away();
+      const before = listed;
+      await hear({ type: "connections" });
+      expect(listed).toBe(before + 1);
+      expect(editsOf()).toStrictEqual({});
+      await writePickLate();
+      expect(editsOf()).toStrictEqual({ [MAIL]: "none" });
+      // Nothing of it is awaited any more.
+      const after = listed;
+      await hear({ type: "connections" });
+      expect(listed).toBe(after);
+      await open("desk");
+      expect(bar()).toContain(L("ui.agentPage.unsaved"));
+    });
+
+    it("leaves it to the agent's page to ask what is connected while it is open", async () => {
+      await undone({ [MAIL]: "write" }, { [MAIL]: "none" });
+      await startOver();
+      const before = listed;
+      await hear({ type: "connections" });
+      expect(listed).toBe(before + 1);
+    });
+
+    it.each(PICKS)(
+      "says nothing of %s while the server never writes the save",
+      async (_what, change, before) => {
+        await undone(change, before);
+        await startOver();
+        members.add("sales");
+        await hear({ conversation: channel("sales"), type: "conversation" });
+        await hearPicks();
+        await heard();
+        await startOver();
+        expect(editsOf()).toStrictEqual({});
+        expect(bar()).toBeNull();
+        expect(notes()).toStrictEqual([]);
+        expect(asked).toHaveLength(1);
+      }
+    );
+
+    it("doesn't take the skills for gone while their list is read again", async () => {
+      await givesAll();
+      await undone({ [SKILL]: false }, { [SKILL]: true });
+      await startOver();
+      areSkillsLost = true;
+      await hear({ id: "books", type: "agent_removed" });
+      expect(page.store.getState().skills).toStrictEqual([]);
+      expect(editsOf()).toStrictEqual({});
+      areSkillsLost = false;
+      await hearPicks();
+      expect(editsOf()).toStrictEqual({});
+      await writePickLate();
+      expect(editsOf()).toStrictEqual({ [SKILL]: true });
+    });
+
+    describe.each([
+      ["still their own save", 110_000],
+      ["someone else's", 121_000],
+    ])("that comes so late that it is %s", (_whose, ms) => {
+      it.each(PICKS)("knows whose %s is", async (_what, change, before) => {
+        const left = ms < 120_000 ? before : {};
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        try {
+          await undone(change, before);
+          await startOver();
+          await vi.advanceTimersByTimeAsync(ms);
+          expect(tab.size).toBe(Object.keys(left).length);
+          await writePickLate();
+          expect(editsOf()).toStrictEqual(left);
+          expect(bar() === null).toBe(ms > 120_000);
+        } finally {
+          vi.useRealTimers();
+        }
+      });
+    });
+
+    it("lets go of a connector once someone else set another level", async () => {
+      await undone({ [MAIL]: "write" }, { [MAIL]: "none" });
+      await startOver();
+      level = "read";
+      await hearPicks();
+      expect(editsOf()).toStrictEqual({});
+      expect(tab.size).toBe(0);
+      await writePickLate();
+      expect(editsOf()).toStrictEqual({});
+      expect(bar()).toBeNull();
+    });
+
+    it.each(PICKS)(
+      "lets go of %s once it is discarded",
+      async (_what, change, before) => {
+        await saveHeard({ transport: 0 }, change);
+        await edit("desk", before);
+        // While the page is there it says so, as the save may have gone through.
+        expect(editsOf()).toStrictEqual(before);
+        await click(L("ui.teams.discard"));
+        expect(tab.size).toBe(0);
+        await writePickLate();
+        await startOver();
+        expect(editsOf()).toStrictEqual({});
+      }
+    );
+
+    it.each(PICKS)(
+      "lets go of %s given up while it was on its way",
+      async (_what, change) => {
+        await saveUnheard("desk", change);
+        await settle(() => {
+          page.edits.discardEdits("desk");
+        });
+        await startOver();
+        expect(tab.size).toBe(0);
+        await writePickLate();
+        expect(editsOf()).toStrictEqual({});
+      }
+    );
+
+    it.each(PICKS)(
+      "lets go of %s once it is saved at the second try",
+      async (_what, change) => {
+        await saveHeard({ transport: 0 }, change);
+        await click(L("ui.dialogs.save"));
+        expect(asked).toHaveLength(2);
+        expect(bar()).toBeNull();
+        expect(tab.size).toBe(0);
+      }
+    );
+
+    it.each(PICKS)(
+      "says nothing of %s that they want again by the time it comes",
+      async (_what, change, before) => {
+        await undone(change, before);
+        await startOver();
+        await edit("desk", change);
+        expect(editsOf()).toStrictEqual(change);
+        await edit("desk", before);
+        expect(editsOf()).toStrictEqual({});
+        await edit("desk", change);
+        await writePickLate();
+        expect(editsOf()).toStrictEqual({});
+        expect(bar()).toBeNull();
+        expect(tab.size).toBe(0);
+      }
+    );
+
+    it.each<[string, () => Promise<void>]>([
+      ["before the page is there again", startOver],
+      [
+        "while the page is there",
+        async () => {
+          const people = [person("fern", role), person("oak", "owner")];
+          await hear({ people, type: "people" });
+        },
+      ],
+    ])(
+      "says nothing of a connector to who stopped being an administrator %s",
+      async (_when, hears) => {
+        await undone({ [MAIL]: "write" }, { [MAIL]: "none" });
+        await startOver();
+        role = "member";
+        await hears();
+        const before = listed;
+        await away();
+        await writePickLate();
+        expect(listed).toBe(before);
+        expect(editsOf()).toStrictEqual({});
+        await open("desk");
+        expect(listed).toBe(before);
+        expect(editsOf()).toStrictEqual({});
+        expect(bar()).toBeNull();
+        expect(notes()).toStrictEqual([]);
+      }
+    );
+
+    describe.each<[string, () => Promise<void>]>([
+      [
+        "on the same page",
+        async () => {
+          await comes("oak");
+        },
+      ],
+      [
+        "in this tab",
+        async () => {
+          you = "oak";
+          await startOver();
+        },
+      ],
+    ])("with the next person %s", (_where, takesOver) => {
+      it.each(PICKS)(
+        "leaves them nothing of %s",
+        async (_what, change, before) => {
+          await undone(change, before);
+          await startOver();
+          expect(tab.size).toBe(1);
+          await takesOver();
+          expect(tab.size).toBe(0);
+          await writePickLate();
+          expect(editsOf()).toStrictEqual({});
+          expect(bar()).toBeNull();
+          // Nor is it back for who had it.
+          you = "fern";
+          await startOver();
+          expect(editsOf()).toStrictEqual({});
+        }
+      );
+    });
+
+    it.each(PICKS)(
+      "keeps nothing of %s once this device was signed out",
+      async (_what, change, before) => {
+        await undone(change, before);
+        await startOver();
+        await settle(() => {
+          page.edits.forgetAgentEdits();
+        });
+        expect(tab.size).toBe(0);
+        await writePickLate();
+        expect(tab.size).toBe(0);
+        expect(bar()).toBeNull();
       }
     );
   });
