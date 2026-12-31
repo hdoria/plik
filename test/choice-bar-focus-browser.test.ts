@@ -99,6 +99,10 @@ interface Place {
   name: string;
   /** The ones so close to the chosen one that it can cover their line. */
   near?: number[];
+  /** How far past a button the one beside it already is, when that is more than SOFT. */
+  room?: number;
+  /** Its sides are curves, where the color of the line can change a little. */
+  round?: boolean;
 }
 const buttons = (
   count: number,
@@ -192,17 +196,20 @@ const PLACES: Place[] = [
     chosen: 0,
     html: `${BEFORE}<div class="rt-bar"><button class="rt-failed is-on"><i></i>2 failed</button></div>`,
     name: "the routines that failed",
+    round: true,
   },
   {
     chosen: 1,
     html: `${BEFORE}<div class="wiki-editor__kinds">${buttons(3, 1, (is, n) => `<button class="wk-pill ${is}" style="--k: #a33"><i></i>Kind ${n}</button>`, "is-on")}</div>`,
     name: "the kind of a page of the wiki",
+    round: true,
   },
   {
-    chosen: 0,
-    html: `${BEFORE}<div class="looks__side"><div class="looks__light">${buttons(2, 0, (is, n) => `<button ${is}>Side ${n}</button>`, 'aria-pressed="true"')}</div></div>`,
+    chosen: 1,
+    html: `${BEFORE}<div class="looks__side"><div class="looks__light">${buttons(2, 1, (is, n) => `<button ${is}>Side ${n}</button>`, 'aria-pressed="true"')}</div></div>`,
     name: "light or dark, beside the looks",
-    near: [1],
+    near: [0],
+    room: 3.5,
   },
   {
     chosen: 1,
@@ -244,7 +251,7 @@ const DOTS = 4;
 const AROUND = 5;
 // Where a button beside it already is, in the bars with the least room between two.
 const SOFT = 2.5;
-// How much of a color can change, out of 255, where the line goes around a curve.
+// How much the color of the line can change on a curve, out of 255.
 const CURVE = 32;
 type Sides = Record<"bottom" | "left" | "right" | "top", string>;
 
@@ -506,7 +513,14 @@ describe.skipIf(!browser)("what is chosen", () => {
       )
     )(
       "$name has the four sides of the line in sight, and of those beside it, in $skin $theme",
-      async ({ chosen, name, near = [], ...look }) => {
+      async ({
+        chosen,
+        name,
+        near = [],
+        room = SOFT,
+        round = false,
+        ...look
+      }) => {
         const { before, option } = await open(name, look);
         await before.click();
         await page.keyboard.press("Tab");
@@ -516,13 +530,13 @@ describe.skipIf(!browser)("what is chosen", () => {
         for (const n of [chosen, ...near]) {
           // oxlint-disable no-await-in-loop -- one has the focus at a time
           await before.focus();
-          const plain = await sidesOf(page, option(n), SOFT);
+          const plain = await sidesOf(page, option(n), room);
           await option(n).focus();
           const around = await sidesOf(page, option(n));
-          const soft = await sidesOf(page, option(n), SOFT);
+          const soft = await sidesOf(page, option(n), room);
           // oxlint-enable no-await-in-loop
           for (const side of ["bottom", "left", "right", "top"] as const) {
-            if (apart(around[side], line) > CURVE) {
+            if (apart(around[side], line) > (round ? CURVE : 0)) {
               wrong.push(`the line of ${n}, ${side}: ${around[side]}`);
             }
             // Past the line it goes on in a soft color, over whatever is there. The mark of the chosen one can have that color too.
