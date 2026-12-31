@@ -629,7 +629,7 @@ export function MessageList({ conversationId, threadRootId, all }: { conversatio
               inThread={threadRootId != null}
               openThread={() => store.go(Route.Thread(conversationId, m.id))}
             />
-            {threadRootId != null || m.threadArchivedAt == null ? <FinishedWork message={m} /> : null}
+            {threadRootId != null || m.threadArchivedAt == null ? <FinishedWork message={m} threadRootId={threadRootId} /> : null}
             {threadRootId != null && i === 0 && all.length > 1 ? (
               <View style={{ alignSelf: 'stretch', paddingHorizontal: 20, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                 <View style={{ flex: 1, height: 1, backgroundColor: T.border }} />

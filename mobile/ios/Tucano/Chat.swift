@@ -293,7 +293,7 @@ private struct MessageList: View {
                             }
                             .id(m.id)
                         if threadRootId != nil || m.threadArchivedAt == nil {
-                            FinishedWork(message: m)
+                            FinishedWork(message: m, thread: threadRootId)
                         }
                         if threadRootId != nil && i == 0 && all.count > 1 {
                             HStack {

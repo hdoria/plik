@@ -185,7 +185,7 @@ describe('Stop, on each reply on its way', () => {
       expect(panels()).toHaveLength(0)
       phone.store.replyWork = () => [reply('Ana', { work, createdAt: 1, finishedAt: Date.now(), answerId: 'sent', status: 'done' })]
       phone.store.artifactsOf = (id: string) => id === 'sent' ? [{ id: 'picture' }, { id: 'sheet' }] : []
-      const ended = () => onScreen(h(FinishedWork, { message: Message.decode({ id: 'm', conversationId: 'c' }) }))
+      const ended = () => onScreen(h(FinishedWork, { message: Message.decode({ id: 'm', conversationId: 'c' }), threadRootId: null }))
       ended().find((p) => p.type === 'Pressable')!.props.onPress!()
       expect(ended().find((p) => p.type === 'ArtifactStrip')?.props.artifacts).toEqual([{ id: 'picture' }, { id: 'sheet' }])
       phone.store.replyWork = () => []
@@ -193,6 +193,31 @@ describe('Stop, on each reply on its way', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  test.each([false, true])('shows work on the thread root even if it originally ran in the channel (same thread active: %s)', (sameThread) => {
+    const work = { showAt: 1, stages: [], batch: 'both' }
+    const finished = reply('Ana', { createdAt: 1, finishedAt: 2, requestId: 'root', status: 'done', work })
+    const active = reply('Ana', {
+      id: 'active', createdAt: 1, requestId: 'follow-up', threadId: sameThread ? 'root' : 'other', work,
+    })
+    phone.store.replyWork = (_: string, requestId: string, batch?: string, threadId: string | null = null) =>
+      [finished, active].filter((r) => (batch === undefined ? r.requestId === requestId : r.work?.batch === batch) && (threadId === null || r.threadId === threadId))
+    const message = Message.decode({ id: 'root', conversationId: 'c' })
+
+    expect(text(h(FinishedWork, { message, threadRootId: 'root' }))).toContain('Trabalho')
+  })
+
+  test('shows finished work in its thread while another thread in the batch is active', () => {
+    const work = { showAt: 1, stages: [], batch: 'both' }
+    const finished = reply('Ana', { createdAt: 1, finishedAt: 2, requestId: 'first', status: 'done', threadId: 'first', work })
+    const active = reply('Beto', { createdAt: 1, requestId: 'second', threadId: 'second', work })
+    phone.store.replyWork = (_: string, requestId: string, batch?: string, threadId: string | null = null) =>
+      [finished, active].filter((r) => (batch === undefined ? r.requestId === requestId : r.work?.batch === batch) && (threadId === null || r.threadId === threadId))
+    const message = Message.decode({ id: 'first', conversationId: 'c' })
+
+    expect(text(h(FinishedWork, { message, threadRootId: 'first' }))).toContain('Trabalho')
+    expect(text(h(FinishedWork, { message, threadRootId: null }))).not.toContain('Trabalho')
   })
 
   test.each([
