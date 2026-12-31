@@ -6,15 +6,18 @@
 // On PostgreSQL (served.ts) the page offers only what the server answers: the to-dos are kept there, a to-do goes
 // to its agent's DM alone, and it starts only while agents answer on that server. A started to-do opens its DM
 // when the answer comes, if the person is still on the board.
-import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react'
+import { useCallback, useEffect, useEffectEvent, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react'
 import { L, locale } from '../../../shared/lang'
 import { CONNECT_ACCOUNT, MAX_TASK_NOTES, MAX_TASK_TITLE, type Approval, type Inbox, type Task } from '../../../shared/types'
 import { headsOf, sectorName, sectorOf } from '../../../shared/org'
 import { canContinue } from '../../../shared/run-progress'
 import { boardCards, costOf, dayStart, liveStep, sameForCards, stepsOf, storyOf, tasksOf, type BoardCard, type BoardTask, type CrewMember } from '../board'
 import { call } from '../rpc'
-import { dropRepeats } from '../held-key'
+import { followEnter, followSpace } from '../held-enter'
+import { dropRepeats, pressOnce } from '../held-key'
+import { underKeyboard } from '../keep-keyboard'
 import { saveTaskOnce } from '../made-once'
+import { itemsOf, stepInMenu } from '../menu-keys'
 import { isRepeat, ownClick } from '../repeat-click'
 import { dropToDo, hasLeftWords, isToDoSaved, latestToDo, removeToDo, saveToDo, takesTask, useLeftWords, useToDos, wantToDo } from '../to-do-saves'
 import type { Wants } from '../to-do-saves'
@@ -32,6 +35,7 @@ import { ArtifactCard } from './Panel'
 import { ago, AgentAvatar, tokens as tokenWords } from './ui'
 import { BeforeChange } from './BeforeChange'
 import { KeepCaret } from './KeepCaret'
+import { takeEsc } from './Modal'
 import { LeftWords } from './LeftWords'
 import { DelegationActions } from './DelegationActions'
 import { BoardDocs } from './docs/BoardDocs'
@@ -225,7 +229,7 @@ export function BoardPage(): ReactNode {
   const [allStuck, setAllStuck] = useState(false)
   const [only, setOnly] = useState<string | null>(null)
   const [q, setQ] = useState('')
-  const [pop, setPop] = useState<{ x: number; y: number; kind: 'pick' | 'help'; task?: string } | null>(null)
+  const [pop, setPop] = useState<{ x: number; y: number; kind: 'pick' | 'help'; task?: string; back?: HTMLElement | undefined } | null>(null)
   const [preview, setPreview] = useState<string[] | null>(null) // the to-dos' order while one is dragged
   const [moved, setMoved] = useState<Record<string, { position: number }>>({}) // a to-do's new place, while it is being saved
   const [over, setOver] = useState<string | null>(null) // the column or agent a dragged to-do is over
@@ -380,8 +384,7 @@ export function BoardPage(): ReactNode {
   const startingRef = useRef(new Set<string>())
   const [starting, setStarting] = useState<ReadonlySet<string>>(new Set())
   const candidates = (t: Task | undefined): Agent[] => t?.conversationId ? team.filter((a) => takesTask(convs.get(t.conversationId!), a.id)) : team
-  // `who`: the agent picked for it in "Who does it?".
-  const start = async (asked: Task, anchor?: HTMLElement | null, who?: string): Promise<void> => {
+  const start = async (asked: Task, { anchor, back, who }: Asking = {}): Promise<void> => {
     if (startingRef.current.has(asked.id)) return
     startingRef.current.add(asked.id)
     setStarting(new Set(startingRef.current))
@@ -414,7 +417,8 @@ export function BoardPage(): ReactNode {
           return
         }
         const r = (anchor ?? root.current?.querySelector(`[data-card="t:${t.id}"]`))?.getBoundingClientRect()
-        setPop({ x: r?.left ?? 200, y: r?.bottom ?? 200, kind: 'pick', task: t.id })
+        // Whoever went somewhere else while it was being saved, such as to write, goes on there.
+        setPop({ x: r?.left ?? 200, y: r?.bottom ?? 200, kind: 'pick', task: t.id, back: document.activeElement === back ? back : undefined })
         return
       }
       const r = await call('startTask', { id: t.id })
@@ -430,6 +434,11 @@ export function BoardPage(): ReactNode {
       if (pg && r?.conversationId && isHere() && (await leftAs(t)) && isHere()) navigate({ kind: 'conversation', id: r.conversationId })
     } catch (e) {
       toast(e instanceof Error && e.message ? e.message : L('ui.board.couldntStartTheTask'))
+      // By agent, its card is drawn again in the lane of who was picked. The keyboard goes along by itself (useBoardFocus), unless
+      // another card is open beside the board.
+      if (back?.isConnected === false && document.activeElement === document.body) {
+        root.current?.querySelector<HTMLElement>(`[data-card="t:${asked.id}"]`)?.focus({ preventScroll: true })
+      }
     } finally {
       startingRef.current.delete(asked.id)
       setStarting(new Set(startingRef.current))
@@ -595,7 +604,7 @@ export function BoardPage(): ReactNode {
       }
       const el = e.target as HTMLElement | null
       if (el?.closest?.('input,textarea,select,[contenteditable="true"]') || e.metaKey || e.ctrlKey || e.altKey) return
-      if (document.querySelector('.modal, .dialog, [role="menu"], [role="dialog"]:not(.bd-side)')) return
+      if (isBoardBehind()) return
       // Both go to a field, which the key still held down would write in.
       if (e.key === '/' || e.key.toLowerCase() === 'n') {
         dropRepeats(e)
@@ -641,7 +650,7 @@ export function BoardPage(): ReactNode {
       if (!here || e.repeat) return
       if (here.startsWith('t:')) {
         const t = tasks.find((x) => `t:${x.id}` === here)
-        if (t && e.key.toLowerCase() === 's' && canStart) void start(t)
+        if (t && e.key.toLowerCase() === 's' && canStart) void start(t, { back: el ?? undefined })
         return
       }
       const t = taskById.get(here)
@@ -710,7 +719,7 @@ export function BoardPage(): ReactNode {
         {left.has(t.id) && <div className="bd-c-wait"><span>{L('ui.agentPage.unsaved')}</span></div>}
         <div className="bd-c-foot">{t.dueAt ? <span>{L('ui.board.by')} {new Date(t.dueAt).toLocaleDateString(locale(), { day: 'numeric', month: 'short' })}</span> : <span>{L('ui.board.you')}</span>}{takesTask(conv, t.agentId) ? <Where conv={conv} /> : t.conversationId && <span className="where">{L('ui.board.channelUnavailable')}</span>}</div>
         {/* Not `disabled` while its start is on the way: it would lose the keyboard, and Enter again would open the card. `start` does nothing meanwhile. */}
-        {canStart && <button className="bd-go" aria-disabled={starting.has(t.id) || undefined} onClick={(e) => { if (!isRepeat(e)) { void start(t, e.currentTarget) } }}>{L('ui.board.start')} <kbd>S</kbd></button>}
+        {canStart && <button className="bd-go" aria-disabled={starting.has(t.id) || undefined} onClick={(e) => { if (!isRepeat(e)) { void start(t, { anchor: e.currentTarget, back: underKeyboard(e) }) } }}>{L('ui.board.start')} <kbd>S</kbd></button>}
       </div>
     )
   }
@@ -747,6 +756,11 @@ export function BoardPage(): ReactNode {
         )}
       </div>
     )
+  }
+
+  const leaveQuestion = (): void => {
+    pop?.back?.focus({ preventScroll: true })
+    setPop(null)
   }
 
   const openTask = open?.startsWith('t:') ? tasks.find((t) => `t:${t.id}` === open) : undefined
@@ -871,7 +885,7 @@ export function BoardPage(): ReactNode {
           void start(t)
         }
       } : undefined} />}
-      {openTask && <TaskPanel key={openTask.id} t={openTask} team={team} conversations={conversations} leave={leaveTask} canSave={canSave} canStart={canStart} {...(agentsOff === undefined ? {} : { agentsOff })} starting={starting.has(openTask.id)} onClose={() => setOpen(null)} save={async (wants) => await save(openTask, wants)} change={(wants) => void change(openTask, wants)} onStart={(t) => void start(t)} onRemove={serves('removeTask') ? async (t) => {
+      {openTask && <TaskPanel key={openTask.id} t={openTask} team={team} conversations={conversations} leave={leaveTask} canSave={canSave} canStart={canStart} {...(agentsOff === undefined ? {} : { agentsOff })} starting={starting.has(openTask.id)} onClose={() => setOpen(null)} save={async (wants) => await save(openTask, wants)} change={(wants) => void change(openTask, wants)} onStart={(t, back) => void start(t, { back })} onRemove={serves('removeTask') ? async (t) => {
         setOpen(null)
         try {
           await removeToDo(t.id, async () => {
@@ -883,7 +897,7 @@ export function BoardPage(): ReactNode {
       } : undefined} />}
 
       {pop && (
-        <Pop x={pop.x} y={pop.y} from={pop.task === undefined ? undefined : `[data-card="t:${pop.task}"] .bd-go`} onClose={() => setPop(null)}>
+        <Pop x={pop.x} y={pop.y} asks={pop.task === undefined ? undefined : { about: `t:${pop.task}`, back: pop.back, label: L('ui.board.whoDoesIt'), onLeave: leaveQuestion }} onClose={() => setPop(null)}>
           {pop.kind === 'help' ? (
             <div className="bd-help">
               <h4>{L('ui.board.shortcuts')}</h4>
@@ -896,10 +910,10 @@ export function BoardPage(): ReactNode {
             <>
               <p>{L('ui.board.whoDoesIt')}</p>
               {candidates(tasks.find((x) => x.id === pop.task)).map((a) => (
-                <button key={a.id} onClick={() => {
+                <button key={a.id} role="menuitem" onClick={() => {
                   const t = tasks.find((x) => x.id === pop.task)
-                  setPop(null)
-                  if (t) void start(t, null, a.id)
+                  leaveQuestion()
+                  if (t) void start(t, { back: pop.back, who: a.id })
                 }}><AgentAvatar agent={a} size={26} /><span>{a.name} <span style={{ color: 'var(--text-3)' }}>· {a.role}</span></span></button>
               ))}
             </>
@@ -913,9 +927,44 @@ export function BoardPage(): ReactNode {
 // Whether a click fell on the start button of a to-do's card, or on its letter. It is the button's, also while a start is on its way, and not the card's.
 const isOnStart = (place: EventTarget): boolean => place instanceof HTMLElement && place.closest('.bd-go') !== null
 
-// `from` is the start button of the to-do it asks about: a press there, as the second of a double click, isn't one away from the question.
-function Pop({ x, y, from, onClose, children }: { x: number; y: number; from: string | undefined; onClose: () => void; children: ReactNode }): ReactNode {
+// How a start was asked for. `anchor`: the button pressed, for "Who does it?" to open by it. `back`: what had the keyboard,
+// when it was with it. `who`: the agent picked there.
+interface Asking {
+  anchor?: HTMLElement
+  back?: HTMLElement | undefined
+  who?: string
+}
+
+// A question is a menu of its answers, `about` a card. `back`: what had the keyboard, when it was asked with it. The question
+// has it then, until `onLeave`.
+interface Question {
+  about: string
+  back: HTMLElement | undefined
+  label: string
+  onLeave: () => void
+}
+
+// The keyboard goes to the first answer. The key that asked, still held down, answers nothing: it would start the work of that
+// agent. Returns what to call as the question closes.
+const toAnswers = (question: HTMLElement | null): (() => void) => {
+  const letEnterGo = followEnter()
+  const letSpaceGo = followSpace()
+  itemsOf(question)[0]?.focus({ preventScroll: true })
+  return () => {
+    letEnterGo()
+    letSpaceGo()
+  }
+}
+
+function Pop({ x, y, asks, onClose, children }: { x: number; y: number; asks: Question | undefined; onClose: () => void; children: ReactNode }): ReactNode {
   const ref = useRef<HTMLDivElement>(null)
+  // A press on the start button of its to-do, as the second of a double click, isn't one away from the question.
+  const from = asks && `[data-card="${asks.about}"] .bd-go`
+  const back = asks?.back
+  const isQuestion = asks !== undefined
+  const leave = useEffectEvent(() => asks?.onLeave())
+  useEffect(() => (isQuestion ? takeEsc(() => leave()) : undefined), [isQuestion])
+  useLayoutEffect(() => (back ? toAnswers(ref.current) : undefined), [back])
   const [at, setAt] = useState({ left: x, top: y })
   useLayoutEffect(() => {
     const el = ref.current
@@ -934,7 +983,20 @@ function Pop({ x, y, from, onClose, children }: { x: number; y: number; from: st
       removeEventListener('pointerdown', away)
     }
   }, [from, onClose])
-  return <div className="bd-pop" ref={ref} style={at}>{children}</div>
+  return (
+    <div className="bd-pop" ref={ref} style={at} {...(asks && {
+      'aria-label': asks.label,
+      'data-about': asks.about,
+      onKeyDown: (e: ReactKeyboardEvent<HTMLElement>) => {
+        stepInMenu(e)
+        // Tab goes on from where it was asked.
+        if (e.key === 'Tab' && back) {
+          asks.onLeave()
+        }
+      },
+      role: 'menu'
+    })}>{children}</div>
+  )
 }
 
 // ---------- quick add, with @ for the agent ----------
@@ -1047,6 +1109,9 @@ function Crew({ c, ctx, live }: { c: BoardTask; ctx: Ctx; live?: boolean }): Rea
   )
 }
 
+// Behind a window or a menu, "Who does it?" being one, the keys of the board do nothing on the cards.
+const isBoardBehind = (): boolean => document.querySelector('.modal, .dialog, [role="menu"], [role="dialog"]:not(.bd-side)') !== null
+
 // Enter and Space on a card and on the buttons in it. That Enter opens the card is the page's to hear.
 const cardKeys = (e: ReactKeyboardEvent, onOpen: () => void): void => {
   if (e.key === 'Enter' && e.repeat) {
@@ -1055,7 +1120,7 @@ const cardKeys = (e: ReactKeyboardEvent, onOpen: () => void): void => {
   } else if (e.key === ' ' && e.target === e.currentTarget) {
     // On a button, Space is the button's. Held down on one, it is over the card once that is answered.
     e.preventDefault()
-    if (!e.repeat) {
+    if (!e.repeat && !isBoardBehind()) {
       onOpen()
     }
   }
@@ -1376,7 +1441,7 @@ interface Leave {
   words: () => Promise<boolean>
 }
 
-function TaskPanel({ t, team, conversations, leave, canSave, canStart, agentsOff, starting, onClose, save, change, onStart, onRemove }: { t: Task; team: Agent[]; conversations: Conversation[]; leave: RefObject<Leave | null>; canSave: boolean; canStart: boolean; agentsOff?: string; starting: boolean; onClose: () => void; save: (wants: Wants) => Promise<Task | undefined>; change: (wants: Wants) => void; onStart: (t: Task) => void; onRemove?: (t: Task) => void }): ReactNode {
+function TaskPanel({ t, team, conversations, leave, canSave, canStart, agentsOff, starting, onClose, save, change, onStart, onRemove }: { t: Task; team: Agent[]; conversations: Conversation[]; leave: RefObject<Leave | null>; canSave: boolean; canStart: boolean; agentsOff?: string; starting: boolean; onClose: () => void; save: (wants: Wants) => Promise<Task | undefined>; change: (wants: Wants) => void; onStart: (t: Task, back: HTMLElement | undefined) => void; onRemove?: (t: Task) => void }): ReactNode {
   const { leave: words, leaveField, notes, notesRef, title, titleRef, write } = useToDoWords(t, save)
   // As it is, while it starts or when nothing can be saved.
   const fixed = !canSave || starting
@@ -1455,7 +1520,13 @@ function TaskPanel({ t, team, conversations, leave, canSave, canStart, agentsOff
       <div className="bd-side-foot">
         <span className="cost">{agentsOff ?? L('ui.board.createdAgo', { ago: ago(t.createdAt) })}</span>
         {onRemove && <button className="bd-btn quiet danger" onClick={() => onRemove(t)}>{L('ui.board.delete')}</button>}
-        {canStart && <button className="bd-btn ink" disabled={starting} onClick={() => void words().then((ok) => ok && onStart(t))}>{L('ui.board.start')}</button>}
+        {/* Not `disabled` while its start is on the way, as on its card: it would lose the keyboard. */}
+        {canStart && <button className="bd-btn ink" aria-disabled={starting || undefined} onKeyDown={pressOnce} onClick={(e) => {
+          const back = underKeyboard(e)
+          if (!starting) {
+            void words().then((ok) => ok && onStart(t, back))
+          }
+        }}>{L('ui.board.start')}</button>}
       </div>
     </aside>
   )

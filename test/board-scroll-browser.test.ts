@@ -630,6 +630,30 @@ describe.skipIf(!browser)("the card that the person is on", () => {
     );
   });
 
+  it("stays in its place as the keyboard goes to the question asked about it, and back", async () => {
+    await visit(
+      "pg",
+      async (page) => {
+        await free(page, ["water"]);
+        await group(page, "By agent");
+        await page.locator(cardOf("t:water")).focus();
+        await page.keyboard.press("Shift");
+        await add(page, NEWS);
+        await expect(lanesAt(page)).resolves.toBeGreaterThan(100);
+        await expect(
+          farthest(page, "t:water", async () => {
+            await page.keyboard.press("s");
+            await page.locator(".bd-pop [role=menuitem]:focus").waitFor();
+            await add(page, ["n6", "n7"]);
+            await page.keyboard.press("Escape");
+            await page.locator(`${cardOf("t:water")}:focus`).waitFor();
+          })
+        ).resolves.toBeLessThan(STILL);
+      },
+      TALL
+    );
+  });
+
   it.each(["no-preference", "reduce"] as const)(
     "goes to where the board has it once the person leaves (motion: %s)",
     async (reducedMotion) => {
