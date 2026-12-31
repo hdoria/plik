@@ -54577,7 +54577,7 @@
   },
   "test/postgres-suspension-ui.test.ts": {
     "curly": {
-      "count": 7
+      "count": 6
     },
     "import/consistent-type-specifier-style": {
       "count": 5
@@ -54646,7 +54646,7 @@
       "count": 1
     },
     "vitest/prefer-expect-resolves": {
-      "count": 16
+      "count": 15
     },
     "vitest/prefer-strict-equal": {
       "count": 1
