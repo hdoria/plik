@@ -26,8 +26,8 @@ const { BOOT_SLOW_MS } = await load('../shared/boot-screen')
 const { version } = JSON.parse(readFileSync(join(source, '../../package.json'), 'utf8'))
 const template = readFileSync(join(source, 'index.ts'), 'utf8').match(/const WEB = (`[\s\S]+?\n`)/)
 assert(template, 'Cannot find the server bridge')
-const bridge = new Function('INSECURE_CONTEXT_SHIM', 'ACCESS_SHIM', 'RELOAD_SHIM', 'version', 'BOOT_SLOW_MS', 'return ' + template[1])(
-  INSECURE_CONTEXT_SHIM, ACCESS_SHIM, RELOAD_SHIM, version, BOOT_SLOW_MS,
+const bridge = new Function('INSECURE_CONTEXT_SHIM', 'ACCESS_SHIM', 'RELOAD_SHIM', 'version', 'BOOT_SLOW_MS', 'changeSpaceUrl', 'return ' + template[1])(
+  INSECURE_CONTEXT_SHIM, ACCESS_SHIM, RELOAD_SHIM, version, BOOT_SLOW_MS, '',
 )
 const types = { '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.png': 'image/png', '.svg': 'image/svg+xml' }
 export const person = { kind: 'person', id: 'reader' }
