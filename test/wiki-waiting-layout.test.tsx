@@ -94,15 +94,18 @@ vi.mock(import("../src/renderer/src/rpc"), async (original) => ({
   call: fakeCall,
 }));
 let state: State;
+const { getState: baseline } = await vi.importActual<
+  typeof import("../src/renderer/src/store")
+>("../src/renderer/src/store");
 vi.mock(import("../src/renderer/src/store"), async (original) => ({
   ...(await original()),
+  getState: (): State => state ?? baseline(),
   useStore: <T,>(select: (s: State) => T): T => select(state),
 }));
 
 const { createRoot } = await import("react-dom/client");
 const { WikiView } = await import("../src/renderer/src/components/Wiki");
 const { setServed } = await import("../src/renderer/src/served");
-const { getState } = await import("../src/renderer/src/store");
 
 const read = (path: string): Buffer =>
   readFileSync(new URL(`../${path}`, import.meta.url));
@@ -152,7 +155,7 @@ afterAll(async () => {
 const drawn = async (lang: Lang): Promise<string> => {
   setLang(lang);
   setServed({});
-  const now = getState();
+  const now = baseline();
   state = {
     ...now,
     people: [{ about: "", id: "ana", name: "Ana", role: "owner" }],
