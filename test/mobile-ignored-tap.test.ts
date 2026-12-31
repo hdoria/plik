@@ -41,11 +41,11 @@ test("an ignored tap is said on the iPhone, and in the same words on Android", (
 
 // In a conversation, what is under a request moves it too, and it asks that of the tap with the rest.
 test.each([
+  ["AiLimits", 1, "standing.takes(store)"],
   ["Today", 3, "standing.takes(store)"],
   ["Proposals", 1, "standing.takes(store, place: place?.wrappedValue)"],
   ["Documents", 1, "standing.takes(store)"],
   ["WikiReview", 1, "standing.takes(store)"],
-  ["AiLimits", 1, "standing.takes(store)"],
 ])(
   "every decision of the iPhone's %s asks whether the tap was meant for it",
   (screen, decisions, asks) => {
@@ -82,8 +82,8 @@ test("every card of the iPhone that a tap decides counts again once its screen i
     new Set([
       "AgentInTestOnPage",
       "AgentInTestOver",
-      "DocumentReview",
       "LimitsNearCard",
+      "DocumentReview",
       "ProposalView",
       "TodayScreen",
       "WikiChangeScreen",
