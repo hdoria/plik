@@ -603,8 +603,10 @@ public enum SignInEnd: Equatable, Sendable {
 extension Link {
     /// Finishes a service's sign-in that came back by the browser, with this phone's key. Only on the server it was
     /// started on; the server trades the code with the service meanwhile, and the code goes in no error of ours.
-    public func finishSignIn(_ back: SignInReturn, language: String) async -> SignInEnd {
-        guard let req = finishing(back, language: language), let (data, response) = try? await session.data(for: req) else { return .inDoubt }
+    public func finishSignIn(_ back: SignInReturn, language: String, timeout: TimeInterval = 60) async -> SignInEnd {
+        guard var req = finishing(back, language: language) else { return .inDoubt }
+        req.timeoutInterval = timeout
+        guard let (data, response) = try? await answer(to: req) else { return .inDoubt }
         return SignInEnd(status: (response as? HTTPURLResponse)?.statusCode ?? 0, body: data)
     }
 

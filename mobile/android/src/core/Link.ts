@@ -544,12 +544,13 @@ export class Link {
   }
 
   /**
-   * An open file asked for again, to be saved: what the app keeps of it doesn't say who may read it now.
+   * An open file asked for again, to be saved: what the app keeps of it doesn't say who may read it now. A minute in which
+   * nothing of it comes ends it, however long the whole of it takes.
    */
   async bring(file: OpenFile, signal?: AbortSignal): Promise<Uint8Array> {
     let r: HttpResponse
     try {
-      r = await this.ask({ method: 'GET', url: this.base + file.path, as: 'bytes', timeout: 3_600_000, signal })
+      r = await this.ask({ method: 'GET', url: this.base + file.path, as: 'bytes', timeout: 3_600_000, quiet: 60_000, signal })
     } catch {
       throw new NotSaved('offline')
     }

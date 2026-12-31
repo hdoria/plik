@@ -16,6 +16,7 @@ public actor Link {
     private let home: Bool // a computer at home (pinned): reached on its Wi-Fi only, or not at all
     let session: URLSession
     private let shown: URLSession // for the files on screen
+    private let carrying: URLSession // for the ones the person sends or saves, which may take long: they hold no picture back
     private var client: String?
     private var seq = 0
     private var waiting: [Int: CheckedContinuation<JSON?, Error>] = [:]
@@ -54,6 +55,7 @@ public actor Link {
         // system says nothing until there is, and a request's own timeout doesn't count.
         config.waitsForConnectivity = false
         shown = URLSession(configuration: config, delegate: Pinned(pin), delegateQueue: nil)
+        carrying = URLSession(configuration: config, delegate: Pinned(pin), delegateQueue: nil)
     }
 
     /// Everything that comes down, for as long as it's read. Reconnects on its own.
@@ -129,6 +131,7 @@ public actor Link {
         // changed under them): the new line opens on a new one, not on one that never answers.
         session.flush {}
         shown.flush {}
+        carrying.flush {}
         failAll(.offline)
         generation += 1
         let g = generation
@@ -142,7 +145,8 @@ public actor Link {
     /// notifications quiet, as for its own page. False when the server didn't take it: it no longer
     /// has this line (410), or didn't answer in time. Coming back to the app, that is the sign to
     /// open a new line now instead of waiting for the watchdog. An answer about a line that ended
-    /// meanwhile is no such sign: another is on its way, or here.
+    /// meanwhile is no such sign: another is on its way, or here. It goes on the line's own session: by a connection of
+    /// another one, the server would answer for a line that is dead to this phone.
     @discardableResult
     public func viewing(_ conversationId: String?, timeout: TimeInterval = 20) async -> Bool {
         guard let client, var c = URLComponents(string: "viewing") else { return false }
@@ -154,8 +158,8 @@ public actor Link {
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try? JSONEncoder().encode(["conversationId": conversationId.map(JSON.string) ?? .null])
         req.timeoutInterval = timeout
-        let answer = try? await session.data(for: req)
-        return (answer?.1 as? HTTPURLResponse)?.statusCode == 204 || self.client != client
+        let said = try? await answer(to: req)
+        return (said?.1 as? HTTPURLResponse)?.statusCode == 204 || self.client != client
     }
 
     public func stop() {
@@ -260,17 +264,27 @@ public actor Link {
     /// (a VPN still waking, a network that just changed) is dropped and made again, instead of
     /// being waited on while the app shows what it had.
     private func opening(_ req: URLRequest) async throws -> (URLSession.AsyncBytes, URLResponse) {
-        let session = session
-        let wait = opening
-        return try await withThrowingTaskGroup(of: (URLSession.AsyncBytes, URLResponse)?.self) { group in
-            group.addTask { try await session.bytes(for: req) }
+        guard let opened = try await Self.within(opening, { [session] in try await session.bytes(for: req) }) else { throw Failure.offline }
+        return opened
+    }
+
+    /// The answer to a request on the line's session, in the request's own time. On a session that waits for a way to the
+    /// server the system doesn't count it, and one that takes the request and says nothing would be waited on for good.
+    func answer(to req: URLRequest) async throws -> (Data, URLResponse) {
+        guard let said = try await Self.within(req.timeoutInterval, { [session] in try await session.data(for: req) }) else { throw Failure.timeout }
+        return said
+    }
+
+    /// What `work` brings, or nil after so many seconds, when it is given up.
+    private static func within<T: Sendable>(_ seconds: TimeInterval, _ work: @escaping @Sendable () async throws -> T) async throws -> T? {
+        try await withThrowingTaskGroup(of: T?.self) { group in
+            group.addTask { try await work() }
             group.addTask {
-                try await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+                try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
                 return nil
             }
             defer { group.cancelAll() }
-            guard let first = try await group.next(), let opened = first else { throw Failure.offline }
-            return opened
+            return try await group.next() ?? nil
         }
     }
     public static let OPENING: TimeInterval = 15
@@ -378,13 +392,14 @@ public actor Link {
     private static let PASSING: Set = [408, 425, 429]
 
     /// An open file asked for again, to be saved: what the app keeps of it doesn't say who may read it now. The sign-in
-    /// goes to this address, and to none that a redirect points to. One that didn't come whole leaves nothing.
-    public func bring(_ file: OpenFile, in folder: URL = ExportFile.folder) async throws(NotSaved) -> URL {
+    /// goes to this address, and to none that a redirect points to. One that didn't come whole leaves nothing. `timeout`: in
+    /// which nothing of it comes, however long the whole of it takes.
+    public func bring(_ file: OpenFile, in folder: URL = ExportFile.folder, timeout: TimeInterval = 60) async throws(NotSaved) -> URL {
         guard let url = URL(string: file.path, relativeTo: origin.appendingPathComponent("")) else { throw .failed }
-        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 60)
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
         req.setValue("tucano=\(token)", forHTTPHeaderField: "Cookie")
         let came: URL, response: URLResponse
-        do { (came, response) = try await session.download(for: req, delegate: StaysPut()) } catch { throw .offline }
+        do { (came, response) = try await carrying.download(for: req, delegate: StaysPut()) } catch { throw .offline }
         defer { try? FileManager.default.removeItem(at: came) }
         if let no = NotSaved(status: (response as? HTTPURLResponse)?.statusCode ?? 0) { throw no }
         do { return try ExportFile.keep(came, as: file.name, in: folder) } catch { throw .failed }
@@ -393,17 +408,20 @@ public actor Link {
     func finishing(_ back: SignInReturn, language: String) -> URLRequest? { Self.finishing(back, at: origin, token: token, language: language) }
 
     /// A file up to the server (POST /upload): for a message it lands in ~/Enviados, where the
-    /// agents find it. Returns where it landed.
-    public func upload(_ data: Data, name: String, forMessage: Bool) async throws -> String {
-        try await upload(.bytes(data), name: name, forMessage: forMessage)
+    /// agents find it. Returns where it landed. `timeout`: in which nothing of it moves, however long the whole of it takes.
+    /// It isn't sent again by itself: the server may have it, and only its answer got lost.
+    public func upload(_ data: Data, name: String, forMessage: Bool, timeout: TimeInterval = Link.SENDING) async throws -> String {
+        try await upload(.bytes(data), name: name, forMessage: forMessage, timeout: timeout)
     }
 
-    public func upload(file: URL, forMessage: Bool) async throws -> String {
-        try await upload(.file(file), name: file.lastPathComponent, forMessage: forMessage)
+    public func upload(file: URL, forMessage: Bool, timeout: TimeInterval = Link.SENDING) async throws -> String {
+        try await upload(.file(file), name: file.lastPathComponent, forMessage: forMessage, timeout: timeout)
     }
 
+    /// How long a file on its way up may stand still.
+    public static let SENDING: TimeInterval = 600
     private enum Upload { case bytes(Data), file(URL) }
-    private func upload(_ source: Upload, name: String, forMessage: Bool) async throws -> String {
+    private func upload(_ source: Upload, name: String, forMessage: Bool, timeout: TimeInterval) async throws -> String {
         var c = URLComponents(string: "upload")!
         c.queryItems = [URLQueryItem(name: "name", value: name)] + (forMessage ? [URLQueryItem(name: "for", value: "message")] : [])
         guard let url = c.url(relativeTo: origin.appendingPathComponent("")) else { throw Failure.offline }
@@ -411,11 +429,11 @@ public actor Link {
         req.httpMethod = "POST"
         req.setValue("tucano=\(token)", forHTTPHeaderField: "Cookie")
         req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
-        req.timeoutInterval = 600
+        req.timeoutInterval = timeout
         let (body, response): (Data, URLResponse)
         switch source {
-        case .bytes(let data): (body, response) = try await session.upload(for: req, from: data)
-        case .file(let url): (body, response) = try await session.upload(for: req, fromFile: url)
+        case .bytes(let data): (body, response) = try await carrying.upload(for: req, from: data)
+        case .file(let url): (body, response) = try await carrying.upload(for: req, fromFile: url)
         }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         if status == 413 { throw Failure.refused(String(localized: "O arquivo passa de 1 GB.", bundle: Words.bundle)) }
