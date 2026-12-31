@@ -11,7 +11,6 @@ import { Refusal } from '../core/postgres/refusal'
 import type { LinkRead } from '../core/postgres/wiki-sources'
 import type { DestinationRules } from '../shared/destinations'
 import { L } from '../shared/lang'
-import { wholeCharacters } from '../shared/whole-characters'
 import type { Give, Turns } from './opening-turns'
 import { FETCHED, OPEN, READER_LIMITS } from './reader-process'
 
@@ -20,6 +19,10 @@ const AT_ONCE = 2
 // Characters kept of an answer. The reader already cuts the text shorter than this (wiki-extract.ts), but what it read
 // may have been made to take it over.
 const MOST = { title: 1000, text: 500_000 }
+// As `cut` does (src/shared/cut.ts): the half of a character that the cut leaves goes with it, and one that came in the
+// text stays, for whoever refuses it. Not that one itself, or confined.yml would have to list it.
+const kept = (text: string, most: number): string =>
+  text.length <= most ? text : text.slice(0, most).replace(/[\uD800-\uDBFF]$/u, '')
 let reading = 0
 const waiting: (() => void)[] = []
 // Processes a server's readers have, or are about to: a page being downloaded, and what is read in its turn. For a
@@ -458,7 +461,7 @@ export function documentReader(entry?: string | URL, timeout?: number) {
   // `signal`: aborted when nobody waits for the file any more. It leaves the line, or its reader ends, and it has no words.
   return async (name: string, data: Buffer, signal?: AbortSignal, zipAttachment = false): Promise<string> => {
     const text = await read({ name, data, ...(zipAttachment ? { zipAttachment } : {}) }, signal)
-    return typeof text === 'string' ? wholeCharacters(text.slice(0, MOST.text)) : ''
+    return typeof text === 'string' ? kept(text, MOST.text) : ''
   }
 }
 
@@ -478,7 +481,7 @@ export function linkReader(entry?: string | URL, timeout?: number) {
     // A page whose way can't be told is not a page: nobody could say whether the team still allows it.
     const led = 'led' in page ? page.led : []
     return typeof title === 'string' && typeof text === 'string' && isWay(led)
-      ? { title: wholeCharacters(title.slice(0, MOST.title)), text: wholeCharacters(text.slice(0, MOST.text)), ...(led.length > 0 ? { led } : {}) }
+      ? { title: kept(title, MOST.title), text: kept(text, MOST.text), ...(led.length > 0 ? { led } : {}) }
       : undefined
   }
 }

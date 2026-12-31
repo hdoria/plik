@@ -274,3 +274,9 @@ test('cuts the text of a file between characters', async () => {
   const kept = await Promise.all(longAt(most).map(async (said) => await documentReader(answering(JSON.stringify(said)))('example.pdf', bytes)))
   expect(ends(kept)).toStrictEqual(ends(keptAt(most)))
 })
+
+test('leaves half of a character that came in the text, for the wiki to refuse', async () => {
+  const said = { title: 'a \uD83D b', text: 'c \uDE00 d \uD83D' }
+  await expect(replying(said)('https://example.com/', ANY_DESTINATION)).resolves.toStrictEqual(said)
+  await expect(documentReader(answering(JSON.stringify(said.text)))('example.pdf', bytes)).resolves.toBe(said.text)
+})
