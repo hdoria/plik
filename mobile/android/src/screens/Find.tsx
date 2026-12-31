@@ -69,7 +69,7 @@ export function FindResults({ query }: { query: string }) {
       {phase === 'loading' && <ActivityIndicator color={T.accent} />}
       {phase === 'partial' && (
         <Pressable accessibilityRole="button" onPress={() => again(retry + 1)}>
-          <Text style={[body(14, 'semibold'), { paddingVertical: 12, color: T.accent }]}>
+          <Text style={[body(14, 'semibold'), { paddingVertical: 12, color: T.actionText }]}>
             {t('Busca parcial. Tentar novamente')}
           </Text>
         </Pressable>

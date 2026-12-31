@@ -78,7 +78,7 @@ struct RoutineEditor: View {
                 Section { Toggle("Ligada", isOn: $fields.enabled) }
                 if let error { Section { Text(error).foregroundStyle(Theme.danger) } }
                 if existing != nil {
-                    Section { Button("Apagar rotina", role: .destructive) { deleting = true } }
+                    Section { DangerButton("Apagar rotina") { deleting = true } }
                 }
             }
             .scrollContentBackground(.hidden).background(Theme.bg)
@@ -97,7 +97,7 @@ struct RoutineEditor: View {
                 }
             }
         }
-        .tint(Theme.accent)
+        .tint(Theme.tint)
         .onAppear(perform: fill)
         .onChange(of: fields.agentId) { if fields.place != "dm" && !channels.contains(where: { $0.id == fields.place }) { fields.place = "dm" } }
     }

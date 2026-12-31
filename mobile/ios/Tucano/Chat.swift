@@ -178,7 +178,7 @@ private struct NoThread: View {
                 .frame(maxWidth: .infinity, minHeight: space.size.height)
             }
         }
-        .tint(Theme.accent)
+        .tint(Theme.tint)
         .announces(standing == .gone ? String(localized: "Essa mensagem não está mais aqui.") : nil)
     }
 }
@@ -271,7 +271,7 @@ private struct MessageList: View {
                                 Label("Mostrar anteriores", systemImage: "arrow.up.circle").font(.footnote.weight(.semibold))
                             }
                         }
-                        .buttonStyle(.bordered).buttonBorderShape(.capsule).tint(Theme.accent)
+                        .buttonStyle(.bordered).buttonBorderShape(.capsule).tint(Theme.actionText)
                         .disabled(loadingOlder)
                         .frame(maxWidth: .infinity).padding(.vertical, 12)
                     } else if threadRootId == nil, let c = store.conversation(conversationId), let topic = c.topic, !topic.isEmpty {
@@ -915,7 +915,7 @@ struct Composer: View {
         }
         .padding(.top, 10)
         .background(Theme.bg)
-        .tint(Theme.accent)
+        .tint(Theme.tint)
         .disabled(draft.posting)
         .onChange(of: offer?.leave) { draft.offered(offer?.leave) }
         .onChange(of: draft.text) { draft.offered(offer?.leave) }
@@ -1012,7 +1012,7 @@ struct Composer: View {
     @ViewBuilder private func unsentActions(_ written: String) -> some View {
         Text("Não enviado").foregroundStyle(Theme.text2)
         if !written.isEmpty { Button("Copiar") { UIPasteboard.general.string = written }.frame(minHeight: 44) }
-        Button("Descartar", role: .destructive) { discarding = true }.frame(minHeight: 44)
+        DangerButton("Descartar") { discarding = true }.frame(minHeight: 44)
     }
 
     private var canSend: Bool { draft.hasContent }

@@ -773,7 +773,7 @@ export function AskBar({ dictation, openConversation }: { dictation: Dictation; 
     >
       {(focused || !empty) && <Pressable disabled={sending} accessibilityRole="button" onPress={() => setChoosing(true)}
         style={{minHeight: 42, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 6}}>
-        <Text style={[body(14,'semibold'), {color: T.accent}]}>{label}</Text><Icon name={Icons.ExpandMore} size={18} color={T.accent}/>
+        <Text style={[body(14,'semibold'), {color: T.actionText}]}>{label}</Text><Icon name={Icons.ExpandMore} size={18} color={T.actionText}/>
       </Pressable>}
       {choosing && <Sheet title={t('Escolher destino')} onDismiss={() => setChoosing(false)}>
         <ScrollView>{[...store.team.map(a => ['@'+a.id, a.name]), ...channels.map(c => ['#'+c.id, '#'+c.name])].map(([key,name]) =>

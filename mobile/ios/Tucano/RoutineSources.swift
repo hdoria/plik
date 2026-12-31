@@ -124,7 +124,7 @@ private struct RoutineSourcesSheet: View {
             .routineWebhook($webhook, of: routine)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fechar") { dismiss() } } }
         }
-        .tint(Theme.accent)
+        .tint(Theme.tint)
         .presentationDetents([.medium, .large])
     }
 }

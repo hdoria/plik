@@ -587,8 +587,8 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
     async () => {
       const desk = await ownerPage();
       const answers: number[] = [];
-      // As after five losses in a row: the page waits 30 s to start over, and
-      // the app has 20 s to open. It can only open with the state that comes.
+      // As after five losses in a row: the page waits at least 15 s to start
+      // over, and then it would ask again. It opens with the state that comes.
       await desk.evaluate(() => {
         sessionStorage.setItem("tucano:first-state-tries", "5");
       });
@@ -605,7 +605,7 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
       await desk.reload();
       await desk.locator(APP).waitFor();
       await desk.unrouteAll({ behavior: "ignoreErrors" });
-      expect(answers).toContain(204);
+      expect(answers).toStrictEqual([204]);
       await desk.context().close();
     },
     LATE

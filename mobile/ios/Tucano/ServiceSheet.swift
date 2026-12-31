@@ -56,7 +56,7 @@ struct ServiceSheet: View {
             }
             .interactiveDismissDisabled(busy)
         }
-        .tint(Theme.accent)
+        .tint(Theme.tint)
         // The server says that this sign-in ended, however the person came back.
         .onChange(of: wait) { if $1 == .connected { close() } }
         // Out of the right to connect services, or signed out: nothing of it stays.

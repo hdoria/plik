@@ -547,7 +547,14 @@ describe.skipIf(!PROOF)('the web server on PostgreSQL', () => {
       return said.replace(/[0-9a-f]{8}-[0-9a-f-]{27}\n\n$/u, 'its id')
     }
     const given = /data-page="(?<version>[\w-]+)"/u.exec(page)?.groups?.version
-    await expect(opensWith('Mozilla/5.0')).resolves.toBe(`event: page\ndata: ${given}\n\nevent: hello\ndata: its id`)
+    const pages = await Promise.all([1, 2, 3].map(async () => await opensWith('Mozilla/5.0')))
+    const untold = pages.map((said) => said.replace(/^retry: \d+\n/mu, ''))
+    expect(new Set(untold)).toStrictEqual(new Set([`event: page\ndata: ${given}\n\nevent: hello\ndata: its id`]))
+    // And how long after a drop to ask for the line again: up to Chromium's own 3 s, each page a moment of its own.
+    const comeBack = pages.map((said) => Number(/^retry: (?<ms>\d+)$/mu.exec(said)?.groups?.ms))
+    expect(Math.min(...comeBack)).toBeGreaterThanOrEqual(1500)
+    expect(Math.max(...comeBack)).toBeLessThanOrEqual(3000)
+    expect(new Set(comeBack).size).toBeGreaterThan(1)
     await expect(opensWith('okhttp/4.12.0')).resolves.toBe('event: hello\ndata: its id')
     // As a browser asks for it: that is the page to sign in, not the bare refusal.
     const stranger = await fetch(at(server, '/'), { headers: { accept: 'text/html' } })

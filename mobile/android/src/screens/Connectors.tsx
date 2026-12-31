@@ -374,7 +374,7 @@ function ServiceMark({ name, category }: { name: string; category: string }) {
       case 'design': return Theme.agent('rose');
       case 'research': return Theme.agent('violet');
       case 'finance': return Theme.agent('green');
-      default: return T.accent;
+      default: return T.actionText;
     }
   })();
   return (

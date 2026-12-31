@@ -51,6 +51,22 @@ struct SoftButtonStyle: ButtonStyle {
     }
 }
 
+/// A button on the screen itself that erases or removes. The system writes one in its own red, which is pale on the light paper.
+struct DangerButton: View {
+    let title: LocalizedStringKey
+    let action: () -> Void
+    @Environment(\.isEnabled) private var enabled
+
+    init(_ title: LocalizedStringKey, action: @escaping () -> Void) {
+        self.title = title
+        self.action = action
+    }
+
+    var body: some View {
+        Button(role: .destructive, action: action) { Text(title).foregroundStyle(enabled ? Theme.danger : Theme.text3) }
+    }
+}
+
 extension ButtonStyle where Self == BigButtonStyle { static var big: BigButtonStyle { BigButtonStyle() } }
 extension ButtonStyle where Self == QuietButtonStyle { static var quiet: QuietButtonStyle { QuietButtonStyle() } }
 extension ButtonStyle where Self == SoftButtonStyle { static var soft: SoftButtonStyle { SoftButtonStyle() } }

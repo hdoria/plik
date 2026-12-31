@@ -703,8 +703,23 @@ const KEPT: Record<string, [string, RegExp][]> = {
   ],
   'one asked for again that doesn’t come is said to who asked, and one that is no picture isn’t kept': [
     ['Artifacts.swift', /struct NoPicture: View \{(?:(?!\n\}\n)[\s\S])*\n {8}\.announces\(missing && asked \? String\(localized: "Não consegui abrir este arquivo\."\) : nil\)\n/],
-    ['Artifacts.swift', /private func again\(\) \{\n {8}asked = true\n {8}missing = false\n {8}picture\?\.ask\(\)\n/],
-    ['Artifacts.swift', /guard let came = UIImage\(data: try await store\.fetch\(path\)\) else \{\n {16}store\.spoiled\(path\)\n/],
+    ['Artifacts.swift', /private func again\(\) \{\n {8}asked = true\n {8}missing = false\n {8}onNow\?\(nil\)\n {8}picture\?\.ask\(\)\n/],
+    ['Artifacts.swift', /guard let came = UIImage\(data: try await store\.fetch\(path\)\) else \{\n {20}store\.spoiled\(path\)\n/],
+  ],
+  // The words are the Core's to say (OpenFileTests.swift); the screen of Android has these in ImageViewer.test.ts.
+  'a picture in full is shared as it is there, and with none there the button says why': [
+    ['Artifacts.swift', /\n {12}\} catch \{\n[^\n]*\n {16}if !Task\.isCancelled \{ onNow\?\(\.failure\(NotSaved\(error\)\)\) \}\n {16}throw error\n/],
+    ['Artifacts.swift', /case \.here\(let came\):\n(?: {16}[^\n]*\n){3} {16}onNow\?\(\.success\(came\)\)\n/],
+    ['Artifacts.swift', /RemoteImage\(path: path, name: title, onNow: \{ now = \$0 \}\)/],
+    ['Artifacts.swift', /ToolbarItem\(placement: \.primaryAction\) \{ shareButton \}/],
+    ['Artifacts.swift', /Button\("Compartilhar", systemImage: "square\.and\.arrow\.up", action: share\)\n {12}\.disabled\(now == nil\)\n {12}\.opacity\(why == nil \? 1 : 0\.4\)\n {12}\.accessibilityHint\(why \?\? ""\)\n/],
+    ['Artifacts.swift', /private func share\(\) \{\n {8}guard sharing == nil else \{ return \}\n {8}switch now \{\n {8}case \.success\(let picture\): sharing = \[picture\]\n {8}case \.failure\(let no\): store\.problem = no\.why\n/],
+  ],
+  'a picture of a conversation says its name, and that it is a button': [
+    ['Artifacts.swift', /RemoteImage\(path: a\.path, name: a\.called, most: 280\) \{ viewing = a \}/],
+    ['Artifacts.swift', /ImageViewer\(path: a\.path, title: a\.called\)/],
+    ['Artifacts.swift', /\.onTapGesture\(perform: open\)\n {16}\.accessibilityLabel\(name\)\n {16}\.accessibilityAddTraits\(\.isButton\)\n {16}\.accessibilityAction\(\.default, open\)\n/],
+    ['Artifacts.swift', /\n {8}\} else \{\n {12}Image\(uiImage: image\)\.resizable\(\)\.scaledToFit\(\)\.accessibilityLabel\(name\)\n/],
   ],
   'a pause, told or accepted, reaches the replies, and what is told the computers too': [
     ['Store.swift', /case \.agentsPaused\(let paused\):\s+preferences\.heard\(paused: paused\)\s+pauseReplies\(\)\s+computers\.doubt\(\)/],

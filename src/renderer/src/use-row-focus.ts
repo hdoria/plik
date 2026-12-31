@@ -1,14 +1,19 @@
 import { useCallback, useLayoutEffect, useRef } from "react";
 import type { RefCallback, RefObject } from "react";
 
-// The rows after this one, then those before it, nearest first.
-const neighbors = (row: HTMLElement): HTMLElement[] => {
-  const rows = [...(row.parentElement?.children ?? [])].filter(
-    (el) => el instanceof HTMLElement
-  );
-  const at = rows.indexOf(row);
-  return [...rows.slice(at + 1), ...rows.slice(0, at).toReversed()];
+// Those of a list after this one, then those before it, nearest first.
+export const nearestTo = <One>(one: One, list: readonly One[]): One[] => {
+  const at = list.indexOf(one);
+  return [...list.slice(at + 1), ...list.slice(0, at).toReversed()];
 };
+
+const neighbors = (row: HTMLElement): HTMLElement[] =>
+  nearestTo(
+    row,
+    [...(row.parentElement?.children ?? [])].filter(
+      (el) => el instanceof HTMLElement
+    )
+  );
 
 // A row that leaves its list takes the focus with it, and the browser sends
 // whoever uses a keyboard or a screen reader back to the top of the page. Here

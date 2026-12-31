@@ -584,15 +584,15 @@ export function MessageList({ conversationId, threadRootId, all }: { conversatio
             onPress={earlier}
             disabled={loadingOlder}
             accessibilityRole="button"
-            android_ripple={{ color: alpha(T.accent, 0.2) }}
-            style={{ minHeight: 34, borderRadius: 17, overflow: 'hidden', backgroundColor: alpha(T.accent, 0.14), paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', gap: 6 }}
+            android_ripple={{ color: alpha(T.actionText, 0.2) }}
+            style={{ minHeight: 34, borderRadius: 17, overflow: 'hidden', backgroundColor: alpha(T.actionText, 0.14), paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', gap: 6 }}
           >
             {loadingOlder ? (
-              <Spinner size={16} color={T.accent} />
+              <Spinner size={16} color={T.actionText} />
             ) : (
               <>
-                <Icon name={Icons.ArrowCircleUp} size={16} color={T.accent} />
-                <Text style={[body(13, 'semibold'), { color: T.accent }]}>{t('Mostrar anteriores')}</Text>
+                <Icon name={Icons.ArrowCircleUp} size={16} color={T.actionText} />
+                <Text style={[body(13, 'semibold'), { color: T.actionText }]}>{t('Mostrar anteriores')}</Text>
               </>
             )}
           </Pressable>
@@ -1033,7 +1033,7 @@ function SystemLine({ text }: { text: string }) {
   return (
     <View style={{ alignSelf: 'stretch', paddingHorizontal: 24, paddingVertical: 8, alignItems: 'center' }}>
       <View style={{ backgroundColor: alpha(T.sunk, 0.7), borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6 }}>
-        <Text style={[body(13), { color: T.text3, textAlign: 'center' }]}>{inline(text, T.accent, open)}</Text>
+        <Text style={[body(13), { color: T.text3, textAlign: 'center' }]}>{inline(text, T.actionText, open)}</Text>
       </View>
     </View>
   );

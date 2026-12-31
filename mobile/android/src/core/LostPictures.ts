@@ -1,4 +1,5 @@
 import { Link } from './Link'
+import { NotSaved } from './OpenFile'
 
 // The pictures of the conversations, and the ones the network lost on their way,
 // asked for again as the page does (src/renderer/src/lost-pictures.ts), with its
@@ -21,6 +22,14 @@ const TOGETHER_MS = 1000
  */
 const AT_ONCE = 3
 const NEVER = Number.POSITIVE_INFINITY
+
+/** Why a picture didn't come (Link.fetch), in the words of a file that didn't: the same ones for the same cause. */
+export function whyNot(e: unknown): NotSaved {
+  if (e instanceof Link.Failure.Offline) return new NotSaved('offline')
+  if (e instanceof Link.Failure.SignedOut) return new NotSaved('signedOut')
+  const no = e instanceof Link.Failure.Refused && e.code !== null ? NotSaved.of(Number(e.code)) : null
+  return no ?? new NotSaved('failed')
+}
 
 export interface PictureNews<P> {
   /** It came. */

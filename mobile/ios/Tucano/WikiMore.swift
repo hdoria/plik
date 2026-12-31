@@ -34,7 +34,7 @@ struct WikiAddSheet: View {
                 }
             }
         }
-        .tint(Theme.accent)
+        .tint(Theme.tint)
         .presentationDetents([.medium, .large])
     }
 
@@ -69,7 +69,7 @@ struct WikiSourcesScreen: View {
                         }
                     }
                 }
-                .swipeActions { Button("Ler de novo", systemImage: "arrow.clockwise") { Task { await store.perform(.wikiIngestAgain(s.id), failed: String(localized: "Não consegui.")) } }.tint(Theme.accent) }
+                .swipeActions { Button("Ler de novo", systemImage: "arrow.clockwise") { Task { await store.perform(.wikiIngestAgain(s.id), failed: String(localized: "Não consegui.")) } }.tint(Theme.tint) }
                 .listRowBackground(Theme.panel)
             }
             if sources?.isEmpty == true { ContentUnavailableView("Nenhuma fonte ainda", systemImage: "tray").listRowBackground(Color.clear) }
@@ -143,7 +143,7 @@ struct WikiReviewScreen: View {
             }
         }
         .scrollContentBackground(.hidden).background(Theme.bg)
-        .tint(Theme.accent)
+        .tint(Theme.tint)
         .navigationTitle("Revisão da wiki")
         .task(id: "\(store.wikiRevision)\(store.phase == .live)") { if store.phase == .live { await load() } }
         .refreshable { await load() }
@@ -183,7 +183,7 @@ struct WikiSchemaScreen: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.bg)
-        .tint(Theme.accent)
+        .tint(Theme.tint)
         .navigationTitle("Modelo da wiki").navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if let original {
@@ -281,7 +281,7 @@ struct WikiVersionSheet: View {
                 }
                 .interactiveDismissDisabled(busy)
         }
-        .tint(Theme.accent)
+        .tint(Theme.tint)
         .alert(now == nil ? "A página foi apagada" : "A página mudou", isPresented: $asking) {
             Button("Voltar mesmo assim", role: now == nil ? nil : .destructive) { Task { await restore(over: now) } }
             Button("Cancelar", role: .cancel) {}
