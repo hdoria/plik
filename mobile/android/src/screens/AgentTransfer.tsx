@@ -92,7 +92,7 @@ function Written({ store, file, back }: { store: Store; file: AgentFile; back: (
   const share = () => {
     void turns.run('share', async () => {
       try {
-        await shareExport(file.name, file.text, (out) => shareFiles([out]))
+        await shareExport(file.name, file.text, (out) => shareFiles([out], (no) => { store.problem = no }))
       } catch {
         store.problem = t('Não consegui gerar o arquivo neste aparelho.')
       }

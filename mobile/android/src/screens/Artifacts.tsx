@@ -486,12 +486,13 @@ function ImageViewerContent({ path, title, onDismiss }: { path: string; title: s
         const segment = path.slice(path.lastIndexOf('/') + 1);
         const decoded = urlDecoderDecode(segment) ?? segment;
         const name = decoded.length > 0 ? decoded : 'imagem.jpg';
-        await shareFile(
-          sharedCopy(name, (f) => {
-            f.create({ overwrite: true });
-            f.writeSync(there.uri.slice(there.uri.indexOf(',') + 1), { encoding: 'base64' });
-          }),
-        );
+        const copy = sharedCopy(name, (f) => {
+          f.create({ overwrite: true });
+          f.writeSync(there.uri.slice(there.uri.indexOf(',') + 1), { encoding: 'base64' });
+        });
+        await shareFiles([copy], (no) => {
+          store.problem = no;
+        });
       } catch {
         store.problem = new NotSaved('failed').why;
       } finally {
@@ -555,13 +556,6 @@ function sharedCopy(name: string, write: (file: File) => void): File {
   return file;
 }
 
-/** The system's share sheet, with a file of ours. */
-export async function shareFile(file: File): Promise<void> {
-  try {
-    await shareFiles([file]);
-  } catch {}
-}
-
 /**
  * A page of the server's in the app, signed in: a file an agent made, a site it's running. A file of a conversation has
  * a button that shares or saves it, as it was sent.
@@ -594,6 +588,9 @@ export function ServerPage({ url, onDismiss }: { url: string; onDismiss: () => v
     left.current = false;
     return leave;
   }, []);
+  const tell = (no: string) => {
+    if (!left.current) store.problem = no;
+  };
 
   function save() {
     if (file == null || work.current != null) return;
@@ -605,7 +602,7 @@ export function ServerPage({ url, onDismiss }: { url: string; onDismiss: () => v
         const bytes = await store.bring(file, mine.signal);
         if (mine.signal.aborted) return;
         // It stays until the person signs out or the app opens again (eraseExports): the chooser ends before the app that takes it has read it.
-        await shareFile(writeExport(file.name, bytes).file);
+        await shareFiles([writeExport(file.name, bytes).file], tell);
       } catch (e) {
         if (!mine.signal.aborted) store.problem = (e instanceof NotSaved ? e : new NotSaved('failed')).why;
       } finally {
@@ -625,7 +622,7 @@ export function ServerPage({ url, onDismiss }: { url: string; onDismiss: () => v
           onOpenWindow={(u) => setOpenedFor({ url, opened: u })}
           onShown={(u) => setShown(u === null ? null : { page, url: u })}
           // What it downloaded, to keep or send on: the system's share sheet.
-          onDownloaded={(downloaded) => left.current || store.launch(() => shareFile(downloaded))}
+          onDownloaded={(downloaded) => left.current || store.launch(() => shareFiles([downloaded], tell))}
           style={{ flex: 1 }}
         />
       ) : null}

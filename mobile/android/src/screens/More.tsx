@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useKeyboardHeight } from '../ui/Scaffolds'
 import { AppState, Keyboard, Linking, Platform, Pressable, ScrollView, Text, View } from 'react-native'
 import { Image } from 'expo-image'
@@ -10,12 +10,12 @@ import { Links, useAppearance, type Appearance } from '../app/Links'
 import { Route, useNav } from '../app/Nav'
 import { Secrets } from '../app/Secrets'
 import type { Server } from '../app/Servers'
-import { type Store, useStore } from '../app/Store'
+import { type Store, useStore, useStoreRef } from '../app/Store'
 import { PersonFace, pictureOf } from '../ui/Components'
 import { GroupLabel, Icon, IconTile, Icons, type IconName } from '../ui/Design'
 import { t } from '../ui/L10n'
 import { Over } from '../ui/Over'
-import { BarAction, Sheet } from '../ui/Scaffolds'
+import { BarAction, Sheet, SheetOverlay } from '../ui/Scaffolds'
 import { alpha, body, display, useTheme } from '../ui/Theme'
 import { NameSheet } from './Join'
 import { ServerWebView, shareFiles } from './WebView'
@@ -342,6 +342,14 @@ export function FullTucano({ server, onClose }: { server: Server; onClose: () =>
   const keyboard = useKeyboardHeight()
   const token = useMemo(() => Secrets.get(server.id), [server.id])
   const [preview, setPreview] = useState<string | null>(null)
+  const store = useStoreRef()
+  const Overlay = useContext(SheetOverlay)
+  const left = useRef(false)
+  useEffect(() => {
+    left.current = false
+    return () => { left.current = true }
+  }, [])
+  const tell = (no: string) => { if (!left.current) store.problem = no }
   return (
     <Over visible animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={onClose}>
       <View style={{ flex: 1, backgroundColor: T.bg }}>
@@ -351,7 +359,8 @@ export function FullTucano({ server, onClose }: { server: Server; onClose: () =>
             server={server}
             token={token}
             onOpenWindow={(url) => setPreview(url)}
-            onDownloaded={(file) => void shareFiles([file])}
+            // Closed in the middle, nothing opens after.
+            onDownloaded={(file) => left.current || void shareFiles([file], tell)}
             style={{ flex: 1, alignSelf: 'stretch', marginBottom: Math.max(insets.bottom, keyboard) }}
           />
         ) : null}
@@ -361,6 +370,8 @@ export function FullTucano({ server, onClose }: { server: Server; onClose: () =>
           <ServerWebView server={server} token={token} start={preview} style={{ flex: 1, marginBottom: insets.bottom }} />
         </Sheet>
       ) : null}
+      {/* A window of its own, over the one that says what didn't go through. */}
+      {Overlay ? <Overlay /> : null}
     </Over>
   )
 }
