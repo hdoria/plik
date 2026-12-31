@@ -91,7 +91,7 @@ struct FaceStack: View {
 struct MarkdownView: View {
     let text: String
     var style = TextStyle.message
-    var links: Color = Theme.accent
+    var links: Color = Theme.actionText
     @Environment(\.openURL) private var openURL
 
     var body: some View {

@@ -610,7 +610,7 @@ describe.skipIf(!PROOF)('pictures and PDFs sent to an agent on PostgreSQL', () =
     ])
   }, 60_000)
 
-  it('answers a message sent while the file of the one before was still being read', async () => {
+  it.each([1, 2])('answers a message sent while the file of the one before was still being read, with %i running replies', async (running) => {
     const turns: (() => void)[] = []
     const sent: string[] = []
     // As with a subscription: what waited for its turn is checked again before it goes.
@@ -627,16 +627,18 @@ describe.skipIf(!PROOF)('pictures and PDFs sent to an agent on PostgreSQL', () =
         return { cut: false, ok: true, text: 'Read' }
       }
     }
-    const s = await server(alpha, { service, limits: { running: 2, timeoutMs: 30_000 } })
+    const s = await server(alpha, { service, limits: { running, timeoutMs: 30_000 } })
     const ana = await newcomer(s)
-    const agent = await s.agents.create(FIXTURE.owner, { name: 'Both', handle: 'both' })
+    const agent = await s.agents.create(FIXTURE.owner, { name: `Parallel ${running}`, handle: `parallel-${running}` })
     const dm = await s.agents.openDm(ana, agent.id)
     await send(s, ana, { conversationId: dm.id, text: 'read this', files: [file('invoice.pdf', PDF)], shareFiles: true })
     const first = await lastRequest(dm.id)
     await waitFor('the first call', () => turns.length === 1)
     await send(s, ana, { conversationId: dm.id, text: 'and tell me the day' })
     const second = await lastRequest(dm.id)
-    await waitFor('the second call', () => turns.length === 2)
+    if (running === 2) {
+      await waitFor('the second call', () => turns.length === 2)
+    }
 
     // The file went with its answer by now, but the second one was told that it can't open it, and goes on as told.
     turns[0]?.()
@@ -644,12 +646,17 @@ describe.skipIf(!PROOF)('pictures and PDFs sent to an agent on PostgreSQL', () =
       const reply = await replyOf(first)
       return reply?.status === 'done'
     })
+    if (running === 1) {
+      await waitFor('the queued second call', () => turns.length === 2)
+    }
     turns[1]?.()
     await s.settle()
     await expect(replyOf(second)).resolves.toStrictEqual({ status: 'done', reason: null, shares_files: false })
     expect(sent).toHaveLength(2)
     expect(sent[0]).toContain('"files"')
+    expect(sent[1]).toContain(L('core.replyDirections.otherFiles'))
     expect(sent[1]).toContain("can't open: 1 PDF")
+    expect(sent[1]).not.toMatch(/read this|invoice\.pdf/u)
     expect(sent[1]).not.toContain('"files"')
   }, 60_000)
 

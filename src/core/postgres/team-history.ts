@@ -39,6 +39,7 @@ const PUBLIC_TEXT: Record<string, readonly string[]> = {
   'agent.proposal': ['agent', 'tool', 'edited', 'routine'],
   'connector.connected': ['name'],
   'connector.reconnected': ['name'],
+  'connector.updated': ['name'],
   'connector.checked': ['name'],
   'connector.renamed': ['name', 'was'],
   'connector.removed': ['name'],

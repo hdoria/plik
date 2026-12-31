@@ -181,6 +181,31 @@ public enum Author: Decodable, Hashable, Sendable {
     public var isHuman: Bool { switch self { case .me, .person: true; default: false } }
 }
 
+public struct ReplyResult: Decodable, Hashable, Sendable {
+    public enum Status: String, Decodable, Sendable { case checked, unchecked, stopped }
+    public let status: Status
+    public let run: Int?
+    public let passed: Bool?
+    public let image: String?
+    public let imageBefore: String?
+    public let needs: String?
+    public let unchecked: String?
+    private let link: String?
+
+    public var page: URL? {
+        guard let link, link.range(of: #"^https?://[^/\s\\][^\s\\]*$"#, options: [.regularExpression, .caseInsensitive]) != nil,
+              let url = URL(string: link), url.host != nil, url.user == nil, url.password == nil else { return nil }
+        return url
+    }
+    public var valid: Bool {
+        switch status {
+        case .checked: unchecked == nil && passed != false && (image != nil || (run != nil && passed == true))
+        case .stopped: needs?.isEmpty == false
+        case .unchecked: true
+        }
+    }
+}
+
 public struct Message: Decodable, Identifiable, Hashable, Sendable {
     public let id: String
     public var threadArchivedAt: Double?
@@ -194,9 +219,11 @@ public struct Message: Decodable, Identifiable, Hashable, Sendable {
     public var threadId: String?
     public var failed: Bool // a note left in place of an answer: the reply failed
     public var asked: Bool // a question the agent asked, whose answer the inbox takes
+    public let result: ReplyResult?
+    public let attachments: [Artifact]
     public var noNews: Bool // a routine's request whose run found nothing new and ended without a message
 
-    enum K: String, CodingKey { case id, conversationId, author, text, at, threadId, threadArchivedAt, threadSummary, deletedAt, failed, asked, noNews }
+    enum K: String, CodingKey { case id, conversationId, author, text, at, threadId, threadArchivedAt, threadSummary, deletedAt, failed, asked, noNews, result, attachments }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
         id = try c.decode(String.self, forKey: .id)
@@ -214,6 +241,11 @@ public struct Message: Decodable, Identifiable, Hashable, Sendable {
         failed = c.value(.failed, false)
         asked = c.value(.asked, false)
         noNews = c.value(.noNews, false)
+        let card: ReplyResult? = c.maybe(.result)
+        let answer = !deleted && author.agentId != nil
+        result = answer && card?.valid == true ? card : nil
+        let files: [Artifact] = c.value(.attachments, [])
+        attachments = answer ? files.filter { [id, conversationId] in $0.messageId == id && $0.conversationId == conversationId } : []
     }
 
     /// One taken back comes without words: every place that shows a message says so, in the app's language now.
@@ -405,6 +437,9 @@ public struct SkillVersion: Decodable, Identifiable, Hashable, Sendable {
     }
 }
 
+/// What a person may do with a change of the wiki.
+public enum WikiDecision: Sendable { case apply, refuse, undo, redo }
+
 /// One change the wiki's curator (or the person) wants to make: pages to write, sections to add, passages to swap.
 public struct WikiChange: Decodable, Identifiable, Hashable, Sendable {
     public let id: String
@@ -437,6 +472,18 @@ public struct WikiChange: Decodable, Identifiable, Hashable, Sendable {
     public static func waiting(_ pending: [WikiChange], _ conflict: [WikiChange]) -> [WikiChange] {
         let moved = Set(conflict.map(\.id))
         return (pending.filter { !moved.contains($0.id) } + conflict).sorted { $0.at > $1.at }
+    }
+
+    /// What this person may do with it in `list`, the list of the ones that wait (`pending`) or one of the others. Only
+    /// who administers decides anything, as on the server. One in conflict can't be applied as it is: among the ones
+    /// that wait it is refused, and in its own list suggested again.
+    public func decisions(admin: Bool, in list: String = "pending") -> [WikiDecision] {
+        guard admin else { return [] }
+        switch list {
+        case "applied": return [.undo]
+        case "conflict": return [.redo]
+        default: return state == "pending" ? [.apply, .refuse] : state == "conflict" ? [.refuse] : []
+        }
     }
 }
 
@@ -579,11 +626,13 @@ public struct Person: Decodable, Identifiable, Hashable, Sendable {
     }
     /// The first name, as a chat shows it.
     public var firstName: String { name.split(separator: " ").first.map(String.init) ?? name }
-    /// How a message calls them: @ and the first name, plain (src/core/people.ts personHandles).
+    /// Use the whole name if the first would call everyone in the channel.
     public var handle: String {
         let plain = name.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil).lowercased()
         let words: [String] = plain.split(whereSeparator: \.isWhitespace).map { w in String(w.filter { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") }) }.filter { !$0.isEmpty }
-        return words.first ?? ""
+        let first = words.first ?? ""
+        guard Mentions.isChannelMention(first) else { return first }
+        return words.count > 1 ? words.joined() : ""
     }
 }
 
@@ -779,6 +828,8 @@ public struct Artifact: Decodable, Identifiable, Hashable, Sendable {
     public var size: Double?
     public var createdAt: Double?
     public var path: String { "artifact/\(id)/\(name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? name)" }
+    /// What it goes by on screen: its title, or the file's name when it has none.
+    public var called: String { title.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 } ?? name }
 }
 
 // MARK: usage

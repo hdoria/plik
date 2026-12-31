@@ -10,6 +10,8 @@ public struct ReplyWork: Decodable, Hashable, Sendable {
     private struct History: Decodable {
         let showAt: Int64
         let stages: [Stage]
+        let requestText: String?
+        let batch: String?
     }
 
     private struct Step: Decodable { let kind: String }
@@ -18,6 +20,8 @@ public struct ReplyWork: Decodable, Hashable, Sendable {
     public let end: Int64?
     public let showAt: Int64
     public let stages: [Stage]
+    public let requestText: String?
+    public let batch: String?
 
     private enum Key: String, CodingKey { case createdAt, finishedAt, work, step }
 
@@ -28,6 +32,8 @@ public struct ReplyWork: Decodable, Hashable, Sendable {
         end = try fields.decodeIfPresent(Int64.self, forKey: .finishedAt)
         let history = try fields.decode(History.self, forKey: .work)
         showAt = history.showAt
+        requestText = history.requestText
+        batch = history.batch
         stages = [Stage(at: start, kinds: [])] + history.stages
     }
 

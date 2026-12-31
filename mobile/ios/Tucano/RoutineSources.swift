@@ -121,7 +121,7 @@ private struct RoutineSourcesSheet: View {
             .routineSources($shelf, of: routine)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fechar") { dismiss() } } }
         }
-        .tint(Theme.accent)
+        .tint(Theme.tint)
         .presentationDetents([.medium, .large])
     }
 }

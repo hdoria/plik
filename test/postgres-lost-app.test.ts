@@ -22,17 +22,22 @@ import {
 } from "vitest";
 
 import { appFile, versionOf } from "../src/server/app-files";
+import { pageIn } from "../src/server/page-language";
+import type { Lang } from "../src/shared/lang";
 import { firstNavigation } from "./helpers/first-navigation";
 
 const RENDERER = path.join(import.meta.dirname, "../src/renderer");
 const PUBLIC = path.join(RENDERER, "public");
 const LOST_APP = path.join(PUBLIC, "lost-app.js");
 const TRIES = "tucano:opening-tries";
+const CALL = "tucano.inCall";
 const INDEX = readFileSync(path.join(RENDERER, "index.html"), "utf-8");
 
 // The version of the app the server is in, and the one its page still names.
 let version = "a";
 let pageVersion = (): string => version;
+// The language of whoever opens the page, which the server gives it in.
+let language: Lang = "en";
 // What the network loses, and how many times each address was asked for.
 let lost = (_path: string): boolean => false;
 let asked = new Map<string, number>();
@@ -40,6 +45,8 @@ let asked = new Map<string, number>();
 let order: string[] = [];
 // Whether the page now sends whoever comes to sign in on another site.
 let signedOut = false;
+// Whether the browser may keep the page's bridge, or asks for it each time.
+let keepsBridge = true;
 const timesOf = (at: string): number => asked.get(at) ?? 0;
 
 const fileAt = (at: string): [string, string] | undefined => {
@@ -49,7 +56,8 @@ const fileAt = (at: string): [string, string] | undefined => {
     const app = `<script type="module" crossorigin src="./assets/index-${pageVersion()}.js"></script>${["part", "more"].map((name) => `<link rel="modulepreload" crossorigin href="./assets/${name}-${pageVersion()}.js">`).join("")}`;
     return [
       "text/html; charset=utf-8",
-      INDEX.replace('<script type="module" src="/src/main.tsx"></script>', "")
+      pageIn(INDEX, language)
+        .replace('<script type="module" src="/src/main.tsx"></script>', "")
         .replace("/lost-app.js", `./lost-app.js?v=${versionOf(LOST_APP) ?? ""}`)
         .replace(
           "<title>",
@@ -104,11 +112,13 @@ const server = createServer((req, res) => {
     return;
   }
   const file = fileAt(pathname);
+  const own = pathname.startsWith("/assets/")
+    ? "private, max-age=31536000, immutable"
+    : "no-cache";
   res
     .writeHead(file === undefined ? 404 : 200, {
-      "cache-control": pathname.startsWith("/assets/")
-        ? "private, max-age=31536000, immutable"
-        : "no-cache",
+      "cache-control":
+        pathname === "/tucano-web.js" && !keepsBridge ? "no-store" : own,
       "content-type": file?.[0] ?? "text/plain",
     })
     .end(req.method === "HEAD" ? undefined : (file?.[1] ?? "not found"));
@@ -127,10 +137,12 @@ beforeAll(async () => {
 beforeEach(() => {
   version = "a";
   pageVersion = () => version;
+  language = "en";
   lost = () => false;
   asked = new Map();
   order = [];
   signedOut = false;
+  keepsBridge = true;
 });
 
 afterAll(async () => {
@@ -271,6 +283,50 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
       expect(timesOf("/lost-app.js")).toBe(1);
     });
 
+    // Each load that the page does by itself is a reload to the app too, which
+    // then goes back into the call it finds in the tab.
+    it.each([
+      [
+        "leaves the call behind for whoever left the page and pressed Back",
+        async (page: Page) => {
+          await page.goto("about:blank");
+          await page.goBack();
+        },
+        null,
+      ],
+      [
+        "brings the call to whoever reloaded the page",
+        async (page: Page) => {
+          await page.reload();
+        },
+        "c1",
+      ],
+    ])("%s, once it opens", async (_name, comesBack, call) => {
+      keepsBridge = false;
+      const page = await open();
+      await firstNavigation(page, origin);
+      await root(page).getByText("The app, a").waitFor();
+      await page.evaluate((key) => {
+        sessionStorage.setItem(key, "c1");
+      }, CALL);
+      // Lost until the third time that the page is asked for, which is at least
+      // two loads by itself: Back brings the page without asking for it.
+      const before = timesOf("/");
+      lost = (at) => at === "/tucano-web.js" && timesOf("/") < before + 3;
+      await comesBack(page);
+      await expect.poll(() => timesOf("/"), SOON).toBe(before + 3);
+      await root(page).getByText("The app, a").waitFor();
+      await expect(
+        page.evaluate((key) => {
+          const [opening] = performance.getEntriesByType("navigation");
+          return [
+            opening instanceof PerformanceNavigationTiming && opening.type,
+            sessionStorage.getItem(key),
+          ];
+        }, CALL)
+      ).resolves.toStrictEqual(["reload", call]);
+    });
+
     it("opens the version the server moved to, whose files have other names", async () => {
       version = "b";
       // The page is from just before the server moved.
@@ -283,7 +339,8 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
 
     it("stops after five more loads, says so, and opens when asked", async () => {
       lost = (at) => at === "/assets/part-a.js";
-      const page = await open();
+      // The message is in the page's language, whatever the browser's is.
+      const page = await open({ locale: "pt-BR" });
       await firstNavigation(page, origin);
       await message(page).waitFor({ timeout: 60_000 });
       expect(timesOf("/")).toBe(6);
@@ -314,7 +371,8 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
 
     it("never loads by itself in a browser that keeps nothing", async () => {
       lost = (at) => at === "/assets/part-a.js";
-      const page = await open({ locale: "tr-TR" });
+      language = "tr";
+      const page = await open();
       await page.addInitScript(() => {
         Object.defineProperty(window, "sessionStorage", {
           get: () => {
@@ -338,7 +396,8 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
         gone ||= at === "/assets/part-a.js";
         return gone && at !== "/lost-app.js";
       };
-      const page = await open({ locale: "pt-BR" });
+      language = "pt";
+      const page = await open();
       await firstNavigation(page, origin);
       await message(page)
         .getByText("Esperando o servidor responder.")

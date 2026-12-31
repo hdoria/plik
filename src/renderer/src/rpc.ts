@@ -96,6 +96,7 @@ declare global {
         local: () => void // back to this computer's Tucano
         forget: (id: string) => Promise<boolean>
         setNode: (id: string, on: boolean) => void // lends this computer to that server, or stops
+        setNet?: (id: string, on: boolean) => void // lets that server's browsers use this computer's internet, or stops
         openAgents?: (id: string) => void // that server on screen, at Connectors: the agents that use this computer
         onChanged: (cb: () => void) => () => void // returns the unsubscribe
       }
@@ -125,7 +126,8 @@ const IN_A_CONVERSATION: ReadonlySet<Method> = new Set<Method>([
 // person agrees to send that question.
 const ONLY_READS: ReadonlySet<Method> = new Set<Method>([
   'agentComputers', 'docAsk', 'docHistory', 'docs', 'docSearch', 'exportAgents', 'previewAgentFile', 'readyTeam',
-  'whatsappChats', 'whatsappState', 'wikiChanges', 'wikiOpenOriginal', 'wikiReview', 'wikiSchema', 'wikiSource', 'wikiSources'
+  'whatsappChats', 'whatsappState', 'wiki', 'wikiChanges', 'wikiHistory', 'wikiOpenOriginal', 'wikiPage', 'wikiReview', 'wikiSchema',
+  'wikiSource', 'wikiSources'
 ])
 const noAnswer = (method: Method): NoAnswer => {
   if (ONLY_READS.has(method)) {

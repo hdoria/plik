@@ -279,8 +279,8 @@ a key held down doesn't go on to answer it.
   `servers:open`, `servers:local`, `connect:forget`, `connect:update` (what to say of a newer version) and
   `connect:update-install` (which only asks the person). Main checks that each call comes from the window's main frame at exactly
   `popos://desktop/connect`.
-- A server's page gets `src/preload/server.ts` only: notifications, update state, the list of servers, moving to
-  another server, and saying how this one shows among them (`server:face`: its workspace's name and picture). Every
+- A server's page gets `src/preload/server.ts` only: notifications, whether it is the page in use (on screen, in the
+  window the person is in), update state, the list of servers, moving to another server, and saying how this one shows among them (`server:face`: its workspace's name and picture). Every
   connected server's page gets the others' addresses, names and pictures. Main takes a name of up to 80 characters and
   an inline image of up to 32,000, never an image's address, tells the other pages at most four times a
   second, and keeps them in memory only. The page never gets

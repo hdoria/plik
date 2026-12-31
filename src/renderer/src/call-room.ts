@@ -49,7 +49,7 @@ export const mineNow = mine.get;
 export type Over =
   | { because: string }
   | { personId: string; why: "declined" | "missed" }
-  | { why: "out" | "over" };
+  | { why: "out" | "over" | "quiet" };
 
 const over = watched<Over | undefined>(undefined);
 export const useOver = over.use;
@@ -357,6 +357,23 @@ export async function closeCalls(): Promise<void> {
   await leaveCall();
 }
 
+// The browser may bring the whole page back from its memory, as Safari does on
+// Back: it loads nothing, and the page is still in the call that the person left
+// with it. Out of it, then, before the page's line is back and the bridge loads
+// it again, which the app would take for a reload of theirs. A page that loads
+// anew leaves the call in public/lost-app.js.
+function broughtBack({ persisted }: PageTransitionEvent): void {
+  if (persisted) {
+    void closeCalls();
+  }
+}
+export function leaveOnReturn(): () => void {
+  window.addEventListener("pageshow", broughtBack);
+  return () => {
+    window.removeEventListener("pageshow", broughtBack);
+  };
+}
+
 // The browser held the sound until a click: this is it.
 export async function playSound(): Promise<void> {
   await media?.play();
@@ -377,8 +394,8 @@ export function heardCall(e: CallEvent, you: string): void {
   if (now?.callId === e.callId) {
     hangUp();
     over.set(
-      e.why === "over" || other === undefined
-        ? { why: "over" }
+      e.why === "quiet" || e.why === "over" || other === undefined
+        ? { why: e.why === "quiet" ? "quiet" : "over" }
         : { personId: other.id, why: e.why }
     );
   }

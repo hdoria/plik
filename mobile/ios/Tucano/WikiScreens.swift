@@ -48,7 +48,7 @@ struct WikiScreen: View {
                         NavigationLink(value: Route.wikiChanges) {
                             HStack(spacing: 12) {
                                 IconTile(systemImage: "tray.full", size: 36)
-                                Text("\(index.pending) mudanças esperando sua aprovação").textStyle(.body, .semibold).foregroundStyle(Theme.actionText)
+                                Text(waiting(index.pending)).textStyle(.body, .semibold).foregroundStyle(Theme.actionText)
                                     .multilineTextAlignment(.leading)
                                 Spacer(minLength: 0)
                                 Image(systemName: "chevron.right").symbol(13, .bold).foregroundStyle(Theme.actionText)
@@ -98,6 +98,11 @@ struct WikiScreen: View {
         }
         .task(id: store.wikiRevision) { await load() }
         .refreshable { await load() }
+    }
+
+    /// Everyone is told how many wait, and only who administers approves them.
+    private func waiting(_ count: Int) -> LocalizedStringKey {
+        store.isAdmin ? "\(count) mudanças esperando sua aprovação" : "\(count) mudanças esperando aprovação"
     }
 
     private var searchField: some View {
@@ -208,7 +213,7 @@ struct WikiPageScreen: View {
             if let page {
                 VStack(alignment: .leading, spacing: 16) {
                     VStack(alignment: .leading, spacing: 6) {
-                        if !page.kind.isEmpty { Pill(text: page.kind, color: Theme.accent) }
+                        if !page.kind.isEmpty { Pill(text: page.kind, color: Theme.actionText) }
                         Text(page.title).font(.largeTitle.bold())
                         Text("Atualizada \(When.ago(page.updatedAt))").font(.caption).foregroundStyle(Theme.text3)
                     }
@@ -228,7 +233,7 @@ struct WikiPageScreen: View {
                 ContentUnavailableView {
                     SwiftUI.Label("Não consegui abrir", systemImage: "wifi.exclamationmark")
                 } description: { Text(failed) } actions: {
-                    Button("Tentar de novo") { Task { await load() } }.buttonStyle(.borderedProminent).tint(Theme.accent)
+                    Button("Tentar de novo") { Task { await load() } }.buttonStyle(.borderedProminent).tint(Theme.tint)
                 }
             } else {
                 ProgressView().frame(maxWidth: .infinity).padding(.top, 80)
@@ -307,7 +312,7 @@ struct FlowLinks: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             ForEach(titles, id: \.self) { t in
-                NavigationLink(value: Route.wiki(t)) { Label(t, systemImage: "link").font(.subheadline) }.tint(Theme.accent)
+                NavigationLink(value: Route.wiki(t)) { Label(t, systemImage: "link").font(.subheadline) }.tint(Theme.actionText)
             }
         }
     }

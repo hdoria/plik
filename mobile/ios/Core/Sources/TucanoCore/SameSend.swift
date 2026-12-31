@@ -15,6 +15,10 @@ public final class SameSend {
         return id
     }
 
+    public func pending(_ conversationId: String, _ text: String) -> Bool {
+        ids[Words(conversationId: conversationId, text: text)] != nil
+    }
+
     /// The server has it: the same words are another message from here on.
     public func went(_ conversationId: String, _ text: String) { ids[Words(conversationId: conversationId, text: text)] = nil }
 

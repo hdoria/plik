@@ -13,6 +13,7 @@ import type {
 } from "../../../shared/agent-transfer";
 import { L } from "../../../shared/lang";
 import { describeSchedule } from "../../../shared/types";
+import { ScrolledText } from "./ScrolledText";
 
 type Way = "in" | "out";
 
@@ -108,27 +109,35 @@ const Channel = ({
   );
 };
 
-const Routine = ({ routine }: { routine: AgentFileRoutine }): ReactNode => (
-  <li>
-    <strong>{routine.name}</strong>
-    <span className="hint">
-      {routine.channel === undefined
-        ? L("ui.agentTransfer.routineAlone", { agent: routine.agent })
-        : L("ui.agentTransfer.routineIn", {
-            agent: routine.agent,
-            channel: routine.channel,
-          })}
-    </span>
-    <span className="hint">{describeSchedule(routine.schedule)}</span>
-    {routine.shared && (
-      <span className="hint">{L("ui.agentTransfer.routineShared")}</span>
-    )}
-    <details className="agent-transfer__text" open>
-      <summary>{L("ui.agentTransfer.routinePrompt")}</summary>
-      <pre>{routine.prompt}</pre>
-    </details>
-  </li>
-);
+const Routine = ({ routine }: { routine: AgentFileRoutine }): ReactNode => {
+  const where =
+    routine.channel === undefined
+      ? L("ui.agentTransfer.routineAlone", { agent: routine.agent })
+      : L("ui.agentTransfer.routineIn", {
+          agent: routine.agent,
+          channel: routine.channel,
+        });
+  return (
+    <li>
+      <strong>{routine.name}</strong>
+      <span className="hint">{where}</span>
+      <span className="hint">{describeSchedule(routine.schedule)}</span>
+      {routine.shared && (
+        <span className="hint">{L("ui.agentTransfer.routineShared")}</span>
+      )}
+      <details className="agent-transfer__text" open>
+        <summary>{L("ui.agentTransfer.routinePrompt")}</summary>
+        {/* Routines may share a name: who answers, and where, helps to tell them apart. */}
+        <ScrolledText
+          as="pre"
+          className="agent-transfer__words"
+          label={`${L("ui.agentTransfer.routinePrompt")}: ${routine.name}, ${where}`}
+          text={routine.prompt}
+        />
+      </details>
+    </li>
+  );
+};
 
 const STAYS: Record<AgentFileStays["why"], string> = {
   "no-channels": "ui.agentTransfer.stays.noChannels",

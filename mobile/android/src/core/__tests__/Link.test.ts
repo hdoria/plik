@@ -339,6 +339,21 @@ describe('LinkTests', { timeout: 30_000 }, () => {
     events.cancel()
   })
 
+  test('an empty last history page keeps the earlier messages and advances the boundary', async () => {
+    const page = { conversationId: 'c', before: 10, asked: 1 }
+    const root = { id: 'root', conversationId: 'c', text: 'one', at: 1, author: { kind: 'system' } }
+    const ask = vi.fn<(params: Record<string, JSON>) => Promise<JSON>>()
+      .mockResolvedValueOnce({ messages: [root], since: 1, next: 'root' })
+      .mockResolvedValueOnce({ messages: [], since: 0 })
+    const result = await readHistory(page, true, () => true, ask)
+    expect(result.messages.map((m) => m.id)).toEqual(['root'])
+    expect(result.since).toBe(0)
+    expect(ask.mock.calls).toEqual([[{ cursor: '' }], [{ cursor: 'root' }]])
+    ask.mockResolvedValueOnce({ messages: [root], since: 1, next: 'root' })
+      .mockResolvedValueOnce({ messages: [], since: 0, next: 'another' })
+    await expect(readHistory(page, true, () => true, ask)).rejects.toThrow('Invalid continuation')
+  })
+
   test('three large history parts use one phone event stream, even beyond the XHR rotation limit', async () => {
     const s = await server()
     // XHR retains the entire responseText. A new hello between calls would replace the snapshot that began this read.
@@ -642,6 +657,38 @@ describe('LinkTests', { timeout: 30_000 }, () => {
     const failed = await failure(l.upload(new Uint8Array(1), 'x', false))
     expect((failed as Link.Failure).equals(new Link.Failure.Refused('Não consegui enviar o arquivo.'))).toBe(true)
     expect(await failure(link(s.origin, 'wrong').fetch('artifact/a1/x'))).toBeInstanceOf(Link.Failure.SignedOut)
+  })
+
+  /** A server that answers each file as the test says. */
+  const files = async (answer: (res: ServerResponse) => void, opening = 200): Promise<Link> => {
+    const s = createServer((_, res) => answer(res))
+    await new Promise<void>((done) => s.listen(0, '127.0.0.1', done))
+    closing.push({ close: () => { s.closeAllConnections(); s.close() } })
+    return link(`http://127.0.0.1:${(s.address() as AddressInfo).port}`, 'key', null, opening)
+  }
+
+  test.each([500, 502, 503, 504, 408, 425, 429])('a file the server can’t give just now (%i) was no refusal', async (status) => {
+    const l = await files((res) => res.writeHead(status).end('later'))
+    expect(await failure(l.fetch('artifact/a1/x.png'))).toBeInstanceOf(Link.Failure.Offline)
+  })
+
+  test.each([400, 403, 404, 410])('a file the server doesn’t give (%i) is refused', async (status) => {
+    const l = await files((res) => res.writeHead(status).end('no'))
+    expect(await failure(l.fetch('artifact/a1/x.png'))).toMatchObject({ why: `HTTP ${status}` })
+  })
+
+  test('a file whose bytes stop coming is lost to the network, and a slow one isn’t', async () => {
+    const stuck = await files((res) => res.writeHead(200, { 'Content-Length': 4 }).write('ab'))
+    expect(await failure(stuck.fetch('artifact/a1/x.png'))).toBeInstanceOf(Link.Failure.Offline)
+    const cut = await files((res) => { res.writeHead(200, { 'Content-Length': 4 }).write('ab'); setTimeout(() => res.destroy(), 50) })
+    expect(await failure(cut.fetch('artifact/a1/x.png'))).toBeInstanceOf(Link.Failure.Offline)
+    const slow = await files((res) => {
+      res.writeHead(200, { 'Content-Length': 6 })
+      for (let i = 0; i < 6; i++) setTimeout(() => res.write('a'), 250 * i)
+    }, 1000)
+    expect(await slow.fetch('artifact/a1/x.png')).toHaveLength(6)
+    const nobody = link('http://127.0.0.1:1', 'key')
+    expect(await failure(nobody.fetch('artifact/a1/x.png'))).toBeInstanceOf(Link.Failure.Offline)
   })
 
   // The Kotlin test also opens the line over https to a server with a self-signed certificate:

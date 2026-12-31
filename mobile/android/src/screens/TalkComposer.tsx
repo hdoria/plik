@@ -7,7 +7,7 @@ import * as Clipboard from 'expo-clipboard';
 import * as DocumentPicker from 'expo-document-picker';
 import { File } from 'expo-file-system';
 import { stopReading } from '../app/ReadAloud';
-import { type FileLeave, type FilesChoice, follow } from '../core/AgentFiles';
+import { type FileLeave, type FilesChoice, channelMention, follow, isChannelMention } from '../core/AgentFiles';
 import { Attach } from '../core/Attach';
 import { mayRepeat } from '../core/Outgoing';
 import type { ThreadStanding } from '../core/ThreadRoots';
@@ -263,13 +263,15 @@ export function Composer({ conversationId, thread, standing = 'here' }: { conver
   let suggestions: ReactNode = null;
   if (open && mentionQuery != null) {
     const q = mentionQuery;
-    const options = store.team.filter((a) => q.length === 0 || a.name.toLowerCase().startsWith(q) || a.handle.toLowerCase().startsWith(q)).slice(0, 6);
+    const channel = store.people.length > 1 ? channelMention(q, store.conversation(conversationId)) : undefined;
+    const options = store.team.filter((a) => !isChannelMention(a.handle) && (q.length === 0 || a.name.toLowerCase().startsWith(q) || a.handle.toLowerCase().startsWith(q))).slice(0, 6);
     // Someone of the team too, with a server shared by several people: @ana asks Ana.
     const people = store.people.filter((p) => p.id !== store.you && p.handle.length > 0 && (q.length === 0 || p.handle.startsWith(q) || p.name.toLowerCase().startsWith(q))).slice(0, 4);
     suggestions = (
       <>
       {options.length > 0 ? <PausedMention conversationId={conversationId} threadRootId={thread} /> : null}
       <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 12, gap: 8 }}>
+        {channel && <MentionChip name={t('@%@ · Pessoas do canal', channel)} face={<Icon name={Icons.Group} size={24} />} onClick={() => mention(channel)} />}
         {options.map((a) => <MentionChip key={`agent-${a.id}`} name={a.name} face={<AgentFace agent={a} size={24} />} onClick={() => mention(a.handle)} />)}
         {people.map((p) => <MentionChip key={`person-${p.id}`} name={p.name} face={<PersonFace person={p} size={24} />} onClick={() => mention(p.handle)} />)}
       </ScrollView>
@@ -286,10 +288,10 @@ export function Composer({ conversationId, thread, standing = 'here' }: { conver
             <Text style={[body(14),{color:T.text}]} numberOfLines={2}>{p.text || p.docs[0]?.name || p.images[0]?.name}</Text>
             <View style={{flexDirection:'row',flexWrap:'wrap',gap:14}}>
               <Text style={[body(13),{color:T.text2}]}>{p.state==='sending'?t('Enviando…'):p.state==='queued'?t('Na fila'):p.doubt===true?t('Sem confirmação'):t('Não enviado')}</Text>
-              {p.state==='failed'&&standing!=='gone'&&<Pressable accessibilityRole="button" onPress={()=>retry(p)}><Text style={{color:T.accent}}>{t('Tentar novamente')}</Text></Pressable>}
+              {p.state==='failed'&&standing!=='gone'&&<Pressable accessibilityRole="button" onPress={()=>retry(p)}><Text style={{color:T.actionText}}>{t('Tentar novamente')}</Text></Pressable>}
               {p.state!=='sending'&&<Pressable accessibilityRole="button" onPress={()=>discard(()=>store.removePending(p))}><Text style={{color:T.danger}}>{t('Descartar')}</Text></Pressable>}
-              {!open&&p.text.length>0&&<Pressable accessibilityRole="button" onPress={()=>copy(p.text)}><Text style={{color:T.accent}}>{t('Copiar')}</Text></Pressable>}
-              {open&&p.state!=='sending'&&!canSend&&!busy&&<Pressable accessibilityRole="button" onPress={()=>edit(p)}><Text style={{color:T.accent}}>{t('Editar')}</Text></Pressable>}
+              {!open&&p.text.length>0&&<Pressable accessibilityRole="button" onPress={()=>copy(p.text)}><Text style={{color:T.actionText}}>{t('Copiar')}</Text></Pressable>}
+              {open&&p.state!=='sending'&&!canSend&&!busy&&<Pressable accessibilityRole="button" onPress={()=>edit(p)}><Text style={{color:T.actionText}}>{t('Editar')}</Text></Pressable>}
             </View>
           </View>)}</ScrollView>}
       {suggestions}
@@ -353,7 +355,7 @@ export function Composer({ conversationId, thread, standing = 'here' }: { conver
             <Text style={[body(13), { color: T.text2 }]}>{t('Não enviado')}</Text>
             {text.trim().length > 0 ? (
               <Pressable accessibilityRole="button" onPress={() => copy(text.trim())} style={{ minHeight: 44, justifyContent: 'center' }}>
-                <Text style={[body(14), { color: T.accent }]}>{t('Copiar')}</Text>
+                <Text style={[body(14), { color: T.actionText }]}>{t('Copiar')}</Text>
               </Pressable>
             ) : null}
             <Pressable accessibilityRole="button" onPress={discardDraft} style={{ minHeight: 44, justifyContent: 'center' }}>

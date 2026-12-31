@@ -279,6 +279,7 @@ export const messages = pgTable(
     text: text('text').notNull(),
     at: int8('at').notNull(),
     threadId: text('thread_id'),
+    steerReplyId: text('steer_reply_id'),
     threadArchivedAt: int8('thread_archived_at'),
     // 0035: the summary on a thread's root, its version and the last message it covers.
     threadSummary: text('thread_summary'),
@@ -292,11 +293,20 @@ export const messages = pgTable(
     deletedAt: int8('deleted_at'),
     // Whether it named an agent when it was sent, from its first edit on.
     sentWithHandles: boolean('sent_with_handles'),
+    versionN: integer('version_n'),
+    versionGeneration: int8('version_generation').notNull().default(0),
+    versionTexts: text('version_texts').array(),
+    versionHandles: boolean('version_handles').array(),
+    savedAnswer: text('saved_answer'),
+    savedPickedWhy: text('saved_picked_why'),
+    savedWebPages: text('saved_web_pages').array(),
+    savedWebSearches: text('saved_web_searches').array(),
     // 0079, 0090: why the agent that wrote it was called, when no one had mentioned it.
     picked: text('picked', { enum: ['lead', 'auto'] }),
     pickedWhy: text('picked_why'),
     // 0096: the web pages an agent read for its answer.
     webPages: text('web_pages').array(),
+    replyResult: jsonb('reply_result'),
     // 0100: what it searched the web for, as it went out.
     webSearches: text('web_searches').array(),
     // 0110: how many files were taken from it to make room.
@@ -316,6 +326,7 @@ export const messages = pgTable(
     index('messages_timeline').on(t.conversationId, t.at.desc(), t.seq.desc()).where(sql.raw('(thread_id IS NULL)')),
     index('messages_recent_replies').on(t.conversationId, t.at.desc(), t.threadId).where(sql.raw('(thread_id IS NOT NULL)')),
     index('messages_by_thread').on(t.threadId).where(sql.raw('(thread_id IS NOT NULL)')),
+    index('messages_by_steered_reply').on(t.steerReplyId, t.seq).where(sql.raw('(steer_reply_id IS NOT NULL)')),
     index('messages_routine_asks').on(t.conversationId, t.at).where(sql.raw(`(author_kind = 'routine'::text)`)),
     index('messages_by_person').on(t.authorId, t.conversationId, t.at).where(sql.raw(`(author_kind = 'person'::text)`)),
     // 0104: the last requests of each routine, wherever it ran.
@@ -539,6 +550,7 @@ export const agentReplies = pgTable(
     requestId: text('request_id').notNull().references(() => messages.id, { onDelete: 'cascade' }),
     requestedBy: text('requested_by').notNull().references(() => people.id),
     threadId: text('thread_id'),
+    storedVersion: integer('stored_version'),
     status: text('status', { enum: REPLY_STATUSES }).notNull().default('pending'),
     reason: text('reason', { enum: REPLY_REASONS }),
     answerId: text('answer_id').references(() => messages.id, { onDelete: 'set null' }),
@@ -550,6 +562,9 @@ export const agentReplies = pgTable(
     sharesAnyFile: boolean('shares_any_file').notNull().default(false),
     // 0116: permission to send ZIP contents as text, separately from other documents.
     sharesZip: boolean('shares_zip').notNull().default(false),
+    // 0118: where the person agreed to send the selected original.
+    chosenComputer: boolean('chosen_computer'),
+    markedPicture: boolean('marked_picture').notNull().default(false),
     // 0113: files of earlier messages that the person chose for it, and the message each came with (chosen-files.ts).
     chosenFiles: text('chosen_files').array(),
     chosenFrom: text('chosen_from').array(),
@@ -577,7 +592,7 @@ export const agentReplies = pgTable(
     index('agent_replies_conversation').on(t.conversationId, t.createdAt),
     index('agent_replies_answer').on(t.answerId).where(sql.raw('(answer_id IS NOT NULL)')),
     index('agent_replies_finished').on(t.finishedAt).where(sql.raw('(finished_at IS NOT NULL)')),
-    uniqueIndex('agent_replies_first_attempt').on(t.requestId, t.agentId).where(sql.raw('(parent_reply_id IS NULL)')),
+    uniqueIndex('agent_replies_first_attempt').on(t.requestId, t.agentId).where(sql.raw('((parent_reply_id IS NULL) AND (stored_version IS NULL))')),
     unique('agent_replies_parent_reply_id_key').on(t.parentReplyId),
     foreignKey({ columns: [t.parentReplyId], foreignColumns: [t.id] }).onDelete('cascade'),
     check('agent_replies_picked_check', sql.raw(`(picked = ANY (ARRAY['lead'::text, 'auto'::text, 'choosing'::text]))`)),
@@ -601,7 +616,7 @@ export const agentReplies = pgTable(
 )
 
 // 0040: the service calls of each reply attempt, without their content.
-const RECEIPT_TOOLS = ['create_channel', 'create_task', 'create_routine', 'create_wiki_page', 'edit_wiki_page', 'create_document', 'remember', 'ask_question', 'wiki_index', 'wiki_search', 'wiki_read', 'docs_list', 'docs_search', 'docs_read', 'list_skills', 'read_skill', 'search_memories', 'search_threads', 'read_thread', ...SERVICE_TOOL_NAMES, 'make_file', 'run_code', 'web_read', 'web_search', 'web_open', 'use_network'] as const
+const RECEIPT_TOOLS = ['create_channel', 'create_task', 'create_routine', 'create_wiki_page', 'edit_wiki_page', 'create_document', 'remember', 'ask_question', 'wiki_index', 'wiki_search', 'wiki_read', 'docs_list', 'docs_search', 'docs_read', 'list_skills', 'read_skill', 'search_memories', 'search_threads', 'read_thread', ...SERVICE_TOOL_NAMES, 'make_file', 'run_code', 'web_read', 'web_search', 'web_open', 'use_network', 'deliver_result'] as const
 // One tool a round asked for, by its name alone, and whether its arguments made sense.
 export interface ReceiptCall {
   tool: (typeof RECEIPT_TOOLS)[number]

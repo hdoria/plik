@@ -7,7 +7,9 @@
 export const TAB_TEXTS = {
   agentEdits: "tucano-agent-edits",
   drafts: "tucano-drafts",
+  formDrafts: "tucano-form-drafts",
   proposalCards: "tucano-proposal-cards",
   proposalDrafts: "tucano-proposal-drafts",
+  toDoSaves: "tucano-to-do-saves",
   unsavedEdits: "tucano-unsaved-edits",
 } as const;

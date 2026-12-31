@@ -1749,6 +1749,7 @@ a.btn {
 }
 .group-start {
   max-width: 440px;
+  overflow-wrap: anywhere;
 }
 .group-start__at {
   width: 44px;
@@ -1770,6 +1771,28 @@ p.group-start__title {
 }
 .group-start p.muted {
   line-height: 1.5;
+}
+/* On a phone, these keep the sides that the message field keeps (.composer-wrap). Of the window, and not of what holds
+   them: a panel with sides of its own doesn't get these too. */
+@media (max-width: 760px) {
+  .empty {
+    max-width: min(380px, 100vw - 56px);
+    overflow-wrap: anywhere;
+  }
+  /* The button back to a channel says its name. */
+  .empty .btn--sm {
+    height: auto;
+    min-height: 28px;
+    padding-block: 3px;
+    white-space: normal;
+  }
+  .group-start {
+    max-width: min(440px, 100vw - 56px);
+  }
+  /* No room for a scrollbar, which would take what is said out of the field's middle. */
+  .conversation .messages.messages--empty {
+    scrollbar-gutter: auto;
+  }
 }
 .empty--card {
   border: 1px dashed var(--border-strong);
@@ -3125,7 +3148,7 @@ p.group-start__title {
   position: absolute;
   bottom: calc(100% - 4px);
   left: 28px;
-  width: 340px;
+  width: min(340px, 100% - 56px);
   background: var(--panel);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-lg);
@@ -3148,8 +3171,14 @@ p.group-start__title {
 .mention-menu__item:hover {
   background: var(--accent-soft);
 }
+.mention-menu__handle {
+  flex: none;
+  max-width: 35%;
+}
+/* The role takes the space the name and handle leave, keeping a few words visible beside a long name. */
 .mention-menu__role {
-  margin-left: auto;
+  flex: 1 0 20%;
+  text-align: right;
   font-size: 11.5px;
   color: var(--text-3);
 }
@@ -3383,6 +3412,9 @@ p.group-start__title {
   flex-direction: column;
 }
 .segmented {
+  /* The shadow under the chosen one. A look, or a bar of another shape, changes it here and not on the button, where it
+     would take the place of the keyboard's ring. */
+  --segmented-lift: var(--shadow);
   display: inline-flex;
   background: var(--bg);
   border: 1px solid var(--border);
@@ -3400,8 +3432,14 @@ p.group-start__title {
 .segmented button.is-active {
   background: var(--panel);
   color: var(--text);
-  box-shadow: var(--shadow);
   font-weight: 500;
+}
+.segmented button.is-active:not(:focus-visible) {
+  box-shadow: var(--segmented-lift);
+}
+/* Over the ones beside it, or the chosen one covers a side of the ring. */
+.segmented button:focus-visible {
+  position: relative;
 }
 .segmented--wide {
   display: flex;
@@ -6124,6 +6162,7 @@ button.backstage__line:hover,
   cursor: zoom-in;
 }
 .screen--driven {
+  touch-action: none; /* a finger drags on the page in the picture, not this one */
   cursor: pointer;
   outline: 2px solid var(--accent);
   outline-offset: -2px;
@@ -11974,8 +12013,8 @@ button.wk-pill.is-on { box-shadow: 0 0 0 1.5px var(--k); background: color-mix(i
 .wk-setting .segmented { flex: none; }
 .wk-folder { display: flex; gap: 8px; align-items: center; padding: 10px 12px; border-radius: 9px; background: var(--code-bg); font: 12.5px var(--mono); color: var(--text-2); word-break: break-all; }
 
-/* panes: waiting, sources, care */
-.wk-pane { padding: 30px 32px 40px; display: grid; gap: 14px; align-content: start; }
+/* panes: waiting, sources, care. The column is as wide as the panel leaves it, whatever is in it: with large letters, a button on one line made it wider, and its head went under the corner's buttons. */
+.wk-pane { padding: 30px 32px 40px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-content: start; }
 /* The name of a file can be one word that no line holds. */
 .wk-panel .field__error { overflow-wrap: anywhere; }
 .wk-pane-head { padding-right: 36px; }
@@ -12038,6 +12077,8 @@ button.wk-pill.is-on { box-shadow: 0 0 0 1.5px var(--k); background: color-mix(i
 .wk-finding--calm .wk-finding__kind { color: var(--text-3); }
 .wk-finding__text { font-size: 14px; line-height: 1.55; }
 .wk-finding__actions { display: flex; flex-wrap: wrap; gap: 8px; }
+/* With large letters, the words of a button that no line of its card holds go on in a second one. A finding's card cuts what passes it. */
+:is(.wk-finding, .wiki-change) .btn--sm { height: auto; min-height: 28px; padding-block: 3px; white-space: normal; }
 .wk-finding .wiki-change { padding: 0; border: 0; box-shadow: none; background: transparent; }
 
 .wk-add { display: grid; gap: 10px; }
@@ -12106,6 +12147,12 @@ button.wk-pill.is-on { box-shadow: 0 0 0 1.5px var(--k); background: color-mix(i
 .wk-back { color: var(--text-3); margin-bottom: 14px; }
 .wk-read__kicker { display: flex; align-items: center; gap: 10px; color: var(--text-3); font-size: 12.5px; }
 .wk-read__title { margin: 12px 0 14px; font-size: 30px; letter-spacing: -0.025em; line-height: 1.15; }
+
+/* what couldn't be read, over what is still there: the map, a page clear of the panel's two buttons, its history, the editor */
+.wk-lost { margin: 0; font-size: 13px; line-height: 1.5; }
+.wk-lost .text-btn { text-decoration: underline; text-underline-offset: 3px; }
+.wk-lost--map { margin: 0 32px 12px; }
+.wk-panel > .wk-lost { margin: 34px var(--corner) 0 36px; }
 
 /* the editor */
 .wiki-editor { display: flex; flex-direction: column; gap: 14px; flex: 1; min-height: 0; padding: 0 32px 24px; }
@@ -17479,8 +17526,11 @@ button.agent-card__now:hover {
 .bd-card:hover { box-shadow: var(--bd-shadow2), inset 0 0 0 1px var(--bd-line2); transform: translateY(-1px); }
 /* The card the person is on (use-board-focus.ts): with its window open beside the board, or with the keyboard on a
    button in it. It is the line that the keyboard draws around a card, so one that has both has one line. Never a
-   box-shadow: that is the card's own edge, which each look and each kind of card changes. */
-.bd-card.focus:not(.ghost, .bd-clone) {
+   box-shadow: that is the card's own edge, which each look and each kind of card changes.
+   A team's board (TeamBoard.tsx) says only which card is open. Closing its window leaves the keyboard on the card, and
+   after a click the browser draws nothing there by itself. */
+.bd-card.focus:not(.ghost, .bd-clone),
+.tb-column .bd-card:focus:not(.ghost) {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
@@ -17526,7 +17576,9 @@ button.agent-card__now:hover {
 .bd-c-wait svg { flex: none; }
 .bd .bd-go { position: absolute; right: 10px; top: 10px; height: 26px; padding: 0 10px; border-radius: 8px; background: var(--bd-ink); color: var(--bd-on-ink); font-size: 12px; font-weight: 600; opacity: 0; transform: translateY(2px); transition: opacity var(--duration-quick) var(--ease-out), transform var(--dur-hover-out) var(--ease-out); display: inline-flex; align-items: center; gap: 6px; }
 .bd-go kbd { background: rgba(var(--white-tint), 0.14); box-shadow: none; color: inherit; padding: 2px 4px; }
-.bd-card:hover .bd-go, .bd-card.focus .bd-go, .bd-card:focus-visible .bd-go { opacity: 1; transform: none; }
+/* With a card open beside the board the mark stays on that one, so the keyboard on the button shows it by itself. Not
+   `:focus`, which the button keeps after a click. */
+.bd-card:hover .bd-go, .bd-card.focus .bd-go, .bd-card:focus-visible .bd-go, .bd .bd-go:focus-visible { opacity: 1; transform: none; }
 @media (hover: none) { .bd .bd-go { opacity: 1; transform: none; } }
 
 /* waiting on you */
@@ -17566,7 +17618,8 @@ button.agent-card__now:hover {
 .bd-cols.hovering .bd-card.fam { box-shadow: var(--bd-shadow2), inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 55%, transparent); }
 
 /* ---------- the open card ---------- */
-.bd-scrim { position: fixed; inset: 0; z-index: 40; background: rgba(24, 16, 8, 0.16); backdrop-filter: blur(1.5px); animation: bd-fade var(--duration-fast) var(--ease-smooth-out); }
+/* Under a team's card (TeamCardPanel.tsx). It never blurs the board: the line around the card that is open would go. */
+.bd-scrim { position: fixed; inset: 0; z-index: 40; background: rgba(24, 16, 8, 0.16); animation: bd-fade var(--duration-fast) var(--ease-smooth-out); }
 .bd-side { position: fixed; z-index: 41; top: max(10px, env(safe-area-inset-top, 0px)); right: max(10px, env(safe-area-inset-right, 0px)); bottom: max(10px, env(safe-area-inset-bottom, 0px)); width: min(480px, calc(100% - 20px)); border-radius: 22px; background: var(--panel); box-shadow: var(--bd-lift), inset 0 0 0 1px var(--bd-line); display: flex; flex-direction: column; animation: bd-slide var(--duration-slow) var(--ease-smooth-out); overflow: hidden; }
 @keyframes bd-slide { from { transform: translateX(60px); opacity: 0; filter: blur(var(--blur-small)); } } /* a panel: slow and smooth, no bounce */
 @keyframes bd-fade { from { opacity: 0; } }
@@ -19736,6 +19789,7 @@ button.agent-card__now:hover {
 }
 /* A segmented pick without the frame: the history's filter, the levels of a connector. */
 .segmented--quiet {
+  --segmented-lift: none;
   border-color: transparent;
   background: color-mix(in srgb, var(--text) 5%, transparent);
 }
@@ -19745,7 +19799,6 @@ button.agent-card__now:hover {
 }
 .segmented--quiet button.is-active {
   background: color-mix(in srgb, var(--text) 11%, transparent);
-  box-shadow: none;
 }
 /* A request waiting: the conversation's card, with where it came from on its top line. */
 .approval-slot {
@@ -20111,10 +20164,27 @@ button.agent-card__now:hover {
   gap: 7px;
   margin-bottom: 8px;
 }
+/* The line less the "?" and its gap: only a word longer than that breaks, as an agent's name may be. */
 .lgroup__head h2 {
+  max-width: calc(100% - 23px);
   margin: 0;
   font-size: 13px;
   font-weight: 600;
+  overflow-wrap: break-word;
+}
+/* On a phone nothing fits beside the "?": what it says opens below the title, no wider than the page. */
+@media (max-width: 760px) {
+  .lgroup__head {
+    position: relative;
+  }
+  .lgroup__head > .help-tip {
+    position: static;
+  }
+  .lgroup__head > .help-tip > .help-tip__pop {
+    top: calc(100% + 6px);
+    left: 0;
+    max-width: min(340px, 100%);
+  }
 }
 .lgroup__aside {
   margin-left: auto;
@@ -23702,46 +23772,6 @@ button.agent-card__now:hover {
 }
 .intro-share__more .intro-link {
   font-size: 13px;
-}
-
-/* "Ajuda a gente a melhorar o Tucano?": a card in the corner, over nothing (UsageSetting.tsx UsageInvite). */
-.usage-invite {
-  position: fixed;
-  right: 20px;
-  bottom: 20px;
-  z-index: 60;
-  display: grid;
-  gap: 7px;
-  width: min(372px, calc(100vw - 40px));
-  padding: 18px 20px 16px;
-  border: 1px solid var(--border-strong);
-  border-radius: 20px;
-  background: var(--field, var(--panel));
-  color: var(--text);
-  box-shadow: var(--shadow-lg);
-  animation: rise var(--dur-enter) var(--ease-out) backwards;
-}
-/* Never over the button that sends a message. */
-:has(.composer-wrap) > .usage-invite {
-  bottom: 136px;
-}
-.usage-invite > strong {
-  font-size: 15.5px;
-  font-weight: 660;
-  line-height: 1.3;
-  letter-spacing: -0.015em;
-}
-.usage-invite > p {
-  margin: 0;
-  color: var(--text-2);
-  font-size: 13.5px;
-  line-height: 1.5;
-}
-.usage-invite > div {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  margin-top: 6px;
 }
 
 /* Specializing an agent (SpecialtyParts.tsx): its fields, the study as it goes, what it knows. */

@@ -43,7 +43,11 @@ import { builtServer, builtServerReady } from "./helpers/built-server";
 import type { BuiltServer } from "./helpers/built-server";
 import { packageOf } from "./helpers/fake-box";
 import { FakeDesk } from "./helpers/fake-desk";
-import { firstNavigation, reloadToPrepare } from "./helpers/first-navigation";
+import {
+  firstNavigation,
+  joinByInvite,
+  reloadToPrepare,
+} from "./helpers/first-navigation";
 import { withoutFirstSetup } from "./helpers/first-setup";
 import { makeAgent } from "./helpers/make-agent";
 import { pageErrors } from "./helpers/page-errors";
@@ -332,9 +336,7 @@ describe.skipIf(!ready)("the files of a desktop, in the browser", () => {
     const comes = async (name: string, lang: Lang): Promise<Someone> => {
       const invite = await people.createInvite(owner, { role: "admin" });
       const theirs = await newPage();
-      await firstNavigation(theirs, `${server.url}/?invite=${invite.code}`);
-      await theirs.locator("#name").fill(name);
-      await theirs.locator('form[action="./join"] button').click();
+      await joinByInvite(theirs, `${server.url}/?invite=${invite.code}`, name);
       await theirs.locator(FIELD).waitFor();
       await server.admin.query(
         "UPDATE people SET prefs = prefs || jsonb_build_object('language', $2::text) WHERE name = $1",
@@ -553,9 +555,11 @@ describe.skipIf(!ready)("the files of a desktop, in the browser", () => {
       const context = await browser.newContext({ serviceWorkers: "block" });
       const page = await context.newPage();
       page.setDefaultTimeout(20_000);
-      await firstNavigation(page, `${server.url}/?invite=${invite.code}`);
-      await page.locator("#name").fill("Caio Reis");
-      await page.locator('form[action="./join"] button').click();
+      await joinByInvite(
+        page,
+        `${server.url}/?invite=${invite.code}`,
+        "Caio Reis"
+      );
       await page.locator(FIELD).waitFor();
       await server.admin.query(
         "UPDATE people SET prefs = prefs || jsonb_build_object('language', 'en') WHERE name = 'Caio Reis'"

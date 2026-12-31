@@ -526,17 +526,21 @@ export class Link {
     return answer.promise
   }
 
-  /** A file of the server's (an artifact, a cited file), signed in with the cookie. */
-  async fetch(path: string): Promise<Uint8Array> {
-    let url: string
+  /**
+   * A file of the server's (an artifact, a cited file), signed in with the cookie. `Offline`: the network lost it, or the
+   * server couldn't give it just now, and asked for again it may come. Any other failure is the server's no.
+   */
+  async fetch(path: string, signal?: AbortSignal): Promise<Uint8Array> {
+    let r: HttpResponse
     try {
-      url = new URL(path, this.base).toString()
+      const url = new URL(path, this.base).toString()
+      r = await this.http.request({ method: 'GET', url, headers: this.signed(), as: 'bytes', timeout: 3_600_000, quiet: this.opening, signal })
     } catch {
       throw new Link.Failure.Offline()
     }
-    const r = await this.http.request({ method: 'GET', url, headers: this.signed(), as: 'bytes', timeout: 3_600_000 })
-    if (r.status !== 200) throw r.status === 401 ? new Link.Failure.SignedOut() : new Link.Failure.Refused(`HTTP ${r.status}`)
-    return r.bytes
+    if (r.status === 200) return r.bytes
+    if (r.status === 401) throw new Link.Failure.SignedOut()
+    throw r.status >= 500 || PASSING.has(r.status) ? new Link.Failure.Offline() : new Link.Failure.Refused(`HTTP ${r.status}`, String(r.status))
   }
 
   /**
@@ -675,6 +679,9 @@ export namespace Link {
 
 /** From how much of an unfinished line, in characters, it is a large answer on its way. */
 const LARGE = 16 * 1024
+
+/** Refusals that end by themselves, as the server's own mistakes do. */
+const PASSING = new Set([408, 425, 429])
 
 const JSON_TYPE = 'application/json; charset=utf-8'
 

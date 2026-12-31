@@ -762,13 +762,46 @@ describe("a question to the documents, on PostgreSQL", () => {
     field.remove();
   });
 
-  it("goes back to where the failure is once it isn't sent", async () => {
+  it("goes back to the button once it isn't sent", async () => {
     const region = await failsTwice();
     await answer("ui.dialogs.cancel");
-    expect(document.activeElement).toBe(region);
+    expect(document.activeElement).toBe(again());
     expect(region?.textContent).toBe("");
-    expect(again().isConnected).toBeTruthy();
+    // As many times as it isn't.
+    await press(again());
+    expect(document.activeElement?.textContent).toBe("Cancel");
+    await answer("ui.dialogs.cancel");
+    expect(document.activeElement).toBe(again());
   });
+
+  it("stays where it went before the question was given up", async () => {
+    await failsTwice();
+    const elsewhere = document.querySelector<HTMLElement>("#elsewhere");
+    elsewhere?.focus();
+    await answer("ui.dialogs.cancel");
+    expect(document.activeElement).toBe(elsewhere);
+  });
+
+  it("goes back to the button when the question goes away by itself", async () => {
+    await failsTwice();
+    // What was asked about isn't the same any more.
+    await tell({ type: "docs" });
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(document.activeElement).toBe(again());
+  });
+
+  it.each(["Try again", "Ask"])(
+    "isn't taken to the button by a tap on %s that didn't leave it there",
+    async (tapped) => {
+      const region = await failsTwice();
+      // Sent, and lost again: the keyboard is where the answer would come.
+      await answer("ui.docs.docAsk.send");
+      expect(document.activeElement).toBe(region);
+      await press(labeled(tapped));
+      await answer("ui.dialogs.cancel");
+      expect(document.activeElement).toBe(region);
+    }
+  );
 });
 
 // All that comes there is said by the place itself, which is heard as it changes.

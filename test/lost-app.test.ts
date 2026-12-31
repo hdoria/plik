@@ -20,6 +20,28 @@ const PART = `${SITE}assets/part-a1.js`;
 const OTHER_PART = `${SITE}assets/other-a1.js`;
 const LOST = "Part of it didn't arrive.";
 const WAITING = "Waiting for the server to answer.";
+// Whole, in each language the app has.
+const SAID = {
+  en: {
+    button: "Reload",
+    lost: `${LOST} Check your connection and reload the page.`,
+    title: "The page didn't open.",
+    waiting: `${WAITING} The page reloads on its own.`,
+  },
+  pt: {
+    button: "Recarregar",
+    lost: "Uma parte dela não chegou. Confira sua conexão e recarregue a página.",
+    title: "Não deu pra abrir a página.",
+    waiting: "Esperando o servidor responder. A página recarrega sozinha.",
+  },
+  tr: {
+    button: "Yenile",
+    lost: "Bir kısmı gelmedi. Bağlantını kontrol et ve sayfayı yenile.",
+    title: "Sayfa açılmadı.",
+    waiting:
+      "Sunucunun yanıt vermesi bekleniyor. Sayfa kendiliğinden yenilenecek.",
+  },
+} as const;
 
 class FakeScript {
   src: string;
@@ -36,10 +58,15 @@ type Answer = Partial<Pick<Response, "ok" | "status" | "type">> | "none";
 
 // The tab: what stays in it from one load of the page to the next.
 let kept = new Map<string, string>();
+// How the browser came to load the page, as it tells it, which is not at all in
+// one that doesn't say.
+let loadedBy: string | undefined;
 let loads = 0;
 let answer: () => Answer = () => ({ ok: true });
 let asked = 0;
 let ahead: string[] = [];
+// The language the server gives the page in. Without one, it speaks English.
+let language: string | undefined;
 // What the network does with a file the page asks for again.
 let bring: (file: string, signal: AbortSignal) => Promise<void> = async () => {
   await Promise.resolve();
@@ -70,7 +97,7 @@ const load = (): void => {
   order.push("load");
   told = {};
   page = parseHTML(
-    `<html><head>${ahead.map((href) => `<link rel="modulepreload" href="${href}">`).join("")}</head><body><div id=root></div></body></html>`
+    `<html${language === undefined ? "" : ` lang="${language}"`}><head>${ahead.map((href) => `<link rel="modulepreload" href="${href}">`).join("")}</head><body><div id=root></div></body></html>`
   ).document;
   Object.defineProperty(page, "readyState", {
     configurable: true,
@@ -88,11 +115,22 @@ const load = (): void => {
     vm.runInThisContext(readFileSync(FILE, "utf-8"), { filename: FILE });
   }
 };
+const reload = (): void => {
+  loadedBy = "reload";
+  load();
+};
 const networkBack = (): void => {
   browser.dispatchEvent(new Event("online"));
 };
 const said = (): string =>
   page.querySelector("[role=alert]")?.textContent ?? "";
+const messages = () =>
+  [...page.querySelectorAll("[role=alert]")].map((message) => ({
+    button: message.querySelector("button")?.textContent,
+    lang: message.getAttribute("lang"),
+    text: message.querySelector("p")?.textContent,
+    title: message.querySelector("h1")?.textContent,
+  }));
 const reloadButton = (): HTMLButtonElement | null =>
   page.querySelector<HTMLButtonElement>("[role=alert] button");
 // Loses the same file each time the page loads, until it stops asking.
@@ -151,14 +189,20 @@ const network = async (
   };
 };
 const WAITS = [1000, 2000, 4000, 8000, 16_000];
+// A tab that keeps nothing for the page.
+const refuses = (): never => {
+  throw new DOMException("", "SecurityError");
+};
 
 beforeEach(() => {
   vi.useFakeTimers();
   kept = new Map();
+  loadedBy = "navigate";
   loads = 0;
   lasted = [];
   asked = 0;
   ahead = [];
+  language = undefined;
   order = [];
   bring = async () => {
     await Promise.resolve();
@@ -166,13 +210,20 @@ beforeEach(() => {
   fileAnswer = () => ({ ok: true });
   answer = () => ({ ok: true });
   vi.stubGlobal("HTMLScriptElement", FakeScript);
-  vi.stubGlobal("navigator", { language: "en-US" });
   vi.stubGlobal("sessionStorage", {
     getItem: (key: string) => kept.get(key) ?? null,
     removeItem: (key: string) => kept.delete(key),
     setItem: (key: string, value: string) => kept.set(key, value),
   });
-  vi.stubGlobal("location", { href: `${SITE}#/c/1`, reload: load });
+  vi.stubGlobal("location", { href: `${SITE}#/c/1`, reload });
+  // What it tells is one of these, and here any object is.
+  vi.stubGlobal("PerformanceNavigationTiming", Object);
+  vi.stubGlobal("performance", {
+    getEntriesByType: (type: string) =>
+      type === "navigation" && loadedBy !== undefined
+        ? [{ type: loadedBy }]
+        : [],
+  });
   vi.stubGlobal("fetch", network);
   load();
 });
@@ -532,20 +583,45 @@ describe("the message", () => {
     kept.set("tucano:opening-tries", "5");
   });
 
-  it.each([
-    ["pt-BR", "pt", "Não deu pra abrir a página.", "Recarregar"],
-    ["pt-PT", "pt", "Não deu pra abrir a página.", "Recarregar"],
-    ["en-GB", "en", "The page didn't open.", "Reload"],
-    ["tr", "tr", "Sayfa açılmadı.", "Yenile"],
-    ["de-DE", "en", "The page didn't open.", "Reload"],
-  ])("speaks to a browser in %s", (language, lang, title, button) => {
-    vi.stubGlobal("navigator", { language });
-    tell("error", APP);
-    const message = page.querySelector("[role=alert]");
-    expect(message?.getAttribute("lang")).toBe(lang);
-    expect(message?.querySelector("h1")?.textContent).toBe(title);
-    expect(reloadButton()?.textContent).toBe(button);
-    expect(page.querySelectorAll("[role=alert]")).toHaveLength(1);
+  // The browser is always in another language, which the message never takes.
+  describe.each([
+    // As the server gives the page.
+    ["pt-BR", "en-US", "pt"],
+    ["en-US", "pt-BR", "en"],
+    ["tr-TR", "pt-BR", "tr"],
+    // As a translator or a proxy may leave it.
+    ["pt", "tr-TR", "pt"],
+    ["de-DE", "tr-TR", "en"],
+    ["", "pt-BR", "en"],
+    [undefined, "tr-TR", "en"],
+  ] as const)("on a page in %j, with the browser in %s", (given, own, lang) => {
+    const { button, lost, title, waiting } = SAID[lang];
+
+    beforeEach(() => {
+      language = given;
+      vi.stubGlobal("navigator", { language: own });
+      load();
+    });
+
+    it("asks to reload in the page's language", () => {
+      tell("error", APP);
+      expect(messages()).toStrictEqual([{ button, lang, text: lost, title }]);
+      answer = () => "none";
+      reloadButton()?.click();
+      expect(messages()).toStrictEqual([
+        { button, lang, text: waiting, title },
+      ]);
+    });
+
+    it("says that it waits in the page's language", async () => {
+      kept.clear();
+      answer = () => "none";
+      tell("error", APP);
+      await vi.advanceTimersByTimeAsync(8000);
+      expect(messages()).toStrictEqual([
+        { button, lang, text: waiting, title },
+      ]);
+    });
   });
 
   it("loads the page when asked, once the server answers", async () => {
@@ -576,5 +652,102 @@ describe("the message", () => {
       hear({ target: page });
     }
     expect(said()).toContain(LOST);
+  });
+});
+
+// The app goes back to it on its own, microphone and camera as they were, when
+// the page was loaded by a reload (takeKept in src/renderer/src/call-room.ts).
+// To the browser, each load that the page does by itself is one.
+describe("the call that the tab was in", () => {
+  // Where the app keeps it, in its own words.
+  const [, CALL = ""] =
+    /^const KEPT = "(?<key>[^"]+)";$/mu.exec(
+      readFileSync(
+        path.join(import.meta.dirname, "../src/renderer/src/call-room.ts"),
+        "utf-8"
+      )
+    ) ?? [];
+  const DRAFTS = "tucano-drafts";
+
+  // The page opens after the network lost one of its files so many times.
+  const opensAfter = async (losses: number): Promise<void> => {
+    if (losses === 0) {
+      tell("load", APP);
+      return;
+    }
+    tell("error", APP);
+    await vi.runAllTimersAsync();
+    await opensAfter(losses - 1);
+  };
+
+  beforeEach(() => {
+    kept.set(CALL, "c1");
+    kept.set(DRAFTS, "not sent yet");
+    loads = 0;
+  });
+
+  it.each([
+    ["Back", "back_forward", 0],
+    ["Back", "back_forward", 1],
+    ["Back", "back_forward", 3],
+    ["the address, or in a copy of the tab", "navigate", 1],
+  ])(
+    "is over for whoever left the page and came back by %s (%s), with %i files lost on the way",
+    async (_name, by, losses) => {
+      loadedBy = by;
+      load();
+      await opensAfter(losses);
+      expect(loads).toBe(losses + 1);
+      expect(kept.has(CALL)).toBeFalsy();
+      // What they wrote there stays.
+      expect(kept.get(DRAFTS)).toBe("not sent yet");
+    }
+  );
+
+  it.each([0, 1, 2, 3, 5])(
+    "waits for whoever reloaded the page, with %i files lost on the way",
+    async (losses) => {
+      reload();
+      await opensAfter(losses);
+      expect(loads).toBe(losses + 1);
+      expect(kept.get(CALL)).toBe("c1");
+      expect(kept.get(DRAFTS)).toBe("not sent yet");
+    }
+  );
+
+  // They ask for the page, which had already left the call behind.
+  it("is still over when they press the button of the message", async () => {
+    loadedBy = "back_forward";
+    load();
+    await loseForGood(loseApp);
+    reloadButton()?.click();
+    await vi.runAllTimersAsync();
+    expect(loads).toBe(7);
+    await opensAfter(0);
+    expect(kept.has(CALL)).toBeFalsy();
+  });
+
+  it("is not resumed after an automatic reload of an unknown navigation", async () => {
+    loadedBy = undefined;
+    load();
+    await opensAfter(1);
+    expect(loads).toBe(2);
+    expect(kept.has(CALL)).toBeFalsy();
+    expect(kept.get(DRAFTS)).toBe("not sent yet");
+  });
+
+  it("doesn't keep the page from loading again in a tab that refuses to say", async () => {
+    vi.stubGlobal("sessionStorage", {
+      getItem: refuses,
+      removeItem: refuses,
+      setItem: refuses,
+    });
+    loadedBy = "back_forward";
+    load();
+    loseApp();
+    expect(said()).toContain(LOST);
+    reloadButton()?.click();
+    await vi.runAllTimersAsync();
+    expect(loads).toBe(2);
   });
 });

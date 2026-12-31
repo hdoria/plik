@@ -9,11 +9,15 @@ Quem recebe está em `src/core/postgres/notices.ts`; a lista e a leitura, em `sr
 | Mensagem num canal | Quem recebe |
 | --- | --- |
 | Chama alguém com `@nome`, dentro ou fora de uma thread | Quem foi chamado, se lê o canal |
+| Uma pessoa escreve `@everyone` ou `@all`, dentro ou fora de uma thread | Todas as outras pessoas que podem ler a mensagem naquele canal |
 | Responde numa thread | Quem segue a thread |
 
 Segue uma thread quem escreveu a primeira mensagem, quem escreveu nela e quem foi chamado nela. Não há botão para seguir ou deixar de seguir.
 
 - Ninguém recebe aviso do que escreveu. Quem é chamado numa thread que já segue recebe um aviso só, o de menção.
+- No menu de `@`, escolha **Pessoas do canal**. Os dois atalhos aceitam maiúsculas e minúsculas e valem fora de código. Usar os dois ou marcar alguém também pelo nome gera um único aviso por pessoa.
+- Se alguém se chama All Lima, tanto `@All Lima` quanto `@alllima` chamam só essa pessoa. Para avisar o canal também, acrescente um `@all` separado. A mesma regra vale para nomes que começam com Everyone.
+- Para um agente responder, chame-o pelo nome na mesma mensagem, como em `@all @lia pode resumir?`. Uma resposta de agente pode chamar pessoas pelo nome, mas não aciona a menção coletiva.
 - `@nome` segue as regras do resto do chat (`src/core/person-mentions.ts`): vale o primeiro nome, o nome inteiro ou o nome sem espaços, fora de trechos de código. O nome de duas pessoas, ou o que um agente usa, não chama ninguém.
 - Um agente também chama e responde. Se a resposta dele avisa só algumas pessoas, só elas recebem.
 - Uma rotina não avisa por aqui: ela tem a própria lista de quem é avisado.

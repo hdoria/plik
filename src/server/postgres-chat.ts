@@ -70,6 +70,7 @@ import { AgentRefusal, type AgentLimits } from '../shared/agents'
 import { guestOf } from '../shared/arrival'
 import { AdministrationRefusal } from '../shared/administration'
 import { L } from '../shared/lang'
+import type { PushNote } from '../shared/push'
 import { isPersonalFold, isTheme } from '../shared/people-view'
 import { isPersonPictureContent } from '../shared/person-picture'
 import { isVersion } from '../shared/release-notes'
@@ -102,6 +103,9 @@ import { refuseTooLarge } from './too-large'
 
 const VIEWING_MAX_BODY = 4 * 1024
 const BEAT_MS = 25_000
+// After a drop the browser asks for the line again by itself, as long after as the line told it, or 3 s in Chromium.
+// Each line tells a moment of its own up to that, so the pages that a restart dropped together don't all come back together.
+const comeBackMs = (): number => Math.round(1500 * (1 + Math.random()))
 // How long to hold events for a page that never asks for the first snapshot.
 const OPENING_WAIT_MS = 20_000
 
@@ -309,6 +313,8 @@ export class PostgresChatPages {
   private readonly pictureReads = new Map<string, object>()
   private picturesDuringRoster?: Map<string, string | null>
   private staleAgentsThrough = 0
+  // Told of each device that opened a line (onLine).
+  private readonly opening = new Set<(device: string) => void>()
 
   constructor(
     private readonly pool: Pool,
@@ -710,7 +716,29 @@ export class PostgresChatPages {
   // An event for every open page, or only for one person's, after the events they already had: a change another
   // module committed (an invite made or taken back, a person's own settings).
   tell(event: CoreEvent, personId?: string): void {
-    for (const line of this.lines.values()) if (!personId || line.person === personId) tell(line, event)
+    PostgresChatPages.tellLines([...this.lines.values()].filter((line) => !personId || line.person === personId), event)
+  }
+
+  private static tellLines(lines: Line[], event: CoreEvent): void {
+    for (const line of lines) {
+      tell(line, event)
+    }
+  }
+
+  // A notice for the desktop app, down the latest line of that device alone, once its opening went out. False when it
+  // has none: signed out, disconnected, or away.
+  giveNotice(device: string, id: string, note: PushNote): boolean {
+    const line = [...this.lines.values()].findLast((l) => l.device === device && !l.muted)
+    if (line === undefined) {
+      return false
+    }
+    PostgresChatPages.tellLines([line], { type: 'notice', id, note })
+    return true
+  }
+
+  // `fn` hears of each device whose page opened a line.
+  onLine(fn: (device: string) => void): void {
+    this.opening.add(fn)
   }
 
   // This person's settings changed (their theme): each of their pages hears them as an opening would read them from
@@ -804,7 +832,7 @@ export class PostgresChatPages {
     this.lines.set(id, line)
     // A phone app has no page, and its line stays as it was.
     const has = line.phone ? undefined : this.pageNow?.()
-    stream.write(`${has === undefined ? '' : `event: page\ndata: ${has}\n\n`}event: hello\ndata: ${id}\n\n`)
+    stream.write(`${has === undefined ? '' : `event: page\nretry: ${comeBackMs()}\ndata: ${has}\n\n`}event: hello\ndata: ${id}\n\n`)
     // A page that never asks for its opening (not the bridge): the events go out without it after a while.
     const letGo = setTimeout(() => {
       if (!line.waiting) return
@@ -814,6 +842,11 @@ export class PostgresChatPages {
     // A beat the page can hear: it tells a dead line from a quiet one. While its opening waits for a turn the beat
     // says so: a page counts the beats after it asked, and starts over at the third without its opening.
     const beat = setInterval(() => stream.write(line.asking ? 'event: wait\ndata: \n\n' : 'event: ping\ndata: \n\n'), this.o.openings?.beatMs ?? BEAT_MS)
+    if (device !== undefined) {
+      for (const fn of this.opening) {
+        fn(device)
+      }
+    }
     req.on('close', close)
   }
 
@@ -1168,11 +1201,13 @@ export class PostgresChatPages {
   }
 }
 
-// Whether an event is about this conversation: a message there, or the conversation itself (not its removal).
+// Whether an event is about this conversation: a message there, a notice of one, or the conversation itself (not its
+// removal).
 const about = (e: CoreEvent, conversationId: string): boolean =>
   ((e.type === 'message' || e.type === 'message_changed') && e.message.conversationId === conversationId) ||
   (e.type === 'conversation' && e.conversation.id === conversationId) ||
-  ((e.type === 'agent_replies' || e.type === 'agent_draft' || e.type === 'thread_summary' || e.type === 'message_reactions' || e.type === 'call' || e.type === 'call_ended' || e.type === 'channel_summary_changed') && e.conversationId === conversationId)
+  (e.type === 'notice' && 'conversationId' in e.note && e.note.conversationId === conversationId) ||
+  ((e.type === 'messages_removed' || e.type === 'agent_replies' || e.type === 'agent_draft' || e.type === 'thread_summary' || e.type === 'message_reactions' || e.type === 'call' || e.type === 'call_ended' || e.type === 'channel_summary_changed') && e.conversationId === conversationId)
 
 // What reaches a line, after the opening it waits for. News that its person no longer manages agents comes after
 // everything queued before it: what the line still holds of their instructions, from before, goes with it.

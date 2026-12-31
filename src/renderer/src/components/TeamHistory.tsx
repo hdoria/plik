@@ -65,6 +65,9 @@ function connectorChange(kind: `connector.${string}`, { name, ...d }: { agent: s
     case 'connector.reconnected': {
       return L('ui.teamHistory.reconnectedService', { name })
     }
+    case 'connector.updated': {
+      return L('ui.teamHistory.updatedService', { name })
+    }
     case 'connector.checked': {
       return L('ui.teamHistory.checkedService', { name })
     }
@@ -324,6 +327,7 @@ function change(e: ActivityEntry, names: Map<string, string>): string {
     }
     case 'connector.connected':
     case 'connector.reconnected':
+    case 'connector.updated':
     case 'connector.checked':
     case 'connector.renamed':
     case 'connector.removed':
@@ -669,8 +673,8 @@ function Cards({ choice, choose, declined, deletions, doubts, erased, kept, onDo
   )
 }
 
-// Of one reader with one role: another one gets another of these (PeopleRoles.tsx). `lost`: no answer says who reads.
-export function TeamHistory({ confirmed, lost = false, people, suspended, owner }: { confirmed: boolean; lost?: boolean; people: PersonView[]; suspended: PersonView[]; owner: boolean }): ReactNode {
+// Of one reader with one role: another one gets another of these (PeopleRoles.tsx). `over`: no answer said who reads, and the page asks no more by itself.
+export function TeamHistory({ confirmed, over = false, people, suspended, owner }: { confirmed: boolean; over?: boolean; people: PersonView[]; suspended: PersonView[]; owner: boolean }): ReactNode {
   const [choice, setChoice] = useState(EVERYTHING)
   const rows = useRef<Rows>(null)
   const kept = useKeptPlace()
@@ -681,11 +685,12 @@ export function TeamHistory({ confirmed, lost = false, people, suspended, owner 
   const [declined, setDeclined] = useState(false)
   const [revision, setRevision] = useState(0)
   const toldRef = useRef<string[]>([])
+  // Their place stays as tall while an answer may still come by itself, and no longer: nobody knows if it ever does.
   useLayoutEffect(() => {
-    if (!confirmed && lost) {
+    if (!confirmed && over) {
       kept.arrived()
     }
-  }, [confirmed, kept, lost])
+  }, [confirmed, kept, over])
   return (
     <Kept className="people-roles__history" place={kept} shown={confirmed}>
       <Cards

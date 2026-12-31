@@ -68,9 +68,7 @@ export async function prepareImage(file: File): Promise<Attached | string> {
   }
 }
 
-// A phone or a tablet: focusing the message field there raises the keyboard over the
-// conversation, so it only takes the focus when the person taps it.
-export const touchScreen = (): boolean => typeof matchMedia === 'function' && matchMedia('(hover: none) and (pointer: coarse)').matches
+export { touchScreen } from '../touch-screen'
 
 // What a paste attaches. Copying text from a spreadsheet, a page or a document often brings a
 // picture of it too: that pastes as the text, not as an image the person never meant to send.
@@ -142,19 +140,37 @@ async function uploadHash(uploads: ReturnType<typeof uploadsOf>, leave: FilesLea
 export class MessageDraft {
   private state = empty()
   private listeners = new Set<() => void>()
-  // Pressing send again on what didn't go (the same text and the same attachments) is the same send asked again,
+  // Pressing send again on what didn't go (the same text, attachments and choices) is the same send asked again,
   // with the same id: if the first one was written and only its answer was lost, the server writes it once. Anything
   // else, or anything after a send that went, is a new send with a new id, even with the same words. Nothing here
   // sends again by itself.
   private attempt: Attempt | undefined
+  // The send on its way out, and whether it carries the person's leave to read their personal Documents: its files are
+  // read before it is the attempt. Gone when it was forgotten meanwhile.
+  private going: { personalDocs: boolean } | undefined
   // Files being read, or on their way to the server's disk: in no list yet, and a reload takes them too.
   private readonly arriving = new Set<File>()
   // The choices for this message alone that are ticked in the field now (message-choices.ts): a reload takes them.
   private ticked = NO_CHOICES
   read = (): DraftState => this.state
-  // The person changed a choice that travels with the send (their personal Documents): whatever follows is a new
-  // request, with an id of its own, even if they change it back.
-  forgetAttempt = (): void => { this.attempt = undefined }
+  // Whatever follows is a new request, with an id of its own.
+  forgetAttempt = (): void => {
+    this.attempt = undefined
+    this.going = undefined
+  }
+  // The person took back the leave to read their personal Documents: a send that carried it is forgotten, so that the
+  // same request with the leave given again is a new one. A send without it had nothing to take back, and asked again it
+  // is still the same, unless one with the leave was already on its way out in its place. Kept then, its id would outlive
+  // that one, and the same words sent later would pass for a message already written. Giving the leave needs none of
+  // this: `send` compares choices.
+  takeBackPersonalDocs = (): void => {
+    if (this.going?.personalDocs === true) {
+      this.forgetAttempt()
+    }
+    if (this.attempt?.personalDocs === true) {
+      this.attempt = undefined
+    }
+  }
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener)
     return () => { this.listeners.delete(listener) }
@@ -193,14 +209,18 @@ export class MessageDraft {
     const { text, items, pending, sending } = this.state
     if (pending || sending || (!text.trim() && !items.length)) return false
     this.update({ sending: true })
-    const { ticked } = this
+    const { attempt: previous, ticked } = this
+    const going = { personalDocs }
+    this.going = going
     try {
       const uploads = uploadsOf(items)
       const hash = items.length ? await uploadHash(uploads, leave) : undefined
-      const previous = this.attempt
       const request = requestOf(text, hash, { chosen, personalDocs, searchWeb })
       const attempt = previous && sameRequest(previous, request) ? previous : { ...request, clientId: crypto.randomUUID() }
-      this.attempt = attempt
+      // Its leave taken back as the files were read for the hash: it goes as it was asked, and the next one is another.
+      if (this.going === going) {
+        this.attempt = attempt
+      }
       if (!(await deliver(text, uploads, attempt.clientId))) return false
       if (this.attempt === attempt) this.attempt = undefined
       // They went with it, a moment before the field shows them gone. One made meanwhile is for the next message.
@@ -217,6 +237,7 @@ export class MessageDraft {
       })
       return true
     } finally {
+      this.going = undefined
       this.update({ sending: false })
     }
   }

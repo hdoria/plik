@@ -554,16 +554,78 @@ describe("until the server says who reads", () => {
     expect(said()).toStrictEqual([]);
   });
 
-  it("keeps the choice while no answer comes", async () => {
+  it("keeps the choice and its height while an answer may still come", async () => {
     await choose(KIND, "invite");
     fails.set("peopleAndRoles", "silent");
     await people();
     nothingOfIt();
-    // Nobody knows when it comes: the page doesn't stay as tall for it.
-    expect(height()).toBeFalsy();
+    expect(height()).toBe(`${HEIGHT}px`);
     fails.clear();
     await seconds(1);
     expect(chosen(KIND)).toBe(L("ui.people.invites"));
+    expect(height()).toBeFalsy();
+  });
+
+  it("lets its height go with the last try, and not before", async () => {
+    fails.set("peopleAndRoles", "silent");
+    asked = [];
+    await people();
+    for (const wait of [1, 3, 8.9]) {
+      nothingOfIt();
+      expect(height()).toBe(`${HEIGHT}px`);
+      // oxlint-disable-next-line no-await-in-loop -- one after the other
+      await seconds(wait);
+    }
+    expect(height()).toBe(`${HEIGHT}px`);
+    await seconds(0.1);
+    expect(paramsOf("peopleAndRoles")).toHaveLength(4);
+    nothingOfIt();
+    expect(height()).toBeFalsy();
+    // Whoever asks again has read on by now, and isn't moved.
+    await press(alert()?.querySelector("button"));
+    expect(height()).toBeFalsy();
+    await seconds(60);
+    fails.clear();
+    await press(alert()?.querySelector("button"));
+    expect(rowsIn(ACTIVITY)).toHaveLength(FULL);
+    expect(height()).toBeFalsy();
+    // The next change starts over.
+    held.add("peopleAndRoles");
+    await people();
+    expect(height()).toBe(`${HEIGHT}px`);
+  });
+
+  it("starts the tries over when the team changes between them", async () => {
+    fails.set("peopleAndRoles", "silent");
+    await people();
+    await seconds(1);
+    await people();
+    await seconds(12.9);
+    nothingOfIt();
+    expect(height()).toBe(`${HEIGHT}px`);
+    await seconds(0.1);
+    expect(height()).toBeFalsy();
+  });
+
+  it("lets its height go at once with a refusal, also after a lost answer", async () => {
+    fails.set("peopleAndRoles", "silent");
+    await people();
+    expect(height()).toBe(`${HEIGHT}px`);
+    fails.set("peopleAndRoles", "refused");
+    await seconds(1);
+    nothingOfIt();
+    expect(height()).toBeFalsy();
+  });
+
+  it("does not ask for the news that were waiting their turn", async () => {
+    // The second change waits for the first to have been here a while.
+    await invites();
+    await invites();
+    held.add("peopleAndRoles");
+    await people();
+    asked = [];
+    await seconds(5);
+    expect(asked).toStrictEqual([]);
   });
 
   it.each(comesBack)("starts over after %s", async (_name, happens) => {
@@ -780,6 +842,25 @@ describe("someone's data, deleted", () => {
   );
 });
 
+describe("a doubt about a deletion", () => {
+  it("goes with everything else when the server refuses", async () => {
+    held.add("purgePerson");
+    fails.set("purgePerson", "silent");
+    await purge("Noa");
+    team.removed = [NOA, ARI];
+    await letGo("purgePerson");
+    inDoubt();
+    fails.set("activity", "refused");
+    await invites();
+    nothingOfIt();
+    fails.clear();
+    await press(alert()?.querySelector("button"));
+    expect(alert()).toBeNull();
+    expect(purgeOf("Noa")).toBeDefined();
+    expect(rowsIn(WHO_LEFT)).toHaveLength(2);
+  });
+});
+
 describe("the keyboard", () => {
   it.each([PERSON, KIND] as const)(
     "goes back to the filter it was in, %s",
@@ -945,6 +1026,53 @@ describe("an invite or an agent that changes", () => {
     await seconds(60);
     expect(paramsOf("activity")).toHaveLength(2);
   });
+
+  it("is brought by who asks again, after no answer came", async () => {
+    fails.set("activity", "silent");
+    team.log = [did("new"), ...team.log];
+    await invites();
+    await seconds(13);
+    expect(alert()).not.toBeNull();
+    expect(rowsIn(ACTIVITY)).toHaveLength(FULL);
+    fails.clear();
+    await press(alert()?.querySelector("button"));
+    expect(alert()).toBeNull();
+    expect(rowsIn(ACTIVITY)).toHaveLength(FULL + 1);
+  });
+
+  it("is not missed when it happens before the first page is here", async () => {
+    held.add("activity");
+    await people();
+    team.log = [did("new"), ...team.log];
+    await invites();
+    expect(rowsIn(ACTIVITY)).toHaveLength(0);
+    await letGo("activity");
+    expect(rowsIn(ACTIVITY)).toHaveLength(FULL + 1);
+  });
+
+  it.each(["an answer", "a refusal"] as const)(
+    "is not heard of in %s that comes after another choice",
+    async (what) => {
+      held.add("activity");
+      if (what === "a refusal") {
+        fails.set("activity", "refused");
+      }
+      team.log = [did("new"), ...team.log];
+      await invites();
+      const late = asked.at(-1);
+      held.clear();
+      fails.clear();
+      await choose(KIND, "invite");
+      const before = rowsIn(ACTIVITY);
+      expect(before).toHaveLength(FULL);
+      await during(() => {
+        late?.answer();
+      });
+      expect(rowsIn(ACTIVITY)).toStrictEqual(before);
+      expect(chosen(KIND)).toBe(L("ui.people.invites"));
+      expect(alert()).toBeNull();
+    }
+  );
 
   it("leaves the keyboard on what asks for older entries", async () => {
     const button = older();

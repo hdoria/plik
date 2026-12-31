@@ -188,7 +188,7 @@ const mono = Platform.OS === 'ios' ? 'Menlo' : 'monospace';
 export function MarkdownView({ text, size = 16, color, links, style }: { text: string; size?: number; color?: Color; links?: Color; style?: StyleProp<ViewStyle> }) {
   const T = useTheme();
   const c = color ?? T.text;
-  const l = links ?? T.accent;
+  const l = links ?? T.actionText;
   const blocks = useMemo(() => Markdown.blocks(text), [text]);
   const open = useOpenUrl();
   const para: TextStyle = { ...body(size, 'normal', size + 7), color: c };
@@ -257,7 +257,7 @@ export function MarkdownView({ text, size = 16, color, links, style }: { text: s
 
 /**
  * The inline marks of Markdown (bold, italic, `code`, links, ~~strike~~), drawn; [[Wiki]] links too.
- * Kotlin's AnnotatedString is the nodes to put inside a `<Text>`: `<Text>{inline(s, T.accent, open)}</Text>`.
+ * Kotlin's AnnotatedString is the nodes to put inside a `<Text>`: `<Text>{inline(s, T.actionText, open)}</Text>`.
  */
 export function inline(source: string, links: Color, open: (url: string) => void): ReactNode[] {
   const text = Markdown.wikiLinks(source);

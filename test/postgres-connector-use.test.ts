@@ -490,6 +490,12 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await sql.query(
         "DELETE FROM activity WHERE kind LIKE 'connector.%' OR kind LIKE 'destination.%'"
       );
+      // Each scenario creates its own agents. End their active slots when it
+      // finishes so the next scenario starts below the installation's limit.
+      await sql.query(
+        "UPDATE agents SET archived_at = $1 WHERE handle LIKE 'desk-%' AND archived_at IS NULL",
+        [Date.now()]
+      );
       for (const pool of pools.splice(0)) {
         await pool.end();
       }
@@ -549,6 +555,53 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         expect(fake.calls).toHaveLength(2);
       },
       60_000
+    );
+
+    it.each([
+      { name: "a service proposal", steps: [propose()] },
+      {
+        name: "an incomplete tool round",
+        steps: [calling("service_tools", {}), calling("service_tools", {})],
+      },
+    ])(
+      "follows a direction received while publishing $name",
+      async ({ steps }) => {
+        const fake = await service();
+        const s = await server();
+        const d = await desk(s, { fake });
+        const direction = "Summarize the request instead.";
+        const final = "The request was to look at the issues.";
+        try {
+          const publish = s.chat.agentMessage.bind(s.chat);
+          vi.spyOn(s.chat, "agentMessage").mockImplementationOnce(
+            async (...args) => {
+              const reply = await d.reply();
+              await s.chat.sendMessage(
+                { id: d.actor },
+                {
+                  clientId: "direction-before-tool-publication",
+                  conversationId: d.dm.id,
+                  mode: "steer",
+                  steerTo: reply?.id,
+                  text: direction,
+                }
+              );
+              return await publish(...args);
+            }
+          );
+
+          const ended = await d.ask([...steps, say(final)]);
+
+          expect(s.sent).toHaveLength(steps.length + 1);
+          expect(s.sent.at(-1)).toContain(direction);
+          expect(ended?.status).toBe("done");
+          expect(ended).not.toHaveProperty("proposal");
+          expect(fake.calls).toStrictEqual([]);
+          await expect(d.said()).resolves.toStrictEqual([final]);
+        } finally {
+          await s.agents.archive(owner, d.agent.id, true);
+        }
+      }
     );
 
     it("keeps the sign-in, the arguments and the answers out of history and logs", async () => {
@@ -1653,6 +1706,117 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(d.approve(next.id)).resolves.toBe("done");
       await expect(everything(sql)).resolves.not.toContain(other);
     }, 60_000);
+
+    it("preserves agent access and ends pending or in-flight approvals when the connector moves", async () => {
+      const old = await service();
+      const next = await service({ auth: { token: TOKEN } });
+      const heard: string[] = [];
+      const s = await server({
+        changed: (who) => {
+          heard.push(who);
+        },
+      });
+      const d = await desk(s, { fake: old });
+      const initial = await s.connectors.list(owner);
+      const before = initial.connections.find((c) => c.id === d.id);
+      const first = await d.proposal();
+      // Stop an approval after it obtained the old tool list but before it can send.
+      old.beforeList = async () => {
+        delete old.beforeList;
+        const pending = await d.proposal();
+        heard.length = 0;
+        await s.connectors.edit(owner, {
+          auth: "token",
+          clientId: "new-origin",
+          confirmedOrigin: next.origin,
+          id: d.id,
+          revision: before?.revision,
+          token: TOKEN,
+          url: next.url,
+        });
+        expect(heard).toContain(d.actor);
+        await expect(d.reply()).resolves.toMatchObject({
+          proposal: { id: pending.id, status: "reconnected" },
+        });
+        await expect(refusal(d.approve(pending.id))).resolves.toBe(
+          L("core.toolApprovals.decided")
+        );
+      };
+      await expect(d.approve(first.id)).resolves.toBe("reconnected");
+      expect(old.calls).toStrictEqual([]);
+      expect(next.calls).toStrictEqual([]);
+      const edited = await s.connectors.list(owner);
+      expect(edited.connections[0]).toMatchObject({
+        access: before?.access,
+        auth: "token",
+        id: d.id,
+        origin: next.origin,
+      });
+      const fresh = await d.proposal();
+      await expect(d.approve(fresh.id)).resolves.toBe("done");
+      expect(next.calls).toHaveLength(1);
+    }, 60_000);
+
+    it.each([
+      "during the tool list",
+      "during a late tool response",
+      "before the first tool call",
+      "during the next model round",
+    ])(
+      "ends an agent reading when the connector moves %s",
+      async (when) => {
+        const old = await service();
+        const next = await service();
+        const s = await server();
+        const d = await desk(s, { fake: old });
+        const { connections } = await s.connectors.list(owner);
+        const move = async (): Promise<void> => {
+          await s.connectors.edit(owner, {
+            auth: "none",
+            clientId: `move-during-read-${d.id}`,
+            confirmedOrigin: next.origin,
+            id: d.id,
+            revision: connections[0]?.revision,
+            url: next.url,
+          });
+        };
+        const phrase = "Fictional notes from the old service";
+        old.answers[READ.name] = () => text(phrase);
+        const late = async (body: string) => {
+          await move();
+          return await read({ q: phrase })(body);
+        };
+        let steps = [read(), say("The lookup worked")];
+        if (when === "before the first tool call") {
+          steps = [late, say("The lookup worked")];
+        } else if (when === "during the next model round") {
+          steps = [read(), late];
+        } else if (when === "during a late tool response") {
+          old.answers[READ.name] = async () => {
+            await move();
+            return text(phrase);
+          };
+        } else {
+          old.beforeList = move;
+        }
+        await expect(d.ask(steps)).resolves.toMatchObject({
+          reason: "revoked",
+        });
+        const after = await s.connectors.list(owner);
+        expect(after.connections.find((c) => c.id === d.id)?.origin).toBe(
+          next.origin
+        );
+        const sent =
+          when === "during the next model round" ||
+          when === "during a late tool response";
+        expect(old.calls).toHaveLength(sent ? 1 : 0);
+        expect(next.calls).toStrictEqual([]);
+        expect(s.sent.some((body) => body.includes(phrase))).toBe(
+          when === "during the next model round"
+        );
+      },
+      60_000
+    );
 
     it("reads nothing in a round that carries what the agent knows of the person", async () => {
       const fake = await service();

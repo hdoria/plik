@@ -584,15 +584,15 @@ export function MessageList({ conversationId, threadRootId, all }: { conversatio
             onPress={earlier}
             disabled={loadingOlder}
             accessibilityRole="button"
-            android_ripple={{ color: alpha(T.accent, 0.2) }}
-            style={{ minHeight: 34, borderRadius: 17, overflow: 'hidden', backgroundColor: alpha(T.accent, 0.14), paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', gap: 6 }}
+            android_ripple={{ color: alpha(T.actionText, 0.2) }}
+            style={{ minHeight: 34, borderRadius: 17, overflow: 'hidden', backgroundColor: alpha(T.actionText, 0.14), paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', gap: 6 }}
           >
             {loadingOlder ? (
-              <Spinner size={16} color={T.accent} />
+              <Spinner size={16} color={T.actionText} />
             ) : (
               <>
-                <Icon name={Icons.ArrowCircleUp} size={16} color={T.accent} />
-                <Text style={[body(13, 'semibold'), { color: T.accent }]}>{t('Mostrar anteriores')}</Text>
+                <Icon name={Icons.ArrowCircleUp} size={16} color={T.actionText} />
+                <Text style={[body(13, 'semibold'), { color: T.actionText }]}>{t('Mostrar anteriores')}</Text>
               </>
             )}
           </Pressable>
@@ -629,7 +629,7 @@ export function MessageList({ conversationId, threadRootId, all }: { conversatio
               inThread={threadRootId != null}
               openThread={() => store.go(Route.Thread(conversationId, m.id))}
             />
-            {threadRootId != null || m.threadArchivedAt == null ? <FinishedWork message={m} /> : null}
+            {threadRootId != null || m.threadArchivedAt == null ? <FinishedWork message={m} threadRootId={threadRootId} /> : null}
             {threadRootId != null && i === 0 && all.length > 1 ? (
               <View style={{ alignSelf: 'stretch', paddingHorizontal: 20, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                 <View style={{ flex: 1, height: 1, backgroundColor: T.border }} />
@@ -1033,10 +1033,34 @@ function SystemLine({ text }: { text: string }) {
   return (
     <View style={{ alignSelf: 'stretch', paddingHorizontal: 24, paddingVertical: 8, alignItems: 'center' }}>
       <View style={{ backgroundColor: alpha(T.sunk, 0.7), borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6 }}>
-        <Text style={[body(13), { color: T.text3, textAlign: 'center' }]}>{inline(text, T.accent, open)}</Text>
+        <Text style={[body(13), { color: T.text3, textAlign: 'center' }]}>{inline(text, T.actionText, open)}</Text>
       </View>
     </View>
   );
+}
+
+function Delivered({ message }: { message: Message }) {
+  const store = useStore()
+  const open = useOpenUrl()
+  const T = useTheme()
+  const result = message.result
+  if (!result) return null
+  const { status, run, passed, needs, unchecked, link, image, imageBefore } = result
+  const files = store.artifactsOf(message.id)
+  const after = files.find(f => f.id === image && f.kind === 'image')
+  const before = files.find(f => f.id === imageBefore && f.kind === 'image')
+  const checked = status === 'checked' && (!image || after)
+  return (
+    <View style={{ alignSelf: 'stretch', backgroundColor: T.panel, padding: 12, gap: 6, borderRadius: 12 }}>
+      <Text style={[body(15, 'bold'), { color: T.text }]}>{checked ? t('Conferido') : status === 'stopped' ? t('Parou no meio') : t('Não conferido')}</Text>
+      {run != null && <Text style={[body(14), { color: T.text2 }]}>{passed ? t('Execução %lld concluída com sucesso', run) : t('A execução %lld falhou', run)}</Text>}
+      {before && <Text style={[body(14), { color: T.text2 }]}>{t('Antes')} · {before.name}</Text>}
+      {after && <Text style={[body(14), { color: T.text2 }]}>{before && t('Depois') + ' · '}{after.name}</Text>}
+      {unchecked && <Text style={[body(14), { color: T.text }]}>{unchecked}</Text>}
+      {needs && <Text style={[body(14), { color: T.text }]}>{t('Próximo passo')} · {needs}</Text>}
+      {link && <Pressable accessibilityRole="link" onPress={() => open(link)}><Text style={[body(14), { color: T.actionText }]}>{link}</Text></Pressable>}
+    </View>
+  )
 }
 
 /**
@@ -1078,6 +1102,7 @@ function Theirs({ message, text, grouped, tail, inThread, openThread }: RowProps
           <SourceChips text={text} />
         </View>
       ) : null}
+      {message.result && <Delivered message={message} />}
       {made.length > 0 ? <ArtifactStrip artifacts={made} /> : null}
       <NoNews message={message} />
       <ThreadChip message={message} inThread={inThread} openThread={openThread} />

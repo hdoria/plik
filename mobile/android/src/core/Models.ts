@@ -1,6 +1,7 @@
 import { L } from './L'
 import { Answer, Decision } from './Questions'
 import { AgentAccess } from './AgentAccess'
+import { isChannelMention } from './AgentFiles'
 import { type Arrival, type FirstSetup, arrivalOf, firstSetupOf } from './Preferences'
 import { proposedAtOpening } from './Proposals'
 import { type AtWork, type ReplyAccess, atWorkAtOpening } from './Replies'
@@ -542,9 +543,33 @@ export const Author = {
   },
 }
 
+function readResult(json: JSON | undefined) {
+  const raw = obj(json)
+  const status = str(at(raw, 'status'))
+  if (status !== 'checked' && status !== 'unchecked' && status !== 'stopped') return null
+  const run = num(at(raw, 'run'))
+  const passed = bool(at(raw, 'passed'))
+  const image = str(at(raw, 'image'))
+  const unchecked = str(at(raw, 'unchecked'))
+  const needs = str(at(raw, 'needs'))
+  if (status === 'checked' && (unchecked || passed === false || (!image && !(run && passed)))) return null
+  if (status === 'stopped' && !needs) return null
+  const link = str(at(raw, 'link'))
+  let page: string | undefined
+  if (link && /^https?:\/\/[^/\s\\][^\s\\]*$/i.test(link)) {
+    try {
+      const url = new URL(link)
+      if (!url.username && !url.password) page = url.href
+    } catch { /* A malformed address stays off the screen. */ }
+  }
+  return { status, run, passed, unchecked, needs, image, imageBefore: str(at(raw, 'imageBefore')), link: page }
+}
+
 export type MessageInit = Init<Message, 'id', 'date' | 'isAnswer' | 'written'>
 
 export class Message {
+  readonly result: ReturnType<typeof readResult>
+  readonly attachments: Artifact[]
   readonly id: string
   readonly threadArchivedAt: number | null
   /** On a thread's first message: what the thread covered. */
@@ -580,6 +605,9 @@ export class Message {
     this.failed = f.failed ?? false
     this.asked = f.asked ?? false
     this.noNews = f.noNews ?? false
+    const answer = !this.deleted && this.author.kind === 'agent'
+    this.result = answer ? f.result ?? null : null
+    this.attachments = answer ? (f.attachments ?? []).filter(a => a.messageId === this.id && a.conversationId === this.conversationId) : []
   }
 
   /** One taken back comes without words: every place that shows a message says so, in the app's language now. */
@@ -622,6 +650,8 @@ export class Message {
       failed: c.bool('failed', false),
       asked: c.bool('asked', false),
       noNews: c.bool('noNews', false),
+      result: readResult(at(c.o, 'result')),
+      attachments: c.value('attachments', [], Artifact.list),
     })
   }
 
@@ -967,6 +997,7 @@ export class SkillVersion {
 }
 
 export type WikiChangeInit = Init<WikiChange, 'id', 'pages'>
+export type WikiDecision = 'apply' | 'refuse' | 'undo' | 'redo'
 
 /** One change the wiki's curator (or the person) wants to make: pages to write, sections to add, passages to swap. */
 export class WikiChange {
@@ -1003,6 +1034,18 @@ export class WikiChange {
   static waiting(pending: readonly WikiChange[], conflict: readonly WikiChange[]): WikiChange[] {
     const moved = new Set(conflict.map((c) => c.id))
     return [...pending.filter((c) => !moved.has(c.id)), ...conflict].sort((a, b) => b.at - a.at)
+  }
+
+  /**
+   * What this person may do with it in `list`, the list of the ones that wait (`pending`) or one of the others. Only
+   * who administers decides anything, as on the server. One in conflict can't be applied as it is: among the ones that
+   * wait it is refused, and in its own list suggested again.
+   */
+  decisions(admin: boolean, list = 'pending'): WikiDecision[] {
+    if (!admin) return []
+    if (list === 'applied') return ['undo']
+    if (list === 'conflict') return ['redo']
+    return this.state === 'pending' ? ['apply', 'refuse'] : this.state === 'conflict' ? ['refuse'] : []
   }
 
   copy(p: Partial<WikiChangeInit> = {}): WikiChange {
@@ -1287,18 +1330,16 @@ export class Person {
     return this.name.split(' ').find((w) => w.length > 0) ?? this.name
   }
 
-  /** How a message calls them: @ and the first name, plain (src/core/people.ts personHandles). */
+  /** Use the whole name if the first would call everyone in the channel. */
   get handle(): string {
     // Without its marks (NFD, then the combining marks out), lowercased; only ASCII is kept below,
     // so a mark that stayed would go anyway.
     const plain = this.name.normalize('NFD').replace(/[̀-ͯ᪰-᫿᷀-᷿⃐-⃿︠-︯]+/g, '').toLowerCase()
     // Java's \s: ASCII whitespace only.
-    for (const w of plain.split(/[ \t\n\x0B\f\r]+/)) {
-      let kept = ''
-      for (const ch of w) if (/^[A-Za-z0-9_-]$/.test(ch)) kept += ch
-      if (kept.length > 0) return kept
-    }
-    return ''
+    const words = plain.split(/[ \t\n\x0B\f\r]+/).map((w) => w.replace(/[^a-z0-9_-]/g, '')).filter(Boolean)
+    const first = words[0] ?? ''
+    if (!isChannelMention(first)) return first
+    return words.length > 1 ? words.join('') : ''
   }
 
   copy(p: Partial<PersonInit> = {}): Person {
@@ -1761,7 +1802,7 @@ export class WikiHit {
 // synthesized Decodable does: the fields without a default must be there, and one that's there
 // must be of its type.
 
-export type ArtifactInit = Init<Artifact, 'id' | 'name', 'path'>
+export type ArtifactInit = Init<Artifact, 'id' | 'name', 'called' | 'path'>
 
 /** A file an agent showed in the chat: served by the server at /artifact/<id>/<name>. */
 export class Artifact {
@@ -1790,6 +1831,11 @@ export class Artifact {
 
   get path(): string {
     return `artifact/${this.id}/` + percentEncode(this.name, (c) => c !== '/' && isUrlPathAllowed(c))
+  }
+
+  /** What it goes by on screen: its title, or the file's name when it has none. */
+  get called(): string {
+    return this.title !== null && this.title.trim() !== '' ? this.title : this.name
   }
 
   copy(p: Partial<ArtifactInit> = {}): Artifact {

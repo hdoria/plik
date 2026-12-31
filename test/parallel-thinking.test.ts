@@ -6,7 +6,7 @@
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { setLang } from '../src/shared/lang'
 import type { CoreEvent } from '../src/shared/rpc'
 import type { EngineId, Message, Settings, Step } from '../src/shared/types'
@@ -39,10 +39,18 @@ function parallel(id: EngineId): Engine {
   }
 }
 
+// The two that are asked for together: neither goes on before both have begun, however
+// late the machine starts one of them.
+let begun = 0
+
 // The first command takes longer than the second, so they overlap and end apart.
 const computers = {
   call: async (_a: unknown, _name: string, args: Record<string, unknown>) => {
     const command = String(args['command'])
+    if (command !== 'echo ok') {
+      begun += 1
+      await vi.waitUntil(() => begun === 2, { interval: 5, timeout: 4000 })
+    }
     await new Promise((ok) => setTimeout(ok, command.startsWith('git') ? 80 : 20))
     return { result: textResult(formatExec({ code: 0, stdout: 'one\ntwo', stderr: '' }, 10)) }
   }
@@ -63,6 +71,7 @@ afterAll(() => setLang('pt'))
 beforeEach(async () => {
   db = new Db(join(mkdtempSync(join(tmpdir(), 'pt-db-')), 'test.db'))
   events = []
+  begun = 0
   settings = { workspaceName: 'Edu', context: '', engines: { claude: ready, codex: ready, opencode: ready, pi: ready, antigravity: ready, cursor: ready, grok: ready, cline: ready, hermes: ready, endpoint: ready, copilot: ready, dsh: ready }, routerModel: 'haiku', memoryModel: 'haiku', memoryLearning: 'approve', defaultLimit: 1000, approvalTtlHours: 24, theme: 'system', language: 'en' }
   gateway = new Gateway()
   await gateway.start()

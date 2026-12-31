@@ -905,6 +905,101 @@ describe("a search that was picked from", () => {
   });
 });
 
+const wikiSearch = (pages: WikiPageInfo[]): ReactNode => (
+  <Page>{(close) => <WikiSearch pages={pages} onClose={close} />}</Page>
+);
+const openWikiSearch = async (pages: WikiPageInfo[]): Promise<void> => {
+  navigate({ kind: "board" });
+  await show(wikiSearch(pages));
+  await pressOn("abre");
+  await letGo();
+};
+const markedPage = (): string | undefined =>
+  document.querySelector(".is-on b")?.textContent;
+const goDown = async (): Promise<void> => {
+  await hear(keyEvent("keydown", "ArrowDown"), active());
+};
+
+// It opens with the pages the wiki has by then: none, until they come.
+describe("the search of the wiki, by its keys", () => {
+  it("stays open for an Enter before the pages come, and opens the first one with the next", async () => {
+    await openWikiSearch([]);
+    await goDown();
+    await enter();
+    expect(active()).toBe(field());
+    // That Enter is still held as they come: nobody saw them yet.
+    await show(wikiSearch(PAGES));
+    await holdOn();
+    expect(viewed()).toBe("board");
+    expect(markedPage()).toBe("Marcos");
+    await letGo();
+    await enter();
+    expect(viewed()).toBe("Marcos");
+    expect(document.querySelector("input")).toBeNull();
+  });
+
+  it("begins the page typed before the pages come", async () => {
+    await openWikiSearch([]);
+    await write(field(), " Colheita ");
+    await enter();
+    expect(getState().view).toStrictEqual({
+      edit: true,
+      kind: "wiki",
+      title: "Colheita",
+    });
+    expect(document.querySelector("input")).toBeNull();
+  });
+
+  it("stops at the last page with nothing typed, and opens it", async () => {
+    await openWikiSearch(PAGES.slice(0, 2));
+    await goDown();
+    await goDown();
+    expect(markedPage()).toBe("Preços");
+    await enter();
+    expect(viewed()).toBe("Preços");
+  });
+
+  it.each([
+    { does: "opens it", goesUp: false, opens: "Preços" },
+    { does: "goes up from it", goesUp: true, opens: "Marcos" },
+  ])(
+    "marks the last page left as the list gets shorter, and $does",
+    async ({ goesUp, opens }) => {
+      await openWikiSearch(PAGES);
+      await goDown();
+      await goDown();
+      expect(markedPage()).toBe("Viagem");
+      await show(wikiSearch(PAGES.slice(0, 2)));
+      expect(markedPage()).toBe("Preços");
+      if (goesUp) {
+        await hear(keyEvent("keydown", "ArrowUp"), active());
+      }
+      await enter();
+      expect(viewed()).toBe(opens);
+    }
+  );
+
+  it("opens the page found by what was typed", async () => {
+    await openWikiSearch(PAGES);
+    await write(field(), "via");
+    await enter();
+    expect(getState().view).toStrictEqual({ kind: "wiki", title: "Viagem" });
+  });
+
+  it("goes past the pages to the new one with something typed, and back to the first once it is cleared", async () => {
+    await openWikiSearch(PAGES);
+    await write(field(), "mar");
+    expect(markedPage()).toBe("Marcos");
+    await goDown();
+    await goDown();
+    expect(markedPage()).toBe(L("ui.wiki.writeQ", { q: "mar" }));
+    await write(field(), "");
+    expect(markedPage()).toBe("Marcos");
+    await enter();
+    expect(viewed()).toBe("Marcos");
+  });
+});
+
 // A page with a menu, which stays there while it is closed. With `from`, the
 // focus goes into it, and back as it closes. Its button closes it too.
 function MenuPage({

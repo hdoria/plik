@@ -5,6 +5,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { L } from '../../../shared/lang'
 import { seesChannel } from '../../../shared/access'
 import { isTeam } from '../../../shared/types'
+import { closeBeside } from '../keep-keyboard'
 import { serves } from '../served'
 import { canEditChannel, initials, openDialog, openPair, openPanel, teamMode, useStore, type Agent, type Conversation, type Person } from '../store'
 import { readSession, writeSession } from '../session'
@@ -69,7 +70,7 @@ export function WhoColumn({ conv, agents, onClose }: { conv: Conversation; agent
         <h2>
           {L('ui.who.agents')} <span>{agents.length}</span>
         </h2>
-        <button className="icon-btn icon-btn--sm" title={L('ui.who.close')} aria-label={L('ui.who.close')} onClick={onClose}>
+        <button className="icon-btn icon-btn--sm" title={L('ui.who.close')} aria-label={L('ui.who.close')} onClick={(e) => { closeBeside(onClose, e) }}>
           <Icon name="x" size={14} />
         </button>
       </div>

@@ -1,18 +1,20 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Animated, PanResponder, PixelRatio, Pressable, Text, View, type ImageStyle, type StyleProp, type ViewStyle } from 'react-native';
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { AccessibilityInfo, ActivityIndicator, Animated, PanResponder, PixelRatio, Pressable, StyleSheet, Text, View, type ImageStyle, type StyleProp, type ViewStyle } from 'react-native';
 import { Image, type ImageContentFit } from 'expo-image';
 import { File } from 'expo-file-system';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { sharedFolder, writeExport } from '../app/ExportFile';
+import { useTabShown } from '../app/Nav';
 import { Secrets } from '../app/Secrets';
 import { useStoreRef, type Picture, type Store } from '../app/Store';
+import { whyNot, type WatchedPicture } from '../core/LostPictures';
 import { type Artifact } from '../core/Models';
 import { NotSaved, openFile } from '../core/OpenFile';
 import { parseURI } from '../core/URI';
 import { Icon, IconTile, Icons, type IconName } from '../ui/Design';
 import { L10n, t } from '../ui/L10n';
 import { Over } from '../ui/Over';
-import { Sheet } from '../ui/Scaffolds';
+import { Sheet, SheetOverlay } from '../ui/Scaffolds';
 import { ThemeProvider, alpha, body, useTheme } from '../ui/Theme';
 import { ServerWebView, shareFiles } from './WebView';
 
@@ -28,19 +30,15 @@ export function ArtifactStrip({ artifacts }: { artifacts: Artifact[] }) {
       <View style={{ gap: 8 }}>
         {artifacts.map((a) =>
           a.kind === 'image' ? (
-            <Pressable
-              key={a.id}
-              onPress={() => setViewing(a)}
-              style={{ alignSelf: 'flex-start', maxWidth: 280, maxHeight: 280, borderRadius: 16, overflow: 'hidden' }}
-            >
-              <RemoteImage path={a.path} maxWidth={280} maxHeight={280} />
-            </Pressable>
+            <View key={a.id} style={{ alignSelf: 'flex-start', maxWidth: 280, maxHeight: 280, borderRadius: 16, overflow: 'hidden' }}>
+              <RemoteImage path={a.path} name={a.called} maxWidth={280} maxHeight={280} onPress={() => setViewing(a)} />
+            </View>
           ) : (
             <ArtifactCard key={a.id} a={a} open={() => (store.page = absolute(store, a.path))} />
           ),
         )}
       </View>
-      {viewing != null ? <ImageViewer path={viewing.path} title={viewing.title ?? viewing.name} onDismiss={() => setViewing(null)} /> : null}
+      {viewing != null ? <ImageViewer path={viewing.path} title={viewing.called} onDismiss={() => setViewing(null)} /> : null}
     </>
   );
 }
@@ -58,7 +56,7 @@ function ArtifactCard({ a, open }: { a: Artifact; open: () => void }) {
       <IconTile icon={ArtifactKinds.icon(a.kind)} size={40} />
       <View style={{ flex: 1, gap: 2 }}>
         <Text numberOfLines={1} ellipsizeMode="tail" style={[body(15, 'semibold'), { color: T.text }]}>
-          {a.title != null && a.title.length > 0 ? a.title : a.name}
+          {a.called}
         </Text>
         <Text style={[body(12), { color: T.text3 }]}>{[ArtifactKinds.word(a.kind), size].filter((s): s is string => s != null).join(' · ')}</Text>
       </View>
@@ -215,97 +213,183 @@ function picture(data: Uint8Array): Picture | null {
 }
 
 /**
- * A picture of the server's, fetched signed in (Store.fetch), and kept.
+ * What a picture's place shows. `asked`: the person asked for it again. Still so once it came: it may be one that can't be
+ * drawn. `why`: what the last request for it ended in, when that wasn't the picture, known before the place says so.
+ */
+type Shown = { readonly key: string; readonly image: Picture | null; readonly missing: boolean; readonly asked: boolean; readonly why: NotSaved | null };
+
+/** The picture on screen, or why it isn't there. null: it is on its way. */
+type PictureNow = Picture | NotSaved | null;
+
+/**
+ * A picture of the server's, fetched signed in (Store.fetch), and kept. One that the network loses is asked for again
+ * (LostPictures.ts); one that doesn't come leaves a place that says so, with a button for whoever doesn't want to wait.
  *
  * Compose's Image takes the picture's own size, held by the box around it: here `maxWidth` /
  * `maxHeight` are that box (the picture fits in it, its proportions kept), and `fill` is a picture
- * that takes the whole place it's in (the viewer's fillMaxWidth).
+ * that takes the whole place it's in (the viewer's fillMaxWidth). `onPress`: a tap on the picture, once it is there.
+ * `name`: what a screen reader says of it. `onNow`: told what there is of it, each time that changes.
  */
 export function RemoteImage({
   path,
+  name,
   style,
   contentScale = 'contain',
   maxWidth,
   maxHeight,
   fill = false,
+  onPress,
+  onNow,
 }: {
   path: string;
+  name: string;
   style?: StyleProp<ViewStyle>;
   contentScale?: ImageContentFit;
   maxWidth?: number;
   maxHeight?: number;
   fill?: boolean;
+  onPress?: () => void;
+  onNow?: (now: PictureNow) => void;
 }) {
   const store = useStoreRef();
-  const T = useTheme();
   const key = `${store.server.id}|${path}`;
-  const [shown, setShown] = useState<{ key: string; image: Picture | null; failed: boolean }>(() => ({ key, image: store.pictures.get(path), failed: false }));
-  const current = shown.key === key ? shown : { key, image: store.pictures.get(path), failed: false };
+  const first = (): Shown => ({ key, image: store.pictures.get(path), missing: false, asked: false, why: null });
+  const [shown, setShown] = useState<Shown>(first);
+  const { image, missing, asked, why } = shown.key === key ? shown : first();
+  const watched = useRef<WatchedPicture | null>(null);
+
+  const isMissing = (no?: NotSaved) => setShown((was) => ({ key, image: null, missing: true, asked: was.key === key && was.asked, why: no ?? (was.key === key ? was.why : null) }));
 
   useEffect(() => {
-    const kept = store.pictures.get(path);
-    setShown({ key, image: kept, failed: false });
-    if (kept != null) return;
-    let live = true;
-    void (async () => {
-      let p: Picture | null = null;
-      try {
-        p = picture(await store.fetch(path));
-      } catch {
-        p = null;
-      }
-      if (!live) return;
-      if (p != null) {
-        store.pictures.put(path, p);
-        setShown({ key, image: p, failed: false });
-      } else setShown({ key, image: null, failed: true });
-    })();
-    return () => {
-      live = false;
-    };
+    const now = first();
+    setShown(now);
+    const mine = store.lostPictures.watch(
+      async (signal) => {
+        try {
+          const came = picture(await store.fetch(path, signal));
+          if (came == null) {
+            store.spoiled(path);
+            throw new Error('not a picture');
+          }
+          store.pictures.put(path, came);
+          return came;
+        } catch (e) {
+          if (!signal.aborted) setShown((was) => (was.key === key ? { ...was, why: whyNot(e) } : was));
+          throw e;
+        }
+      },
+      { onHere: (came) => setShown((was) => ({ key, image: came, missing: false, asked: was.key === key && was.asked, why: null })), onMissing: () => isMissing() },
+    );
+    watched.current = mine;
+    if (now.image == null) mine.load();
+    return mine.forget;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
 
-  const image = current.image;
-  if (image != null) {
-    let size: ImageStyle;
-    if (fill) {
-      size = { width: '100%', height: '100%' };
-    } else {
-      const density = PixelRatio.get();
-      const w = image.width != null && image.width > 0 ? image.width / density : 160;
-      const h = image.height != null && image.height > 0 ? image.height / density : 120;
-      const k = Math.min(1, (maxWidth ?? Infinity) / w, (maxHeight ?? Infinity) / h);
-      size = { width: w * k, height: h * k };
-    }
+  const there = image ?? why;
+  // Before it is drawn: what is told is never behind what shows.
+  useLayoutEffect(() => onNow?.(there), [there]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  if (image == null) {
     return (
-      <Image
-        source={{ uri: image.uri }}
-        contentFit={contentScale}
-        style={[size, style as StyleProp<ImageStyle>]}
-        onLoad={(e) => {
-          // The size as drawn (a photo turned by its EXIF): kept with it.
-          const { width, height } = e.source;
-          if (width > 0 && height > 0 && (width !== image.width || height !== image.height)) {
-            const next = { ...image, width, height };
-            store.pictures.put(path, next);
-            setShown({ key, image: next, failed: false });
-          }
+      <NoPicture
+        missing={missing}
+        asked={asked}
+        fill={fill}
+        style={style}
+        again={() => {
+          setShown({ key, image: null, missing: false, asked: true, why: null });
+          watched.current?.ask();
         }}
-        onError={() => setShown({ key, image: null, failed: true })}
       />
     );
   }
-  if (current.failed) {
-    return (
-      <View style={[fill ? { alignSelf: 'stretch', height: 90 } : { width: 120, height: 90 }, { backgroundColor: T.panel, alignItems: 'center', justifyContent: 'center' }, style]}>
-        <Icon name={Icons.Image} size={32} color={T.text3} />
-      </View>
-    );
+  let size: ImageStyle;
+  if (fill) {
+    size = { width: '100%', height: '100%' };
+  } else {
+    const density = PixelRatio.get();
+    const w = image.width != null && image.width > 0 ? image.width / density : 160;
+    const h = image.height != null && image.height > 0 ? image.height / density : 120;
+    const k = Math.min(1, (maxWidth ?? Infinity) / w, (maxHeight ?? Infinity) / h);
+    size = { width: w * k, height: h * k };
   }
+  const drawn = (
+    <Image
+      source={{ uri: image.uri }}
+      // One that opens is inside of the button that says its name.
+      accessible={!onPress}
+      accessibilityRole={onPress ? undefined : 'image'}
+      accessibilityLabel={onPress ? undefined : name}
+      contentFit={contentScale}
+      style={[size, style as StyleProp<ImageStyle>]}
+      onLoad={(e) => {
+        // The size as drawn (a photo turned by its EXIF): kept with it.
+        const { width, height } = e.source;
+        if (width > 0 && height > 0 && (width !== image.width || height !== image.height)) {
+          const next = { ...image, width, height };
+          store.pictures.put(path, next);
+          setShown({ key, image: next, missing: false, asked: false, why: null });
+        }
+      }}
+      onError={() => {
+        // It came whole, and it can't be drawn: only the person asks for it again.
+        store.spoiled(path);
+        isMissing(new NotSaved('failed'));
+      }}
+    />
+  );
+  if (!onPress) return drawn;
   return (
-    <View style={[fill ? { alignSelf: 'stretch', height: 120 } : { width: 160, height: 120 }, { backgroundColor: T.panel, alignItems: 'center', justifyContent: 'center' }, style]}>
-      <ActivityIndicator size="small" color={T.text3} style={{ width: 20, height: 20 }} />
+    <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={name}>
+      {drawn}
+    </Pressable>
+  );
+}
+
+/**
+ * Where a picture isn't yet, or didn't come. It takes the same room either way, words and button hidden: asking again moves
+ * nothing around it.
+ */
+function NoPicture({ missing, asked, fill, style, again }: { missing: boolean; asked: boolean; fill: boolean; style?: StyleProp<ViewStyle>; again: () => void }) {
+  const T = useTheme();
+  // Whoever pressed the button still has it, waiting.
+  const button = missing || asked;
+  const shownNow = useTabShown();
+  useEffect(() => {
+    // Only to whoever asked, as many may be lost at once, and only as it happens: back on this screen, it is read in its place.
+    if (missing && asked && shownNow) AccessibilityInfo.announceForAccessibility(t('Não consegui abrir este arquivo.'));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [missing, asked]);
+  const waiting = (
+    <View pointerEvents="none" style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center' }]}>
+      <ActivityIndicator size="small" color={T.text3} accessibilityLabel={t('Carregando…')} style={{ width: 20, height: 20 }} />
+    </View>
+  );
+  return (
+    <View style={[{ minWidth: 160, minHeight: 120, padding: 12, backgroundColor: T.panel, alignItems: 'center', justifyContent: 'center' }, fill ? { alignSelf: 'stretch' } : null, style]}>
+      <View>
+        <Text
+          importantForAccessibility={missing ? 'auto' : 'no-hide-descendants'}
+          style={[body(13), { color: T.text2, textAlign: 'center', opacity: missing ? 1 : 0 }]}
+        >
+          {t('Não consegui abrir este arquivo.')}
+        </Text>
+        {asked && !missing ? waiting : null}
+      </View>
+      <Pressable
+        onPress={again}
+        disabled={!missing}
+        // In the viewer, the finger that moves a little is still on the button.
+        cancelable={false}
+        accessibilityRole="button"
+        accessibilityState={{ disabled: !missing, busy: asked && !missing }}
+        importantForAccessibility={button ? 'auto' : 'no-hide-descendants'}
+        style={({ pressed }) => ({ minHeight: 48, paddingHorizontal: 12, justifyContent: 'center', opacity: !button ? 0 : pressed || !missing ? 0.6 : 1 })}
+      >
+        <Text style={[body(13, 'semibold'), { color: T.actionText, textAlign: 'center' }]}>{t('Tentar de novo')}</Text>
+      </Pressable>
+      {button ? null : waiting}
     </View>
   );
 }
@@ -321,11 +405,14 @@ function urlDecoderDecode(s: string): string | null {
 
 /** A picture, full screen: pinch to zoom, share. Always dark, as the iPhone's. */
 export function ImageViewer({ path, title, onDismiss }: { path: string; title: string; onDismiss: () => void }) {
+  const Overlay = useContext(SheetOverlay);
   return (
     <Over visible transparent={false} animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={onDismiss}>
       <ThemeProvider appearance="dark">
         <ImageViewerContent path={path} title={title} onDismiss={onDismiss} />
       </ThemeProvider>
+      {/* A window of its own, over the one that says what didn't go through. */}
+      {Overlay ? <Overlay /> : null}
     </Over>
   );
 }
@@ -335,6 +422,9 @@ function ImageViewerContent({ path, title, onDismiss }: { path: string; title: s
   const T = useTheme();
   const insets = useSafeAreaInsets();
   const share = t('Compartilhar');
+  const [there, setThere] = useState<PictureNow>(null);
+  const why = there instanceof NotSaved ? there.why : null;
+  const sharing = useRef(false);
 
   // rememberTransformableState: each move's zoom (two fingers apart) and pan (where they went).
   const scale = useRef(new Animated.Value(1)).current;
@@ -383,23 +473,30 @@ function ImageViewerContent({ path, title, onDismiss }: { path: string; title: s
     [scale, x, y],
   );
 
+  /** Shares what is on screen, without asking for it again. With nothing there, says why. */
   function shareIt() {
+    if (there == null || sharing.current) return;
+    if (there instanceof NotSaved) {
+      store.problem = there.why;
+      return;
+    }
+    sharing.current = true;
     store.launch(async () => {
-      let data: Uint8Array;
       try {
-        data = await store.fetch(path);
+        const segment = path.slice(path.lastIndexOf('/') + 1);
+        const decoded = urlDecoderDecode(segment) ?? segment;
+        const name = decoded.length > 0 ? decoded : 'imagem.jpg';
+        await shareFile(
+          sharedCopy(name, (f) => {
+            f.create({ overwrite: true });
+            f.writeSync(there.uri.slice(there.uri.indexOf(',') + 1), { encoding: 'base64' });
+          }),
+        );
       } catch {
-        return;
+        store.problem = new NotSaved('failed').why;
+      } finally {
+        sharing.current = false;
       }
-      const segment = path.slice(path.lastIndexOf('/') + 1);
-      const decoded = urlDecoderDecode(segment) ?? segment;
-      const name = decoded.length > 0 ? decoded : 'imagem.jpg';
-      await shareFile(
-        sharedCopy(name, (f) => {
-          f.create({ overwrite: true });
-          f.writeSync(data);
-        }),
-      );
     });
   }
 
@@ -407,7 +504,7 @@ function ImageViewerContent({ path, title, onDismiss }: { path: string; title: s
     <View style={{ flex: 1, backgroundColor: '#000000' }}>
       <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }} {...zoom.panHandlers}>
         <Animated.View style={{ alignSelf: 'stretch', flex: 1, alignItems: 'center', justifyContent: 'center', transform: [{ translateX: x }, { translateY: y }, { scale }] }}>
-          <RemoteImage path={path} fill />
+          <RemoteImage path={path} name={title} fill onNow={setThere} />
         </Animated.View>
       </View>
       <View
@@ -435,12 +532,15 @@ function ImageViewerContent({ path, title, onDismiss }: { path: string; title: s
           </Text>
           <Pressable
             onPress={shareIt}
+            disabled={there == null}
             accessibilityRole="button"
             accessibilityLabel={share}
+            accessibilityHint={why ?? undefined}
+            accessibilityState={{ disabled: there == null }}
             android_ripple={{ color: alpha(T.actionText, 0.12), borderless: true, radius: 24 }}
             style={{ width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center' }}
           >
-            <Icon name={Icons.Share} size={22} color={T.actionText} />
+            <Icon name={Icons.Share} size={22} color={there == null || why != null ? T.text3 : T.actionText} />
           </Pressable>
         </View>
       </View>

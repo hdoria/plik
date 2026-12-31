@@ -183,6 +183,23 @@ const subjects = (): string[] => mails().map(({ subject }) => subject);
 
 const DOWN = { acme: { server: "server: missing" }, globex: {} };
 const WELL = { acme: {}, globex: {} };
+const BOTH = { ...DOWN, globex: { server: "server: missing" } };
+
+// A run that is killed once it kept what it is going to tell.
+const kill = async (host: Host): Promise<void> => {
+  const stop = new AbortController();
+  storage.code = "ENOSPC";
+  storage.refuses = (what) => {
+    if (what === "write") {
+      stop.abort(new Error("Killed"));
+    }
+    return false;
+  };
+  await expect(run(host, 5 * MINUTE, { signal: stop.signal })).rejects.toThrow(
+    "Killed"
+  );
+  storage.code = "";
+};
 
 // The commands are for Linux and macOS.
 describe.skipIf(process.platform === "win32")("the alerts of a host", () => {
@@ -676,6 +693,136 @@ describe.skipIf(process.platform === "win32")("the alerts of a host", () => {
   });
 
   it.each([
+    ["falls", BOTH, "problem: acme (server), globex (server)"],
+    ["is gone", { acme: DOWN.acme }, "problem: acme (server); gone: globex"],
+  ])(
+    "an installation that %s after the answers of three runs were lost is told within 10 minutes",
+    async (_what, host, subject) => {
+      await run(DOWN);
+      smtp.hangUp(true);
+      await run(DOWN);
+      await run(DOWN);
+      await run(DOWN);
+      expect(mails()).toHaveLength(3);
+      smtp.hangUp(false);
+      await expect(run(host)).resolves.toBeFalsy();
+      expect(mails()).toStrictEqual([]);
+      await expect(run(host)).resolves.toBeTruthy();
+      expect(subjects()).toStrictEqual([`PopOS: ${subject}`]);
+      for (let i = 0; i < 14; i += 1) {
+        // eslint-disable-next-line no-await-in-loop
+        await expect(run(host)).resolves.toBeTruthy();
+      }
+      expect(mails()).toStrictEqual([]);
+    }
+  );
+
+  // What each run finds, in order and over again.
+  it.each<[string, Host[], number[]]>([
+    [
+      "a new problem once, also when it comes and goes",
+      [DOWN, DOWN, DOWN, BOTH, BOTH, BOTH],
+      [0, 5, 20, 65, 130],
+    ],
+    ["nothing of what only stumbles", [DOWN, BOTH, DOWN], [0, 5, 65, 130]],
+    [
+      "the only problem as often, when it comes and goes",
+      [DOWN, WELL],
+      [0, 130],
+    ],
+    [
+      "the same of one that is away longer",
+      [DOWN, DOWN, WELL, WELL],
+      [0, 5, 65],
+    ],
+  ])(
+    "a mail server that never answers is given about one email an hour, and %s",
+    async (_what, hosts, expected) => {
+      await settle();
+      await run(DOWN);
+      smtp.hangUp(true);
+      const minutes: number[] = [];
+      for (let i = 0; i < 28; i += 1) {
+        // eslint-disable-next-line no-await-in-loop
+        await run(hosts[i % hosts.length] ?? WELL);
+        minutes.push(...mails().map(() => i * 5));
+      }
+      expect(minutes).toStrictEqual(expected);
+    }
+  );
+
+  it("a problem that comes back after the answer to its end was lost is told again", async () => {
+    await settle();
+    await run(DOWN);
+    await run(DOWN);
+    await run(WELL);
+    smtp.hangUp(true);
+    await run(WELL);
+    smtp.hangUp(false);
+    expect(subjects()).toStrictEqual([
+      "PopOS: problem: acme (server)",
+      "PopOS: over: acme (server)",
+    ]);
+    await run(DOWN);
+    await run(DOWN);
+    expect(subjects()).toStrictEqual(["PopOS: problem: acme (server)"]);
+    await run(WELL);
+    await run(WELL);
+    expect(subjects()).toStrictEqual(["PopOS: over: acme (server)"]);
+  });
+
+  it("an email that was going when the run was killed doesn't wait when its problem comes back", async () => {
+    await settle();
+    await run(DOWN);
+    await kill(DOWN);
+    await run(WELL);
+    expect(mails()).toStrictEqual([]);
+    await run(DOWN);
+    expect(subjects()).toStrictEqual(["PopOS: problem: acme (server)"]);
+  });
+
+  it.each([
+    ["one run was killed", 1, [5, 65]],
+    // Any of them may have sent it.
+    ["two runs were killed one after the other", 2, [60]],
+  ])(
+    "a new problem that was going when %s doesn't go at every run, nor wait after the first",
+    async (_what, killed, expected) => {
+      await settle();
+      await run(DOWN);
+      smtp.hangUp(true);
+      await run(DOWN);
+      await run(DOWN);
+      await run(BOTH);
+      mails();
+      for (let i = 0; i < killed; i += 1) {
+        // eslint-disable-next-line no-await-in-loop
+        await kill(BOTH);
+      }
+      const minutes: number[] = [];
+      for (let after = 5; after <= 70; after += 5) {
+        // eslint-disable-next-line no-await-in-loop
+        await expect(run(BOTH)).resolves.toBeFalsy();
+        minutes.push(...mails().map(() => after));
+      }
+      expect(minutes).toStrictEqual(expected);
+    }
+  );
+
+  it("a problem that the disk kept as new, before it took nothing more, doesn't go at every run", async () => {
+    await settle();
+    await run(DOWN);
+    storage.code = "ENOSPC";
+    const minutes: number[] = [];
+    for (let after = 5; after <= 70; after += 5) {
+      // eslint-disable-next-line no-await-in-loop
+      await expect(run(DOWN)).resolves.toBeFalsy();
+      minutes.push(...mails().map(() => after));
+    }
+    expect(minutes).toStrictEqual([5, 65]);
+  });
+
+  it.each([
     [5, "the disk", "acme (server)"],
     [12, "the disk", "acme (server)"],
     [20, "the disk", "acme (server)"],
@@ -1149,12 +1296,15 @@ describe.skipIf(process.platform === "win32")("the alerts of a host", () => {
     expect(said).toContain(
       "How this email ended can't be kept, so it may come again"
     );
+    // Its end goes with the next of those, about an hour after the last.
     storage.code = "";
-    await run(DOWN);
-    await run(DOWN);
-    await run(WELL);
-    await run(WELL);
-    expect(subjects().at(-1)).toBe("PopOS: over: acme (server)");
+    const later: string[] = [];
+    for (let i = 14; i <= 27; i += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      await run(i < 16 ? DOWN : WELL);
+      later.push(...mails().map(({ subject }) => `${i * 5}: ${subject}`));
+    }
+    expect(later).toStrictEqual(["130: PopOS: over: acme (server)"]);
   });
 
   it("keeps its folder and what it told from the other users of the host", async () => {

@@ -19,6 +19,29 @@ struct RepliesTests {
         try JSONDecoder().decode(Message.self, from: Data(#"{"id":"m9","conversationId":"c","author":{"kind":"agent","id":"\#(agent)"},"text":"\#(text)","at":9\#(more.isEmpty ? "" : "," + more)}"#.utf8))
     }
 
+    @Test("A result opens only a web page and never promotes a failed check")
+    func result() throws {
+        let checked = try message("Plan", #""result":{"status":"checked","run":1,"passed":true,"link":"https://example.org/plan"}"#)
+        #expect(checked.result?.page?.host == "example.org")
+        let invalid = try message("Plan", #""result":{"status":"checked","run":1,"passed":false}"#)
+        #expect(invalid.result == nil)
+        let stopped = try message("Plan", #""result":{"status":"stopped","needs":"Sign in","link":"file:///x"}"#)
+        #expect(stopped.result?.needs == "Sign in")
+        #expect(stopped.result?.page == nil)
+        let gap = try message("Plan", #""result":{"status":"unchecked","unchecked":"Offline","link":"https://a:b@site"}"#)
+        #expect(gap.result?.unchecked == "Offline")
+        #expect(gap.result?.page == nil)
+    }
+
+    @Test("A delivery uses only pictures attached to its own answer")
+    func pictures() throws {
+        let files = #""attachments":[{"id":"i","messageId":"m9","conversationId":"c","kind":"image","name":"Sales.png"},{"id":"x","messageId":"m8","conversationId":"c","name":"Other.png"},{"id":"y","messageId":"m9","conversationId":"else","name":"Other.png"}]"#
+        let answer = try message("Sales", #""result":{"status":"checked","image":"i"},"# + files)
+        #expect(answer.attachments.map { $0.path } == ["artifact/i/Sales.png"])
+        let deleted = try message("", #""deletedAt":10,"# + files)
+        #expect(deleted.attachments.isEmpty)
+    }
+
     @Test("a request keeps every participant and loses its whole panel with access")
     func following() throws {
         let data = #""work":{"showAt":60001,"stages":[{"at":2001,"kinds":["wiki","skills"]}]}"#
@@ -41,6 +64,20 @@ struct RepliesTests {
         let accepted = b.read("c", since: since, [first])
         #expect(!accepted)
         #expect(b.work("c", requestId: "m1").isEmpty)
+    }
+
+    @Test("parallel work stays grouped without sharing directions across requests")
+    func parallel() throws {
+        let coffee = try reply("a", "running", #""work":{"showAt":1,"stages":[],"batch":"m1","requestText":"Coffee"},"threadId":"m1","steer":{"available":true,"receipts":["direction-a"]}"#)
+        let ice = try reply("b", "done", #""work":{"showAt":1,"stages":[],"batch":"m1","requestText":"Ice"},"threadId":"m2","finishedAt":10"#, request: "m2")
+        var b = book(coffee, ice)
+        #expect(b.work("c", requestId: "m1").map(\.id) == ["a"])
+        #expect(b.work("c", requestId: "m1", batch: "m1").compactMap { $0.work?.requestText } == ["Coffee", "Ice"])
+        #expect(b.work("c", requestId: "m1", batch: "m1", thread: "m2").map(\.id) == ["b"])
+        #expect(coffee.steer?.receipts == ["direction-a"])
+        #expect(ice.steer == nil)
+        b.forget("c")
+        #expect(b.work("c", requestId: "m1", batch: "m1").isEmpty)
     }
 
     @Test("one waiting or being written can be stopped, the latest last; one that ended cannot")

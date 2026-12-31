@@ -459,8 +459,9 @@ export const share = (x: number): string => `${(x * 100).toLocaleString(locale()
 // Monday 00:00 of the week `t` is in, and the Monday `n` weeks away.
 export const startOfWeek = (t: number): number => {
   const d = new Date(t)
-  d.setHours(0, 0, 0, 0)
   d.setDate(d.getDate() - ((d.getDay() + 6) % 7))
+  // Last: where the clocks change at midnight, today begins at 1:00.
+  d.setHours(0, 0, 0, 0)
   return d.getTime()
 }
 export const shiftWeek = (week: number, n: number): number => {
@@ -484,9 +485,10 @@ export function ago(at: number, now = Date.now()): string {
   if (min < 1) return L('ui.ui.justNow')
   if (min < 60) return L('ui.ui.minMinAgo', { min })
   const h = Math.round(min / 60)
-  if (h < 24) return L('ui.ui.hHAgo', { h })
   // Rounded, because a day has 23 or 25 hours when the clocks change.
   const days = Math.round((new Date(now).setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 86_400_000)
+  // From 00:01 to 23:59 rounds up to 24 hours, and it is still today.
+  if (h < 24 || days < 1) return L('ui.ui.hHAgo', { h })
   if (days <= 1) return L('ui.ui.yesterday')
   if (days < 7) return L('ui.ui.daysDaysAgo', { days })
   const weeks = Math.round(days / 7)

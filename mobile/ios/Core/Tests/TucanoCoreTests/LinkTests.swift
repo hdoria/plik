@@ -125,6 +125,14 @@ struct LinkTests {
         #expect(Link.stale(away: 0, quiet: .infinity)) // no line at all
     }
 
+    @Test("a file that a path swallows is lost to the network, and not waited for") func swallowedFile() async throws {
+        let server = try Silent()
+        let link = Link(origin: try await server.start(), token: "k", opening: 0.3)
+        defer { server.stop() }
+        await #expect(throws: Link.Failure.offline) { try await link.fetch("artifact/a1/x.png") }
+        #expect(server.connections >= 1)
+    }
+
     @Test("an attempt to open the line that gets no answer is dropped and made again")
     func opening() async throws {
         let server = try Silent()

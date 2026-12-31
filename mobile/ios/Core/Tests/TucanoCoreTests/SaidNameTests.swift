@@ -84,12 +84,14 @@ private struct SaidNames: Decodable {
     }
 
     @Test("a cookie that the phone has for the address stays here") func cookies() async throws {
-        let site = try await Site { _ in nil }
+        let acme = try Self.sends(Self.brand("Acme Works"))
+        let site = try await Site { _ in acme }
         defer { site.stop() }
         let cookie = try #require(HTTPCookie(properties: [.name: "tucano", .value: "p_key", .domain: "127.0.0.1", .path: "/"]))
         HTTPCookieStorage.shared.setCookie(cookie)
         defer { HTTPCookieStorage.shared.deleteCookie(cookie) }
-        #expect(await SaidName.read(origin: site.origin, limit: 0.5) == nil)
+        // The site keeps each request before it answers: once the name is read, the request is there, however busy the computer.
+        #expect(await SaidName.read(origin: site.origin, limit: Self.long) == "Acme Works")
         let asked = try #require(await site.requests.first)
         #expect(asked.hasPrefix("GET /brand.json HTTP/1.1\r\n") && !asked.lowercased().contains("\r\ncookie:") && !asked.lowercased().contains("\r\nauthorization:"))
     }

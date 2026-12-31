@@ -2,7 +2,15 @@ import SwiftUI
 import TucanoCore
 import UIKit
 
-/// What the curator wants to put in the wiki, waiting for a yes: swipe right to apply, left to discard.
+extension Store {
+    /// Why this person decides none of the wiki's changes now. nil: they do.
+    fileprivate var keptFromDeciding: LocalizedStringKey? {
+        phase == .signedOut ? "O acesso a este servidor não vale mais" : !isAdmin ? "Só quem administra decide as mudanças da wiki." : nil
+    }
+}
+
+/// What the curator wants to put in the wiki, waiting for a yes: swipe right to apply, left to discard. Who doesn't
+/// administer reads it.
 struct WikiChangesScreen: View {
     /// It is here in place of a change that somebody decided before this person got to it.
     var decided = false
@@ -15,46 +23,16 @@ struct WikiChangesScreen: View {
     var body: some View {
         List {
             if decided { Text("Essa mudança já foi decidida.").foregroundStyle(Theme.text2).listRowBackground(Color.clear) }
+            if let out { Text(out).foregroundStyle(Theme.text2).listRowBackground(Color.clear) }
             Picker("", selection: $state) {
                 Text("Esperando").tag("pending"); Text("Aplicadas").tag("applied"); Text("Em conflito").tag("conflict")
             }
             .pickerStyle(.segmented).listRowBackground(Color.clear).listRowInsets(EdgeInsets())
             if state != "pending", let changes {
-                ForEach(changes) { c in
-                    NavigationLink(value: Route.wikiChange(c.id)) { WikiChangeRow(change: c) }
-                        .listRowBackground(Theme.panel)
-                        .swipeActions {
-                            if state == "applied" {
-                                Button("Desfazer", systemImage: "arrow.uturn.backward") { Task { await store.perform(.wikiUndoChange(c.id), failed: String(localized: "Não consegui desfazer.")); await load() } }.tint(Theme.warn)
-                            } else {
-                                Button("Refazer", systemImage: "arrow.clockwise") {
-                                    Task {
-                                        do { try await store.request(.wikiRedoChange(c.id)); await load() } catch { store.problem = error.localizedDescription }
-                                    }
-                                }.tint(Theme.accent)
-                            }
-                        }
-                }
+                ForEach(changes) { line($0) }
                 if changes.isEmpty { Text("Nada aqui.").foregroundStyle(Theme.text3).listRowBackground(Color.clear) }
             } else if let changes {
-                if changes.isEmpty {
-                    ContentUnavailableView("Nada esperando", systemImage: "checkmark.seal", description: Text("Quando o curador quiser guardar algo novo na wiki, aparece aqui pra você aprovar.")).listRowBackground(Color.clear)
-                } else {
-                    Section {
-                        ForEach(changes) { c in
-                            NavigationLink(value: Route.wikiChange(c.id)) { WikiChangeRow(change: c) }
-                                .listRowBackground(Theme.panel)
-                                .swipeActions(edge: .leading) {
-                                    if c.state != "conflict" { Button("Aplicar", systemImage: "checkmark") { Task { await apply(c) } }.tint(Theme.good) }
-                                }
-                                .swipeActions(edge: .trailing) {
-                                    Button("Descartar", systemImage: "xmark", role: .destructive) { Task { await refuse(c) } }
-                                }
-                        }
-                    } footer: {
-                        Text("Arraste pra direita pra aplicar, pra esquerda pra descartar. Toque pra ver o que muda.")
-                    }
-                }
+                waiting(changes)
             } else if let failed {
                 ContentUnavailableView("Não consegui abrir", systemImage: "wifi.exclamationmark", description: Text(failed)).listRowBackground(Color.clear)
             } else {
@@ -72,6 +50,48 @@ struct WikiChangesScreen: View {
         }
         .refreshable { await load() }
         .animation(.spring(duration: 0.3), value: changes)
+    }
+
+    private var out: LocalizedStringKey? { store.keptFromDeciding }
+
+    @ViewBuilder private func waiting(_ changes: [WikiChange]) -> some View {
+        if changes.isEmpty {
+            ContentUnavailableView(
+                "Nada esperando", systemImage: "checkmark.seal",
+                description: out == nil
+                    ? Text("Quando o curador quiser guardar algo novo na wiki, aparece aqui pra você aprovar.")
+                    : Text("Quando o curador quiser guardar algo novo na wiki, aparece aqui.")
+            ).listRowBackground(Color.clear)
+        } else {
+            Section {
+                ForEach(changes) { line($0) }
+            } footer: {
+                if out == nil { Text("Arraste pra direita pra aplicar, pra esquerda pra descartar. Toque pra ver o que muda.") }
+            }
+        }
+    }
+
+    /// The change's line. Without a swipe, it neither moves nor offers one to VoiceOver.
+    private func line(_ c: WikiChange) -> some View {
+        let may = c.decisions(admin: out == nil, in: state)
+        return NavigationLink(value: Route.wikiChange(c.id)) { WikiChangeRow(change: c) }
+            .listRowBackground(Theme.panel)
+            .swipeActions(edge: .leading) {
+                if may.contains(.apply) { Button("Aplicar", systemImage: "checkmark") { decide { await apply(c) } }.tint(Theme.good) }
+            }
+            .swipeActions(edge: .trailing) { ending(c, may) }
+    }
+
+    @ViewBuilder private func ending(_ c: WikiChange, _ may: [WikiDecision]) -> some View {
+        if may.contains(.refuse) { Button("Descartar", systemImage: "xmark", role: .destructive) { decide { await refuse(c) } } }
+        if may.contains(.undo) { Button("Desfazer", systemImage: "arrow.uturn.backward") { decide { await undo(c) } }.tint(Theme.warn) }
+        if may.contains(.redo) { Button("Refazer", systemImage: "arrow.clockwise") { decide { await redo(c) } }.tint(Theme.tint) }
+    }
+
+    /// A swipe that was on its way when this person stopped being an administrator asks nothing of the server.
+    private func decide(_ work: @escaping @MainActor () async -> Void) {
+        guard out == nil else { return }
+        Task { await work() }
     }
 
     /// A tab's list. Loads can end out of order, as when switching tabs fast: only the last one counts, so a tab never
@@ -109,6 +129,15 @@ struct WikiChangesScreen: View {
             changes?.removeAll { $0.id == c.id }
         } catch { store.problem = error.localizedDescription }
     }
+
+    private func undo(_ c: WikiChange) async {
+        await store.perform(.wikiUndoChange(c.id), failed: String(localized: "Não consegui desfazer."))
+        await load()
+    }
+
+    private func redo(_ c: WikiChange) async {
+        do { try await store.request(.wikiRedoChange(c.id)); await load() } catch { store.problem = error.localizedDescription }
+    }
 }
 
 struct WikiChangeRow: View {
@@ -129,7 +158,8 @@ struct WikiChangeRow: View {
     }
 }
 
-/// One change, in full: each page it writes, what it adds, what it swaps (before and after).
+/// One change, in full: each page it writes, what it adds, what it swaps (before and after). Who doesn't administer reads
+/// it, with that in the place of the buttons.
 struct WikiChangeScreen: View {
     let id: String
     /// Opened from what needs this person: once it is decided, the ones that still wait take its place, on this same screen.
@@ -154,9 +184,7 @@ struct WikiChangeScreen: View {
     }
 
     /// It was brought to who decides it: not to who no longer does.
-    private var out: LocalizedStringKey? {
-        store.phase == .signedOut ? "O acesso a este servidor não vale mais" : !store.isAdmin ? "Só quem administra decide as mudanças da wiki." : nil
-    }
+    private var out: LocalizedStringKey? { store.keptFromDeciding }
 
     private var one: some View {
         ScrollView {
@@ -187,16 +215,9 @@ struct WikiChangeScreen: View {
         .lineNotice(at: .bottom)
         .safeAreaInset(edge: .bottom) {
             if let c = WikiChange.stillWaiting(change) {
-                HStack(spacing: 12) {
-                    Button { Task { await decide(false) } } label: { Text("Descartar").frame(maxWidth: .infinity) }.buttonStyle(.bordered).controlSize(.large)
-                    if c.state == "pending" {
-                        Button { Task { await decide(true) } } label: { Text("Aplicar").frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent).controlSize(.large)
-                    }
-                }
-                .disabled(busy)
-                .tint(Theme.accent)
-                .padding(.horizontal, 20).padding(.vertical, 12)
-                .background(.bar)
+                foot(c.decisions(admin: out == nil))
+                    .padding(.horizontal, 20).padding(.vertical, 12)
+                    .background(.bar)
             }
         }
         // The second tap of a double one on the change's line falls here, before anything was read.
@@ -206,6 +227,23 @@ struct WikiChangeScreen: View {
             // Until the line is back, a decision that got no answer still has none.
             if store.phase == .live { error = nil }
             await read()
+        }
+    }
+
+    @ViewBuilder private func foot(_ may: [WikiDecision]) -> some View {
+        if let out {
+            Text(out).font(.callout).foregroundStyle(Theme.text2).frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            HStack(spacing: 12) {
+                if may.contains(.refuse) {
+                    Button { Task { await decide(false) } } label: { Text("Descartar").frame(maxWidth: .infinity) }.buttonStyle(.bordered).controlSize(.large)
+                }
+                if may.contains(.apply) {
+                    Button { Task { await decide(true) } } label: { Text("Aplicar").frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent).controlSize(.large)
+                }
+            }
+            .disabled(busy)
+            .tint(Theme.tint)
         }
     }
 
@@ -258,6 +296,8 @@ struct WikiChangeScreen: View {
     }
 
     private func decide(_ apply: Bool) async {
+        // A tap that was on its way when this person stopped being an administrator: the buttons are gone, and say why.
+        guard out == nil else { return }
         guard standing.takes(store) else { return }
         busy = true
         error = nil
@@ -281,7 +321,7 @@ struct WikiChangeScreen: View {
     }
 
     static func word(_ op: String) -> String { ["create": String(localized: "nova página"), "append": String(localized: "acrescenta"), "replace": String(localized: "troca")][op] ?? op }
-    static func color(_ op: String) -> Color { op == "replace" ? Theme.warn : op == "create" ? Theme.good : Theme.accent }
+    static func color(_ op: String) -> Color { op == "replace" ? Theme.warn : op == "create" ? Theme.good : Theme.actionText }
 }
 
 /// A page, to write: the whole Markdown. A save on an older copy is refused (someone changed it meanwhile).
@@ -317,7 +357,7 @@ struct WikiEditor: View {
                     }
                 }
         }
-        .tint(Theme.accent)
+        .tint(Theme.tint)
         .onAppear { body_ = page.body }
     }
 

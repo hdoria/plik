@@ -49,6 +49,7 @@ interface Saved {
   given?: boolean
   // The person let its page use the camera.
   camera?: boolean
+  net?: boolean // its agents' browsers may go out through this computer's internet (core/net-link.ts), apart from the rest
 }
 
 // How often it looks again at a window with a question over it.
@@ -82,6 +83,7 @@ export interface ServerInfo {
   spaceName?: string
   open: boolean // on screen now, in the app's window
   node: boolean // this computer is lent to it
+  net: boolean // its browsers may use this computer's internet
   own: boolean // its page draws the way back itself (its workspace menu): no bar over it
 }
 
@@ -94,6 +96,15 @@ export type PairResult = 'invite' | 'paired' | 'cancelled' | 'invalid' | 'unsafe
 // any web page can have open one.
 type Brought = 'menu' | 'person' | 'system'
 
+// A server this computer lends something to, with its key: the computer itself, its internet, or both.
+export interface LentLink {
+  serverId: string
+  origin: string
+  token: string
+  node: boolean
+  net: boolean
+}
+
 export interface ServersDeps {
   dataDir: () => string
   seal: (text: string) => string | null // null: this computer can't keep it safely
@@ -103,7 +114,7 @@ export interface ServersDeps {
   invited?: (origin: string, code: string) => Promise<void>
   // Credentials being entered no longer belong to the screen.
   leaveDoor?: () => void
-  lent?: (links: { serverId: string; origin: string; token: string }[]) => void // the servers this computer is lent to, with their keys, for the core
+  lent?: (links: LentLink[]) => void // the servers this computer is lent to, with their keys, for the core
   window: () => BrowserWindow | null // the app's window, where a server is shown
   showLocal: () => void // the app's window, on screen
 }
@@ -218,23 +229,23 @@ export class Servers {
   }
 
   // The servers this computer is lent to, each with its key opened from the keychain (one it can't open is left out).
-  lentLinks(): { serverId: string; origin: string; token: string }[] {
+  lentLinks(): LentLink[] {
     return this.list().flatMap((s) => {
-      if (!s.node) return []
+      if (!s.node && !s.net) return []
       const token = this.deps.unseal(s.token)
-      return token ? [{ serverId: s.id, origin: s.origin, token }] : []
+      return token ? [{ serverId: s.id, origin: s.origin, token, node: !!s.node, net: !!s.net }] : []
     })
   }
 
   // Lends this computer to a server, or stops: the core calls it, or hangs up, right away.
-  setNode(id: string, on: boolean): void {
+  setNode(id: string, on: boolean, what: 'node' | 'net' = 'node'): void {
     const list = this.list()
     if (!list.some((s) => s.id === id)) return
-    this.save(list.map((s) => (s.id === id ? { ...s, node: on || undefined } : s)))
+    this.save(list.map((s) => (s.id === id ? { ...s, [what]: on || undefined } : s)))
   }
 
   summary(): ServerInfo[] {
-    return this.list().map((s) => ({ id: s.id, name: serverName(s.origin), origin: s.origin, spaceName: spaceNameOf(s), open: this.active === s.id, node: !!s.node, own: this.owned.has(s.id) }))
+    return this.list().map((s) => ({ id: s.id, name: serverName(s.origin), origin: s.origin, spaceName: spaceNameOf(s), open: this.active === s.id, node: !!s.node, net: !!s.net, own: this.owned.has(s.id) }))
   }
 
   face(id: string): ServerFace | undefined {
@@ -683,6 +694,23 @@ export class Servers {
     return this.active === id && window !== null && !window.isDestroyed() && window.isVisible() && !window.isMinimized()
   }
 
+  // And the window is the one they are in: neither behind another nor minimized.
+  front(id: string): boolean {
+    return this.seen(id) && this.deps.window()?.isFocused() === true
+  }
+
+  // Each page hears when that changes for it: the app calls this once the window, or what is in it, did.
+  private readonly fronts = new Map<string, boolean>()
+  tellFront(): void {
+    for (const [id, { webContents }] of this.views) {
+      const front = this.front(id)
+      if (this.fronts.get(id) !== front && !webContents.isDestroyed()) {
+        this.fronts.set(id, front)
+        webContents.send('server:front', front)
+      }
+    }
+  }
+
   // Asked once, and never given out of sight, not even to a server that already may.
   private async mayUseCamera(id: string): Promise<boolean> {
     const saved = this.list().find((s) => s.id === id)
@@ -793,7 +821,7 @@ export class Servers {
     await this.show(id)
     const v = this.views.get(id)
     if (!v || v.webContents.isDestroyed()) return
-    const go = (): void => v.webContents.send('server:open', { conversationId: note.conversationId, threadId: note.threadId, messageId: note.messageId, page: note.page })
+    const go = (): void => v.webContents.send('server:open', { conversationId: note.conversationId, threadId: note.threadId, messageId: note.messageId, documentId: note.documentId, folderId: note.folderId, changeId: note.changeId, page: note.page })
     if (v.webContents.isLoading()) v.webContents.once('did-finish-load', go)
     else go()
   }
@@ -843,6 +871,7 @@ export class Servers {
     this.views.delete(id)
     this.owned.delete(id)
     this.faces.delete(id)
+    this.fronts.delete(id)
     if (this.host && !this.host.isDestroyed()) this.host.contentView.removeChildView(v)
     if (!v.webContents.isDestroyed()) v.webContents.close()
   }

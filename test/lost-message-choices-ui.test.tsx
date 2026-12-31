@@ -2,6 +2,7 @@
 // (src/renderer/src/message-choices.ts): files of the conversation, the web search and the person's own Documents. None
 // comes back, so the field says which ones to tick again, and only of those that were ticked as the page went. In a
 // browser that reloads: test/lost-attachments-browser.test.ts.
+import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { parseHTML } from "linkedom";
@@ -234,6 +235,13 @@ const EACH = [
   { box: "searchWeb", kind: "searchWeb", option: SEARCH },
 ];
 const TEXT = "Compare the contracts";
+// sendMessage(conversationId, text, images, threadId, files, mode, steerTo, clientId, shareFiles, docs, searchWeb, chosen)
+const idIn = (args: Sent): unknown => args[7];
+const choicesIn = (args: Sent): string[] => [
+  ...(args[11] === undefined ? [] : ["files"]),
+  ...(args[9] === true ? ["personalDocs"] : []),
+  ...(args[10] === true ? ["searchWeb"] : []),
+];
 
 beforeEach(async () => {
   setLang("en");
@@ -323,33 +331,263 @@ describe("a choice for one message that a reload took", () => {
     await expect(said()).resolves.toBeUndefined();
   });
 
-  // sendMessage(conversationId, text, images, threadId, files, mode, steerTo, clientId, shareFiles, docs, searchWeb)
-  it("is told of a send that got no answer, and goes with no other until ticked again", async () => {
+  it.each(EACH)(
+    "is told of a send that got no answer, and goes with no other until ticked again: $option",
+    async ({ box, kind, option }) => {
+      server.goes = false;
+      await tick(box);
+      await send();
+      await reload();
+      await expect(said()).resolves.toBe(lost(option));
+      await send();
+      await tick(box);
+      await send();
+      expect(server.sent.map(choicesIn)).toStrictEqual([[kind], [], [kind]]);
+      expect(new Set(server.sent.map(idIn)).size).toBe(3);
+    }
+  );
+
+  it.each(EACH)(
+    "makes no other send of the same one asked again: $option",
+    async ({ box, kind, option }) => {
+      server.goes = false;
+      await tick(box);
+      await send();
+      await reload();
+      await expect(said()).resolves.toBe(lost(option));
+      expect(ticked()).toStrictEqual([]);
+      await tick(box);
+      await send();
+      expect(server.sent.map(choicesIn)).toStrictEqual([[kind], [kind]]);
+      expect(new Set(server.sent.map(idIn)).size).toBe(1);
+    }
+  );
+});
+
+// Whatever took the leave back, the box is off by now, and nothing goes with it but what is ticked again.
+const askWithDocs = async (): Promise<void> => {
+  expect(ticked()).toStrictEqual([]);
+  await tick("sharePersonalDocs");
+  await send();
+  expect(server.sent.map(choicesIn)).toStrictEqual(
+    server.sent.map(() => ["personalDocs"])
+  );
+};
+
+// A send whose files are still being read as something else is done in the field: it hasn't gone by then.
+const sendMeanwhile = async (doing: () => Promise<void>): Promise<void> => {
+  const gone = server.sent.length;
+  const files = new EventTarget();
+  const { subtle } = crypto;
+  const digest = subtle.digest.bind(subtle);
+  const reading = vi
+    .spyOn(subtle, "digest")
+    .mockImplementationOnce(async (...args) => {
+      await once(files, "read");
+      return await digest(...args);
+    });
+  await press(".composer__send");
+  expect(reading).toHaveBeenCalledOnce();
+  await doing();
+  expect(server.sent).toHaveLength(gone);
+  files.dispatchEvent(new Event("read"));
+  await act(async () => {
+    await expect.poll(() => draftFor("dm1").read().sending).toBe(false);
+  });
+  reading.mockRestore();
+};
+
+// The leave to read them goes away by itself when the page, the place, the words or the attachments change. Given
+// again to the request that got no answer, it is that same request. Taken back by hand, it is another one.
+describe("a send with the personal Documents that got no answer", () => {
+  beforeEach(async () => {
     server.goes = false;
-    await tick("searchWeb");
+    await tick("sharePersonalDocs");
     await send();
-    await reload();
-    await expect(said()).resolves.toBe(lost(SEARCH));
-    await send();
-    await tick("searchWeb");
-    await send();
-    expect(server.sent.map((args) => args[10])).toStrictEqual([
-      true,
-      false,
-      true,
-    ]);
-    expect(server.sent[1]?.[7]).not.toBe(server.sent[0]?.[7]);
   });
 
-  it("makes no other send of the same one asked again", async () => {
+  it("is another one once unticked and ticked again after a reload", async () => {
+    await reload();
+    await tick("sharePersonalDocs");
+    await tick("sharePersonalDocs", false);
+    await askWithDocs();
+    expect(new Set(server.sent.map(idIn)).size).toBe(2);
+  });
+
+  it("is the same one after going to another conversation and back", async () => {
+    await render("dm2");
+    expect(ticked()).toStrictEqual([]);
+    await render();
+    await askWithDocs();
+    expect(new Set(server.sent.map(idIn)).size).toBe(1);
+  });
+
+  it("is the same one after leaving the conversations and coming back", async () => {
+    await leave();
+    start();
+    await render();
+    await askWithDocs();
+    expect(new Set(server.sent.map(idIn)).size).toBe(1);
+  });
+
+  it("is the same one with the words as they were, and another with others", async () => {
+    await write("Compare the contracts of May");
+    await write(TEXT);
+    await askWithDocs();
+    expect(new Set(server.sent.map(idIn)).size).toBe(1);
+    await write("Compare the contracts of May");
+    await askWithDocs();
+    expect(new Set(server.sent.map(idIn)).size).toBe(2);
+  });
+
+  it("is another one once it went, with the same words and the same choice", async () => {
+    await reload();
+    server.goes = true;
+    await askWithDocs();
+    expect(draftFor("dm1").read().text).toBe("");
+    await write(TEXT);
+    await askWithDocs();
+    const [lostOne, went, next] = server.sent.map(idIn);
+    expect(went).toBe(lostOne);
+    expect(next).not.toBe(went);
+  });
+});
+
+describe("a send with the personal Documents and files that got no answer", () => {
+  it("is the same one with the same files attached after the tick, and another with others", async () => {
     server.goes = false;
-    await tick("chosenFiles");
+    await write(TEXT, "dm1", [PDF]);
+    await tick("sharePersonalDocs");
     await send();
     await reload();
-    await expect(said()).resolves.toBe(lost(FILES));
-    await tick("chosenFiles");
+    await tick("sharePersonalDocs");
+    // Attaching takes the leave back: it was for the message without the file.
+    await write(TEXT, "dm1", [{ ...PDF }]);
+    await askWithDocs();
+    await write(TEXT, "dm1", [{ ...PDF, data: "JVBERi0x" }]);
+    await askWithDocs();
+    const [lostOne, same, other] = server.sent.map(idIn);
+    expect(same).toBe(lostOne);
+    expect(other).not.toBe(same);
+  });
+
+  it("is another one when it was unticked as its files were still being read", async () => {
+    server.goes = false;
+    await write(TEXT, "dm1", [PDF]);
+    await tick("sharePersonalDocs");
+    await sendMeanwhile(async () => {
+      await tick("sharePersonalDocs", false);
+    });
+    await askWithDocs();
+    expect(new Set(server.sent.map(idIn)).size).toBe(2);
+  });
+
+  describe("unticked that way after a plain send that got no answer", () => {
+    beforeEach(async () => {
+      server.goes = false;
+      await write(TEXT, "dm1", [PDF]);
+      await send();
+      await tick("sharePersonalDocs");
+      await sendMeanwhile(async () => {
+        await tick("sharePersonalDocs", false);
+      });
+    });
+
+    it("is another one ticked again", async () => {
+      expect(ticked()).toStrictEqual([]);
+      await tick("sharePersonalDocs");
+      await send();
+      expect(server.sent.map(choicesIn)).toStrictEqual([
+        [],
+        ["personalDocs"],
+        ["personalDocs"],
+      ]);
+      expect(new Set(server.sent.map(idIn)).size).toBe(3);
+    });
+
+    it("is another one without them", async () => {
+      expect(ticked()).toStrictEqual([]);
+      await send();
+      expect(server.sent.map(choicesIn)).toStrictEqual([
+        [],
+        ["personalDocs"],
+        [],
+      ]);
+      expect(new Set(server.sent.map(idIn)).size).toBe(3);
+    });
+  });
+});
+
+const thinkBetter = async (): Promise<void> => {
+  await tick("sharePersonalDocs");
+  expect(ticked()).toStrictEqual(["sharePersonalDocs"]);
+  await tick("sharePersonalDocs", false);
+  expect(ticked()).toStrictEqual([]);
+};
+
+// It carried no leave, so there was nothing to take back: ticking the personal Documents and thinking better of it
+// leaves the same request.
+describe("a plain send that got no answer", () => {
+  beforeEach(() => {
+    server.goes = false;
+  });
+
+  it("is the same one once the personal Documents were ticked and unticked", async () => {
     await send();
-    expect(server.sent[1]?.[7]).toBe(server.sent[0]?.[7]);
+    await thinkBetter();
+    await send();
+    expect(server.sent.map(choicesIn)).toStrictEqual([[], []]);
+    expect(new Set(server.sent.map(idIn)).size).toBe(1);
+  });
+
+  it("is the same one that way after a reload", async () => {
+    await send();
+    await reload();
+    await thinkBetter();
+    await send();
+    expect(server.sent.map(choicesIn)).toStrictEqual([[], []]);
+    expect(new Set(server.sent.map(idIn)).size).toBe(1);
+  });
+
+  it("is the same one that way as its files were still being read", async () => {
+    await write(TEXT, "dm1", [PDF]);
+    await sendMeanwhile(thinkBetter);
+    await send();
+    expect(server.sent.map(choicesIn)).toStrictEqual([[], []]);
+    expect(new Set(server.sent.map(idIn)).size).toBe(1);
+  });
+
+  it("is the same one that way after another that went with them", async () => {
+    await write(TEXT, "dm1", [PDF]);
+    await tick("sharePersonalDocs");
+    await send();
+    // Other words, and the first ones again: the box is off, and nobody unticked it.
+    await write("Compare the contracts of May");
+    await write(TEXT);
+    await sendMeanwhile(thinkBetter);
+    await send();
+    expect(server.sent.map(choicesIn)).toStrictEqual([
+      ["personalDocs"],
+      [],
+      [],
+    ]);
+    const [withThem, plain, again] = server.sent.map(idIn);
+    expect(plain).not.toBe(withThem);
+    expect(again).toBe(plain);
+  });
+
+  it("is another one with the personal Documents, and another without them after that", async () => {
+    await send();
+    await tick("sharePersonalDocs");
+    await send();
+    await tick("sharePersonalDocs", false);
+    await send();
+    expect(server.sent.map(choicesIn)).toStrictEqual([
+      [],
+      ["personalDocs"],
+      [],
+    ]);
+    expect(new Set(server.sent.map(idIn)).size).toBe(3);
   });
 });
 

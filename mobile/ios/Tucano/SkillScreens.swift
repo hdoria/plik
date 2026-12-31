@@ -92,7 +92,7 @@ struct SkillScreen: View {
             if let skill = library.find(id) { page(skill, library.actions(skill)) } else if !busy { missing(library.standing) }
         }
         .navigationBarTitleDisplayMode(.inline)
-        .tint(Theme.accent)
+        .tint(Theme.tint)
         .sheet(item: $editing) { SkillEditor(store.skillDesk($0)) }
         .confirmationDialog("Apagar \(removing?.name ?? "")?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible, presenting: removing) { s in
             Button("Apagar", role: .destructive) { change({ await store.removeSkill(s) }, done: { closeRoute(.skill(s.id)) }) }
@@ -243,7 +243,7 @@ struct SkillEditor: View {
                 ToolbarItem(placement: .confirmationAction) { SavingButton("Salvar", busy: desk.busy, disabled: !form.ready) { close { await desk.save() } } }
             }
         }
-        .tint(Theme.accent)
+        .tint(Theme.tint)
     }
 
     private func close(_ saved: @escaping () async -> Bool) {
@@ -265,7 +265,7 @@ private struct SaveNotice: View {
             if case .changed(let now) = notice {
                 HStack {
                     Button("Ver a versão atual") { seeing = now }
-                    Button("Salvar por cima", role: .destructive, action: saveOver).disabled(!ready)
+                    DangerButton("Salvar por cima", action: saveOver).disabled(!ready)
                 }
                 .font(.subheadline.weight(.semibold)).buttonStyle(.bordered).buttonBorderShape(.capsule)
             }
@@ -287,7 +287,7 @@ private struct SaveNotice: View {
                 .sheetTitle(String(localized: "Versão atual"))
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fechar") { seeing = nil } } }
             }
-            .tint(Theme.accent)
+            .tint(Theme.tint)
         }
     }
 

@@ -154,7 +154,7 @@ struct RootView: View {
             place(2) { stack(2) { TeamScreen().lineNotice(at: .bottom) } }
             place(3) { stack(3) { MoreScreen(switchServer: switchServer).lineNotice(at: .bottom) } }
         }
-        .tint(Theme.accent)
+        .tint(Theme.tint)
         .environment(store)
         .background { GeometryReader { g in Color.clear.onAppear { bottomSafe = g.safeAreaInsets.bottom }.onChange(of: g.safeAreaInsets.bottom) { bottomSafe = $1 } }.ignoresSafeArea(.keyboard) }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboard = true }

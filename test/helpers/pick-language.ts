@@ -39,6 +39,9 @@ export const pickLanguage = async (
   const notSaved = `${words(now, "ui.store.iCouldntSaveTheSetting")} ${words(now, "ui.rpc.changeNotConfirmed")}`;
   const notice = page.getByText(didntCome).or(page.getByText(notSaved)).first();
   // One of an earlier pick stays for some seconds, and says nothing of this one.
+  // It stays for as long as the mouse is on it, though, and the mouse is still
+  // where the last click left it: that can be right where the notice came up.
+  await page.mouse.move(0, 0);
   await notice.waitFor({ state: "detached" });
   await sendAgainIfCut(page, {
     answered: shown,
