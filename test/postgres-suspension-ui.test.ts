@@ -12,7 +12,7 @@ import { type Browser, type BrowserContext, chromium, type Page } from 'playwrig
 import pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PostgresPeople } from '../src/core/postgres/people'
-import { firstNavigation, reloadToPrepare } from './helpers/first-navigation'
+import { firstNavigation, joinByInvite, reloadToPrepare } from './helpers/first-navigation'
 import { skipFirstSetup } from './helpers/first-setup'
 import { pageErrors } from './helpers/page-errors'
 import { pastTheEdge } from './helpers/past-the-edge'
@@ -127,9 +127,7 @@ describe.skipIf(!ready)('suspending an account in the browser on PostgreSQL', ()
     const people = new PostgresPeople(admin)
     const invite = await people.createInvite((await people.people()).find((p) => p.role === 'owner')!, { role: 'member' })
     const member = await context()
-    await firstNavigation(member, `${url()}/?invite=${invite.code}`)
-    await member.locator('#name').fill('Bruno Ficticio')
-    await Promise.all([member.waitForURL(`${url()}/`), member.locator('form[action="./join"] button').click()])
+    await joinByInvite(member, `${url()}/?invite=${invite.code}`, 'Bruno Ficticio')
     await member.locator(FIELD).waitFor()
     const second = await member.context().newPage()
     await firstNavigation(second, `${url()}/`)
@@ -187,10 +185,10 @@ describe.skipIf(!ready)('suspending an account in the browser on PostgreSQL', ()
     await card(owner, 'Equipes').getByRole('button', { name: 'Nova equipe' }).click()
     await owner.getByLabel('Nome da equipe').fill('Vendas')
     await owner.getByRole('button', { name: 'Criar equipe' }).click()
-    await owner.locator('.team-dialog').waitFor()
-    const add = owner.locator('.team-dialog').getByRole('button', { name: 'Adicionar pessoas' })
-    if (await add.isVisible() && (await add.isEnabled())) await add.click()
-    expect(await owner.locator('.team-dialog').innerText()).not.toContain('Bruno')
+    const team = owner.locator('.team-dialog')
+    await team.getByRole('button', { name: 'Adicionar pessoas' }).click()
+    // Only the open list says this, and only while it offers nobody. With Bruno in it, their name would be here instead.
+    await expect.poll(async () => await team.getByRole('tabpanel').innerText()).toBe('Todo mundo que você pode adicionar já está nesta equipe.')
     await reloadToPrepare(owner)
     await owner.locator('.sidebar button[title^="Novo canal"]').click()
     await owner.locator('.modal').getByText('Quem lê', { exact: true }).waitFor()

@@ -15,7 +15,7 @@ import { type Browser, type BrowserContext, chromium, type Page } from 'playwrig
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PostgresAdministration } from '../src/core/postgres/administration'
 import { PostgresPeople } from '../src/core/postgres/people'
-import { firstNavigation, reloadToPrepare } from './helpers/first-navigation'
+import { firstNavigation, joinByInvite, reloadToPrepare } from './helpers/first-navigation'
 import { keptFirstSetup, skipFirstSetup } from './helpers/first-setup'
 import { pageErrors } from './helpers/page-errors'
 import { pastTheEdge, stylesCame } from './helpers/past-the-edge'
@@ -195,9 +195,7 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     }
     const joinAs = async (link: string, name: string, width = 1280): Promise<Page> => {
       const page = await context(width)
-      await firstNavigation(page, link)
-      await page.locator('#name').fill(name)
-      await Promise.all([page.waitForURL(`${url()}/`), page.locator('form[action="./join"] button').click()])
+      await joinByInvite(page, link, name)
       await page.locator(FIELD).waitFor()
       return page
     }

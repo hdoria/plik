@@ -265,6 +265,20 @@ const fileOf = (content: string) => ({
   text: async () => await Promise.resolve(content),
 });
 
+// The texts of a file, each in its box, and the names of those boxes: of all, and of the ones the page puts on Tab's way.
+const words = (): Element[] => [
+  ...document.querySelectorAll(".agent-transfer__text pre"),
+];
+const named = (): (string | null)[] =>
+  words().map((box) => box.getAttribute("aria-label"));
+const onTabsWay = (): (string | null)[] =>
+  words()
+    .filter((box) => box.getAttribute("tabindex") === "0")
+    .map((box) => box.getAttribute("aria-label"));
+// The name of what the routine Daily asks, by the agent and the place that answer.
+const daily = (agent: string, where: string): string =>
+  `${L("ui.agentTransfer.routinePrompt")}: Daily, ${L(where, { agent, channel: "sales-2" })}`;
+
 describe("agents in a file", () => {
   let root: Root;
   const onClose = vi.fn<() => void>();
@@ -682,6 +696,120 @@ describe("agents in a file", () => {
     expect(toast).toHaveBeenCalledWith(
       L("ui.agentTransfer.importedTeam", { channels: 2, n: 1, routines: 1 })
     );
+  });
+
+  describe("each text of the file, from the keyboard", () => {
+    // What a browser would say of each box: as tall as it gets, and as much text as the test gives it.
+    let told: Map<Element, () => void>;
+    const holds = async (name: string, scrollHeight: number): Promise<void> => {
+      const box = words().find((b) => b.getAttribute("aria-label") === name);
+      if (box === undefined) {
+        throw new Error(`no box called ${name}`);
+      }
+      Object.defineProperties(box, {
+        clientHeight: { configurable: true, value: 240 },
+        scrollHeight: { configurable: true, value: scrollHeight },
+      });
+      await settle(() => {
+        told.get(box)?.();
+      });
+    };
+    const WORDS = "Read  the   numbers.\n\n    - Then,\n\tsend them.\n";
+
+    beforeEach(() => {
+      told = new Map();
+      vi.stubGlobal(
+        "ResizeObserver",
+        class {
+          private readonly tell: () => void;
+          constructor(tell: () => void) {
+            this.tell = tell;
+          }
+          disconnect(): void {
+            for (const [box, tell] of told) {
+              if (tell === this.tell) {
+                told.delete(box);
+              }
+            }
+          }
+          observe(box: Element): void {
+            told.set(box, this.tell);
+          }
+        }
+      );
+    });
+
+    it("says whose each one is, and stops Tab only while it scrolls, before it comes in", async () => {
+      const [first, ...others] = PREVIEW.agents;
+      const [skill] = PREVIEW.skills;
+      const [routine, ...rest] = TEAM.routines ?? [];
+      if (!(first && skill && routine)) {
+        throw new Error("nothing to bring");
+      }
+      answers.previewAgentFile = {
+        result: {
+          ...PREVIEW,
+          ...TEAM,
+          agents: [
+            { ...first, instructions: WORDS },
+            ...others.map((agent) => ({ ...agent, instructions: "Wait." })),
+          ],
+          routines: [{ ...routine, prompt: WORDS }, ...rest],
+          skills: [{ ...skill, body: WORDS }],
+        },
+      };
+      await show(<NewAgentDialog onClose={onClose} />);
+      await pick(fileOf("the file"));
+      const names = [
+        `${L("ui.postgresAgents.instructions")}: Desk 2`,
+        `${L("ui.postgresAgents.instructions")}: Faro`,
+        `${L("ui.agentTransfer.skills")}: week`,
+        // Two routines of the same name: the agent and the place tell them apart.
+        daily("Faro", "ui.agentTransfer.routineIn"),
+        daily("Desk 2", "ui.agentTransfer.routineAlone"),
+      ];
+      expect(named()).toStrictEqual(names);
+      expect(words().map((box) => box.getAttribute("role"))).toStrictEqual(
+        names.map(() => "region")
+      );
+      expect(words().map((box) => box.textContent)).toStrictEqual([
+        WORDS,
+        "Wait.",
+        WORDS,
+        WORDS,
+        "Remind me.",
+      ]);
+      expect(onTabsWay()).toStrictEqual([]);
+      for (const name of names) {
+        // oxlint-disable-next-line no-await-in-loop -- one box after the other
+        await holds(name, 900);
+        expect(onTabsWay()).toStrictEqual([name]);
+        // oxlint-disable-next-line no-await-in-loop -- one box after the other
+        await holds(name, 240);
+        expect(onTabsWay()).toStrictEqual([]);
+      }
+    });
+
+    it("does the same with the whole file, before the download", async () => {
+      const file = '{\n  "format": "popos-agents",\n\n    "a":  1\n}\n';
+      answers.exportAgents = {
+        result: { ...EXPORTED, routines: TEAM.routines, text: file },
+      };
+      await startExport();
+      await click(button(L("ui.agentTransfer.prepare")));
+      const whole = L("ui.agentTransfer.seeFile");
+      expect(named()).toStrictEqual([
+        daily("Faro", "ui.agentTransfer.routineIn"),
+        daily("Desk 2", "ui.agentTransfer.routineAlone"),
+        whole,
+      ]);
+      expect(words().at(-1)?.textContent).toBe(file);
+      expect(onTabsWay()).toStrictEqual([]);
+      await holds(whole, 900);
+      expect(onTabsWay()).toStrictEqual([whole]);
+      await holds(whole, 200);
+      expect(onTabsWay()).toStrictEqual([]);
+    });
   });
 
   it("goes back without bringing anything, and keeps a refusal on the screen", async () => {

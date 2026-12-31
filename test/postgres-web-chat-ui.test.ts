@@ -12,7 +12,7 @@ import pg from 'pg'
 import { chromium, type Browser, type Page } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PostgresPeople } from '../src/core/postgres/people'
-import { firstNavigation } from './helpers/first-navigation'
+import { firstNavigation, joinByInvite } from './helpers/first-navigation'
 import { keptFirstSetup, skipFirstSetup } from './helpers/first-setup'
 import { pageErrors } from './helpers/page-errors'
 import { cleanProof, connection, discardRevocations, ensureRoot, ensureServer, freePort, proofInstallation, type ProofInstallation } from './helpers/postgres-proof'
@@ -197,9 +197,7 @@ describe.skipIf(!ready)('the chat in the browser on PostgreSQL', () => {
       const invite = await people.createInvite(ownerPerson, { role })
       const page = await context()
       const seen = watch(page)
-      await firstNavigation(page, `${url()}/?invite=${invite.code}`)
-      await page.locator('#name').fill(name)
-      await Promise.all([page.waitForURL(`${url()}/`), page.locator('form[action="./join"] button').click()])
+      await joinByInvite(page, `${url()}/?invite=${invite.code}`, name)
       await page.locator(FIELD).waitFor()
       return { page, seen }
     }

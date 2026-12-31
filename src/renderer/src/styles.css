@@ -12013,8 +12013,8 @@ button.wk-pill.is-on { box-shadow: 0 0 0 1.5px var(--k); background: color-mix(i
 .wk-setting .segmented { flex: none; }
 .wk-folder { display: flex; gap: 8px; align-items: center; padding: 10px 12px; border-radius: 9px; background: var(--code-bg); font: 12.5px var(--mono); color: var(--text-2); word-break: break-all; }
 
-/* panes: waiting, sources, care */
-.wk-pane { padding: 30px 32px 40px; display: grid; gap: 14px; align-content: start; }
+/* panes: waiting, sources, care. The column is as wide as the panel leaves it, whatever is in it: with large letters, a button on one line made it wider, and its head went under the corner's buttons. */
+.wk-pane { padding: 30px 32px 40px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-content: start; }
 /* The name of a file can be one word that no line holds. */
 .wk-panel .field__error { overflow-wrap: anywhere; }
 .wk-pane-head { padding-right: 36px; }
@@ -12077,6 +12077,8 @@ button.wk-pill.is-on { box-shadow: 0 0 0 1.5px var(--k); background: color-mix(i
 .wk-finding--calm .wk-finding__kind { color: var(--text-3); }
 .wk-finding__text { font-size: 14px; line-height: 1.55; }
 .wk-finding__actions { display: flex; flex-wrap: wrap; gap: 8px; }
+/* With large letters, the words of a button that no line of its card holds go on in a second one. A finding's card cuts what passes it. */
+:is(.wk-finding, .wiki-change) .btn--sm { height: auto; min-height: 28px; padding-block: 3px; white-space: normal; }
 .wk-finding .wiki-change { padding: 0; border: 0; box-shadow: none; background: transparent; }
 
 .wk-add { display: grid; gap: 10px; }
@@ -17571,7 +17573,9 @@ button.agent-card__now:hover {
 .bd-c-wait svg { flex: none; }
 .bd .bd-go { position: absolute; right: 10px; top: 10px; height: 26px; padding: 0 10px; border-radius: 8px; background: var(--bd-ink); color: var(--bd-on-ink); font-size: 12px; font-weight: 600; opacity: 0; transform: translateY(2px); transition: opacity var(--duration-quick) var(--ease-out), transform var(--dur-hover-out) var(--ease-out); display: inline-flex; align-items: center; gap: 6px; }
 .bd-go kbd { background: rgba(var(--white-tint), 0.14); box-shadow: none; color: inherit; padding: 2px 4px; }
-.bd-card:hover .bd-go, .bd-card.focus .bd-go, .bd-card:focus-visible .bd-go { opacity: 1; transform: none; }
+/* With a card open beside the board the mark stays on that one, so the keyboard on the button shows it by itself. Not
+   `:focus`, which the button keeps after a click. */
+.bd-card:hover .bd-go, .bd-card.focus .bd-go, .bd-card:focus-visible .bd-go, .bd .bd-go:focus-visible { opacity: 1; transform: none; }
 @media (hover: none) { .bd .bd-go { opacity: 1; transform: none; } }
 
 /* waiting on you */
@@ -20156,10 +20160,27 @@ button.agent-card__now:hover {
   gap: 7px;
   margin-bottom: 8px;
 }
+/* The line less the "?" and its gap: only a word longer than that breaks, as an agent's name may be. */
 .lgroup__head h2 {
+  max-width: calc(100% - 23px);
   margin: 0;
   font-size: 13px;
   font-weight: 600;
+  overflow-wrap: break-word;
+}
+/* On a phone nothing fits beside the "?": what it says opens below the title, no wider than the page. */
+@media (max-width: 760px) {
+  .lgroup__head {
+    position: relative;
+  }
+  .lgroup__head > .help-tip {
+    position: static;
+  }
+  .lgroup__head > .help-tip > .help-tip__pop {
+    top: calc(100% + 6px);
+    left: 0;
+    max-width: min(340px, 100%);
+  }
 }
 .lgroup__aside {
   margin-left: auto;

@@ -23,7 +23,11 @@ import { PostgresPeople } from "../src/core/postgres/people";
 import { signInReturnLink } from "../src/shared/sign-in-return";
 import { fakeRemote } from "./helpers/fake-remote-mcp";
 import type { FakeRemote } from "./helpers/fake-remote-mcp";
-import { firstNavigation, reloadToPrepare } from "./helpers/first-navigation";
+import {
+  firstNavigation,
+  joinByInvite,
+  reloadToPrepare,
+} from "./helpers/first-navigation";
 import { skipFirstSetup } from "./helpers/first-setup";
 import { makeAgent } from "./helpers/make-agent";
 import { pageErrors } from "./helpers/page-errors";
@@ -603,12 +607,11 @@ describe.skipIf(!ready)("connectors in the browser on PostgreSQL", () => {
     }
     const invite = await people.createInvite(person, { role: "member" });
     const member = await open(390);
-    await firstNavigation(member, `${url()}/?invite=${invite.code}`);
-    await member.locator("#name").fill("Bruno Ficticio");
-    await Promise.all([
-      member.waitForURL(`${url()}/`),
-      member.locator('form[action="./join"] button').click(),
-    ]);
+    await joinByInvite(
+      member,
+      `${url()}/?invite=${invite.code}`,
+      "Bruno Ficticio"
+    );
     await member.locator(".mobile-nav").click();
     await openPeople(member);
     await expect(card(member).count()).resolves.toBe(0);

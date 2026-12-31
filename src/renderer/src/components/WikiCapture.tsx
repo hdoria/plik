@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { ReactNode } from "react";
 
 import { L } from "../../../shared/lang";
 import { confirmDialog } from "../confirm";
+import { pressOnce } from "../held-key";
 import { callWithTimeout } from "../rpc";
 import { RpcRejection } from "../rpc-errors";
 import {
@@ -41,6 +42,8 @@ async function confirmCapture(
 
 export function WikiCapture({ id }: { id: string }): ReactNode {
   const [busy, setBusy] = useState(false);
+  // The same, known at once: a second press may come before the page is drawn again.
+  const isBusy = useRef(false);
   const conv = useStore((s) => s.conversations.find((c) => c.id === id));
   const admin = useStore(reportAdmin);
   const on = conv?.wikiCapture === true;
@@ -100,19 +103,27 @@ export function WikiCapture({ id }: { id: string }): ReactNode {
     }
   };
   const submit = (): void => {
+    if (isBusy.current) {
+      return;
+    }
+    isBusy.current = true;
     setBusy(true);
     void change().finally(() => {
+      isBusy.current = false;
       setBusy(false);
     });
   };
   return (
     <div className="row small">
       {on && <span role="status">{L("ui.wiki.capture")}</span>}
+      {/* While it is asked and saved it does nothing, and still holds the keyboard's
+          place: a `disabled` one loses it, and the question couldn't give it back. */}
       {admin && (
         <button
+          aria-disabled={busy || undefined}
           className="btn btn--ghost btn--sm"
-          disabled={busy}
           onClick={submit}
+          onKeyDown={pressOnce}
           type="button"
         >
           {label}
