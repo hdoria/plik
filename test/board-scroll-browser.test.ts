@@ -1292,14 +1292,16 @@ const wear = async (
 // What is wrong in the page in each look, by the name of the look.
 const wrongInLooks = async (
   page: Page,
-  wrongs: () => string[]
+  wrongs: () => Promise<string[]>
 ): Promise<string[]> => {
   const found: string[] = [];
   for (const look of LOOKS) {
     // oxlint-disable-next-line eslint/no-await-in-loop -- one look at a time
     await wear(page, look);
     // oxlint-disable-next-line eslint/no-await-in-loop -- one look at a time
-    const wrong = await page.evaluate(wrongs);
+    await untilStill(page);
+    // oxlint-disable-next-line eslint/no-await-in-loop -- one look at a time
+    const wrong = await wrongs();
     found.push(...wrong.map((what) => `${look.skin} ${look.theme}: ${what}`));
   }
   return found;
@@ -1429,27 +1431,47 @@ describe.skipIf(!browser)("what passes for the page of the board", () => {
 });
 
 describe.skipIf(!browser)("the faces together on a task", () => {
-  it("have around them the color of the card they are on, in every look", async () => {
-    await visit("", async (page) => {
-      // Two agents are on it: they are together on its card, and larger in the card open beside the board.
-      await click(page, "m:q-dug");
-      await page.locator(".bd-side .bd-crew.big").waitFor();
-      await expect(
-        page.locator("[data-card] .bd-crew-face").count()
-      ).resolves.toBe(2);
-      await expect(
-        page.locator(".bd-side .bd-crew-face").count()
-      ).resolves.toBe(2);
-      const wrong = await wrongInLooks(page, () =>
-        [...document.querySelectorAll(".bd-crew-face")].flatMap((face) => {
-          const on = face.closest("[data-card], .bd-side");
-          const color = on ? getComputedStyle(on).backgroundColor : "nothing";
-          const line = getComputedStyle(face).boxShadow;
-          return line.startsWith(`${color} `) ? [] : [`${line} on ${color}`];
-        })
-      );
-      expect(wrong).toStrictEqual([]);
-    });
+  it("have around them and between them the color of the card they are on, in every look", async () => {
+    // The line around a small face is a dot and a half wide: with two dots for each, some are all of it.
+    const dots = 2;
+    await visit(
+      "",
+      async (page) => {
+        // Two agents are on it: they are together on its card, and larger in the card open beside the board.
+        await click(page, "m:q-dug");
+        await page.locator(".bd-side .bd-crew.big").waitFor();
+        await untilStill(page);
+        // From the card to the edge of the first face, and right before the second one, which is over the first.
+        const [small = [], large = []] = await page.evaluate(
+          (scale) =>
+            ["[data-card]", ".bd-side"].map((card) =>
+              [...document.querySelectorAll(`${card} .bd-crew-face`)].map(
+                (face, n) => {
+                  const { height, left, top } = face.getBoundingClientRect();
+                  const length = n === 0 ? 10 : 2;
+                  return {
+                    length,
+                    x: Math.floor(left * scale) - length,
+                    y: Math.round((top + height / 2) * scale),
+                  };
+                }
+              )
+            ),
+          dots
+        );
+        expect([small.length, large.length]).toStrictEqual([2, 2]);
+        const wrong = await wrongInLooks(page, async () => {
+          const seen = await colorsOf(page, [...small, ...large]);
+          return [seen.slice(0, 2), seen.slice(2)].flatMap((card) =>
+            new Set(card.flat()).size === 1
+              ? []
+              : [card.map((colors) => colors.join(" | ")).join(", and ")]
+          );
+        });
+        expect(wrong).toStrictEqual([]);
+      },
+      { ...COMPUTER, deviceScaleFactor: dots }
+    );
   });
 });
 
@@ -1465,20 +1487,24 @@ describe.skipIf(!browser)("the titles of the board's columns", () => {
           await group(page, by);
         }
         await expect(page.locator(".bd-ch .hint").count()).resolves.toBe(2);
-        const wrong = await wrongInLooks(page, () =>
-          [...document.querySelectorAll(".bd-ch")].flatMap((head) => {
-            const [title, words] = ["h2", ".hint"].map((part) =>
-              head.querySelector(part)?.getBoundingClientRect()
-            );
-            if (!title || !words) {
-              return [];
-            }
-            const away =
-              (words.top + words.bottom - title.top - title.bottom) / 2;
-            return Math.abs(away) < 1
-              ? []
-              : [`${head.textContent} is ${away} away`];
-          })
+        const wrong = await wrongInLooks(
+          page,
+          async () =>
+            await page.evaluate(() =>
+              [...document.querySelectorAll(".bd-ch")].flatMap((head) => {
+                const [title, words] = ["h2", ".hint"].map((part) =>
+                  head.querySelector(part)?.getBoundingClientRect()
+                );
+                if (!title || !words) {
+                  return [];
+                }
+                const away =
+                  (words.top + words.bottom - title.top - title.bottom) / 2;
+                return Math.abs(away) < 1
+                  ? []
+                  : [`${head.textContent} is ${away} away`];
+              })
+            )
         );
         expect(wrong).toStrictEqual([]);
       });

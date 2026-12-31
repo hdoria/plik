@@ -17785,9 +17785,9 @@ button.agent-card__now:hover {
 .bd.flat .bd-col:not(.wait-col) { padding-top: 5px; }
 .bd-card { scroll-margin-block: 5px; }
 
-/* Who's on a task: overlapping faces. */
+/* Who's on a task: overlapping faces. Each is positioned, as what it holds is, or its line would go under the face before it. */
 .bd-crew { display: inline-flex; flex: none; }
-.bd-crew-face { display: inline-flex; margin-right: -5px; border-radius: 30%; box-shadow: 0 0 0 1.5px var(--bd-card); }
+.bd-crew-face { position: relative; display: inline-flex; margin-right: -5px; border-radius: 30%; box-shadow: 0 0 0 1.5px var(--bd-card); }
 .bd-crew-face:last-child { margin-right: 2px; }
 .bd-crew.big .bd-crew-face { margin-right: -8px; box-shadow: 0 0 0 2px var(--panel); }
 .bd-crew.big { margin-right: 6px; }
