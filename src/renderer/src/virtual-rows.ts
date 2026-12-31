@@ -81,7 +81,10 @@ export function useVirtualRows(
       return
     }
     const remaining = el.scrollHeight - el.scrollTop - el.clientHeight
-    if (el.scrollTop > top + 1100 && (remaining > bottom + 1100 || !bottom)) {
+    // Rows in the extra tail can become a spacer on the next arrival. Track the
+    // reader against the regular window edge even while those rows are mounted.
+    const extended = from > 0 && to - from > SIZE
+    if (!extended && el.scrollTop > top + 1100 && (remaining > bottom + 1100 || !bottom)) {
       // Reading near the tail, including just after a short page grew: keep the
       // window on these rows. A new arrival must not evict the first measured row.
       const middle = from + SIZE / 2
@@ -106,7 +109,7 @@ export function useVirtualRows(
     const row = rows[index]!
     const key = row.dataset.id!
     const at = keys.indexOf(key)
-    if (at < 0 || (at - from >= BUFFER && to - at >= BUFFER) || (from === 0 && at < BUFFER && place.id !== undefined && center < BUFFER)) return
+    if (at < 0 || (at - from >= BUFFER && Math.min(to, from + SIZE) - at >= BUFFER) || (from === 0 && at < BUFFER && place.id !== undefined && center < BUFFER)) return
     const target = rowRange(keys.length, 0, at)
     if (target.from === from && target.to === to && key === place.id) return
     // Include sibling thread previews and margins in the row they belong to.
@@ -116,7 +119,8 @@ export function useVirtualRows(
       if (height > 0) heights.current.set(r.dataset.id!, height)
     })
     if (target.from !== from) pin.current = { id: key, top: boxes[index]!.top }
-    move({ focus, token, saved, id: key })
+    const anchor = target.from > 0 && target.to === keys.length ? keys[target.from + SIZE / 2] : key
+    move({ focus, token, saved, id: anchor })
   }
   return { from, to, top, bottom, track }
 }

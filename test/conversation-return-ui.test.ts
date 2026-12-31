@@ -833,6 +833,28 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
     });
   });
 
+  it("keeps a recent arrival in view when the tail becomes a spacer", async () => {
+    await visit("web", async (page) => {
+      await readUpTo(page, "long-249");
+      await stopped(page);
+      await page.evaluate(() => {
+        for (let n = 260; n < 272; n += 1) {
+          window.talk?.arrive(n);
+        }
+      });
+      await found(page, "long-271");
+      await readUpTo(page, "long-262");
+      await stopped(page);
+      await arrive(page, 272);
+      await found(page, "long-272");
+      await stopped(page);
+      await expect(where(page)).resolves.toMatchObject({
+        offset: -10,
+        row: "long-262",
+      });
+    });
+  });
+
   it.each(["", "leve"])(
     "opens on the message after the one that was deleted, and stays there (%s)",
     async (mode) => {
