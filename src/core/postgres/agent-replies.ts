@@ -1954,13 +1954,19 @@ export class AgentReplies implements ChatAgents {
     return true
   }
 
-  // What one answer asked for, before the next call to the model: true to go on, or the reply ended here.
+  // What one answer asked for, before the next call to the model: true when the round can go on.
   private async look(row: ReplyRow, call: AbortController, state: Reading, round: Round, { connected, dm }: { connected: readonly string[]; dm: boolean }): Promise<boolean> {
+    const fail = async (reason: 'incomplete' | 'timeout'): Promise<void> => {
+      await this.fail(row, reason, undefined, {
+        history: state.routineHistory,
+        failedRound: !call.signal.aborted && !this.spent(state) ? state : undefined
+      })
+    }
     const [first] = madeIn(round)
     if (first?.ask === undefined) {
       // All of it goes alone or makes no sense, and it was told so before, or nobody is left to hear it.
       if (state.turned || state.last) {
-        await this.fail(row, 'incomplete', undefined, { history: state.routineHistory })
+        await fail('incomplete')
         return false
       }
       state.turned = true
@@ -1977,7 +1983,7 @@ export class AgentReplies implements ChatAgents {
     if (served === 'revoked') {
       await this.lose(row, state.routineHistory)
     } else if (served === 'timeout') {
-      await this.fail(row, served, undefined, { history: state.routineHistory })
+      await fail(served)
     } else if ('proposal' in served) {
       const proposal: Proposal = { args: { ...served.proposal, ...await this.cameBefore(row, state) }, tool: 'service_propose' }
       await this.answer(row, actionNote(served.proposal, dm), 'done', undefined, Date.now(), { proposal, reads: state.results, recalled: state.recalled, uses: state.uses, state })
@@ -1991,7 +1997,7 @@ export class AgentReplies implements ChatAgents {
         return true
       }
       // After the last round the model has no other try at a request that was not taken: only the person hears why.
-      await (state.refused ? this.refuseProposal(row, state, notDone(row, state.refused, state)) : this.fail(row, 'incomplete', undefined, { history: state.routineHistory }))
+      await (state.refused ? this.refuseProposal(row, state, notDone(row, state.refused, state)) : fail('incomplete'))
       return state.edited === true && await this.startOver(row, state)
     }
     return false
@@ -2366,6 +2372,10 @@ export class AgentReplies implements ChatAgents {
         const next = round ? this.look(row, call, state, round, dispatched) : this.progress(row, state, [{ kind: 'file' }])
         // oxlint-disable-next-line eslint/no-await-in-loop -- each round starts from the one before it
         if (await next) {
+          continue
+        }
+        if (state.redirected === true) {
+          state.next = undefined
           continue
         }
         return
