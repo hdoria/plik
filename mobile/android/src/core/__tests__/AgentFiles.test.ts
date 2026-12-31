@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, test } from 'vitest'
-import { type FileLeave, type FilesChoice, behind, calledBy, FILES_OTHER_AGENTS, fileOffer, follow, leaveParams, mentionedHandles, notSent, sameAgents, takesTurns } from '../AgentFiles'
-import { Agent, Conversation, type JSON } from '../Models'
+import { type FileLeave, type FilesChoice, behind, calledBy, channelMention, FILES_OTHER_AGENTS, fileOffer, follow, leaveParams, mentionedHandles, notSent, sameAgents, takesTurns } from '../AgentFiles'
+import { Agent, Conversation, type JSON, Person } from '../Models'
 
 const agent = (id: string, more: Record<string, JSON> = {}): Agent => Agent.decode({ id, name: id.toUpperCase(), handle: id, ...more })
 const lia = agent('lia')
@@ -24,6 +24,30 @@ const every = (_: Agent): boolean => true
 
 describe('the agents a message calls', () => {
   const says = (text: string, c: Conversation | null = channel(), shared = false) => ids(calledBy(text, c, agents, shared))
+
+  test('offers one channel mention and only in a channel', () => {
+    expect(new Person({ id: 'p', name: 'All Lima' }).handle).toBe('alllima')
+    expect(channelMention('', channel())).toBe('everyone')
+    expect(channelMention('ev', channel())).toBe('everyone')
+    expect(channelMention('al', channel())).toBe('all')
+    expect(channelMention('alex', channel())).toBeUndefined()
+    for (const c of [null, dm('lia'), channel({ pair: true }), channel({ archived: true })]) {
+      expect(channelMention('', c)).toBeUndefined()
+    }
+  })
+
+  test('recognizes a long personal handle without calling the default agent', () => {
+    const person = new Person({ id: 'p', name: `Everyone ${'a'.repeat(51)}` })
+    const text = `@${person.handle}`
+    expect(mentionedHandles(text)).toEqual([`everyone${'a'.repeat(51)}`])
+    expect(says(text)).toEqual([])
+  })
+
+  test('a channel mention never sends files to an agent, even one with the same handle', () => {
+    const team = [...agents, agent('all'), agent('everyone')]
+    expect(calledBy('@ALL @everyone', channel(), team, false)).toEqual([])
+    expect(calledBy('@everyone @lia', channel(), team, true)).toEqual([lia])
+  })
 
   test('are the one of the direct conversation, whatever is written', () => {
     expect(says('hi @bob', dm('lia'))).toEqual(['lia'])

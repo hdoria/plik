@@ -610,6 +610,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const before = line.calls;
       for (const text of [
         "@bia viu isso?",
+        "@everyone, hoje às 10",
+        "@all, hoje às 10",
         "@quem",
         "🎉",
         "...",
@@ -619,7 +621,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       }
       await expect(replies(id)).resolves.toStrictEqual([]);
       // Only who was named answers, and nobody answers the answer.
-      await say(boss, id, `@${second.handle} me ajuda?`);
+      await say(boss, id, `@all @${second.handle} me ajuda?`);
       await expect(said(id)).resolves.toMatchObject([{ author_id: second.id }]);
       expect(line.calls).toBe(before + 1);
       // An address or an @ inside code names no one.

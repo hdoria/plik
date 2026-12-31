@@ -1,6 +1,7 @@
 import { L } from './L'
 import { Answer, Decision } from './Questions'
 import { AgentAccess } from './AgentAccess'
+import { isChannelMention } from './AgentFiles'
 import { type Arrival, type FirstSetup, arrivalOf, firstSetupOf } from './Preferences'
 import { proposedAtOpening } from './Proposals'
 import { type AtWork, type ReplyAccess, atWorkAtOpening } from './Replies'
@@ -1329,18 +1330,16 @@ export class Person {
     return this.name.split(' ').find((w) => w.length > 0) ?? this.name
   }
 
-  /** How a message calls them: @ and the first name, plain (src/core/people.ts personHandles). */
+  /** Use the whole name if the first would call everyone in the channel. */
   get handle(): string {
     // Without its marks (NFD, then the combining marks out), lowercased; only ASCII is kept below,
     // so a mark that stayed would go anyway.
     const plain = this.name.normalize('NFD').replace(/[̀-ͯ᪰-᫿᷀-᷿⃐-⃿︠-︯]+/g, '').toLowerCase()
     // Java's \s: ASCII whitespace only.
-    for (const w of plain.split(/[ \t\n\x0B\f\r]+/)) {
-      let kept = ''
-      for (const ch of w) if (/^[A-Za-z0-9_-]$/.test(ch)) kept += ch
-      if (kept.length > 0) return kept
-    }
-    return ''
+    const words = plain.split(/[ \t\n\x0B\f\r]+/).map((w) => w.replace(/[^a-z0-9_-]/g, '')).filter(Boolean)
+    const first = words[0] ?? ''
+    if (!isChannelMention(first)) return first
+    return words.length > 1 ? words.join('') : ''
   }
 
   copy(p: Partial<PersonInit> = {}): Person {

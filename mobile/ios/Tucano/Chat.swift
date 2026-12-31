@@ -821,12 +821,20 @@ struct Composer: View {
         VStack(spacing: 10) {
             OutboxRows(conversation: conversationId, thread: thread, draft: draft, standing: standing)
             if open, let q = mentionQuery {
-                let options = store.team.filter { q.isEmpty || $0.name.lowercased().hasPrefix(q) || $0.handle.lowercased().hasPrefix(q) }.prefix(6)
+                let options = store.team.filter { !Mentions.isChannelMention($0.handle) && (q.isEmpty || $0.name.lowercased().hasPrefix(q) || $0.handle.lowercased().hasPrefix(q)) }.prefix(6)
                 // Someone of the team too, with a server shared by several people: @ana asks Ana.
                 let people = store.people.filter { $0.id != store.you && !$0.handle.isEmpty && (q.isEmpty || $0.handle.hasPrefix(q) || $0.name.lowercased().hasPrefix(q)) }.prefix(4)
                 if !options.isEmpty { PausedMention(conversationId: conversationId, thread: thread) }
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
+                        if store.people.count > 1, let handle = Mentions.channel(q, in: store.conversation(conversationId)) {
+                            Button { mention(handle) } label: {
+                                Label("@\(handle) · Pessoas do canal", systemImage: "person.3")
+                                    .textStyle(.detail, .semibold).foregroundStyle(Theme.text)
+                                    .padding(.horizontal, 12).frame(minHeight: 36).background(Theme.panel, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
                         ForEach(Array(options)) { a in
                             Button { mention(a.handle) } label: {
                                 HStack(spacing: 6) { AgentFace(agent: a, size: 24); Text(a.name).textStyle(.detail, .semibold).foregroundStyle(Theme.text) }

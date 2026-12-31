@@ -18,6 +18,7 @@ import type {
   AgentFilePreview,
 } from "../../shared/agent-transfer";
 import { AGENT_LIMITS, refuseAgent } from "../../shared/agents";
+import { CHANNEL_MENTIONS } from "../../shared/mention-text";
 import type { Person } from "../../shared/types";
 import { isAdmin } from "../policy-people";
 import { permissionsIn, shareAdministration } from "./administration";
@@ -168,7 +169,10 @@ async function planned(
   if (active + file.agents.length > AGENT_LIMITS.agents) {
     refuseAgent("limit");
   }
-  const handles = new Set(here.map(({ handle }) => handle));
+  const handles = new Set([
+    ...CHANNEL_MENTIONS,
+    ...here.map(({ handle }) => handle),
+  ]);
   const keys = new Set(here.map(({ name }) => agentNameKey(name)));
   const entering = file.agents.map((agent) => {
     const made = firstFree(

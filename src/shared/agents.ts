@@ -7,7 +7,7 @@
 // in a channel needs being able to read that channel first.
 import type { Permission } from './administration'
 import { L, locale } from './lang'
-import { MENTION } from './mention-text'
+import { isChannelMention, MENTION } from './mention-text'
 import type { AgentQuestionView } from './agent-questions'
 import type { LimitOf } from './ai-limit'
 import type { AiChoice } from './ai-providers'
@@ -409,7 +409,7 @@ export function mentionedHandles(text: string): string[] {
 export function agentsMentioned<T extends { handle: string | null }>(handles: string[], candidates: T[]): T[] {
   const byHandle = new Map<string, T>()
   for (const agent of candidates) {
-    if (!agent.handle) continue
+    if (!agent.handle || isChannelMention(agent.handle)) continue
     const handle = agent.handle.toLowerCase()
     if (!byHandle.has(handle)) byHandle.set(handle, agent)
   }
