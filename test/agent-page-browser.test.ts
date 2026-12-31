@@ -304,7 +304,7 @@ const rename = async (page: Page, name: string): Promise<void> => {
 const flipSidebar = async (page: Page): Promise<void> => {
   const hidden = page.locator(".app.is-collapsed");
   const was = await hidden.count();
-  await page.keyboard.press("Control+Shift+B");
+  await page.keyboard.press("ControlOrMeta+Shift+B");
   await hidden.waitFor({ state: was === 0 ? "attached" : "detached" });
   await untilStill(page);
 };
