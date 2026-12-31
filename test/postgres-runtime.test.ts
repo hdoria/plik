@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 const check = join(import.meta.dirname, '..', 'scripts', 'check-runtime.mjs')
-const entries = ['main/index.js', 'main/server.js', 'main/read-document.js', 'preload/server.cjs', 'preload/connect.cjs', 'renderer/index.html', 'renderer/assets/app.js']
+const entries = ['main/index.js', 'main/server.js', 'main/read-document.js', 'main/database-thread.js', 'preload/server.cjs', 'preload/connect.cjs', 'renderer/index.html', 'renderer/assets/app.js']
 describe('the complete PostgreSQL application build', () => {
   let root: string
   function put(file: string, contents: string) {
@@ -42,7 +42,7 @@ describe('the complete PostgreSQL application build', () => {
     expect(result.status).toBe(1)
     expect(result.stderr).toContain(file)
   })
-  it.each(['preload/connect.cjs', 'renderer/index.html', 'main/server.js'])('requires %s', (file) => {
+  it.each(['preload/connect.cjs', 'renderer/index.html', 'main/server.js', 'main/database-thread.js'])('requires %s', (file) => {
     rmSync(join(root, 'out', file))
     expect(run().status).toBe(1)
   })

@@ -13,6 +13,8 @@ const INTERNAL = "XX000";
 let connections = 0;
 
 export class DatabaseConnection extends Duplex {
+  // What the database is running for this connection.
+  private asking: Buffer | undefined;
   private batch: Buffer[] = [];
   private readonly messages = new Messages();
   private session: Session | undefined;
@@ -93,6 +95,9 @@ export class DatabaseConnection extends Duplex {
     error: Error | null,
     destroyed: (error: Error | null) => void
   ): void {
+    if (this.asking !== undefined && !endsIt(this.asking)) {
+      this.session?.abandon();
+    }
     this.next(async () => {
       await this.leave();
     });
@@ -118,7 +123,8 @@ export class DatabaseConnection extends Duplex {
       return;
     }
     if (this.status !== "I" && this.epoch !== session.epoch) {
-      this.lose(session);
+      this.crash(session, "the embedded database stopped in the transaction");
+      return;
     }
     if (this.gone) {
       this.push(this.afterGone(batch));
@@ -126,23 +132,26 @@ export class DatabaseConnection extends Duplex {
     }
     try {
       await session.take(this);
+      if (this.destroyed) {
+        // It went away while it waited. What it does next is leave.
+        return;
+      }
+      this.asking = batch;
       const { answer, status } = await session.run(batch);
+      this.asking = undefined;
       if (this.status === "I") {
         this.epoch = session.epoch;
       }
       this.status = status;
       this.push(answer);
     } catch (error) {
+      this.asking = undefined;
       if (this.status !== "I") {
         this.lose(session);
       }
       const said = error instanceof Error ? error.message : String(error);
       if (codeOf(error) === CRASHED) {
-        // As when PostgreSQL crashes: nobody knows what became of what was running, so the connection ends too.
-        session.give(this);
-        this.session = undefined;
-        this.push(refusal(CRASHED, said));
-        this.push(null);
+        this.crash(session, said);
         return;
       }
       this.push(
@@ -155,6 +164,16 @@ export class DatabaseConnection extends Duplex {
     if (this.status === "I") {
       session.give(this);
     }
+  }
+
+  // As when PostgreSQL crashes: nobody knows what became of what was running, so the connection ends too. Never a
+  // plain ROLLBACK to a COMMIT, which nobody reads: whoever asked for it would take the transaction for kept.
+  private crash(session: Session, said: string): void {
+    this.status = "I";
+    session.give(this);
+    this.session = undefined;
+    this.push(refusal(CRASHED, said));
+    this.push(null);
   }
 
   // The rest of the transaction must not run outside it.

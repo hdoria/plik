@@ -131,7 +131,8 @@ async function take(asked: Ask): Promise<void> {
   } catch (error) {
     say({
       kind: "failed",
-      message: error instanceof Error ? error.message : String(error),
+      message:
+        error instanceof Error ? error.message : "the embedded database failed",
     });
   }
 }

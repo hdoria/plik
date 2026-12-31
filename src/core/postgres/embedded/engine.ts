@@ -20,7 +20,10 @@ const START_MS = 120_000;
 const CLOSE_MS = 30_000;
 
 const QUERY_CANCELED = "57014";
+const CANCELED = "canceling statement due to statement timeout";
 export const CRASHED = "57P02";
+
+const closed = (): Error => coded(CRASHED, "the embedded database is closed");
 
 interface Asked {
   settle: (answer: Answer) => void;
@@ -35,14 +38,18 @@ export class Engine {
   private gone: Promise<unknown> = Promise.resolve();
   private readonly over = new WeakSet<Worker>();
   private asked: Asked | undefined;
+  // Closed: the folder may be someone else's by now, so no other thread goes in.
+  private ended = false;
   private running: Promise<Worker> | undefined;
+  // The one of `running`, once it is open.
+  private thread: Worker | undefined;
 
   constructor(data: ThreadData) {
     this.data = data;
   }
 
   async start(): Promise<void> {
-    await this.thread();
+    await this.ready();
   }
 
   // `limitMs`: 0 is no limit, as in PostgreSQL.
@@ -66,18 +73,49 @@ export class Engine {
     return answer.rows;
   }
 
-  // Puts everything away, so the next start has nothing to recover.
+  // Puts everything away, so the next start has nothing to recover. However it ends, no thread is in the folder after it.
   async close(): Promise<void> {
     const { running } = this;
-    if (running === undefined) {
-      return;
+    try {
+      if (running !== undefined) {
+        await this.ask({ kind: "close" }, CLOSE_MS);
+      }
+    } finally {
+      await this.stop();
     }
-    await this.ask({ kind: "close" }, CLOSE_MS);
-    this.running = undefined;
-    await this.retire(await running);
   }
 
-  private async thread(): Promise<Worker> {
+  // Ends the thread as it is. What was confirmed is on the disk, and nobody knows what became of what was running.
+  async stop(): Promise<void> {
+    this.ended = true;
+    try {
+      await this.running;
+    } catch {
+      // It didn't open, and whoever asked it to was told.
+    }
+    if (this.thread !== undefined) {
+      await this.lose(this.thread, closed());
+    }
+    await this.gone;
+  }
+
+  // Nobody waits for what is running any more: it may take this long, and no longer.
+  abandon(ms: number): void {
+    const { asked, thread } = this;
+    if (asked === undefined || thread === undefined) {
+      return;
+    }
+    setTimeout(() => {
+      if (this.asked === asked) {
+        void this.lose(thread, coded(QUERY_CANCELED, CANCELED));
+      }
+    }, ms).unref();
+  }
+
+  private async ready(): Promise<Worker> {
+    if (this.ended) {
+      throw closed();
+    }
     this.running ??= this.boot();
     try {
       return await this.running;
@@ -120,6 +158,7 @@ export class Engine {
     thread.on("exit", stopped);
     // Alone, an open database doesn't keep the process up.
     thread.unref();
+    this.thread = thread;
     return thread;
   }
 
@@ -130,6 +169,7 @@ export class Engine {
     }
     this.losses += 1;
     this.running = undefined;
+    this.thread = undefined;
     const { asked } = this;
     this.asked = undefined;
     await this.retire(thread);
@@ -143,16 +183,16 @@ export class Engine {
   }
 
   private async ask(question: Ask, limitMs = 0): Promise<Answer> {
-    const thread = await this.thread();
+    const thread = await this.ready();
+    if (this.over.has(thread)) {
+      throw closed();
+    }
     if (this.asked !== undefined) {
       throw new Error("the embedded database takes one question at a time");
     }
     let late: NodeJS.Timeout | undefined;
     if (limitMs > 0) {
-      const error = coded(
-        QUERY_CANCELED,
-        "canceling statement due to statement timeout"
-      );
+      const error = coded(QUERY_CANCELED, CANCELED);
       late = setTimeout(() => {
         void this.lose(thread, error);
       }, limitMs);

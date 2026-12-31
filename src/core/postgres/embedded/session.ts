@@ -6,6 +6,8 @@ import type { Status } from "./wire";
 
 // Someone who waits longer than this waits for whoever is waiting for them.
 const TURN_MS = 60_000;
+// For what was running when its connection went away. PostgreSQL would let it run to its end, beside the others.
+const ABANDONED_MS = 5000;
 export const NO_TURN = "55P03";
 
 interface Waiting {
@@ -113,15 +115,25 @@ export class Session {
     await this.engine.rows("ROLLBACK");
   }
 
-  // Once whoever has the turn is done.
+  // The connection of what is running went away.
+  abandon(): void {
+    this.engine.abandon(ABANDONED_MS);
+  }
+
+  // Once whoever has the turn is done. Whoever keeps it past the limit loses it, with what they didn't confirm.
   async end(): Promise<void> {
     const me = {};
-    await this.take(me);
+    let mine = true;
+    try {
+      await this.take(me);
+    } catch {
+      mine = false;
+    }
     this.ended = true;
     for (const { refuse } of this.queue.splice(0)) {
       refuse(closed());
     }
-    await this.engine.close();
+    await (mine ? this.engine.close() : this.engine.stop());
   }
 
   // The session for one statement that is no connection's.

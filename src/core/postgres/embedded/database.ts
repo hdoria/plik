@@ -18,16 +18,21 @@ export interface EmbeddedOptions {
 // Beside its place, and there only once it is whole: a computer that turns off in the middle leaves no half of one. Its
 // thread ends here too, which gives back the several times more memory that making a database takes.
 async function makeDatabase(folder: string, sync: boolean): Promise<void> {
-  await putInPlace(folder, async (making) => {
-    const engine = new Engine({ folder: making, sync });
-    await engine.start();
-    await engine.close();
-  });
+  await putInPlace(
+    folder,
+    async (making) => {
+      const engine = new Engine({ folder: making, sync });
+      await engine.start();
+      await engine.close();
+    },
+    sync
+  );
 }
 
 export class EmbeddedDatabase {
   readonly connection: PoolConfig;
   readonly session: Session;
+  private closing: Promise<void> | undefined;
   private readonly unlock: () => void;
   private readonly upkeep: Upkeep;
 
@@ -62,8 +67,13 @@ export class EmbeddedDatabase {
     }
   }
 
-  // After the pools have ended.
+  // After the pools have ended. Asked again, it is the same close.
   async close(): Promise<void> {
+    this.closing ??= this.end();
+    await this.closing;
+  }
+
+  private async end(): Promise<void> {
     this.upkeep.stop();
     try {
       await this.session.end();

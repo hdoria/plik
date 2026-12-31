@@ -1,21 +1,25 @@
 // The database inside the server's own process (src/core/postgres/embedded/, docs/adr/0028): whose folder it is, what
 // is left after a crash, and what PGlite doesn't do by itself. What the rest of the server asks of it is held by the
 // PostgreSQL proof, which runs on it with POSTGRES_EMBEDDED=1 (docs/postgres-proof.md).
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import {
+  chmodSync,
   cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { setTimeout } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { Worker } from "node:worker_threads";
 
@@ -24,9 +28,13 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { EmbeddedDatabase } from "../src/core/postgres/embedded/database";
 import type { EmbeddedOptions } from "../src/core/postgres/embedded/database";
-import { POSTGRES_MAJOR } from "../src/core/postgres/embedded/folder";
+import {
+  POSTGRES_MAJOR,
+  putInPlace,
+} from "../src/core/postgres/embedded/folder";
 import { Upkeep } from "../src/core/postgres/embedded/upkeep";
 import { openPool } from "../src/core/postgres/installation";
+import { transaction } from "../src/core/postgres/transaction";
 import { REASONS } from "./helpers/embedded-exceptions";
 
 const EMBEDDED = path.join(
@@ -84,12 +92,30 @@ async function open(
   return { database, pool };
 }
 
+const mode = (at: string): string =>
+  // oxlint-disable-next-line eslint/no-bitwise -- a mode is bits
+  (statSync(at).mode & 0o777).toString(8);
+
 const notes = async (db: Pool | PoolClient): Promise<string[]> => {
   const { rows } = await db.query<{ text: string }>(
     "SELECT text FROM notes ORDER BY text"
   );
   return rows.map(({ text }) => text);
 };
+
+interface Inside {
+  engine: { running?: Promise<Worker>; thread?: Worker };
+}
+function engineOf(database: EmbeddedDatabase): Inside["engine"] {
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the thread is nobody else's to see
+  const { engine } = database.session as unknown as Inside;
+  return engine;
+}
+
+// As when it crashes.
+async function stopThread(database: EmbeddedDatabase): Promise<void> {
+  await engineOf(database).thread?.terminate();
+}
 
 beforeAll(async () => {
   root = mkdtempSync(path.join(tmpdir(), "embedded-database-"));
@@ -192,6 +218,115 @@ describe("the folder of an embedded database", () => {
     });
   });
 
+  it("stays its own until its thread is out, also when someone keeps a transaction open", async () => {
+    const at = folder();
+    const database = await EmbeddedDatabase.open(at, {
+      sync: false,
+      turnMs: 200,
+    });
+    const pool = openPool(database.connection);
+    await pool.query("INSERT INTO notes VALUES ('before')");
+    const client = await pool.connect();
+    await client.query("BEGIN");
+    await client.query("INSERT INTO notes VALUES ('inside')");
+    await database.close();
+    const { pool: next } = await open(at);
+    // Nothing of the first one writes in the folder any more, and it isn't said to have been kept.
+    await expect(client.query("COMMIT")).rejects.toMatchObject({
+      code: "57P02",
+    });
+    client.release();
+    await pool.end();
+    await expect(notes(next)).resolves.toStrictEqual(["before"]);
+  }, 20_000);
+
+  it("has no thread in it again when someone leaves a transaction after it closed", async () => {
+    const database = await EmbeddedDatabase.open(folder(), {
+      sync: false,
+      turnMs: 200,
+    });
+    const pool = openPool(database.connection);
+    const client = await pool.connect();
+    await client.query("BEGIN");
+    await database.close();
+    client.release(new Error("left"));
+    await pool.end();
+    // Its ROLLBACK is asked for by now, and a thread for it would be on its way.
+    await setTimeout(50);
+    expect(engineOf(database).running).toBeUndefined();
+  }, 20_000);
+
+  it("stays whose it is when someone before closes again", async () => {
+    const at = folder();
+    const before = await EmbeddedDatabase.open(at, { sync: false });
+    await Promise.all([before.close(), before.close()]);
+    const now = await EmbeddedDatabase.open(at, { sync: false });
+    await before.close();
+    await expect(EmbeddedDatabase.open(at)).rejects.toThrow(
+      openIn(process.pid)
+    );
+    await expect(now.close()).resolves.toBeUndefined();
+  }, 20_000);
+
+  it.skipIf(process.platform === "win32")(
+    "is nobody else's on the computer to read, new or not",
+    async () => {
+      const at = path.join(root, "private");
+      const making: string[] = [];
+      await putInPlace(at, async (place) => {
+        making.push(mode(place));
+        await Promise.resolve();
+      });
+      expect(making).toStrictEqual(["700"]);
+      const older = folder();
+      chmodSync(older, 0o755);
+      await open(older);
+      expect(mode(older)).toBe("700");
+    }
+  );
+
+  it("is all on the disk before it is in its place", async () => {
+    const program = `
+      import fs from "node:fs";
+      import { syncBuiltinESMExports } from "node:module";
+      import path from "node:path";
+      const { promises: { open }, renameSync } = fs;
+      const root = process.argv[1], done = [];
+      const named = (at) => path.relative(root, String(at)).replaceAll(path.sep, "/");
+      fs.promises.open = async (at, ...rest) => {
+        const file = await open(at, ...rest), sync = file.sync.bind(file);
+        file.sync = async () => { await sync(); done.push(named(at)); };
+        return file;
+      };
+      fs.renameSync = (from, to) => { renameSync(from, to); done.push("in place"); };
+      syncBuiltinESMExports();
+      const { putInPlace } = await import(${url("folder.ts")});
+      await putInPlace(path.join(root, "db"), async (making) => {
+        fs.mkdirSync(path.join(making, "base", "1"), { recursive: true });
+        fs.writeFileSync(path.join(making, "PG_VERSION"), "18");
+        fs.writeFileSync(path.join(making, "base", "1", "2"), "rows");
+      });
+      console.log(JSON.stringify(done));`;
+    const at = path.join(root, "synced");
+    mkdirSync(at);
+    const said = execFileSync(
+      process.execPath,
+      ["--input-type=module", "--eval", program, realpathSync(at)],
+      { encoding: "utf-8", timeout: 20_000 }
+    );
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- what the program above says
+    const done = JSON.parse(said) as string[];
+    const files = ["db.making/PG_VERSION", "db.making/base/1/2"];
+    const folders = ["db.making", "db.making/base", "db.making/base/1"];
+    const windows = process.platform === "win32";
+    const moved = done.indexOf("in place");
+    expect(done.slice(0, moved).toSorted()).toStrictEqual(
+      [...files, ...(windows ? [] : folders)].toSorted()
+    );
+    // And the place itself, by the folder around it.
+    expect(done.slice(moved + 1)).toStrictEqual(windows ? [] : [""]);
+  });
+
   it("is another process's until that one is killed, and has all it confirmed", async () => {
     const at = folder();
     const program = `
@@ -282,7 +417,7 @@ describe("the connections of an embedded database", () => {
   });
 
   it("wait for another's transaction no longer than the limit", async () => {
-    const { pool } = await open(folder(), { turnMs: 100 });
+    const { pool } = await open(folder(), { turnMs: 1000 });
     const first = await pool.connect();
     await first.query("BEGIN");
     await expect(notes(pool)).rejects.toMatchObject({ code: "55P03" });
@@ -313,6 +448,50 @@ describe("the connections of an embedded database", () => {
     ).rejects.toMatchObject({ code: "42703" });
     expect(database.session.epoch).toBe(epoch);
     await expect(notes(pool)).resolves.toStrictEqual([]);
+  });
+
+  it("don't wait for what someone who left was still running", async () => {
+    const { pool } = await open();
+    const client = await pool.connect();
+    // `pg` gives up on the answer, which its types don't know a query may ask for.
+    const giveUp = { query_timeout: 200, text: SLOW };
+    await expect(client.query(giveUp)).rejects.toThrow("timeout");
+    client.release(new Error("left"));
+    await expect(notes(pool)).resolves.toStrictEqual([]);
+  }, 40_000);
+
+  it("don't run what someone asked who left while waiting", async () => {
+    const { database, pool } = await open();
+    const holder = {};
+    await database.session.take(holder);
+    const client = await pool.connect();
+    const late = {
+      query_timeout: 200,
+      text: "INSERT INTO notes (text) VALUES ('late')",
+    };
+    await expect(client.query(late)).rejects.toThrow("timeout");
+    client.release(new Error("left"));
+    database.session.give(holder);
+    await expect(notes(pool)).resolves.toStrictEqual([]);
+  });
+
+  // They share one session, so what one leaves there would be the next one's (docs/adr/0028).
+  it("have nothing in the server's code that would stay in their session", () => {
+    const stays =
+      /["'`]\s*(?:SET\s+(?!LOCAL\b|TRANSACTION\b)(?:SESSION\s+)?(?:\w+_(?:timeout|path|commit|limit)|\w+_mem|timezone|role)\s*(?:=|TO\b)|LISTEN\b|PREPARE\b|CREATE\s+TEMP)|pg_(?:try_)?advisory_lock\b|set_config\([^)]*false\)/iu;
+    const from = path.join(import.meta.dirname, "..", "src");
+    const files = ["core/postgres", "server"].flatMap((at) =>
+      readdirSync(path.join(from, at), { encoding: "utf-8", recursive: true })
+        .filter((file) => file.endsWith(".ts"))
+        .map((file) => path.join(at, file))
+    );
+    expect(files.length).toBeGreaterThan(100);
+    expect(
+      files.filter((file) =>
+        stays.test(readFileSync(path.join(from, file), "utf-8"))
+      )
+      // Not taken with an embedded database.
+    ).toStrictEqual([path.join("server", "instance-lock.ts")]);
   });
 
   it("are refused once it is closed, with whoever was waiting", async () => {
@@ -377,6 +556,17 @@ describe("the limits of a transaction in an embedded database", () => {
     await expect(notes(pool)).resolves.toStrictEqual(["kept"]);
   }, 20_000);
 
+  it("never call a transaction kept that the database lost between two of its statements", async () => {
+    const { database, pool } = await open();
+    const saved = transaction(pool, async (c) => {
+      await c.query("INSERT INTO notes VALUES ('inside')");
+      await stopThread(database);
+      return "x".length;
+    });
+    await expect(saved).rejects.toMatchObject({ code: "57P02" });
+    await expect(notes(pool)).resolves.toStrictEqual([]);
+  }, 20_000);
+
   it("don't hide a database that stopped: the connection ends, and the next one works", async () => {
     const { database, pool } = await open();
     await pool.query("INSERT INTO notes VALUES ('before')");
@@ -384,14 +574,9 @@ describe("the limits of a transaction in an embedded database", () => {
     await client.query("BEGIN");
     await client.query("INSERT INTO notes VALUES ('inside')");
     const running = client.query(SLOW);
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the thread is nobody else's to see
-    const { engine } = database.session as unknown as {
-      engine: { running: Promise<Worker> };
-    };
-    const thread = await engine.running;
     await Promise.all([
       expect(running).rejects.toMatchObject({ code: "57P02" }),
-      thread.terminate(),
+      stopThread(database),
     ]);
     await expect(client.query("SELECT 1")).rejects.toThrow(
       "Connection terminated"
