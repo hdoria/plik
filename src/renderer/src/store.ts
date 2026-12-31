@@ -1259,8 +1259,8 @@ const isFileOf = (panel: Panel | null, files: Set<string>): boolean => (panel?.k
 // file was over the whole page.
 const withoutFile = (s: State): Partial<State> => (s.panelUnder ? { panel: { ...s.panelUnder, quiet: true }, panelUnder: null } : { panel: null, panelWide: false })
 
-// The conversations this page asked to delete, until the server says they are gone.
-const deleting = new Set<string>()
+// The conversations this page asked to delete or to leave, until the server says they are gone.
+const parting = new Set<string>()
 
 function apply(e: CoreEvent): void {
   // Streamed words and the browser's screen come many times a second: they wake only what shows them.
@@ -1378,8 +1378,12 @@ function apply(e: CoreEvent): void {
     heardCall(e, state.you)
     return
   }
+  // Set aside instead, it is still there.
+  if (e.type === 'conversation' && e.conversation.archived === true) {
+    parting.delete(e.conversation.id)
+  }
   // Someone else deleted it, or took this person out of it.
-  const wentByItself = e.type === 'conversation_removed' && !deleting.delete(e.id)
+  const wentByItself = e.type === 'conversation_removed' && !parting.delete(e.id)
   const change = (s: State): State => {
     switch (e.type) {
       case 'node':
@@ -1648,9 +1652,10 @@ function apply(e: CoreEvent): void {
   }
   // What the person is looking at, and may be writing in, goes with it.
   if (
-    wentByItself ||
-    (e.type === 'message_changed' && isFileOf(state.panel, filesGone(state, e.message))) ||
-    (e.type === 'messages_removed' && state.panel?.kind === 'thread' && e.ids.includes(state.panel.id))
+    typeof document !== 'undefined' &&
+    (wentByItself ||
+      (e.type === 'message_changed' && isFileOf(state.panel, filesGone(state, e.message))) ||
+      (e.type === 'messages_removed' && state.panel?.kind === 'thread' && e.ids.includes(state.panel.id)))
   ) {
     closeByItself(() => { set(change) })
   } else {
@@ -2628,7 +2633,19 @@ export function saveChannel(c: Pick<Conversation, 'id' | 'name' | 'label' | 'top
 export const createGroup = (p: { label: string; topic?: string; people?: string[]; agentIds?: string[] }): Promise<string> => call('createChannel', { name: '', ...p })
 // Opened, closed, or only who comes in and who goes out (channel-choice.ts), so whoever left meanwhile stays out.
 export const setChannelPeople = (id: string, change: PeopleChange): Promise<void> => call('setChannelPeople', { id, ...change })
-export const leaveChannel = (id: string, to?: string): Promise<void> => call('leaveChannel', { id, ...(to ? { to } : {}) })
+// Refused, or with no answer, whoever asked may go on writing in it: if it goes after that, it goes by itself.
+const partWith = async (id: string, asked: Promise<void>): Promise<void> => {
+  parting.add(id)
+  try {
+    await asked
+  } catch (error) {
+    parting.delete(id)
+    throw error
+  }
+}
+export const leaveChannel = async (id: string, to?: string): Promise<void> => {
+  await partWith(id, call('leaveChannel', { id, ...(to ? { to } : {}) }))
+}
 export const passChannel = (id: string, to: string): Promise<void> => call('passChannel', { id, to })
 export const restoreChannel = (id: string): Promise<void> => call('restoreChannel', { id })
 // A conversation a PostgreSQL server makes, then opens (openPair; openDm can go the same way). Until it answers, the
@@ -2668,14 +2685,7 @@ export const setThreads = (conversationId: string, on: boolean): Promise<void> =
 // meanwhile stays.
 export const setChannelMembers = (id: string, change: { add?: string[]; remove?: string[] }): Promise<void> => call('setChannelMembers', { id, ...change })
 export const deleteConversation = async (id: string): Promise<void> => {
-  deleting.add(id)
-  try {
-    await call('deleteConversation', { id })
-  } catch (error) {
-    // If it goes after this, by someone else's hand or with no answer here, whoever asked may be writing in it again.
-    deleting.delete(id)
-    tellWhy(L('ui.store.iCouldntDeleteTheConversation'))(error)
-  }
+  await partWith(id, call('deleteConversation', { id })).catch(tellWhy(L('ui.store.iCouldntDeleteTheConversation')))
 }
 // A conversation just left (or set aside) may still be on screen for a moment: nothing to mark then.
 export const markRead = (id: string): void => { void call('markRead', { conversationId: id }).catch(() => undefined) }

@@ -19,7 +19,7 @@ import {
 
 import type { Panel } from "../src/renderer/src/store";
 import type { CoreEvent, Method } from "../src/shared/rpc";
-import type { Message } from "../src/shared/types";
+import type { Conversation, Message } from "../src/shared/types";
 import type { HeldEsc } from "./fixtures/held-esc";
 
 declare global {
@@ -271,6 +271,12 @@ const askToDelete = async (): Promise<void> => {
   await inList("sales").click({ button: "right" });
   await page.getByText("Delete channel").click();
   await page.locator(WINDOW).waitFor();
+};
+// Out of #sales, with the window of who reads it.
+const leave = async (): Promise<void> => {
+  await page.locator(".topbar button.tag").click();
+  await page.getByText("Leave the channel").click();
+  await isAsked();
 };
 const agreeToDelete = async (): Promise<void> => {
   await page
@@ -2068,7 +2074,7 @@ describe.skipIf(!browser).each(COMPUTERS)("on $which", ({ key, platform }) => {
       });
 
       describe("by itself, as someone deletes the conversation", () => {
-        const IN_MESSAGE = '[data-id="offer"] .thread-link';
+        const IN_MESSAGE = '[data-id="offer"] .msg__reply';
 
         it.each([
           { from: OF_CONVERSATION, screen: "c/sales", what: "its field" },
@@ -2230,18 +2236,51 @@ describe.skipIf(!browser).each(COMPUTERS)("on $which", ({ key, platform }) => {
           await expect(inField()).resolves.toBe("");
         });
 
-        it("goes to the field of the next one for whoever leaves it", async () => {
+        it.each(["before", "after"])(
+          "goes to the field of the next one for whoever leaves it, with the news %s the answer",
+          async (when) => {
+            await open("c/sales", MESSAGE, "?harvest&closed");
+            await keepWaiting("leaveChannel");
+            await leave();
+            if (when === "after") {
+              await answer();
+              await page.waitForTimeout(150);
+            }
+            await remove();
+            await answer();
+            await isOpen("harvest");
+            await expectKeyboardOn(MESSAGE);
+            await page.keyboard.type("Hi");
+            await expect(inField()).resolves.toBe("Hi");
+          }
+        );
+
+        it("goes to the page once someone else deletes one that was only set aside, and came back", async () => {
           await open("c/sales", MESSAGE, "?harvest&closed");
           await keepWaiting("leaveChannel");
-          await page.locator(".topbar button.tag").click();
-          await page.getByText("Leave the channel").click();
-          await isAsked();
-          await remove();
+          await leave();
+          const sales: Conversation = {
+            createdBy: "raven",
+            id: "sales",
+            kind: "channel",
+            members: [],
+            name: "sales",
+          };
+          await tell({
+            conversation: { ...sales, archived: true },
+            type: "conversation",
+          });
           await answer();
-          await isOpen("harvest");
+          await inList("sales").waitFor({ state: "detached" });
+          await tell({ conversation: sales, type: "conversation" });
+          await inList("sales").waitFor();
+          await row("sales").click();
+          await isOpen("sales");
           await expectKeyboardOn(MESSAGE);
-          await page.keyboard.type("Hi");
-          await expect(inField()).resolves.toBe("Hi");
+          await remove();
+          await isOpen("harvest");
+          await expect(isSafe()).resolves.toBeTruthy();
+          await expect(inField()).resolves.toBe("");
         });
       });
     });
