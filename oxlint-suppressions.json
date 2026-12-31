@@ -22509,7 +22509,7 @@
       "count": 4
     },
     "curly": {
-      "count": 59
+      "count": 57
     },
     "eqeqeq": {
       "count": 7
@@ -22599,10 +22599,10 @@
       "count": 6
     },
     "typescript/prefer-nullish-coalescing": {
-      "count": 4
+      "count": 3
     },
     "typescript/strict-boolean-expressions": {
-      "count": 67
+      "count": 65
     },
     "typescript/strict-void-return": {
       "count": 4

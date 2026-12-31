@@ -2055,6 +2055,35 @@ describe("what is typed after a save goes, before its answer", () => {
 
   const channels = L("ui.routines.channels");
 
+  it.each(["closed", "demoted", "removed"] as const)(
+    "does not keep a late channel save or change its notice when the form was %s",
+    async (how) => {
+      await send(async () => {
+        await writeRoutine();
+        await click(channels);
+      });
+      await click(L("ui.routines.letMeKnow"));
+      await type("textarea", TYPED);
+      lists = "later";
+      if (how === "closed") {
+        await click(L("ui.routines.cancel"));
+      } else if (how === "demoted") {
+        role = "member";
+        await settle(hearPeople);
+      } else {
+        await settle(() => {
+          hears({ id: GARDEN.id, type: "conversation_removed" });
+        });
+      }
+      await answered();
+      const { id } = routines[1]!;
+      expect({
+        kept: store.getState().routines.some((r) => r.id === id),
+        watched: asked.some(([method]) => method === "watchRoutine"),
+      }).toStrictEqual({ kept: false, watched: false });
+    }
+  );
+
   it.each(["", TYPED])(
     "asks to be told of the runs when that was picked meanwhile, with %o typed too",
     async (typed) => {

@@ -670,6 +670,9 @@ const isSameWindow = (
   other: Draft<unknown> | null
 ): boolean => one?.key === other?.key;
 
+export const holdsFormDraft = (form: keyof FormDrafts, key: number): boolean =>
+  drafts.get(accountOf(getState().you))?.[form]?.key === key;
+
 // The draft of a page's window, kept while that window is open, and how to
 // change it: null closes it. The answer to a save may come once its window is
 // closed, or the next one open: it opens nothing, and changes only its own.

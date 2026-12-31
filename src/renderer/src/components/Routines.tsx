@@ -25,9 +25,12 @@ import {
   toast,
   validTime,
   WEBHOOK_PORT,
+  conversationRevision,
   dmWith,
+  getState,
   keepRoutine,
   navigate,
+  openingRevision,
   openThread,
   removeRoutine,
   runRoutine,
@@ -47,12 +50,13 @@ import {
   isTeam,
   amAdmin,
   personById,
+  reportAdmin,
   teamMode,
   watchRoutine,
   windowless
 } from '../store'
 import { useAgentsOff } from '../agents-off'
-import { dmWithAgent, leftOfRoutine, openedRoutine, useFormDraft, wordsOfRoutine } from '../form-drafts'
+import { dmWithAgent, holdsFormDraft, leftOfRoutine, openedRoutine, useFormDraft, wordsOfRoutine } from '../form-drafts'
 import type { RoutineAsked as Draft, RoutineDraft } from '../form-drafts'
 import { dropRepeats } from '../held-key'
 import { FailedError, Refused, RpcRejection } from '../rpc-errors'
@@ -203,6 +207,39 @@ function inputOf(draft: Draft): RoutineInput {
 
 const takesRoutine = (c: Conversation, agentId: string): boolean =>
   c.kind === 'channel' && !c.pair && !c.archived && c.members.includes(agentId)
+
+const seesRoutineAgent = (s: State, id: string): boolean => {
+  const agent = agentById(s, id)
+  return agent !== undefined && !agent.archived && agent.deleted !== true
+}
+
+const seesRoutinePlace = (c: Conversation, agentId: string, you: string): boolean =>
+  c.kind === 'dm'
+    ? dmWithAgent([c], agentId, you) !== undefined
+    : takesRoutine(c, agentId) && (!c.people || c.people.some((p) => p.id === you))
+
+function checkRoutineSave({ input, key, origin }: RoutineDraft, you: string, known: string | undefined): (id?: string) => boolean {
+  const opening = openingRevision()
+  const revision = known === undefined ? opening : conversationRevision(known)
+  const originRevision = origin === undefined ? undefined : conversationRevision(origin.conversationId)
+  const pg = onPostgres()
+  const seesOrigin = (s: State): boolean => {
+    if (origin === undefined) { return true }
+    const room = s.conversations.find((c) => c.id === origin.conversationId)
+    return room !== undefined && originRevision === conversationRevision(room.id) && seesRoutineAgent(s, origin.agentId) && seesRoutinePlace(room, origin.agentId, you)
+  }
+  return (id = known) => {
+    const s = getState()
+    const sameWindow = s.you === you && !s.coreDown && window.tucano.isSignedOut?.() !== true && openingRevision() === opening && holdsFormDraft('routine', key)
+    if (!sameWindow || (input.scope === 'channel' && !reportAdmin(s))) { return false }
+    if (!pg) { return true }
+    const maySave = personById(s, you) !== undefined && seesRoutineAgent(s, input.agentId) && seesOrigin(s)
+    if (!maySave || id === undefined) { return maySave }
+    const room = s.conversations.find((c) => c.id === id)
+    // The new DM's announcement can come after the answer to opening it.
+    return revision === conversationRevision(id) && (room === undefined ? known === undefined : seesRoutinePlace(room, input.agentId, you))
+  }
+}
 
 function useRoutineAccess() {
   const pg = onPostgres()
@@ -1319,7 +1356,7 @@ function RoutineForm({ access, kept, onChange, onClose }: { access: Access; kept
     (!available && draft.enabled) || !draft.name.trim() || !draft.prompt.trim() || invalidSchedule
   const submitting = useRef(false)
   // On PostgreSQL, a new routine goes with an id of its own (form-drafts.ts).
-  const send = async (input: RoutineInput): Promise<Routine> => {
+  const send = async (input: RoutineInput, current: () => boolean): Promise<Routine> => {
     const words = wordsOfRoutine(input)
     const clientId = pg && input.id === undefined ? (sent.get(words) ?? crypto.randomUUID()) : undefined
     // Refused now, the same words may have been saved the time before.
@@ -1328,9 +1365,10 @@ function RoutineForm({ access, kept, onChange, onClose }: { access: Access; kept
     unanswered.add(words)
     try {
       const r = clientId === undefined ? await saveRoutine(input) : await saveRoutine(input, clientId)
-      unanswered.delete(words)
+      if (current()) { unanswered.delete(words) }
       return r
     } catch (error_) {
+      if (!current()) { throw error_ }
       // Made then, and deleted since: the person reads it now, and the next one they send is another.
       if (clientId !== undefined && error_ instanceof Refused && error_.code === 'not-found') {
         sent.delete(words)
@@ -1354,29 +1392,40 @@ function RoutineForm({ access, kept, onChange, onClose }: { access: Access; kept
       })
     }
   }
+  const finish = async (r: Routine, current: () => boolean): Promise<void> => {
+    if (!current()) { return }
+    const tellMe = latest.current.watch ?? watch
+    if (canWatch && r.scope === 'channel' && tellMe !== (r.watchers?.includes(you) === true)) { watchRoutine(r.id, tellMe) }
+    // Called from the internet: its address, and the step left in the service, here before closing.
+    if (!pg && r.trigger?.kind === 'webhook' && source) {
+      const left = await applySource(r, source)
+      if (!current()) { return }
+      if (left) { return setSetup({ id: r.id, made: left.made }) }
+    }
+    answered(r)
+  }
   const save = async (): Promise<void> => {
     if (cannotSave || submitting.current) return
+    const known = target === '' ? dm?.id : target
+    let conversationId = known
+    const check = checkRoutineSave(kept, you, known)
+    const current = (): boolean => check(conversationId)
+    if (!current()) { return }
     submitting.current = true
     setSaving(true)
     setError(null)
     try {
       // An earlier save of this form that got no answer may have been done: then nobody knows that it wasn't.
       const lostWords = unanswered.size > 0 ? L('ui.rpc.changeNotConfirmed') : L('ui.routines.notSaved')
-      const conversationId = target || dm?.id || (await dmWith(draft.agentId, lostWords))
+      conversationId = known ?? (await dmWith(draft.agentId, lostWords))
+      if (!current()) { return }
       // Every time it has, even one: without them, the server would keep the ones it had.
       const sorted = cleanTimes(times)
       const schedule = t ? draft.schedule : { ...draft.schedule, time: sorted[0]!, times: sorted }
-      const r = await send(inputOf({ ...draft, schedule, trigger: withArgs(t), conversationId }))
-      const tellMe = latest.current.watch ?? watch
-      if (canWatch && r.scope === 'channel' && tellMe !== !!r.watchers?.includes(you)) watchRoutine(r.id, tellMe)
-      // Called from the internet: its address, and the step left in the service, here before closing.
-      if (!pg && r.trigger?.kind === 'webhook' && source) {
-        const left = await applySource(r, source)
-        if (left) return setSetup({ id: r.id, made: left.made })
-      }
-      answered(r)
+      const r = await send(inputOf({ ...draft, schedule, trigger: withArgs(t), conversationId }), current)
+      await finish(r, current)
     } catch (e) {
-      setError(e instanceof Error ? e.message.replace(/^Error invoking.*?: /, '') : String(e))
+      if (current()) { setError(e instanceof Error ? e.message.replace(/^Error invoking.*?: /, '') : String(e)) }
     } finally {
       submitting.current = false
       setSaving(false)
