@@ -605,12 +605,12 @@ it.each([
   ['RoutineEditor.swift', 'nor the deleting, already asked for', /Button\("Apagar", role: \.destructive\) \{\n\s+guard !busy else \{ return \}\n/],
   ['RoutineEditor.swift', 'who does it, what is asked and when look and are held', /\n( *)Group \{\n(?:(?!\n\1\}\n)[^])*"Quem faz"(?:(?!\n\1\}\n)[^])*"O que pedir"(?:(?!\n\1\}\n)[^])*\n\s+when\n\1\}\n\1\.disabled\(busy\)/],
   ['RoutineEditor.swift', 'and so are what turns it on and what deletes it', /\n( *)Group \{\n\s+Section \{ Toggle\("Ligada"(?:(?!\n\1\}\n)[^])*DangerButton\("Apagar rotina"\)(?:(?!\n\1\}\n)[^])*\n\1\}\n\1\.disabled\(busy\)/],
-  ['RoutineEditor.swift', 'its webhook is told', /\n {16}RoutineWebhookSection\(shelf: webhook, held: busy\)\n/],
-  ['RoutineWebhook.swift', 'and holds what changes it', /var still: Bool \{ shelf\.busy \|\| held \}/],
-  ['RoutineWebhook.swift', 'its repository', /TextField\("Repositório \(dono\/nome\)", text: \$repository\)(?:\n\s+\.(?!disabled)[^\n]*)*\n\s+\.disabled\(still\)/],
-  ['RoutineWebhook.swift', 'a new address, also with its question already open', /\.disabled\(still \|\| emptyRepository\)\n\s+\.confirmationDialog\("Trocar endereço e segredo"[^]*func configure\([^\n]*\{\n\s+guard !held else \{ return \}\n/],
+  ['RoutineEditor.swift', 'its webhook reads the current hold', /\n {16}RoutineWebhookSection\(shelf: webhook, held: \$busy\)\n/],
+  ['RoutineWebhook.swift', 'and holds what changes it', /var still: Bool \{ shelf\.busy \|\| held\.wrappedValue \}/],
+  ['RoutineWebhook.swift', 'its repository', /TextField\("Repositório \(dono\/nome\)", text: repositoryInput\)(?:\n\s+\.(?!disabled)[^\n]*)*\n\s+\.disabled\(still\)/],
+  ['RoutineWebhook.swift', 'a new address, also with its question already open', /\.disabled\(still \|\| emptyRepository\)\n\s+\.confirmationDialog\("Trocar endereço e segredo"[^]*func configure\([^\n]*\{\n\s+edit \{ await shelf\.configure\(/],
   ['RoutineWebhook.swift', 'the first one', /Button\("Configurar webhook"\) \{\n[^\n]*\n\s+\}\n\s+\.disabled\(still \|\| emptyRepository\)/],
-  ['RoutineWebhook.swift', 'and turning it off, the same', /\.disabled\(still\)\n\s+\.confirmationDialog\("Desativar webhook"[^\n]*\n\s+Button\("Desativar webhook", role: \.destructive\) \{\n\s+guard !held else \{ return \}\n/],
+  ['RoutineWebhook.swift', 'and turning it off, the same', /\.disabled\(still\)\n\s+\.confirmationDialog\("Desativar webhook"[^\n]*\n\s+Button\("Desativar webhook", role: \.destructive\) \{\n\s+edit \{ await shelf\.remove\(/],
   ['RoutineWebhook.swift', 'but not the copying of a secret that is shown only once', /Button\("Copiar segredo"\) \{(?:(?!\n {16}\}\n)[^])*\n {16}\}\n {16}if copiedSecret/],
 ])('a routine being saved, on the iPhone (%s): %s', (file, _what, code) => {
   expect(readFileSync(join(mobile, 'ios/Tucano', file), 'utf8')).toMatch(code)

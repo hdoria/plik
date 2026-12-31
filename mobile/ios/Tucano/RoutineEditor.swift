@@ -46,7 +46,7 @@ struct RoutineEditor: View {
                 }
                 .disabled(busy) // not the form, which still scrolls, nor the webhook's secret, which is shown only once
                 RoutineSourcesSection(shelf: sources, choice: choice)
-                RoutineWebhookSection(shelf: webhook, held: busy)
+                RoutineWebhookSection(shelf: webhook, held: $busy)
                 Group {
                     Section { Toggle("Ligada", isOn: field(\.enabled)) }
                     if let error { Section { Text(error).foregroundStyle(Theme.danger) } }
@@ -62,7 +62,7 @@ struct RoutineEditor: View {
             .routineWebhook($webhook, of: existing)
             .discardGuard(dirty: start != nil && fields != start, busy: busy)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) { SavingButton("Salvar", busy: busy, disabled: !form.canSave(fields)) { Task { await save() } } }
+                ToolbarItem(placement: .confirmationAction) { SavingButton("Salvar", busy: busy, disabled: !form.canSave(fields), action: save) }
             }
             .confirmationDialog("Apagar \(nameNow)?", isPresented: $deleting, titleVisibility: .visible) {
                 Button("Apagar", role: .destructive) {
@@ -140,21 +140,23 @@ struct RoutineEditor: View {
         start = fields
     }
 
-    private func save() async {
+    private func save() {
         guard !busy else { return }
         busy = true
-        defer { busy = false }
         error = nil
         let form = form, f = fields
-        do {
-            var conversation = form.conversation(f, isChannel: isChannel)
-            if conversation == nil, let a = store.agent(f.agentId) { conversation = await store.dm(with: a) }
-            guard let conversation else { throw Refusal(String(localized: "Não consegui abrir a conversa com esse agente.")) }
-            let sending = desk ?? RoutineDesk(store)
-            desk = sending
-            try await sending.save(form, f, in: conversation, store.routines)
-            UINotificationFeedbackGenerator().notificationOccurred(.success)
-            dismiss()
-        } catch { self.error = desk?.saved != true ? error.localizedDescription : String(localized: "Rotina salva. Falta ajustar o horário. Salve de novo para concluir.") }
+        Task {
+            defer { busy = false }
+            do {
+                var conversation = form.conversation(f, isChannel: isChannel)
+                if conversation == nil, let a = store.agent(f.agentId) { conversation = await store.dm(with: a) }
+                guard let conversation else { throw Refusal(String(localized: "Não consegui abrir a conversa com esse agente.")) }
+                let sending = desk ?? RoutineDesk(store)
+                desk = sending
+                try await sending.save(form, f, in: conversation, store.routines)
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+                dismiss()
+            } catch { self.error = desk?.saved != true ? error.localizedDescription : String(localized: "Rotina salva. Falta ajustar o horário. Salve de novo para concluir.") }
+        }
     }
 }

@@ -175,7 +175,7 @@ export function RoutineEditor({ existing, onDismiss }: { existing: Routine | nul
             </View>}
           </FormSection>}
           {existing != null ? <RoutineSources key={existing.id} routine={existing} choice={start != null ? form.chosen(fields(), isChannel) : null} /> : null}
-          {existing != null ? <RoutineWebhook key={`webhook:${existing.id}`} routine={existing} held={busy} /> : null}
+          {existing != null ? <RoutineWebhook key={`webhook:${existing.id}`} routine={existing} held={busy} isHeld={() => saving.current} /> : null}
           <FormSection>
             <FormToggle title={t('Ligada')} checked={enabled} onChange={unlessSaving(setEnabled)} enabled={!busy} />
           </FormSection>

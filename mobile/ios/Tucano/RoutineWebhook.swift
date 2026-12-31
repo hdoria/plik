@@ -27,8 +27,8 @@ private struct RoutineWebhookReader: ViewModifier {
 
 struct RoutineWebhookSection: View {
     let shelf: RoutineWebhookShelf?
-    /// The routine's form is being saved, and closes with the answer. Nothing here changes meanwhile: a new secret, shown only once, would go with it.
-    var held = false
+    /// Read the form's current save state even from actions drawn before saving began.
+    var held: Binding<Bool> = .constant(false)
     @Environment(Store.self) private var store
 
     var body: some View {
@@ -77,7 +77,7 @@ private struct RoutineWebhookSettings: View {
 
     let shelf: RoutineWebhookShelf
     let hook: RoutineWebhookView.Hook?
-    let held: Bool
+    let held: Binding<Bool>
     @State private var repository = ""
     @State private var rotation: Rotation?
     @State private var removing: RoutineWebhookShelf.EditTarget?
@@ -85,7 +85,7 @@ private struct RoutineWebhookSettings: View {
 
     var body: some View {
         Group {
-            TextField("Repositório (dono/nome)", text: $repository)
+            TextField("Repositório (dono/nome)", text: repositoryInput)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .disabled(still)
@@ -96,7 +96,7 @@ private struct RoutineWebhookSettings: View {
                     announce(String(localized: "Copiado"))
                 }
                 Button("Trocar endereço e segredo") {
-                    if let target = shelf.editTarget(for: hook.id) {
+                    if !held.wrappedValue, let target = shelf.editTarget(for: hook.id) {
                         rotation = Rotation(target: target, repository: repository)
                     }
                 }
@@ -106,12 +106,13 @@ private struct RoutineWebhookSettings: View {
                     } message: { _ in
                         Text("O endereço e o segredo atuais deixarão de funcionar.")
                     }
-                DangerButton("Desativar webhook") { removing = shelf.editTarget(for: hook.id) }
+                DangerButton("Desativar webhook") {
+                    if !held.wrappedValue { removing = shelf.editTarget(for: hook.id) }
+                }
                     .disabled(still)
                     .confirmationDialog("Desativar webhook", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible, presenting: removing) { target in
                         Button("Desativar webhook", role: .destructive) {
-                            guard !held else { return }
-                            Task { await shelf.remove(targeting: target) }
+                            edit { await shelf.remove(targeting: target) }
                         }
                     } message: { _ in
                         Text("Novas entregas não vão mais iniciar esta rotina.")
@@ -149,12 +150,22 @@ private struct RoutineWebhookSettings: View {
         .onChange(of: shelf.secret) { copiedSecret = false }
     }
 
-    private var still: Bool { shelf.busy || held }
+    private var still: Bool { shelf.busy || held.wrappedValue }
     private var emptyRepository: Bool { repository.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var repositoryInput: Binding<String> {
+        Binding(get: { repository }, set: { if !held.wrappedValue { repository = $0 } })
+    }
 
     private func configure(_ repository: String, targeting target: RoutineWebhookShelf.EditTarget) {
-        guard !held else { return }
-        Task { await shelf.configure(repository, targeting: target) }
+        edit { await shelf.configure(repository, targeting: target) }
+    }
+
+    private func edit(_ change: @escaping @MainActor () async -> Void) {
+        guard !held.wrappedValue else { return }
+        Task {
+            guard !held.wrappedValue else { return }
+            await change()
+        }
     }
 }
 
