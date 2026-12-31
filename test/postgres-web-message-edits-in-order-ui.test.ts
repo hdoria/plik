@@ -13,7 +13,7 @@ import { L } from "../src/shared/lang";
 import { TAB_TEXTS } from "../src/shared/tab-texts";
 import { builtServer, builtServerReady } from "./helpers/built-server";
 import type { BuiltServer } from "./helpers/built-server";
-import { firstNavigation, reloadToPrepare } from "./helpers/first-navigation";
+import { pairByLink, reloadToPrepare } from "./helpers/first-navigation";
 import { skipFirstSetup } from "./helpers/first-setup";
 import { latch } from "./helpers/latch";
 
@@ -97,11 +97,10 @@ describe.skipIf(!builtServerReady || !existsSync(chromium.executablePath()))(
       page = await context.newPage();
       page.setDefaultTimeout(20_000);
       await passByHere(page);
-      await firstNavigation(
+      await pairByLink(
         page,
         /^http\S+$/mu.exec(server.command("pair"))?.[0] ?? ""
       );
-      await page.locator('form[action="./pair"] button').click();
       const setup = page.locator(".first-setup");
       await setup.or(page.locator(FIELD)).first().waitFor();
       if ((await setup.count()) > 0) {
