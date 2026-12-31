@@ -611,7 +611,8 @@ export class Message {
     this.noNews = f.noNews ?? false
     const answer = !this.deleted && this.author.kind === 'agent'
     this.result = answer ? f.result ?? null : null
-    this.attachments = answer ? (f.attachments ?? []).filter(a => a.messageId === this.id && a.conversationId === this.conversationId) : []
+    // One that lost files keeps the ones that stayed, whoever wrote it.
+    this.attachments = answer || this.filesRemoved !== null ? (f.attachments ?? []).filter(a => a.messageId === this.id && a.conversationId === this.conversationId) : []
   }
 
   /** One taken back comes without words: every place that shows a message says so, in the app's language now. */

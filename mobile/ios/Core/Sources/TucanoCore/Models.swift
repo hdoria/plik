@@ -248,7 +248,8 @@ public struct Message: Decodable, Identifiable, Hashable, Sendable {
         let answer = !deleted && author.agentId != nil
         result = answer && card?.valid == true ? card : nil
         let files: [Artifact] = c.value(.attachments, [])
-        attachments = answer ? files.filter { [id, conversationId] in $0.messageId == id && $0.conversationId == conversationId } : []
+        // One that lost files keeps the ones that stayed, whoever wrote it.
+        attachments = answer || filesRemoved != nil ? files.filter { [id, conversationId] in $0.messageId == id && $0.conversationId == conversationId } : []
     }
 
     /// One taken back comes without words: every place that shows a message says so, in the app's language now.

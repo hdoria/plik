@@ -487,7 +487,8 @@ final class Store: PreferenceKeeper {
         case .messageChanged(let m):
             // Its files went with it, or an administrator took them away to make room: only the ones it still brings stay.
             if m.deleted || m.filesRemoved != nil {
-                artifacts.removeAll { file in file.messageId == m.id && !m.attachments.contains { $0.id == file.id } }
+                let left = artifacts.filter { file in file.messageId != m.id || m.attachments.contains { $0.id == file.id } }
+                if left.count < artifacts.count { artifacts = left } // many messages lose theirs at once: only a change draws again
             }
             // What an agent asked for on a message taken back is nobody's to decide any more.
             if m.deleted { readInboxAgain() }

@@ -1442,7 +1442,6 @@ describe('the messages', () => {
   describe('whose files an administrator took away to make room', () => {
     const file = (id: string, messageId: string): Json => ({ id, messageId, conversationId: 'c', name: `${id}.pdf` })
     const files = (): string[] => store.artifacts.map((a) => a.id)
-    const answer = (more: Record<string, Json>): Record<string, Json> => message('m1', { author: { kind: 'agent', id: 'a' }, ...more })
 
     test('lose them at once, in every list, and keep their words and how many went', async () => {
       server.snapshot = { messages: [message('m1'), message('m2')], artifacts: [file('f1', 'm1'), file('f2', 'm1'), file('f3', 'm2')] }
@@ -1462,12 +1461,17 @@ describe('the messages', () => {
       await store.reload()
       await news({ type: 'message_changed', message: message('far', { filesRemoved: 1 }) })
       expect([store.messageById('far'), files()]).toEqual([null, ['f2']])
+      // And the list is the same one when none of them was in it.
+      const same = store.artifacts
+      await news({ type: 'message_changed', message: message('other', { filesRemoved: 1 }) })
+      expect(store.artifacts).toBe(same)
     })
 
-    test('keep the ones the server still sends with it', async () => {
-      server.snapshot = { messages: [answer({ attachments: [file('f1', 'm1'), file('f2', 'm1')] })], artifacts: [file('f1', 'm1'), file('f2', 'm1')] }
+    test.each([['an answer', { kind: 'agent', id: 'a' }], ["a person's message", { kind: 'person', id: 'p' }]])('keep the ones the server still sends with %s', async (_who, author) => {
+      const from = (more: Record<string, Json>): Record<string, Json> => message('m1', { author, ...more })
+      server.snapshot = { messages: [from({ attachments: [file('f1', 'm1'), file('f2', 'm1')] })], artifacts: [file('f1', 'm1'), file('f2', 'm1')] }
       await store.reload()
-      await news({ type: 'message_changed', message: answer({ attachments: [file('f2', 'm1')], filesRemoved: 1 }) })
+      await news({ type: 'message_changed', message: from({ attachments: [file('f2', 'm1')], filesRemoved: 1 }) })
       expect([store.artifactsOf('m1').map((a) => a.id), files()]).toEqual([['f2'], ['f2']])
     })
 

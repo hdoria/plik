@@ -834,7 +834,10 @@ export class Store {
       case 'messageChanged': {
         const m = e.message
         // Its files went with it, or an administrator took them away to make room: only the ones it still brings stay.
-        if (m.deleted || m.filesRemoved !== null) this.artifacts = this.artifacts.filter((a) => a.messageId !== m.id || m.attachments.some((f) => f.id === a.id))
+        if (m.deleted || m.filesRemoved !== null) {
+          const left = this.artifacts.filter((a) => a.messageId !== m.id || m.attachments.some((f) => f.id === a.id))
+          if (left.length < this.artifacts.length) this.artifacts = left // many messages lose theirs at once: only a change draws again
+        }
         // What an agent asked for on a message taken back is nobody's to decide any more.
         if (m.deleted) void this.readInbox()
         const before = this.messageById(m.id)

@@ -59,4 +59,7 @@ it("keeps only the files of this answer while it can still be read", () => {
   const answer = Message.decode(json);
   expect(answer.attachments.map((a) => a.path)).toEqual(["artifact/i/Sales.png"]);
   expect(answer.copy({ deleted: true }).attachments).toEqual([]);
+  // And the ones that stayed on a person's message that lost others.
+  const person = Message.decode({ ...json, author: { kind: "person", id: "p" }, filesRemoved: 1 });
+  expect(person.attachments.map((a) => a.path)).toEqual(["artifact/i/Sales.png"]);
 });

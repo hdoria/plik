@@ -84,6 +84,9 @@ struct NoticesTests {
         for more in [#","filesRemoved":null"#, #","filesRemoved":0"#, #","filesRemoved":-1"#, #","filesRemoved":"2""#, #","filesRemoved":2,"deletedAt":5"#] {
             #expect(try changed(more).filesRemoved == nil)
         }
+        // The ones that stayed are still there, whoever wrote it.
+        let part = try changed(#","filesRemoved":1,"attachments":[{"id":"f2","messageId":"m1","conversationId":"c","name":"Plan.pdf"}]"#)
+        #expect(part.filesRemoved == 1 && part.attachments.map(\.id) == ["f2"] && taken.attachments.isEmpty)
         var history = History()
         history.heard(whole)
         let here = history.changed(taken)
