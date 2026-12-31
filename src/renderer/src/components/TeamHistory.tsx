@@ -65,6 +65,9 @@ function connectorChange(kind: `connector.${string}`, { name, ...d }: { agent: s
     case 'connector.reconnected': {
       return L('ui.teamHistory.reconnectedService', { name })
     }
+    case 'connector.updated': {
+      return L('ui.teamHistory.updatedService', { name })
+    }
     case 'connector.checked': {
       return L('ui.teamHistory.checkedService', { name })
     }
@@ -324,6 +327,7 @@ function change(e: ActivityEntry, names: Map<string, string>): string {
     }
     case 'connector.connected':
     case 'connector.reconnected':
+    case 'connector.updated':
     case 'connector.checked':
     case 'connector.renamed':
     case 'connector.removed':

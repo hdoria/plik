@@ -432,6 +432,8 @@ export const COUNTED: Record<Method, boolean> = {
   connections: false,
   connectService: false,
   reconnectService: false,
+  editConnection: false,
+  connectionEditDone: false,
   checkConnection: false,
   renameConnection: false,
   removeConnection: false,

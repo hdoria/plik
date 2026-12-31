@@ -1761,13 +1761,18 @@ final class Store: PreferenceKeeper {
     /// Once at a time for each thing changed. Nil: it is on its way already, or whoever asked has since lost the right or
     /// left. When the answer is lost, what the server has now says whether it went through (`went`), and `doubt` is said
     /// when that can't be told either.
-    private func changeConnection<T>(_ key: String, _ what: AskedOfConnections, went: T, doubt: String, _ change: () async throws -> T) async throws -> T? {
+    private func changeConnection<T>(_ key: String, _ what: AskedOfConnections, went: T, doubt: String, receipt: String? = nil, _ change: () async throws -> T) async throws -> T? {
         guard connectionWork.change(key) else { return nil }
         let session = connectionWork.session
         do {
             let done = try await change()
             return connectionWork.changed(key, in: session) ? done : nil
         } catch let lost as Refusal where !refused(lost) && session == connectionWork.session {
+            if let receipt {
+                let done = try? await request("connectionEditDone", ["clientId": .string(receipt)], as: Bool.self)
+                if done == true { return connectionWork.changed(key, in: session) ? went : nil }
+                guard session == connectionWork.session else { return nil }
+            }
             let has = await askConnections()
             guard connectionWork.changed(key, in: session), !has.refused else { return nil }
             switch what.went(by: has.list) {
@@ -1796,6 +1801,13 @@ final class Store: PreferenceKeeper {
     func connect(_ target: ServiceTarget, _ typed: [String: String]) async throws -> ConnectOutcome? {
         let doubt = String(localized: "Não sei se o serviço foi conectado. Confira a lista antes de tentar de novo.")
         let p = target.params(typed), what = target.asked(typed, has: connections)
+        if case .edit(let c) = target {
+            let clientId = UUID().uuidString
+            let unconfirmed = String(localized: "Não deu para confirmar a mudança. Confira o conector antes de tentar de novo.")
+            return try await changeConnection(c.id, what, went: .connected, doubt: unconfirmed, receipt: clientId) {
+                try await request("editConnection", p.merging(["clientId": .string(clientId)]) { _, new in new }, as: ConnectOutcome.self)
+            }
+        }
         if case .again(let c, _) = target {
             return try await changeConnection(c.id, what, went: .connected, doubt: doubt) { try await request("reconnectService", p, as: ConnectOutcome.self) }
         }
