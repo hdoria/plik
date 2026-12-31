@@ -103,7 +103,7 @@ private struct RoutineWebhookSettings: View {
                     } message: { _ in
                         Text("O endereço e o segredo atuais deixarão de funcionar.")
                     }
-                Button("Desativar webhook", role: .destructive) { removing = shelf.editTarget(for: hook.id) }
+                DangerButton("Desativar webhook") { removing = shelf.editTarget(for: hook.id) }
                     .disabled(shelf.busy)
                     .confirmationDialog("Desativar webhook", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible, presenting: removing) { target in
                         Button("Desativar webhook", role: .destructive) { Task { await shelf.remove(targeting: target) } }
